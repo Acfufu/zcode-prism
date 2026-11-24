@@ -1,0 +1,8 @@
+{
+  "paused": true,
+  "theme": null,
+  "_comment": {
+    "paused": "true = daemon runs but never touches the app; flip false (prismctl resume) to activate",
+    "theme": "null = app stock | \"prism\" | \"forest\" | \"ember\""
+  }
+}

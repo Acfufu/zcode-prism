@@ -1,0 +1,8 @@
+# 上游 GPL-3.0 完整克隆:只读参考,永不入库(传染风险 + 自带 .git)
+reference/
+
+# 系统杂项
+.DS_Store
+
+# 本地配置(config.default.json 是模板;config.json 仅本机)
+app/config.json

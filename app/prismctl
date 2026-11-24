@@ -1,0 +1,28 @@
+#!/bin/zsh
+# prismctl — control the zcode-prism agent.
+#   status | pause | resume | logs | config
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LABEL="dev.acfufu.zcode-prism"
+DOMAIN="gui/$(id -u)/${LABEL}"
+LOG="$HOME/Library/Logs/zcode-prism.log"
+CONFIG="$DIR/config.json"
+
+set_cfg() { python3 -c "import json,sys; p='$CONFIG'; d=json.load(open(p)); d['$1']=json.loads(sys.argv[1]); json.dump(d,open(p,'w'),indent=2)" "$2"; }
+
+case "${1:-status}" in
+  status)
+    launchctl print "$DOMAIN" 2>/dev/null | grep -E 'state|pid|last exit' | head -4 || echo "not loaded"
+    echo "config: $(cat "$CONFIG" 2>/dev/null | tr -d '\n')"
+    [ -f "$HOME/Library/Application Support/zcode-prism/state.json" ] && echo "state: $(cat "$HOME/Library/Application Support/zcode-prism/state.json" | tr -d '\n')"
+    ;;
+  pause)   set_cfg paused true;  launchctl kickstart -k "$DOMAIN"; echo "paused (daemon restarted)" ;;
+  resume)
+    set_cfg paused false
+    launchctl kickstart -k "$DOMAIN"
+    echo "resumed — 若 ZCode 未带调试端口运行,将弹确认框并温和重启一次。"
+    ;;
+  logs)    tail -n "${2:-50}" "$LOG" 2>/dev/null || echo "no log yet" ;;
+  config)  cat "$CONFIG" 2>/dev/null || echo "no config" ;;
+  *) echo "usage: prismctl status|pause|resume|logs [n]|config"; exit 1 ;;
+esac
