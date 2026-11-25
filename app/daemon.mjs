@@ -32,14 +32,28 @@ const CFG = {
   quotaMs: 5 * 60_000,
   relaunchTimeoutMs: 25_000,
   declineCooldownMs: 30 * 60_000,
+  // graceful degradation: after a relaunch, allow this long for a live CDP
+  // port to show up before counting the attempt as failed.
+  relaunchWatchMs: 100_000,
+  maxRelaunchFails: 3,
+  // backoff before retrying relaunch after fail #1 and #2; after #3 → suspend
+  failBackoffMs: [2 * 60_000, 5 * 60_000],
 };
 
 let config = { paused: false, theme: null };
 try {
-  config = { ...config, ...JSON.parse(readFileSync(join(APP_DIR, 'config.json'), 'utf8')) };
+  const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
+  config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
 } catch {}
 
 const BOOT_SOURCE = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+// versioned injection: re-inject (after unmounting) when the live payload is
+// missing OR an older version, so payload upgrades land without an app restart
+const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
+const UNMOUNT_SNIPPET =
+  '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
@@ -52,6 +66,12 @@ const injected = new Map(); // targetId -> { attachedAt }
 let attachedPort = null;
 let relaunching = false;
 let graceUntil = 0;
+// graceful degradation bookkeeping. `watchPortUntil` = deadline for the port
+// to come alive after a relaunch attempt; crossing it with no port counts a
+// failure. `suspended` hard-stops all app interaction until `prismctl resume`
+// (which clears the flag in state.json and restarts the daemon).
+let watchPortUntil = 0;
+let suspended = loadState().suspended === true;
 let lastQuota = null;
 let lastQuotaAt = 0;
 let lastUsage = null;
@@ -74,6 +94,48 @@ function inCooldown() {
 function markCooldown() {
   mkdirSync(CFG.stateDir, { recursive: true });
   writeFileSync(COOLDOWN_FILE, String(Date.now()));
+}
+
+/* ---- graceful degradation ---------------------------------------------- */
+/* If the app relaunches but no live CDP port ever appears (e.g. the official
+ * build starts ignoring --remote-debugging-port=0), retrying forever would
+ * TERM-loop the user's app every couple of minutes. Count attempts, back off,
+ * and after maxRelaunchFails suspend all app interaction with a notification.
+ * Only `prismctl resume` (or uninstall) lifts a suspension. */
+
+function notifyUser(msg) {
+  try {
+    execSync(
+      `osascript -e 'display notification ${JSON.stringify(msg)} with title "ZCode Prism" sound name "Glass"'`,
+      { encoding: 'utf8', timeout: 10_000 },
+    );
+  } catch {} // notification is best-effort; never fatal
+}
+
+function recordRelaunchFail() {
+  const fails = (loadState().relaunchFails || 0) + 1;
+  if (fails >= CFG.maxRelaunchFails) {
+    suspended = true;
+    saveState({
+      relaunchFails: fails,
+      suspended: true,
+      suspendedAt: Date.now(),
+      suspendedReason: 'no live CDP port after repeated relaunch attempts',
+    });
+    log(`relaunch failed ${fails}x; suspending all app interaction until 'prismctl resume'`);
+    notifyUser('注入通道连续失败,已挂起(不再触碰 ZCode)。运行 prismctl resume 恢复。');
+  } else {
+    const backoff = CFG.failBackoffMs[fails - 1] ?? CFG.failBackoffMs[CFG.failBackoffMs.length - 1];
+    saveState({ relaunchFails: fails, nextRetryAt: Date.now() + backoff });
+    log(`relaunch attempt saw no CDP port (${fails}x); backing off ${Math.round(backoff / 1000)}s`);
+    notifyUser(`注入第 ${fails} 次失败,${Math.round(backoff / 60000)} 分钟后自动重试。`);
+  }
+}
+
+function clearRelaunchFails() {
+  watchPortUntil = 0;
+  const s = loadState();
+  if (s.relaunchFails || s.nextRetryAt) saveState({ relaunchFails: 0, nextRetryAt: null });
 }
 
 /* ---- app detection ---------------------------------------------------- */
@@ -128,13 +190,17 @@ async function discoverPort() {
 function confirmDialog() {
   if (CFG.autoApprove) { log('auto-approve (test mode)'); return true; }
   const script =
-    `display dialog "ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\\n\\n" +
-     "ZCode 将温和重启一次,会话已自动持久化。\\n\\n随时可用 uninstall.sh 完全还原。" ` +
-    `with title "ZCode Prism" buttons {"取消", "启用"} default button "启用" giving up after 90`;
+    'display dialog "ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\\n\\n' +
+    'ZCode 将温和重启一次,会话已自动持久化。\\n\\n随时可用 uninstall.sh 完全还原。" ' +
+    'with title "ZCode Prism" buttons {"取消", "启用"} default button "启用" giving up after 90';
   try {
-    const out = execSync(`osascript -e ${JSON.stringify(script)} 2>/dev/null`, { encoding: 'utf8', timeout: 120_000 });
+    const out = execSync(`osascript -e ${JSON.stringify(script)}`, { encoding: 'utf8', timeout: 120_000 });
     return /button returned:启用/.test(out);
-  } catch {
+  } catch (e) {
+    // launchd context: osascript may fail outright (TCC, session context…);
+    // surface the real error instead of silently treating it as "declined"
+    const err = e.stderr ? e.stderr.toString().trim() : e.message;
+    log(`confirm dialog error (status ${e.status}):`, String(err).slice(0, 300));
     return false; // gave up / error / cancelled
   }
 }
@@ -181,24 +247,30 @@ async function relaunchWithCdp(app) {
   });
   child.unref();
   relaunching = false;
+  watchPortUntil = Date.now() + CFG.relaunchWatchMs;
   return true;
 }
 
 async function handleUnflaggedApp(app) {
   if (inCooldown()) return;
   const state = loadState();
-  if (!state.optIn) {
-    log('unflagged app detected; asking for opt-in');
-    const approved = confirmDialog();
-    if (!approved) {
-      log('opt-in declined; cooling down');
-      saveState({ optIn: false });
-      markCooldown();
-      return;
-    }
-    saveState({ optIn: true, optedInAt: Date.now() });
-    log('opt-in granted');
+  if (state.optIn) {
+    // retry gate: after failed attempts, wait out the backoff instead of
+    // TERM-looping the user's app every poll cycle
+    if (state.nextRetryAt && Date.now() < state.nextRetryAt) return;
+    await relaunchWithCdp(app);
+    return;
   }
+  log('unflagged app detected; asking for opt-in');
+  const approved = confirmDialog();
+  if (!approved) {
+    log('opt-in declined; cooling down');
+    saveState({ optIn: false });
+    markCooldown();
+    return;
+  }
+  saveState({ optIn: true, optedInAt: Date.now() });
+  log('opt-in granted');
   await relaunchWithCdp(app);
 }
 
@@ -223,13 +295,19 @@ async function attachToPages(pages, port) {
     const tid = page.id;
     const already = injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
-      const probe = await c.evalJson('!!window.__zprism');
-      const mounted = probe.value === true;
+      const probe = await c.evalJson('window.__zprism && window.__zprism.version');
+      const mounted = BOOT_VERSION ? probe.value === BOOT_VERSION : probe.value === true;
+      let identifier = null;
       if (!mounted) {
-        await c.addScriptOnNewDocument(BOOT_SOURCE);
+        const prev = injected.get(tid);
+        if (prev && prev.identifier) {
+          await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.identifier }).catch(() => {});
+        }
+        if (probe.value) await c.evalJson(UNMOUNT_SNIPPET); // stale version: clear old mount
+        identifier = await c.addScriptOnNewDocument(BOOT_SOURCE);
         await c.evalJson(BOOT_SOURCE);
         touched++;
-        log(`injected payload into target ${tid}`);
+        log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${probe.value ? ` (upgrade from ${probe.value})` : ''}`);
       }
       if (config.theme) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);
@@ -238,9 +316,12 @@ async function attachToPages(pages, port) {
         const payload = JSON.stringify({ quota: lastQuota, usage: lastUsage, ts: Date.now() });
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${payload})`);
       }
-      return { mounted };
+      return { mounted, identifier };
     });
-    if (res && !res.error && !already) injected.set(tid, { attachedAt: Date.now() });
+    if (res && !res.error) {
+      const prev = injected.get(tid);
+      injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null });
+    }
     if (res?.error) log(`attach ${tid}:`, res.error);
   }
   // forget dead targets
@@ -289,17 +370,26 @@ function portFileFresh() {
 
 async function tick() {
   if (config.paused) return;
+  if (suspended) return; // hard stop: no detection, no dialog, no relaunch
   const app = detectApp();
   if (!app) {
     if (injected.size) log('app gone; detaching');
     injected.clear();
     attachedPort = null;
+    watchPortUntil = 0; // app went away on its own; don't blame the relaunch
     return;
   }
   const port = await discoverPort();
   if (!port) {
-    // no live CDP: either unflagged run, or boot-in-progress (fresh port file)
+    // no live CDP: relaunch boot-in-progress, fresh port file, or unflagged run
     if (Date.now() < graceUntil || portFileFresh()) return;
+    if (watchPortUntil) {
+      // a relaunch we initiated: if the port never came alive, count the miss
+      if (Date.now() < watchPortUntil) return;
+      watchPortUntil = 0;
+      recordRelaunchFail();
+      return;
+    }
     await handleUnflaggedApp(app);
     return;
   }
@@ -307,6 +397,7 @@ async function tick() {
   const pages = mainRendererPages(targets);
   if (!pages.length) return;
   await attachToPages(pages, port);
+  if (injected.size) clearRelaunchFails();
   if (Date.now() - lastDataPush >= CFG.dataPushMs) {
     lastDataPush = Date.now();
     await pushData(pages);

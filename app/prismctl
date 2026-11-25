@@ -14,15 +14,28 @@ case "${1:-status}" in
   status)
     launchctl print "$DOMAIN" 2>/dev/null | grep -E 'state|pid|last exit' | head -4 || echo "not loaded"
     echo "config: $(cat "$CONFIG" 2>/dev/null | tr -d '\n')"
-    [ -f "$HOME/Library/Application Support/zcode-prism/state.json" ] && echo "state: $(cat "$HOME/Library/Application Support/zcode-prism/state.json" | tr -d '\n')"
+    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
+    if [ -f "$STATE" ]; then
+      if python3 -c "import json,sys; sys.exit(0 if json.load(open('$STATE')).get('suspended') else 1)" 2>/dev/null; then
+        echo "state: SUSPENDED (injection channel failed repeatedly; daemon will not touch the app)"
+      fi
+      echo "state: $(cat "$STATE" | tr -d '\n')"
+    fi
     ;;
   pause)   set_cfg paused true;  launchctl kickstart -k "$DOMAIN"; echo "paused (daemon restarted)" ;;
+  suspend)
+    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
+    python3 -c "import json; p='$STATE'; d=json.load(open(p)); d['suspended']=True; d['suspendedAt']=None; d['suspendedReason']='manual'; json.dump(d,open(p,'w'),indent=2)" 2>/dev/null || echo "{}" > "$STATE"
+    launchctl kickstart -k "$DOMAIN"; echo "suspended — daemon 完全不碰 ZCode;prismctl resume 恢复。"
+    ;;
   resume)
     set_cfg paused false
+    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
+    python3 -c "import json; p='$STATE'; d=json.load(open(p)); [d.pop(k,None) for k in ('suspended','suspendedAt','suspendedReason','relaunchFails','nextRetryAt')]; json.dump(d,open(p,'w'),indent=2)" 2>/dev/null || true
     launchctl kickstart -k "$DOMAIN"
     echo "resumed — 若 ZCode 未带调试端口运行,将弹确认框并温和重启一次。"
     ;;
   logs)    tail -n "${2:-50}" "$LOG" 2>/dev/null || echo "no log yet" ;;
   config)  cat "$CONFIG" 2>/dev/null || echo "no config" ;;
-  *) echo "usage: prismctl status|pause|resume|logs [n]|config"; exit 1 ;;
+  *) echo "usage: prismctl status|pause|resume|suspend|logs [n]|config"; exit 1 ;;
 esac
