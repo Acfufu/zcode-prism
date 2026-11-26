@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.8.0] - 2026-11-27
+
+### 新增 — 检视台深化(视频/音频/字体/HTML 四面 + workspace 相对路径解析)
+- **视频面板**:±1 帧步进(暂停 + 1/30s 定位)、倍速 0.25–2x、单曲循环、A-B 循环(播放越过 B 点自动回卷 A,毫秒级时间码)、当前帧抓为 PNG(下载/复制,剪贴板不可用自动转下载)、时间打点芯片(点击跳转、一键复制时间码列表)
+- **音频面板**:整文件 WebAudio 解码 → 720 峰值桶静态波形(canvas,进度染色、A-B 区带、打点刻度、播放头),点击/拖拽 scrub 定位;>64MB 或解码失败自动退播放期 AnalyserNode 实时波形;同一套传输排(A-B/倍速/循环/打点)与视频共享
+- **字体样张**:FontFace API 直连流 URL 加载,12–56px 五档瀑布 + 可编辑样张文本 + 编程连字(liga/calt)开关 + ASCII 字符格栅;加载失败行内提示
+- **HTML 沙盒预览**:网关新增 sandbox 挂载子系统——HTML 所在目录注册为带独立 192-bit 路径令牌的 jail(`/sandbox/<id>/<tok>/<rel…>`,相对导航丢 query 也不掉鉴权),预览 iframe `sandbox` 无 `allow-same-origin`(不透明 origin,摸不到宿主与存储),兄弟资源相对引用天然解析;预览/分屏/源码三态 + 桌面/768/390 视口 + 缓存穿透刷新;jail 每文件复过敏感路径拦截,realpath 包容性检查封 `..` 与符号链接逃逸,内存态 LRU 上限 12
+- **workspace 相对路径解析**:相对路径聊天链接(`src/foo.ts`、`../x/y`)此前依赖 daemon cwd(launchd 下 =/,大概率 404)——现由 daemon 从 usage 库 `session.directory` 直读活会话 workspace 根(零页面态读取,`session_runtime_presence` 优先),随 omni meta 下推 `wsRoot`,payload 在 viewer URL 出口统一解析;无 wsRoot 时保持旧行为;`meta()` API 透出 wsRoot 但继续不透 token
+- **修复(v0.5 起潜伏)**:检视台 mount 判定把「强制二进制」的流媒体 kind 全部误送 binary 兜底——`<video>/<audio>/<img>` 查看器自交付起从未真正渲染过(离线端到端套件首次跑通即暴露);同族:`VIDEO_CONTAINER_HINTS` 模块常量未嵌入页面脚本,媒体面板一开即 ReferenceError
+- **回归**:网关套件 46→71 项(+sandbox jail 鉴权/逃逸/敏感拦截/LRU/Range/双 CSP 口径、font kind);新增 `omni-viewer-test.mjs` 21 项(自起 headless Chrome 对真网关:MediaRecorder 现录 webm 驱动逐帧/A-B 回卷/抓帧,合成 wav 驱动波形/scrub/打点,系统 ttf 驱动 FontFace,html 站点驱动沙盒资源解析);活实例 `uitest-v08.mjs` 13/13(wsRoot 解析/越级/无根回退/token 不漏/面板链路/卸载清扫);旧套件 v02–v07 无真回归(v02/v03 仅台账内既有漂移,失败集与 0.6.3/0.7.2 基线逐条同集;v06 本轮 23/23 全过)
+- **热升级**:0.7.2 → 0.8.0 第 23 度零重启(daemon kickstart 重载网关 + payload 版本差自动重注入)
+
 ## [0.7.2] - 2026-11-27
 
 ### 新增 — 光学上下文试管（试管美化；v0.7.0 → v0.7.2 三度热升级）

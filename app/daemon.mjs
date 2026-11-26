@@ -18,7 +18,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, isCdpAlive, mainRendererPages } from './cdp.mjs';
-import { fetchQuota, fetchUsage, fetchContext, setCapacityOverride, credentials } from './data.mjs';
+import { fetchQuota, fetchUsage, fetchContext, fetchWorkspaceRoot, setCapacityOverride, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -111,7 +111,13 @@ const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({ trans
 function omniPayload() {
   if (!omniGateway || !omniGateway.running) return 'null';
   const i = omniGateway.info();
-  return JSON.stringify({ baseUrl: i.baseUrl, token: i.token });
+  // wsRoot = live session's workspace dir (db.sqlite `session.directory`);
+  // the payload resolves relative chat-path links against it. Not secret —
+  // it only ever reaches the payload's own resolution logic.
+  const wsRoot = fetchWorkspaceRoot();
+  const meta = { baseUrl: i.baseUrl, token: i.token };
+  if (wsRoot) meta.wsRoot = wsRoot;
+  return JSON.stringify(meta);
 }
 
 function omniPushExpr() {

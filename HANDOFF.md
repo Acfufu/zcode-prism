@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.7.2 已交付且生产已热升级**(2026-11-27,0.6.3→0.7.0→0.7.1→0.7.2 三度零重启;0.2.0 起累计二十二度):**光学上下文试管(试管美化)**——8px 纯 CSS 升级为 22×54 WebGL2 光学玻璃试管(净室重写:胶囊 SDF 玻璃壳/折射丝/品牌色液柱/弯月面刀锋/缓升气泡 + 16 节点浅水波微物理,点击戳涟漪,`__zprism.vial` API;settle 即泊车 rAF,`prefers-reduced-motion` 静态帧,无 GL/上下文丢失/reduced-motion 降级回 CSS 液柱;`.zp-vfill` 契约层逐字保留)。**思考字幕**已于 v0.6.3 交付(思考转译 v1,沉浸/双语)。**Omni 检视台**已于 v0.5.7 交付(路径高亮/右键菜单/流式网关/浮层面板)。v0.4.4:EFFORT 档位条(原生滑块桥接)。v0.4.3:工作台加固(折叠签名记忆/阈值可调/aria 融合/harvest 不再剥折叠)。v0.4.1:工作台增强(大纲浮层/Alt+↑↓ 跳转/代码折叠吸顶条)。v0.3.0:上下文试管 + 配额行跳官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
+> **v0.8.0 已交付且生产已热升级**(2026-11-27,0.7.2→0.8.0 一度零重启;0.2.0 起累计二十三度):**检视台深化**——视频逐帧步进 + A-B 循环 + 抓帧 PNG + 打点、音频波形(离线峰值 + 实时兜底)+ scrub + 打点、字体样张(FontFace + 瀑布 + 连字开关)、HTML 沙盒预览(网关 sandbox 挂载 jail + 无 same-origin 的预览 iframe + 视口/三态切换)、workspace 相对路径解析(`session.directory` 直读 wsRoot 随 meta 下推);顺手修掉 v0.5 起媒体文件全进 binary 兜底的潜伏 bug。**光学上下文试管**已于 v0.7.2 交付(WebGL2 光学玻璃 + 浅水波微物理)。**思考字幕**已于 v0.6.3 交付(思考转译 v1,沉浸/双语)。**Omni 检视台底座**已于 v0.5.7 交付(路径高亮/右键菜单/流式网关/浮层面板)。v0.4.4:EFFORT 档位条(原生滑块桥接)。v0.4.3:工作台加固。v0.4.1:工作台增强。v0.3.0:上下文试管 + 官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 光学试管(WebGL2 玻璃/液柱/弯月面/气泡 + 浅水波微物理,真实上下文)+ 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调)+ Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板查看器)+ 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切),payload 版本化热升级(0.2.0→…→0.7.2 二十二度实战全零重启)。** v0.7 光学套件 15/15(`uitest-v07.mjs`,含 dock 宽度无关新契约)+ 离线网关套件 46/46 + 62/62(版本钉随 0.7.2 更新)+ v0.4.3 26/26 + v0.4.4 15/15(生产活实例 0.7.2 上复验);v02/v03/v04/v05/v06 与 0.6.3 基线 A/B 失败集逐条对齐(仅 v03 dock 一条真回归,已修;其余为预设演化/活档案 flaky 既有漂移,两版全同)。存证 `app/evidence/v07-optical-vial/`(光学/临界/戳水/CSS 降级截图 + logs/ 两版全量套件日志 + context-loss 探针脚本;此前 v06-subtitle-live.png + v05-panel-live.png + v05-demo.csv 等沿用)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 光学试管(WebGL2 玻璃/液柱/弯月面/气泡 + 浅水波微物理,真实上下文)+ 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调)+ Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板 + v0.8 深化:视频逐帧/A-B/抓帧、音频波形/scrub/打点、字体样张、HTML 沙盒预览、workspace 相对路径解析)+ 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切),payload 版本化热升级(0.2.0→…→0.8.0 二十三度实战全零重启)。** v0.8 套件:网关 71/71(46+25,sandbox jail/font kind)+ 检视台离线 21/21(headless Chrome 对真网关)+ 活实例 v08 13/13;光学套件 15/15 + 离线网关 62/62 + v0.4.3 26/26 + v0.4.4 15/15 生产复验;v02/v03 仅台账内既有漂移(失败集与 0.6.3/0.7.2 基线逐条同集),v04 18/18、v05 24/24、v06 23/23、v07 15/15 全过。存证 `app/evidence/v08-omni-deep/`(生产 panel CSV/沙盒 HTML 截图 + logs/ 全量套件日志 + shots/ 检视台四面离线截图;此前 v07-optical-vial/ 等沿用)。
 
 ## 快速上手
 
@@ -29,14 +29,22 @@ app/
 ├── cdp.mjs             # 最小 CDP 客户端(/json/list、WS、evaluate、persist script、screenshot)
 │                       # v0.5: evalJson 透出 exception.description(.text 恒为 "Uncaught",真因在 description)
 ├── data.mjs            # quota 双接口(监控池 + MCP 日池)+ db.sqlite 只读今日用量 + fetchContext 活会话上下文快照
+│                       #   (v0.8)fetchWorkspaceRoot():session_runtime_presence 优先 → session.directory 读活会话
+│                       #     workspace 根(30s 缓存;库不可达返回 null,解析自动退回旧行为)
 ├── omni.mjs            # (v0.5)Omni 检视台本地流式网关:127.0.0.1 随机端口 + 32B 令牌(constant-time)+ Host 钉死
 │                       #   /health /meta(JSON 切片)/stream(Range 206 + CSP)+ /viewer(检视台单页)
 │                       #   (v0.6)+ POST /api/translate(思考字幕翻译;GET 405;关闭态 403;并发 ≤2;413 体量守卫)
+│                       #   (v0.8)+ /sandbox/<id>/<tok>/<rel>(目录 jail:路径令牌自鉴权、realpath 包容性、
+│                       #     每文件敏感拦截、LRU ≤12;html 挂 runnable-CSP,stream 保持 inert)+ font kind
 ├── translate.mjs       # (v0.6)思考字幕翻译引擎:mt(gtx 免费 MT,默认)/ glm(coding-plan 补全,thinking disabled)/ mock(测试)
 │                       #   CJK 占比跳过 + gtx 响应解析 + 句界切分 + 引擎端 LRU 缓存;fetch 可注入(离线测试零外网)
 │                       #   敏感路径拦截(.ssh/.aws/密钥类)+ UNC 拒绝 + realpath 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪
 ├── omni-workbench.mjs  # (v0.5)检视台单页渲染器:顶栏(badge/复制路径/下载/明暗)+ 原生查看器
 │                       #   video/audio/图片+SVG 棋盘格/PDF iframe/文本(行号定位)/CSV·TSV·JSONL 冻结表头表格/HTML 源码/binary 兜底
+│                       #   (v0.8)媒体面板(±1帧/A-B 回卷/倍速/循环/毫秒时间码/抓帧 PNG/打点芯片;音频整文件
+│                       #     decodeAudioData 720 峰值桶波形 + scrub + 实时 AnalyserNode 兜底)/字体样张
+│                       #     (FontFace + 12–56px 瀑布 + 连字开关 + 字符格栅)/HTML 沙盒预览(预览·分屏·源码三态,
+│                       #     桌面·768·390 视口,iframe sandbox 无 same-origin)/mount 流媒体 kind 误判修复
 │                       #   iframe→parent hello(postMessage targetOrigin '*')接主题同步
 ├── payload/boot.js     # 注入载荷(幂等):主题引擎(三预设 × 亮暗双作用域各选预设,宿主亮暗翻转自动切换)
 │                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行/EFFORT 档位条)
@@ -50,7 +58,10 @@ app/
 │                       #     /死网关 4 连败弃守段级复位/__zprism.thought API(stats.lastError 传输诊断)
 ├── prismctl            # status|pause|resume|suspend|logs|config;suspend=硬停,resume 清挂起态
 ├── install.sh / uninstall.sh               # launchd 生命周期控制
-├── tools/omni-gateway-test.mjs # 网关独立测试 46 项(鉴权/Host/405/vetting/meta 切片/UTF-8 断尾/NUL binary/Range 四形态/416/CSP/检视台结构/转义/lifecycle)
+├── tools/omni-gateway-test.mjs # 网关独立测试 71 项(鉴权/Host/405/vetting/meta 切片/UTF-8 断尾/NUL binary/Range 四形态/416/CSP/检视台结构/转义/lifecycle;v0.8 + sandbox jail 全套:路径令牌/同级资源/逃逸/敏感拦截/LRU/Range/双 CSP)
+├── tools/omni-viewer-test.mjs  # (v0.8)检视台离线套件 21 项:自起 headless Chrome 对真网关——MediaRecorder 现录 webm 驱动逐帧/A-B 回卷/抓帧,合成 wav 驱动波形/scrub/打点/A-B,系统 ttf 驱动 FontFace,html 站点驱动沙盒资源解析(--keep 留夹具,--evidence 落截图)
+├── tools/uitest-v08.mjs        # (v0.8)活实例 13 项:wsRoot 相对路径解析/API 面板/越级 dot-dot/无根回退/token 不漏/面板链路/卸载清扫
+├── tools/probe-workspace.mjs   # (v0.8)只读探针:window 全局/web storage/DOM 普查 workspace 通道,daemon 侧 statSync 复核真目录(结论:通道定案 db.sqlite session.directory,此探针留作复查工具)
 ├── tools/thought-gateway-test.mjs # (v0.6)翻译面离线测试 62 项(纯函数:CJK 占比/gtx 解析/句界切分/缓存键;HTTP 契约:鉴权/405/关闭态 403/mock 门控/mt+glm 引擎(stub fetch)/缓存命中/CJK 跳过/并发 2×200+2×429/413/400;静态接线烟测)
 ├── tools/uitest-v06.mjs # 对活实例跑 23 项思考字幕回归(fresh boot 开场/窗口仿真增长流+nonce 防缓存/DELTA 断言/静默前置守卫/endSegment 段界/CJK 零请求/glm stub/死网关弃守恢复/卸载清扫)
 ├── tools/uitest-v05.mjs # 对活实例跑 24 项 Omni 回归(高亮/命中测试/面板开合/watchdog/去重/API/meta 竞态容忍);环境变量指测试网关,测试期间 pause daemon
@@ -93,6 +104,7 @@ app/
 18. **(11-26)evalJson 曾把页面异常吞成 "ok"**:`Runtime.evaluate` 的 `exceptionDetails.text` 恒为无信息量的 `"Uncaught"`,真因在 `exceptionDetails.exception.description`——页面级 ReferenceError 曾被包装成「注入成功」(见 11-26 事故记录)。cdp.mjs 已改为透出 description(截 500 字符),daemon 附加 boot eval 失败日志。铁律延伸:**eval 返回 ok ≠ 挂载段执行完整,UI 存在性要用 DOM 断言验**。
 19. **(11-26)宿主推理面 = 流式临时块,三件套 + 滚动 ticker**:思考流式期间挂载 Radix collapsible(`data-slot=collapsible` 默认 closed),头行 = `[data-reasoning-label]`(「正在思考」)+ `[data-reasoning-streaming-text]`(单行滚动 ticker,`whitespace-nowrap overflow-hidden`);全文容器 `[data-testid="chat-reasoning-content"]` closed 时**不挂载**(Radix 卸载 closed content)。**ticker 是流的「后缀滚动窗口」而非全文累积**(实测 300ms 采样:textContent 长度 2~340 振荡,tail 恒为最新句)。思考段结束后数秒整块卸载(turn 未结束也卸载),turn 结束后 DOM 零残留;宿主设置 `messageStreamShowReasoning=true`(`~/.zcode/v2/setting.json`);turn 中途 tool-result 重渲染可能把已冻结的推理块**重新挂载**(文本冻结,ttickers DOM 序先于测试夹具)。上游 obsidian-prism 的思考块是持久的(Antigravity),其静态转译形态不可照搬。
 20. **(11-26)翻译通道双证**:gtx(`translate.googleapis.com/translate_a/single?client=gtx`)本机 200/1.0s 直达;coding-plan key(`builtin:bigmodel-coding-plan`)+ `https://api.z.ai/api/coding/paas/v4/chat/completions` 直授 `glm-5.3-flash` 补全(GLM-5.x 系**默认带思考**,翻译请求必须 `thinking:{type:"disabled"}`,否则 max_tokens 全被 reasoning_content 吃掉)。GLM 的思考即使任务目标语言是中文也用英文输出——本机看英文思考是常态,转译有真实价值。
+21. **(11-27)workspace root 通道 = db.sqlite `session.directory`**(v0.18 schema 实测):每会话一行的 workspace 绝对路径,与 daemon 已开的只读连接同库——活会话识别沿用 `session_runtime_presence` 优先、全局最新兜底的口径(join `session.id`),零页面态读取。页面侧 localStorage 键名也带路径(`zcode-v4-last-session:v1:<path>` 等)可作备选通道,但键族多、当前项要猜,不如库直读。`fetchWorkspaceRoot()` 30s 缓存,返回 null 时 payload 解析自动退回旧行为。
 
 ## ⚠ 事故记录(2026-11-25 04:24)
 
@@ -196,6 +208,16 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
 - **测试坑(带教训)**:①evalJson 对返回对象的 snippet 直接给对象,套一层 `JSON.stringify` 再 parse;②daemon pause 后页面握着死掉的旧生产 meta——套件开场 setMeta 测试网关 + fresh boot,统计用 DELTA;③suite 崩溃会把脏状态(mode=off/giveUp/死 meta)留在活页面,后续调试脚本先 UNMOUNT+BOOT 复位;④`Date.now()%100000` 型 nonce 撑不过 2 分钟,套件重跑必缓存命中;⑤段界必须让 tick 观察到无行状态(REMOVE 后 sleep >1 tick),否则 thActive 不翻转、giveUp 带进下一段;
 - **旧套件无回退**:v0.5 24/24(clipboard stub 抖动复跑过,教训⑦再现)+ v0.4.4 15/15 + v0.4.3 26/26 + v0.4 18/18 复跑全过(daemon UNMOUNT 清单加 thought style sweep,旧功能零回归)。
 
+## 验证记录(v0.8.0 检视台深化,2026-11-27,生产活实例)
+
+- **热升级 0.7.2→0.8.0**:daemon `launchctl kickstart -k` 重载(新网关路由 + fetchWorkspaceRoot),payload 版本差自动重注入;ZCode 零重启(0.2.0 起第二十三度);
+- **wsRoot 生产链路活体验证**:daemon log `injected payload v0.8.0` → 活页面 DOM 断言全模块挂载(HUD/试管 GL canvas/EFFORT 行「最高」/工作台触发器/omni style×1)→ `__zprism.omni.meta()` = `{ baseUrl, wsRoot: '/Users/<user>/Projects/zcode-prism' }`(真库 session.directory 直出)→ 生产 panel 实开真文件:CSV(回归)与沙盒 HTML(兄弟 css/js 相对解析生效,截图 `v08-panel-html-live.png`);
+- **离线三套件**:网关 71/71(46→71:sandbox 路径令牌 404 不泄漏存在性、同级/嵌套资源、jail 内符号链接放行、jail 外符号链接与 `%2e%2e` 编码逃逸 403、jail 内敏感文件 403、目录 400、jail 内 Range 206、stream html inert 回归、同根挂载复用、LRU 12 淘汰、font kind/mime/forced-binary、viewer INIT sandboxUrl 接线);检视台离线 21/21(headless Chrome + 真网关,webm 用 MediaRecorder 现场录制、wav 现场合成、ttf 取系统字体);thought 62/62(版本钉随 0.8.0 更新);
+- **活实例套件**:v08 13/13(wsRoot 解析/两级 dot-dot/无 wsRoot 回退原样透传/meta() 透 wsRoot 不透 token/click caret 命中→面板解析 URL/html 面板网关命中 delta≥5/卸载清扫);旧套件 v04 18/18、v05 24/24、v06 23/23(0.7.2 时代的 LS 污染 fail 族本轮未复现)、v07 15/15、v043 26/26、v044 15/15 全过;v02 14/16 + v03 22/24 的 4 条 fail 与 0.6.3/0.7.2 基线日志**逐条同集**(台账内既有漂移,零真回归);
+- **v0.5 起潜伏 bug 修复(重要)**:检视台 `mount()` 首行 `meta.binary ? 'binary'` 把强制二进制的流媒体 kind(video/audio/pdf/font/位图)全部送进 binary 兜底——**`<video>/<audio>/<img>` 查看器自 v0.5 交付起从未真正渲染过**;v05 时代套件只断言过 badge/网关契约,活实例也从未实开过媒体文件,故零暴露。同族第二发:`VIDEO_CONTAINER_HINTS` 是模块侧常量,页面脚本裸引用 → 媒体面板一开即 ReferenceError。两处均由本轮 headless 端到端首跑即暴露(离线套件从真渲染断言的价值实证);
+- **已知限制**:①sandbox 挂载为内存态(daemon 重启后旧预览 iframe 资源 404,重开文件即愈);②LRU 12 淘汰最早挂载(超量开 HTML 后最早的预览失效);③音频 >64MB 或解码器不识别的格式无静态波形(播放期实时波形兜底);④逐帧步进按 30fps 假设(宿主无逐帧元数据通道);⑤抓帧的「复制帧」依赖宿主 iframe `allow="clipboard-write"`,失败自动转下载;⑥relaunch 换进程(kickstart)后上一进程注册的 persist-script identifier 蒸发,CDP 无枚举接口无法删除——若升级验收时 payload 先被测试手工 BOOT,daemon 会因「live==boot.js」跳过注册,残留旧版脚本将在每次新 document 先挂载、一个 tick 内被 UNMOUNT+重注自愈;**收口口径:验收时先清页面挂载态,等 daemon log 出现本轮 `injected payload vX` 才算完成**(本轮已按此执行);
+- **测试坑(带教训)**:①headless Chrome 的 DevTools 端口解析:给 stderr 挂空 `data` 监听会把流切入 flowing 模式把数据全吞掉——要累积捕获;②`fetch()`(undici)客户端会把独立 `%2e%2e` 路径段规范化掉,测服务端解码逃逸必须裸 `http.request`;③网关 `_handle` 里 `new URL()` 同样会规范化 `%2e`——sandbox 路由要在解析前用 raw `req.url` 分流;④fixture 断言数学:`../../` 从双层深的临时目录弹两层,与 `dirname` 只差一层,期望值要用 `join(fxDir,'..','..',…)` 直算;⑤自录 webm 夹具:MediaRecorder 在 headless 里可用,vp9→vp8→裸 webm 降级链选 mime,base64 经 evalJson 回传落盘(~100KB 量级无压力);⑥effort 行真实 id 是 `zp-eff`(断言凭记忆写 `#zp-effort-row` 即假阴性——DOM 断言的选择器也要核对源码);⑦headless 驱动自家页面可以直接 `el.click()`/`dispatchEvent`,无宿主 React 受控问题(与活实例合成事件纪律分界:离开自家页面一律纯鼠标事件)。
+
 ## 验证记录(v0.4.2 + v0.4.3,2026-11-26,生产活实例)
 
 - **热升级链 0.4.1→0.4.2→0.4.3**:kickstart 零重启两度(0.4.2 中途发现振荡 bug 后 bump 0.4.3 修复,再次印证「boot.js 任何改动必须 bump 版本号」);
@@ -210,20 +232,22 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
 
 ## 下一步(按优先级)
 
-1. ~~Omni 检视台~~已于 v0.5.7 交付(底座+原生查看器:路径高亮/右键菜单/流式网关/浮层面板+external 双模式)。**检视台深化**(上游有而 v1 未移植,按需排期):视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览;另:相对路径链接的 workspace 解析(需探明宿主 workspace root 获取通道)。
+1. ~~Omni 检视台~~已于 v0.5.7 交付(底座+原生查看器),**检视台深化**已于 v0.8.0 交付(视频逐帧/A-B 循环/抓帧、音频波形/scrub/打点、字体样张、HTML 沙盒预览、workspace 相对路径解析 = `session.directory` 直读)。剩余按需排期:上游还有表格深排(过滤/排序/分页)、mermaid 矢量镜、图片 pan-zoom/背景切换未移植;逐帧步进按 30fps 假设,若上游有逐帧元数据通道可对齐。
 2. ~~思考转译(沉浸/双语)~~已于 v0.6.3 以「思考字幕」形态交付(宿主思考是流式临时块,静态转译不可照搬——见事实 19)。深化按需排期:展开思考块的全文翻译(closed 不挂载,需展开后分块转译)、思考存档(段终保留双语存档供回看)、OS 系统代理检测(gtx 不可达地区)、工具摘要/会话标题翻译(上游有,未移植)。~~推理滑块~~已于 v0.4.4 以「原生滑块桥接」形态交付(宿主面板自带滑块,prism 只做 HUD 行 + API,不重复造 UI);工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
 3. ~~试管美化~~已于 v0.7.2 以「光学试管」形态交付(净室重写上游 optical water vial 机制:自研 shader + 16 节点浅水波,品牌色阈值液色,戳水交互,settle 泊车,CSS 降级)。深化按需排期:上游还有指针倾斜/下落光滴/内壁润湿三件物理修饰未移植(22px 小尺寸下收益存疑);悬停切片图例(逐项拆解在管身上标注)。
 4. MCP iframe 侧注入(独立 target)。
 5. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
 6. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
 
-## 技术债(2026-11-27 随 v0.7.2 交付立账)
+## 技术债(2026-11-27 随 v0.7.2 交付立账;v0.8.0 增补)
 
 1. **遗产套件断言现代化**(优先):v02 14/16、v03 22/24(2 条 panel 断言)、v04 16/18 的常驻 fail 在 0.6.3/0.7.2 两版失败集全同——panel 行数/按钮数断言(当年 2 行/8 钮 vs 现在 5 行/12 钮)随功能演化过时,v04 Alt 跳转断言与宿主虚拟化漂移。每版回归都被迫做 payload A/B 归因,应一次性把过时断言更新到当前契约(或改成计数无关的不变式),防真回归淹没在基线噪声里。
 2. **v06 stub 网关污染路径**:`ticker growth→translation requests`/`mock prefix`/`glm engine` 族 fail 在两版全同——活档案下测试翻译请求被真实 daemon 网关截胡(LS baseUrl 污染嫌疑,详见 `app/evidence/v07-optical-vial/logs/uitest-v06.*.log`)。需探明 thought/omni LS key 在活档案的读写时序并在测试前隔离(stub 钉死或 LS 清扫),恢复 v06 生产档案口径。
 3. **v05 clipboard/LS 缓存 flaky 族**:「menu 复制路径→clipboard captured」与「LS meta cache survived」随运行顺序漂移(两版同病);clipboard 断言改轮询重试或降级非阻塞警告。
 4. **光学试管深化**(按需):见下一步 3;浅色作用域光学视觉未眼验(宿主强制暗色挡住截图,`html.dark` flag 机制已断言覆盖),待真实浅色环境看 DAY 配色路径。
 5. **合成 context-loss 恢复不可离线验证**:Chromium 152 上 `WEBGL_lose_context` 丢弃后 `restoreContext()` 无效(`isContextLost` 恒 true、restored 事件永不触发,探针存证 `app/evidence/v07-optical-vial/logs/`);真实 GPU 损失的恢复 handler 保留,只能活体观察——若生产出现试管永久 CSS 态,优先怀疑真实 context loss 后恢复路径未走通。
+6. **(v0.8.0 增补)persist-script identifier 随 daemon 进程蒸发**:kickstart/relaunch 换进程后,上一进程注册的 persist script 无 identifier 可删(CDP 无枚举接口),升级验收若 payload 先被测试手工 BOOT 会让 daemon 跳过注册——残留旧脚本每次新 document 先挂载、一个 tick 内自愈。收口口径已写进 v0.8.0 验证记录(清挂载态 → 等 `injected payload vX` 日志);长期可让 daemon 启动时无条件对已 attach target 重注册一次,消除对「live version == boot.js」判定的依赖。
+7. **(v0.8.0 增补)检视台媒体面无活体媒体夹具**:生产会话里真要开 mkv/avi 等宿主解不了的容器,面板仍只有下载提示(与 v0.5 相同);headless 套件用自录 webm 覆盖了可解容器路径,不可解容器路径(错误态 UI)仅离线断言过 error hint 文案。
 
 ## 建议技能
 

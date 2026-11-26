@@ -6,7 +6,8 @@
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,6 +49,20 @@ async function hit(url, { method = 'GET', headers = {} } = {}) {
   const res = await fetch(url.startsWith('/') ? base + url : url, { method, headers, redirect: 'manual' });
   const body = Buffer.from(await res.arrayBuffer());
   return { res, body };
+}
+
+/* raw request with a non-normalized path — fetch() collapses %2e dot
+ * segments client-side, hiding server-side decoding from view */
+function rawHit(path, { method = 'GET', headers = {} } = {}) {
+  return new Promise((resolve) => {
+    const rq = http.request({ host: '127.0.0.1', port: info.port, path, method, headers }, (rs) => {
+      const chunks = [];
+      rs.on('data', (c) => chunks.push(c));
+      rs.on('end', () => resolve({ status: rs.statusCode, body: Buffer.concat(chunks), res: rs }));
+    });
+    rq.on('error', () => resolve({ status: 0, body: Buffer.alloc(0), res: null }));
+    rq.end();
+  });
 }
 
 /* ---- auth & surface ------------------------------------------------------ */
@@ -162,6 +177,104 @@ async function hit(url, { method = 'GET', headers = {} } = {}) {
   ok(html.includes('wb-table') && html.includes('parseCsv'), 'table machinery inlined');
   const r2 = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'tiny.png'))}`));
   ok(r2.res.status === 200 && r2.body.toString('utf8').includes('图片'), 'image viewer badge zh');
+}
+
+/* ---- v0.8: sandbox mounts & font kind -------------------------------------------- */
+{
+  console.log('v0.8 sandbox & font:');
+  const site = join(root, 'site');
+  mkdirSync(site);
+  writeFileSync(join(site, 'index.html'), bytes('<!doctype html><link rel="stylesheet" href="./style.css"><script src="./app.js"></script><p>live</p>'));
+  writeFileSync(join(site, 'style.css'), bytes('p{color:teal}'));
+  writeFileSync(join(site, 'app.js'), bytes('document.title="ran"'));
+  mkdirSync(join(site, 'assets'));
+  writeFileSync(join(site, 'assets', 'a.png'), Buffer.from([1, 2, 3]));
+  writeFileSync(join(site, 'secret.pem'), 'PRIVATE KEY-');
+  symlinkSync(join(site, 'style.css'), join(site, 'in-link.txt'));     // symlink resolves inside jail → allowed
+  const outside = mkdtempSync(join(tmpdir(), 'zprism-omni-out-'));
+  writeFileSync(join(outside, 'out.txt'), 'outside');
+  symlinkSync(join(outside, 'out.txt'), join(site, 'out-link.txt'));   // symlink leaves jail → blocked
+
+  // font kind detection + forced binary
+  writeFileSync(join(root, 'font.ttf'), Buffer.alloc(64, 1));
+  writeFileSync(join(root, 'font.woff2'), Buffer.alloc(64, 2));
+  let r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'font.ttf'))}`));
+  let m = JSON.parse(r.body);
+  ok(r.res.status === 200 && m.kind === 'font' && m.binary === true && m.mime === 'font/ttf',
+    'font meta kind/binary/mime', { kind: m.kind, binary: m.binary, mime: m.mime });
+  r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'font.woff2'))}`));
+  m = JSON.parse(r.body);
+  ok(m.kind === 'font' && m.mime === 'font/woff2', 'woff2 kind/mime', { kind: m.kind, mime: m.mime });
+
+  // viewer ctx wiring: html gets a sandbox URL, text gets null
+  r = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'page.html'))}`));
+  let html = r.body.toString('utf8');
+  const sm = /"sandboxUrl":"(http:\/\/127\.0\.0\.1:\d+\/sandbox\/([0-9a-f]+)\/([0-9a-f]+)\/page\.html)"/.exec(html);
+  ok(Boolean(sm), 'html viewer INIT carries sandboxUrl', html.match(/"sandboxUrl":.{0,40}/)?.[0]);
+  r = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'plain.txt'))}`));
+  html = r.body.toString('utf8');
+  ok(html.includes('"sandboxUrl":null'), 'text viewer sandboxUrl null');
+
+  // the jail-serving group mounts site/index.html so the sibling fixtures apply
+  r = await hit(g(`/viewer?path=${encodeURIComponent(join(site, 'index.html'))}`));
+  const sj = /"sandboxUrl":"(http:\/\/127\.0\.0\.1:\d+\/sandbox\/([0-9a-f]+)\/([0-9a-f]+)\/index\.html)"/.exec(r.body.toString('utf8'));
+  ok(Boolean(sj) && sj && sj[2] !== (sm ? sm[2] : ''), 'separate jail per root dir');
+  const sbUrl = sj ? sj[1] : '';
+  const sbBase = sbUrl.replace(/\/index\.html$/, '');
+  r = await hit(sbUrl);
+  ok(r.res.status === 200 && r.body.toString('utf8').includes('live'), 'sandbox serves the html');
+  const scsp = r.res.headers.get('content-security-policy') || '';
+  ok(scsp.includes('allow-scripts') && scsp.includes('sandbox'), 'sandbox html CSP runnable-but-opaque', scsp);
+  r = await hit(sbBase + '/style.css');
+  ok(r.res.status === 200 && r.res.headers.get('content-type').startsWith('text/css'), 'sibling asset served (relative path shape)');
+  r = await hit(sbBase + '/assets/a.png');
+  ok(r.res.status === 200, 'nested asset dir served');
+  r = await hit(sbBase + '/in-link.txt');
+  ok(r.res.status === 200 && r.body.toString('utf8').includes('p{color:teal}'), 'in-jail symlink allowed');
+  r = await hit(sbBase + '/out-link.txt');
+  ok(r.res.status === 403, 'symlink escaping jail → 403', r.res.status);
+  r = await hit(sbBase + '/' + encodeURIComponent('../plain.txt'));
+  ok(r.res.status === 403, 'encoded .. traversal → 403', r.res.status);
+  // undici normalizes a bare %2e%2e segment before sending — a raw
+  // http.request lets the SERVER see it, exercising the decode-then-resolve path
+  r = await rawHit('/sandbox/' + (sj ? sj[2] : 'x') + '/' + (sj ? sj[3] : '') + '/%2e%2e/data.csv');
+  ok(r.status === 403, 'dot-dot-by-another-name → 403 (server-side decode)', r.status);
+  r = await hit(sbBase + '/secret.pem');
+  ok(r.res.status === 403, 'sensitive file inside jail → 403', r.res.status);
+  r = await hit(sbBase + '/missing.css');
+  ok(r.res.status === 404, 'missing sibling → 404', r.res.status);
+  r = await hit(sbBase + '/assets');
+  ok(r.res.status === 400, 'directory → 400', r.res.status);
+  r = await hit(sbBase + '/style.css', { headers: { Range: 'bytes=0-3' } });
+  ok(r.res.status === 206 && r.body.toString('utf8') === 'p{co', 'Range 206 inside jail');
+  r = await hit(base + '/sandbox/' + (sj ? sj[2] : 'x') + '/' + '0'.repeat(sj ? sj[3].length : 48) + '/index.html');
+  ok(r.res.status === 404, 'wrong mount token → 404 (no existence leak)');
+  r = await hit(base + '/sandbox/zzzz/tok/page.html');
+  ok(r.res.status === 404, 'unknown mount id → 404');
+  r = await hit(sbBase + '/style.css', { method: 'POST' });
+  ok(r.res.status === 405, 'sandbox POST → 405', r.res.status);
+  r = await hit(g(`/stream?path=${encodeURIComponent(join(root, 'page.html'))}`));
+  ok((r.res.headers.get('content-security-policy') || '').includes("default-src 'none'"), 'stream html stays inert (regression)');
+
+  // mount reuse + LRU cap 12
+  r = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'page.html'))}`));
+  const sm2 = /"sandboxUrl":"http:\/\/127\.0\.0\.1:\d+\/sandbox\/([0-9a-f]+)\//.exec(r.body.toString('utf8'));
+  ok(sm2 && sm2[1] === sm[2], 'same dir reuses mount id');
+  const evictUrls = [];
+  for (let i = 0; i < 13; i++) {
+    const d = join(root, 'e' + i);
+    mkdirSync(d);
+    writeFileSync(join(d, 'i.html'), bytes('<p>' + i + '</p>'));
+    const vr = await hit(g(`/viewer?path=${encodeURIComponent(join(d, 'i.html'))}`));
+    const mm = /"sandboxUrl":"(http:\/\/[^"]+\/i\.html)"/.exec(vr.body.toString('utf8'));
+    evictUrls.push(mm ? mm[1] : '');
+  }
+  ok(gw.sandboxes.size === 12, 'mount LRU cap 12', gw.sandboxes.size);
+  const oldest = await hit(evictUrls[0]);
+  ok(oldest.res.status === 404, 'oldest mount evicted → 404');
+  const newest = await hit(evictUrls[12]);
+  ok(newest.res.status === 200, 'newest mount alive');
+  rmSync(outside, { recursive: true, force: true });
 }
 
 /* ---- lifecycle ------------------------------------------------------------------ */

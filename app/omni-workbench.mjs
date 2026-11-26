@@ -1,18 +1,37 @@
 // omni-workbench.mjs — single-page viewer served by the Omni gateway.
 // One route in, one HTML page out: a top bar (kind badge, file name, size,
-// actions) above a stage that mounts per-kind viewers. v1 keeps to native
-// capabilities — video/audio/image/pdf via their own elements, text via a
-// sliced <pre>, delimited data via a frozen-header table — with a binary
-// fallback for everything else. All dynamic content goes through
-// textContent / JSON embedding; nothing user-supplied is concatenated into
-// markup. No external deps.
+// actions) above a stage that mounts per-kind viewers. All dynamic content
+// goes through textContent / JSON embedding; nothing user-supplied is
+// concatenated into markup. No external deps.
+//
+// v0.8 viewer stages (clean-room, own mechanism):
+//  - video deck: ±1-frame step (pause + 1/30s seek), playback rate, single
+//    loop, A-B loop (playback wraps B→A in the rAF tick), ms timecode,
+//    frame capture to PNG (download / clipboard), time markers;
+//  - audio deck: whole-file decode → peak buckets drawn on a canvas
+//    (progress-tinted, A-B band, marker ticks, playhead), click/drag scrub;
+//    oversized or undecodable files fall back to a live AnalyserNode trace
+//    while playing;
+//  - font stage: FontFace loaded straight off the stream URL, specimen
+//    waterfall (12–56px), editable sample text, ligature toggle, glyph grid;
+//  - html stage: live preview in a sandboxed iframe (no allow-same-origin)
+//    pointed at the gateway's path-shaped sandbox mount so relative sibling
+//    assets resolve, plus source/split modes, fixed viewport widths, reload.
 
 const KIND_LABELS = {
   video: '视频', audio: '音频', image: '图片', svg: 'SVG',
-  pdf: 'PDF', table: '表格', text: '文本', html: 'HTML', binary: '二进制',
+  pdf: 'PDF', table: '表格', text: '文本', html: 'HTML', font: '字体', binary: '二进制',
 };
 // Chromium plays none of these containers natively — say so up front.
 const VIDEO_CONTAINER_HINTS = { '.mkv': 1, '.avi': 1, '.ogv': 1 };
+
+// whole-file ceiling for the offline waveform decode; above it the audio
+// stage skips peaks and drives the canvas from a live analyser instead
+const WAVEFORM_MAX_BYTES = 64 * 1024 * 1024;
+const WAVE_BUCKETS = 720;
+const FRAME_STEP_SECONDS = 1 / 30;
+const FONT_SIZES = [12, 16, 24, 36, 56];
+const FONT_SPECIMEN = '天地玄黄 宇宙洪荒 · The quick brown fox jumps over the lazy dog · 0123456789 != === => <= ->';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -110,6 +129,14 @@ function fmtSize(n) {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return (i === 0 ? v : v.toFixed(1)) + ' ' + u[i];
 }
+/* mm:ss.mmm — the media deck's readout and marker chips */
+function fmtTc(t) {
+  if (!isFinite(t) || t < 0) t = 0;
+  var m = Math.floor(t / 60), s = Math.floor(t % 60), ms = Math.floor((t * 1000) % 1000);
+  var ss = s < 10 ? '0' + s : '' + s;
+  var mmm = ms < 10 ? '00' + ms : (ms < 100 ? '0' + ms : '' + ms);
+  return (m < 10 ? '0' + m : '' + m) + ':' + ss + '.' + mmm;
+}
 function toast(msg) {
   var t = $('wb-toast');
   t.textContent = msg;
@@ -120,8 +147,19 @@ function toast(msg) {
 function stage() { return $('wb-stage'); }
 function clearStage() { stage().textContent = ''; }
 
+/* canvas colors must follow the page theme; stages register a redraw here */
+var themeRedraws = [];
+function fireThemeRedraws() {
+  for (var i = 0; i < themeRedraws.length; i++) {
+    try { themeRedraws[i](); } catch (e) {}
+  }
+}
+function isLightTheme() {
+  return document.documentElement.getAttribute('data-wb-theme') === 'light';
+}
 function setTheme(theme) {
   document.documentElement.setAttribute('data-wb-theme', theme === 'light' ? 'light' : 'dark');
+  fireThemeRedraws();
 }
 
 /* ---- text viewer -------------------------------------------------------- */
@@ -164,8 +202,11 @@ function jumpToLine(pre, lineNo) {
     range.setStart(tn, Math.min(pos, tn.length));
     range.setEnd(tn, Math.min(pos + (lines[lineNo - 1] || '').length, tn.length));
     var r = range.getBoundingClientRect();
+    // the text viewer scrolls via the stage; the html source pane is its own
+    // scroller — prefer whichever box actually clips this pre
     var s = stage();
-    s.scrollTop = Math.max(0, r.top + s.scrollTop - s.getBoundingClientRect().top - 60);
+    var scroller = (pre.scrollHeight > pre.clientHeight + 4 && pre.clientHeight > 0) ? pre : s;
+    scroller.scrollTop = Math.max(0, r.top + scroller.scrollTop - scroller.getBoundingClientRect().top - 60);
     toast('跳到第 ' + lineNo + ' 行');
   } catch (e) {}
 }
@@ -282,6 +323,639 @@ function renderBinary(meta) {
   stage().appendChild(box);
 }
 
+/* ---- media deck (video + audio) ------------------------------------------- */
+/* One mechanism for both kinds: transport bar (frame step for video, rate,
+ * loop, A-B, ms timecode) + marker bar; audio additionally gets a waveform
+ * canvas. Offline peaks come from a whole-file decodeAudioData; when the
+ * file is too big or undecodable, a live AnalyserNode traces while playing. */
+function mountMedia(isAudio, meta) {
+  clearStage();
+  var wrap = el('div', 'wb-media-wrap' + (isAudio ? ' is-audio' : ''));
+  var media = document.createElement(isAudio ? 'audio' : 'video');
+  media.className = isAudio ? 'wb-audio-ctl' : 'wb-video';
+  media.controls = true;
+  media.preload = 'metadata';
+  media.src = INIT.streamUrl;
+
+  if (isAudio) {
+    var card = el('div', 'wb-wave-card');
+    var canvas = el('canvas', 'wb-wave-canvas');
+    card.appendChild(canvas);
+    card.appendChild(media);
+    wrap.appendChild(card);
+  } else {
+    var vp = el('div', 'wb-video-viewport');
+    vp.appendChild(media);
+    wrap.appendChild(vp);
+  }
+
+  var A = null;               // loop point A (seconds) — null = unset
+  var B = null;               // loop point B
+  var markers = [];           // sorted times
+  var rafId = 0;
+  var peaks = null;           // Float32Array of normalized 0..1 bucket peaks
+  var peaksNoteShown = false;
+  var liveWired = false;      // analyser fallback wired onto the element
+  var audioCtx = null;
+  var analyser = null;
+  var timeBuf = null;
+
+  var deck = el('div', 'wb-media-deck');
+  var row = el('div', 'wb-toolbar wb-media-row');
+  var markerBar = el('div', 'wb-markers');
+  var tcRead = el('span', 'wb-mono-readout', '00:00.000 / 00:00.000');
+
+  function curDur() {
+    return isFinite(media.duration) && media.duration > 0 ? media.duration : Infinity;
+  }
+  function updateTime() {
+    tcRead.textContent = fmtTc(media.currentTime || 0) + ' / ' +
+      (isFinite(media.duration) ? fmtTc(media.duration) : '--:--.---');
+  }
+  function enforceAb() {
+    // wrap B→A while playing; nudged into the past by 4ms so the seek
+    // lands before B even after float round-trips
+    if (media.paused || A === null || B === null || B <= A) return;
+    if ((media.currentTime || 0) >= B - 0.004) media.currentTime = A;
+  }
+
+  /* transport */
+  if (!isAudio) {
+    var stepFrame = function (dir) {
+      media.pause();
+      var d = curDur();
+      media.currentTime = Math.max(0, Math.min(d, (media.currentTime || 0) + dir * ${'FRAME_STEP'}));
+    };
+    var bPrev = el('button', 'wb-btn', '−1帧');
+    var bNext = el('button', 'wb-btn', '+1帧');
+    bPrev.title = '后退一帧(按 30fps)';
+    bNext.title = '前进一帧(按 30fps)';
+    bPrev.addEventListener('click', function () { stepFrame(-1); });
+    bNext.addEventListener('click', function () { stepFrame(1); });
+    row.appendChild(bPrev);
+    row.appendChild(bNext);
+  }
+
+  var rateSel = el('select', 'wb-select');
+  var RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+  for (var ri = 0; ri < RATES.length; ri++) {
+    var opt = el('option', '', RATES[ri] + 'x');
+    opt.value = String(RATES[ri]);
+    if (RATES[ri] === 1) opt.selected = true;
+    rateSel.appendChild(opt);
+  }
+  rateSel.addEventListener('change', function () {
+    media.playbackRate = Number(rateSel.value) || 1;
+  });
+  row.appendChild(rateSel);
+
+  var bLoop = el('button', 'wb-btn', '循环');
+  bLoop.title = '整个文件单曲循环';
+  bLoop.addEventListener('click', function () {
+    media.loop = !media.loop;
+    bLoop.setAttribute('data-active', media.loop ? '1' : '0');
+  });
+  row.appendChild(bLoop);
+
+  var bA = el('button', 'wb-btn', '设 A');
+  var bB = el('button', 'wb-btn', '设 B');
+  var bClr = el('button', 'wb-btn', '清 A-B');
+  bA.title = '把当前时刻记为循环点 A';
+  bB.title = '把当前时刻记为循环点 B';
+  function syncAb() {
+    bA.textContent = A !== null ? 'A ' + fmtTc(A) : '设 A';
+    bB.textContent = B !== null ? 'B ' + fmtTc(B) : '设 B';
+    bA.setAttribute('data-active', A !== null ? '1' : '0');
+    bB.setAttribute('data-active', B !== null ? '1' : '0');
+    if (isAudio) drawWave();
+  }
+  bA.addEventListener('click', function () {
+    A = media.currentTime || 0;
+    if (B !== null && B <= A) B = null;
+    syncAb();
+  });
+  bB.addEventListener('click', function () {
+    var now = media.currentTime || 0;
+    if (A === null) A = 0;
+    if (now > A + 0.02) B = now;
+    syncAb();
+  });
+  bClr.addEventListener('click', function () {
+    A = null; B = null;
+    syncAb();
+  });
+  row.appendChild(bA); row.appendChild(bB); row.appendChild(bClr);
+
+  if (!isAudio) {
+    var captureFrame = function (cb) {
+      if (media.readyState < 2 || !media.videoWidth || !media.videoHeight) {
+        toast('视频尚未就绪');
+        return;
+      }
+      var cv = document.createElement('canvas');
+      cv.width = media.videoWidth;
+      cv.height = media.videoHeight;
+      var cx = cv.getContext('2d');
+      if (!cx) { toast('抓帧失败'); return; }
+      try {
+        cx.drawImage(media, 0, 0, cv.width, cv.height);
+        cv.toBlob(function (blob) { if (blob) cb(blob); }, 'image/png');
+      } catch (e) { toast('抓帧失败'); }
+    };
+    var saveBlob = function (blob, name) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 400);
+    };
+    var bSave = el('button', 'wb-btn', '存帧PNG');
+    var bCopy = el('button', 'wb-btn', '复制帧');
+    bSave.title = '当前帧存为 PNG';
+    bCopy.title = '当前帧复制为图片(失败时转为下载)';
+    bSave.addEventListener('click', function () {
+      captureFrame(function (blob) {
+        var stamp = fmtTc(media.currentTime || 0).replace(/[:.]/g, '-');
+        saveBlob(blob, 'frame-' + stamp + '.png');
+        toast('已保存帧 ' + media.videoWidth + '×' + media.videoHeight);
+      });
+    });
+    bCopy.addEventListener('click', function () {
+      captureFrame(function (blob) {
+        var done = false;
+        try {
+          if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+            navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+              .then(function () { toast('帧已复制'); })
+              .catch(function () { saveBlob(blob, 'frame.png'); toast('剪贴板不可用,已转为下载'); });
+            done = true;
+          }
+        } catch (e) {}
+        if (!done) { saveBlob(blob, 'frame.png'); toast('剪贴板不可用,已转为下载'); }
+      });
+    });
+    row.appendChild(bSave);
+    row.appendChild(bCopy);
+  }
+
+  row.appendChild(tcRead);
+
+  /* markers */
+  function renderMarkers() {
+    markerBar.textContent = '';
+    for (var i = 0; i < markers.length; i++) {
+      (function (t, idx) {
+        var chip = el('button', 'wb-marker-chip', '#' + (idx + 1) + ' ' + fmtTc(t));
+        chip.title = '跳到该时刻';
+        chip.addEventListener('click', function () {
+          media.currentTime = t;
+          updateTime();
+          if (isAudio) drawWave();
+        });
+        markerBar.appendChild(chip);
+      })(markers[i], i);
+    }
+    if (isAudio) drawWave();
+  }
+  var bMark = el('button', 'wb-btn', '打点');
+  var bCopyMarks = el('button', 'wb-btn', '复制打点');
+  bMark.title = '在当前时刻加一个标记';
+  bCopyMarks.title = '复制全部标记时间码';
+  bMark.addEventListener('click', function () {
+    markers.push(media.currentTime || 0);
+    markers.sort(function (x, y) { return x - y; });
+    renderMarkers();
+  });
+  bCopyMarks.addEventListener('click', function () {
+    var list = markers.length
+      ? markers.map(function (t) { return fmtTc(t); }).join('\\n')
+      : fmtTc(media.currentTime || 0);
+    (navigator.clipboard ? navigator.clipboard.writeText(list) : Promise.reject())
+      .then(function () { toast('已复制 ' + markers.length + ' 个时间码'); })
+      .catch(function () { toast('复制失败'); });
+  });
+  var markRow = el('div', 'wb-toolbar wb-media-row');
+  markRow.appendChild(bMark);
+  markRow.appendChild(bCopyMarks);
+
+  deck.appendChild(row);
+  deck.appendChild(markRow);
+  deck.appendChild(markerBar);
+  wrap.appendChild(deck);
+  stage().appendChild(wrap);
+
+  /* waveform */
+  function waveColors() {
+    var light = isLightTheme();
+    return {
+      accent: light ? '#0f766e' : '#2dd4bf',
+      dim: light ? '#9cb8ac' : '#3d5348',
+      band: light ? 'rgba(15,118,110,.13)' : 'rgba(45,212,191,.13)',
+      tick: light ? '#b45309' : '#d9a441',
+    };
+  }
+  function drawWave() {
+    if (!isAudio || !canvas) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var cssW = canvas.clientWidth || 640;
+    var cssH = canvas.clientHeight || 96;
+    var pw = Math.max(4, Math.round(cssW * dpr));
+    var ph = Math.max(4, Math.round(cssH * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    var cx = canvas.getContext('2d');
+    if (!cx) return;
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx.clearRect(0, 0, cssW, cssH);
+    var col = waveColors();
+    var dur = curDur();
+    var finite = isFinite(dur) && dur > 0;
+    var prog = finite ? Math.max(0, Math.min(1, (media.currentTime || 0) / dur)) : 0;
+
+    if (finite && A !== null) {
+      var xA = (A / dur) * cssW;
+      var xB = B !== null ? (B / dur) * cssW : cssW;
+      cx.fillStyle = col.band;
+      cx.fillRect(xA, 0, Math.max(2, xB - xA), cssH);
+    }
+
+    var midY = cssH * 0.5;
+    if (peaks && peaks.length) {
+      var bars = peaks.length;
+      var stepW = cssW / bars;
+      var barW = Math.max(1.5, stepW * 0.62);
+      for (var i = 0; i < bars; i++) {
+        var x = i * stepW + (stepW - barW) * 0.5;
+        var amp = peaks[i] * (cssH * 0.44);
+        var played = i / bars <= prog;
+        cx.fillStyle = col.accent;
+        cx.globalAlpha = played ? 0.95 : 0.35;
+        cx.fillRect(x, midY - amp, barW, amp * 2);
+      }
+      cx.globalAlpha = 1;
+    } else if (analyser && timeBuf && !media.paused) {
+      analyser.getByteTimeDomainData(timeBuf);
+      cx.beginPath();
+      cx.strokeStyle = col.accent;
+      cx.lineWidth = 1.5;
+      var sliceW = cssW / timeBuf.length;
+      for (var k = 0; k < timeBuf.length; k++) {
+        var v = (timeBuf[k] - 128) / 128;
+        var y = midY + v * cssH * 0.46;
+        if (k === 0) cx.moveTo(0, y);
+        else cx.lineTo(k * sliceW, y);
+      }
+      cx.stroke();
+    } else {
+      cx.strokeStyle = col.dim;
+      cx.globalAlpha = 0.5;
+      cx.beginPath();
+      cx.moveTo(0, midY);
+      cx.lineTo(cssW, midY);
+      cx.stroke();
+      cx.globalAlpha = 1;
+    }
+
+    if (finite) {
+      for (var m = 0; m < markers.length; m++) {
+        var mx = (markers[m] / dur) * cssW;
+        cx.fillStyle = col.tick;
+        cx.globalAlpha = 0.85;
+        cx.fillRect(Math.max(0, mx - 0.75), 0, 1.5, cssH);
+      }
+      cx.globalAlpha = 1;
+      var px = prog * cssW;
+      cx.fillStyle = col.accent;
+      cx.fillRect(Math.max(0, px - 0.75), 0, 1.5, cssH);
+    }
+  }
+  themeRedraws.push(function () { drawWave(); });
+
+  /* whole-file decode → peak buckets. Stride-sampled so a long file costs
+   * bounded work; a NUL-free wav/mp3/mp4-aac decodes via the WebAudio path
+   * regardless of container support in <audio>. */
+  var peaksTried = false;
+  function loadPeaks(size) {
+    if (peaksTried) return;
+    peaksTried = true;
+    if (size > ${'WAVEFORM_MAX'}) {
+      if (!peaksNoteShown) { peaksNoteShown = true; toast('文件超过 ' + fmtSize(${'WAVEFORM_MAX'}) + ',静态波形不可用(播放时显示实时波形)'); }
+      return;
+    }
+    fetch(INIT.streamUrl)
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then(function (buf) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error('no AudioContext');
+        var ac = new AC();
+        return ac.decodeAudioData(buf).then(function (audio) {
+          try { if (ac.close) ac.close(); } catch (e) {}
+          return audio;
+        });
+      })
+      .then(function (audio) {
+        var ch = audio.getChannelData(0);
+        var len = ch.length;
+        if (!len) throw new Error('empty');
+        var N = ${'WAVE_BUCKETS'};
+        var per = Math.max(1, Math.ceil(len / N));
+        var count = Math.min(N, Math.max(1, Math.ceil(len / per)));
+        var out = new Float32Array(count);
+        var mx = 0.0001;
+        for (var i = 0; i < out.length; i++) {
+          var start = i * per;
+          var end = Math.min(len, start + per);
+          var stride = Math.max(1, Math.floor((end - start) / 4096));
+          var pk = 0;
+          for (var j = start; j < end; j += stride) {
+            var v = ch[j] < 0 ? -ch[j] : ch[j];
+            if (v > pk) pk = v;
+          }
+          out[i] = pk;
+          if (pk > mx) mx = pk;
+        }
+        for (i = 0; i < out.length; i++) out[i] = Math.max(0.04, out[i] / mx);
+        peaks = out;
+        drawWave();
+      })
+      .catch(function () {
+        peaks = null;
+        if (!peaksNoteShown) {
+          peaksNoteShown = true;
+          toast('波形解码失败——播放时显示实时波形');
+        }
+      });
+  }
+
+  /* scrub */
+  if (isAudio) {
+    var scrubbing = false;
+    var seekAt = function (clientX) {
+      var dur = media.duration;
+      if (!isFinite(dur) || dur <= 0) return;
+      var r = canvas.getBoundingClientRect();
+      var ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+      media.currentTime = ratio * dur;
+      updateTime();
+      drawWave();
+    };
+    canvas.addEventListener('pointerdown', function (ev) {
+      scrubbing = true;
+      try { if (canvas.setPointerCapture) canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      seekAt(ev.clientX);
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (scrubbing) seekAt(ev.clientX);
+    });
+    canvas.addEventListener('pointerup', function () { scrubbing = false; });
+    canvas.addEventListener('pointercancel', function () { scrubbing = false; });
+  }
+
+  /* tick loop: A-B wrap + timecode + (audio) canvas while playing */
+  function tick() {
+    rafId = 0;
+    updateTime();
+    enforceAb();
+    if (isAudio) drawWave();
+    if (!media.paused && !media.ended) rafId = requestAnimationFrame(tick);
+  }
+  media.addEventListener('play', function () {
+    // analyser fallback only when offline peaks are absent — wiring a
+    // MediaElementSource otherwise needlessly reroutes the audio graph
+    if (isAudio && !peaks && !liveWired) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        try {
+          audioCtx = new AC();
+          var src = audioCtx.createMediaElementSource(media);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 512;
+          timeBuf = new Uint8Array(analyser.frequencyBinCount);
+          src.connect(analyser);
+          analyser.connect(audioCtx.destination);
+          liveWired = true;
+        } catch (e) { liveWired = false; }
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended' && audioCtx.resume) {
+      audioCtx.resume().catch(function () {});
+    }
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  });
+  media.addEventListener('pause', function () {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    updateTime();
+    if (isAudio) drawWave();
+  });
+  media.addEventListener('timeupdate', function () {
+    if (media.paused) { updateTime(); enforceAb(); if (isAudio) drawWave(); }
+  });
+  media.addEventListener('seeked', function () {
+    updateTime();
+    if (isAudio) drawWave();
+  });
+  media.addEventListener('loadedmetadata', function () {
+    updateTime();
+    if (isAudio) drawWave();
+  });
+  media.addEventListener('error', function () {
+    clearStage();
+    hint('媒体加载失败——格式可能不受支持,试试「下载」');
+  });
+
+  if (VIDEO_CONTAINER_HINTS[(INIT.ext || '').toLowerCase()]) {
+    hint('此容器格式 Chromium 通常无法直接解码——下载后用本地播放器打开');
+  }
+  if (isAudio) loadPeaks(meta.size || 0);
+  updateTime();
+  if (isAudio) drawWave();
+}
+
+/* ---- font specimen --------------------------------------------------------- */
+function mountFont(meta) {
+  clearStage();
+  var FAMILY = 'zpSpecimen';
+  var bar = el('div', 'wb-toolbar');
+  var input = el('input', 'wb-input');
+  input.type = 'text';
+  input.value = ${'FONT_SPECIMEN'};
+  input.placeholder = '输入样张测试文本…';
+  input.style.minWidth = '220px';
+  bar.appendChild(input);
+  var ligaBtn = el('button', 'wb-btn', '连字: 开');
+  ligaBtn.title = '切换编程连字(liga/calt)';
+  ligaBtn.setAttribute('data-active', '1');
+  bar.appendChild(ligaBtn);
+  if (meta.size) bar.appendChild(el('span', 'wb-note', fmtSize(meta.size)));
+  stage().appendChild(bar);
+
+  var scroll = el('div', 'wb-font-scroll');
+  var samples = [];
+  for (var i = 0; i < ${'FONT_SIZES'}.length; i++) {
+    (function (sz) {
+      var card = el('div', 'wb-font-row');
+      card.appendChild(el('span', 'wb-font-size-tag', sz + 'px'));
+      var sp = el('div', 'wb-font-sample', input.value);
+      sp.style.fontSize = sz + 'px';
+      sp.style.fontFamily = '"' + FAMILY + '", -apple-system, "PingFang SC", "Segoe UI", sans-serif';
+      card.appendChild(sp);
+      samples.push(sp);
+      scroll.appendChild(card);
+    })(${'FONT_SIZES'}[i]);
+  }
+  var glyphCard = el('div', 'wb-font-row');
+  glyphCard.appendChild(el('span', 'wb-font-size-tag', '字符格栅'));
+  var grid = el('div', 'wb-glyph-grid');
+  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_+-=[]{};:,.<>/?\\\\|~';
+  for (var g = 0; g < chars.length; g++) {
+    (function (ch) {
+      var cell = el('span', 'wb-glyph-cell', ch);
+      cell.style.fontFamily = '"' + FAMILY + '", ui-monospace, Menlo, monospace';
+      grid.appendChild(cell);
+    })(chars.charAt(g));
+  }
+  glyphCard.appendChild(grid);
+  scroll.appendChild(glyphCard);
+  stage().appendChild(scroll);
+
+  var ligaOn = true;
+  function applyLiga() {
+    var feat = ligaOn ? '"liga" 1, "calt" 1' : '"liga" 0, "calt" 0';
+    for (var i = 0; i < samples.length; i++) samples[i].style.fontFeatureSettings = feat;
+    ligaBtn.textContent = '连字: ' + (ligaOn ? '开' : '关');
+    ligaBtn.setAttribute('data-active', ligaOn ? '1' : '0');
+  }
+  applyLiga();
+  input.addEventListener('input', function () {
+    var txt = input.value || ${'FONT_SPECIMEN'};
+    for (var i = 0; i < samples.length; i++) samples[i].textContent = txt;
+  });
+  ligaBtn.addEventListener('click', function () {
+    ligaOn = !ligaOn;
+    applyLiga();
+  });
+
+  if (typeof FontFace === 'function' && document.fonts) {
+    var face = new FontFace(FAMILY, 'url("' + INIT.streamUrl + '")');
+    face.load().then(function (loaded) {
+      document.fonts.add(loaded);
+    }).catch(function () {
+      var note = el('div', 'wb-hint', '字体加载失败——文件可能不是可用字体,或格式(变异字体/COLR?)不受支持');
+      scroll.insertBefore(note, scroll.firstChild);
+    });
+  } else {
+    hint('当前环境不支持 FontFace API,以下样张显示的是回退字体');
+  }
+}
+
+/* ---- html live preview ------------------------------------------------------ */
+function mountHtml(meta) {
+  clearStage();
+  var hasSandbox = Boolean(INIT.sandboxUrl);
+  var text = meta.text != null ? meta.text : '';
+
+  var bar = el('div', 'wb-toolbar');
+  var modeSeg = el('div', 'wb-seg');
+  var vpSeg = el('div', 'wb-seg');
+  var layout = 'preview';   // preview | split | source
+  var vpMode = 'desktop';   // desktop | tablet | mobile
+  var lineJumped = false;
+
+  var shell = el('div', 'wb-htmlshell');
+  var previewPane = el('div', 'wb-html-preview');
+  var frameWrap = el('div', 'wb-html-frame-wrap');
+  var frame = document.createElement('iframe');
+  // no allow-same-origin: the previewed page runs in an opaque origin and
+  // cannot reach the gateway page, its parent, or storage; scripts stay on
+  // so live demos work
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
+  frame.className = 'wb-html-frame';
+  frame.title = 'HTML 预览';
+  frameWrap.appendChild(frame);
+  previewPane.appendChild(frameWrap);
+  var srcPane = el('pre', 'wb-pre wb-html-src');
+  srcPane.textContent = text;
+  srcPane.hidden = true;
+  shell.appendChild(previewPane);
+  shell.appendChild(srcPane);
+  stage().appendChild(bar);
+  stage().appendChild(shell);
+
+  function applyMode() {
+    previewPane.hidden = layout === 'source';
+    srcPane.hidden = layout === 'preview';
+    shell.setAttribute('data-layout', layout);
+    var kids = modeSeg.children;
+    for (var i = 0; i < kids.length; i++) kids[i].setAttribute('data-active', kids[i]._mode === layout ? '1' : '0');
+    if (!previewPane.hidden && !lineJumped && INIT.lineStart && text) {
+      lineJumped = true;
+      jumpToLine(srcPane, INIT.lineStart);
+    }
+  }
+  var MODES = [['preview', '预览'], ['split', '分屏'], ['source', '源码']];
+  for (var mi = 0; mi < MODES.length; mi++) {
+    (function (id, label) {
+      var b = el('button', 'wb-seg-btn', label);
+      b._mode = id;
+      b.addEventListener('click', function () {
+        layout = id;
+        applyMode();
+      });
+      modeSeg.appendChild(b);
+    })(MODES[mi][0], MODES[mi][1]);
+  }
+  bar.appendChild(modeSeg);
+
+  var VPS = [['desktop', '桌面', '100%'], ['tablet', '768', '768px'], ['mobile', '390', '390px']];
+  for (var vi = 0; vi < VPS.length; vi++) {
+    (function (id, label, w) {
+      var b = el('button', 'wb-seg-btn', label);
+      b._vp = id;
+      b.addEventListener('click', function () {
+        vpMode = id;
+        frameWrap.style.width = w;
+        var kids = vpSeg.children;
+        for (var i = 0; i < kids.length; i++) kids[i].setAttribute('data-active', kids[i]._vp === id ? '1' : '0');
+      });
+      vpSeg.appendChild(b);
+    })(VPS[vi][0], VPS[vi][1], VPS[vi][2]);
+  }
+  bar.appendChild(vpSeg);
+
+  var bReload = el('button', 'wb-btn', '刷新');
+  bReload.title = '重载预览(绕过缓存)';
+  bReload.addEventListener('click', function () {
+    if (!INIT.sandboxUrl) return;
+    frame.src = INIT.sandboxUrl + '?_t=' + Date.now();
+  });
+  bar.appendChild(bReload);
+
+  if (hasSandbox) {
+    frame.src = INIT.sandboxUrl;
+  } else {
+    var note = el('div', 'wb-html-nosb', '网关无沙盒挂载(版本过旧)——仅源码可用');
+    frameWrap.appendChild(note);
+    layout = 'source';
+  }
+
+  if (meta.truncated) {
+    bar.appendChild(el('span', 'wb-note', '源码已截断(前 ' + fmtSize(text.length) + ' / 共 ' + fmtSize(meta.size) + ')'));
+  }
+  applyMode();
+  var kids2 = vpSeg.children;
+  for (var vi2 = 0; vi2 < kids2.length; vi2++) kids2[vi2].setAttribute('data-active', kids2[vi2]._vp === 'desktop' ? '1' : '0');
+}
+
 /* ---- top bar -------------------------------------------------------------- */
 function buildTop(meta) {
   var pills = $('wb-pills');
@@ -311,41 +985,33 @@ function buildTop(meta) {
 
 function hint(msg) {
   var h = el('div', 'wb-hint', msg);
-  stage().appendChild(h);
+  stage().insertBefore(h, stage().firstChild);
 }
 
 /* ---- boot ------------------------------------------------------------------ */
 function mount(meta) {
   buildTop(meta);
-  var kind = meta.binary ? 'binary' : (INIT.kind === 'auto' ? meta.kind : INIT.kind);
-  if (INIT.kind !== 'auto' && meta.binary && INIT.kind !== 'pdf' && INIT.kind !== 'video' && INIT.kind !== 'audio') kind = 'binary';
+  var kind = INIT.kind === 'auto' ? meta.kind : INIT.kind;
+  // binary=true is FORCED for stream kinds (video/audio/pdf/font/raster
+  // images) — it means "never render as text", not "no viewer". Only a
+  // sniffed binary (NUL) of a non-stream kind falls to the binary fallback.
+  // (v0.5–v0.7 keyed the first branch off meta.binary and routed every
+  // forced-binary kind to the fallback; no suite ever opened real media.)
+  var streamKind = kind === 'video' || kind === 'audio' || kind === 'pdf'
+    || kind === 'font' || (kind === 'image' && (INIT.ext || '').toLowerCase() !== '.svg');
+  if (meta.binary && !streamKind) kind = 'binary';
   $('wb-badge').textContent = (INIT.kind === 'auto' ? meta.kind : INIT.kind).toUpperCase();
   document.title = (meta.name || INIT.name) + ' · zcode-prism omni';
   switch (kind) {
     case 'video':
-      clearStage();
-      var v = document.createElement('video');
-      v.className = 'wb-video';
-      v.controls = true;
-      v.preload = 'metadata';
-      v.src = INIT.streamUrl;
-      stage().appendChild(v);
-      if (VIDEO_CONTAINER_HINTS[(INIT.ext || '').toLowerCase()]) {
-        hint('此容器格式 Chromium 通常无法直接解码——下载后用本地播放器打开');
-      }
+      mountMedia(false, meta);
       break;
     case 'audio':
-      clearStage();
-      var box = el('div', 'wb-audio');
-      var cover = el('div', 'wb-audio-icon', '♪');
-      box.appendChild(cover);
-      var au = document.createElement('audio');
-      au.className = 'wb-audio-ctl';
-      au.controls = true;
-      au.preload = 'metadata';
-      au.src = INIT.streamUrl;
-      box.appendChild(au);
-      stage().appendChild(box);
+      mountMedia(true, meta);
+      break;
+    case 'font':
+      if (meta.size != null) mountFont(meta);
+      else renderBinary(meta);
       break;
     case 'image':
     case 'svg':
@@ -366,14 +1032,19 @@ function mount(meta) {
       hint('PDF 不显示时用「下载」或系统阅读器打开');
       break;
     case 'table':
+      if (meta.text != null) {
+        renderTable(meta.text, 'table', { truncated: meta.truncated, shownBytes: (meta.text || '').length, totalBytes: meta.size });
+      } else {
+        renderBinary(meta);
+      }
+      break;
     case 'html':
+      if (meta.text != null) mountHtml(meta);
+      else renderBinary(meta);
+      break;
     case 'text':
       if (meta.text != null) {
-        if (kind === 'table') renderTable(meta.text, 'table', { truncated: meta.truncated, shownBytes: (meta.text || '').length, totalBytes: meta.size });
-        else {
-          renderText(meta.text, { truncated: meta.truncated, shownBytes: (meta.text || '').length, totalBytes: meta.size, lineStart: INIT.lineStart });
-          if (kind === 'html') hint('HTML 源码视图;沙盒预览将在后续版本提供');
-        }
+        renderText(meta.text, { truncated: meta.truncated, shownBytes: (meta.text || '').length, totalBytes: meta.size, lineStart: INIT.lineStart });
       } else {
         renderBinary(meta);
       }
@@ -469,10 +1140,12 @@ html[data-wb-theme='light'] .wb-pill { color: #5b6f64; background: #dcebe3; }
   white-space: nowrap;
 }
 .wb-btn:hover { border-color: #2dd4bf88; color: #5eead4; }
-html[data-wb-theme='light'] .wb-btn { color: #24322b; background: #f7faf8; border-color: #c4d6cc; }
+.wb-btn[data-active='1'] { color: #0a100d; background: #2dd4bf; border-color: #2dd4bf; font-weight: 600; }
 .wb-btn-primary { color: #0a100d; background: #2dd4bf; border-color: #2dd4bf; font-weight: 600; }
 .wb-btn-primary:hover { color: #0a100d; background: #5eead4; }
-#wb-stage { flex: 1; min-height: 0; overflow: auto; position: relative; }
+html[data-wb-theme='light'] .wb-btn { color: #24322b; background: #f7faf8; border-color: #c4d6cc; }
+html[data-wb-theme='light'] .wb-btn[data-active='1'] { color: #ffffff; background: #0f766e; border-color: #0f766e; }
+#wb-stage { flex: 1; min-height: 0; overflow: auto; position: relative; display: flex; flex-direction: column; }
 .wb-toolbar {
   display: flex; align-items: center; gap: 10px;
   padding: 6px 12px;
@@ -481,6 +1154,7 @@ html[data-wb-theme='light'] .wb-btn { color: #24322b; background: #f7faf8; borde
   background: #101713ee;
   backdrop-filter: blur(4px);
   z-index: 2;
+  flex-wrap: wrap;
 }
 html[data-wb-theme='light'] .wb-toolbar { border-bottom-color: #d3e2da; background: #f4f8f6ee; }
 .wb-note { font: 11px ui-monospace, monospace; color: #7f948a; }
@@ -530,9 +1204,113 @@ html[data-wb-theme='light'] .wb-table thead th { background: #dcebe3; color: #0f
   z-index: 0;
 }
 .wb-video, .wb-frame { display: block; width: 100%; height: 100%; border: 0; background: #000; }
-.wb-audio { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 18px; }
-.wb-audio-icon { font-size: 64px; color: #2dd4bf66; }
-.wb-audio-ctl { width: min(560px, 86%); }
+.wb-video-viewport { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #0a0f0c; padding: 12px; }
+.wb-video { max-width: 100%; max-height: 100%; width: auto; height: auto; }
+
+/* media deck */
+.wb-media-wrap { min-height: 100%; display: flex; flex-direction: column; }
+.wb-media-deck { flex: none; border-top: 1px solid #22312a; background: #0d1411; }
+html[data-wb-theme='light'] .wb-media-deck { border-top-color: #d3e2da; background: #edf4f0; }
+.wb-media-row { gap: 6px; padding: 6px 10px; }
+.wb-mono-readout {
+  font: 11px ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #7f948a;
+  margin-left: auto;
+  white-space: nowrap;
+}
+html[data-wb-theme='light'] .wb-mono-readout { color: #5b6f64; }
+.wb-select, .wb-input {
+  font: 12px -apple-system, 'PingFang SC', sans-serif;
+  color: #d7e2dc;
+  background: #18231d;
+  border: 1px solid #2b3b32;
+  border-radius: 5px;
+  padding: 4px 6px;
+}
+.wb-input { padding: 4px 10px; min-width: 180px; }
+html[data-wb-theme='light'] .wb-select, html[data-wb-theme='light'] .wb-input { color: #24322b; background: #f7faf8; border-color: #c4d6cc; }
+.wb-markers { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 10px 8px; min-height: 12px; }
+.wb-marker-chip {
+  font: 10.5px ui-monospace, monospace;
+  color: #d9a441;
+  background: #1a231d;
+  border: 1px solid #4a3b20;
+  border-radius: 4px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.wb-marker-chip:hover { border-color: #d9a441aa; color: #ecc56a; }
+html[data-wb-theme='light'] .wb-marker-chip { color: #8a6a1f; background: #f7f1df; border-color: #d9c48a; }
+
+/* audio waveform */
+.wb-wave-card {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 18px 16px 8px;
+}
+.wb-wave-canvas {
+  display: block; width: 100%; height: 96px;
+  border: 1px solid #22312a;
+  border-radius: 6px;
+  background: #0a100d;
+  cursor: crosshair;
+  touch-action: none;
+}
+html[data-wb-theme='light'] .wb-wave-canvas { border-color: #d3e2da; background: #eaf2ee; }
+.wb-audio-ctl { width: min(560px, 92%); }
+
+/* font specimen */
+.wb-font-scroll { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 12px; }
+.wb-font-row { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px dashed #1d2a23; padding-bottom: 10px; }
+html[data-wb-theme='light'] .wb-font-row { border-bottom-color: #d3e2da; }
+.wb-font-size-tag { flex: none; width: 64px; font: 10.5px ui-monospace, monospace; color: #7f948a; }
+.wb-font-sample { color: inherit; word-break: break-word; line-height: 1.35; min-width: 0; }
+.wb-glyph-grid { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.wb-glyph-cell {
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 14px;
+  border: 1px solid #1d2a23;
+  border-radius: 4px;
+  color: inherit;
+}
+html[data-wb-theme='light'] .wb-glyph-cell { border-color: #d3e2da; }
+
+/* html live preview */
+.wb-htmlshell { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.wb-htmlshell[data-layout='split'] { flex-direction: row; }
+.wb-htmlshell[data-layout='source'] { flex-direction: column; }
+.wb-html-preview {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; justify-content: center;
+  overflow: auto;
+  padding: 10px;
+  background:
+    conic-gradient(#141f19 25%, #0e1613 0 50%, #141f19 0 75%, #0e1613 0) 0 0/24px 24px;
+}
+html[data-wb-theme='light'] .wb-html-preview { background: conic-gradient(#e2ede7 25%, #eef5f1 0 50%, #e2ede7 0 75%, #eef5f1 0) 0 0/24px 24px; }
+.wb-htmlshell[data-layout='split'] .wb-html-preview { border-right: 1px solid #22312a; }
+html[data-wb-theme='light'] .wb-htmlshell[data-layout='split'] .wb-html-preview { border-right-color: #d3e2da; }
+.wb-html-frame-wrap { width: 100%; height: 100%; transition: width .15s ease; }
+.wb-html-frame { width: 100%; height: 100%; border: 0; border-radius: 6px; background: #fff; box-shadow: 0 2px 16px #0006; }
+.wb-html-src { flex: 1; min-height: 0; overflow: auto; }
+.wb-html-nosb { padding: 18px; color: #d9a441; font: 12px ui-monospace, monospace; }
+.wb-seg { display: inline-flex; border: 1px solid #2b3b32; border-radius: 5px; overflow: hidden; }
+html[data-wb-theme='light'] .wb-seg { border-color: #c4d6cc; }
+.wb-seg-btn {
+  height: 24px; border: 0; background: transparent;
+  padding: 0 9px;
+  font: 11.5px -apple-system, 'PingFang SC', sans-serif;
+  color: #7f948a;
+  cursor: pointer;
+}
+.wb-seg-btn + .wb-seg-btn { border-left: 1px solid #2b3b32; }
+html[data-wb-theme='light'] .wb-seg-btn { color: #5b6f64; }
+html[data-wb-theme='light'] .wb-seg-btn + .wb-seg-btn { border-left-color: #c4d6cc; }
+.wb-seg-btn[data-active='1'] { background: #2dd4bf22; color: #5eead4; font-weight: 600; }
+html[data-wb-theme='light'] .wb-seg-btn[data-active='1'] { background: #0f766e1a; color: #0f766e; }
+
 .wb-img {
   display: block; margin: 24px auto; max-width: calc(100% - 48px); max-height: calc(100% - 48px);
   border-radius: 6px; box-shadow: 0 4px 24px #0008;
@@ -558,6 +1336,20 @@ html[data-wb-theme='light'] #wb-toast { background: #ffffff; color: #24322b; bor
 #wb-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 `;
 
+/* JS constants that live on the module side get spliced into the embedded
+ * page script verbatim (single source of truth for thresholds/sizes). The
+ * template interpolates them as bare identifiers; word-boundary replaces
+ * turn them into JSON literals. */
+function embedConstants(js) {
+  return js
+    .replace(/\bFRAME_STEP\b/g, JSON.stringify(FRAME_STEP_SECONDS))
+    .replace(/\bWAVEFORM_MAX\b/g, JSON.stringify(WAVEFORM_MAX_BYTES))
+    .replace(/\bWAVE_BUCKETS\b/g, JSON.stringify(WAVE_BUCKETS))
+    .replace(/\bFONT_SIZES\b/g, JSON.stringify(FONT_SIZES))
+    .replace(/\bFONT_SPECIMEN\b/g, JSON.stringify(FONT_SPECIMEN))
+    .replace(/\bVIDEO_CONTAINER_HINTS\b/g, JSON.stringify(VIDEO_CONTAINER_HINTS));
+}
+
 export function renderWorkbenchHtml(ctx = {}) {
   const kind = String(ctx.kind || 'auto');
   const init = {
@@ -569,11 +1361,12 @@ export function renderWorkbenchHtml(ctx = {}) {
     kind,
     streamUrl: String(ctx.streamUrl || ''),
     metaUrl: String(ctx.metaUrl || ''),
+    sandboxUrl: ctx.sandboxUrl == null ? null : String(ctx.sandboxUrl),
     theme: ctx.theme === 'light' ? 'light' : 'dark',
     lineStart: ctx.lineStart || null,
     lineEnd: ctx.lineEnd || null,
   };
-  const js = WORKBENCH_JS.replace('%%INIT%%', embedJson(init));
+  const js = embedConstants(WORKBENCH_JS.replace('%%INIT%%', embedJson(init)));
   const badge = esc(KIND_LABELS[init.kind] || kind.toUpperCase());
   return `<!DOCTYPE html>
 <html lang="zh-CN" data-wb-theme="${esc(init.theme)}">

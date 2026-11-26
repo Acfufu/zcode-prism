@@ -18,7 +18,7 @@
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.7.2';
+  var PRISM_VERSION = '0.8.0';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -2125,12 +2125,33 @@
     return null;
   }
 
+  /* relative chat-path link → absolute, against the daemon-pushed wsRoot.
+   * Absolute (/, ~/) paths pass through; without wsRoot (old daemon, or
+   * resolution unavailable) the raw path flows on unchanged — the gateway
+   * then falls back to its own cwd behavior. */
+  function omniResolvePath(raw) {
+    var p = String(raw || '');
+    if (!p || p.charAt(0) === '/' || p.charAt(0) === '~') return p;
+    var m = omniMeta;
+    var root = m && typeof m.wsRoot === 'string' ? m.wsRoot : '';
+    if (!root) return p;
+    var parts = root.split('/');
+    var segs = p.split('/');
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (!s || s === '.') continue;
+      if (s === '..') { if (parts.length > 1) parts.pop(); continue; }
+      parts.push(s);
+    }
+    return parts.join('/');
+  }
+
   function omniViewerUrl(rec) {
     var m = omniMeta;
     if (!m || !m.baseUrl || !m.token) return '';
     var theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
     var qs = 'token=' + encodeURIComponent(m.token) +
-      '&path=' + encodeURIComponent(rec.path || rec.raw) +
+      '&path=' + encodeURIComponent(omniResolvePath(rec.path || rec.raw)) +
       '&kind=auto&theme=' + theme;
     if (rec.lineStart) qs += '&lineStart=' + encodeURIComponent(rec.lineStart);
     if (rec.lineEnd) qs += '&lineEnd=' + encodeURIComponent(rec.lineEnd);
@@ -2268,17 +2289,17 @@
       items.push({ ico: '↗', label: '在系统浏览器打开', fn: function () { omniExternalOpen(rec.raw); } });
       items.push({ ico: '⧉', label: '复制链接地址', fn: function () { omniCopy(rec.raw); } });
     } else {
+      var abs = omniResolvePath(rec.raw);
       if (omniMeta) items.push({ ico: '▣', label: '在检视台打开', fn: function () { omniRoutePath(rec); } });
-      items.push({ ico: '⧉', label: '复制绝对路径', fn: function () { omniCopy(rec.raw, '已复制路径'); } });
+      items.push({ ico: '⧉', label: '复制绝对路径', fn: function () { omniCopy(abs, '已复制路径'); } });
       items.push({ ico: '@', label: '作为 @引用 填入输入框', fn: function () { omniMention(rec.raw); } });
       items.push({ sep: true });
       items.push({ ico: '⌖', label: '在访达中显示', fn: function () {
-        var dir = rec.raw.replace(/\/[^/]*$/, '') || '/';
-        omniExternalOpen(rec.raw.startsWith('/') ? 'file://' + dir : 'file://~/' + dir);
+        var dir = abs.replace(/\/[^/]*$/, '') || '/';
+        omniExternalOpen(abs.startsWith('/') ? 'file://' + dir : 'file://~/' + dir);
       } });
       items.push({ ico: '↗', label: '用系统默认程序打开', fn: function () {
-        var target = rec.raw.startsWith('/') ? 'file://' + rec.raw : 'file://~/' + rec.raw;
-        omniExternalOpen(target);
+        omniExternalOpen(abs.startsWith('/') ? 'file://' + abs : 'file://~/' + abs);
       } });
     }
     var m = document.createElement('div');
@@ -2452,6 +2473,11 @@
   function omniSetMeta(m) {
     if (m && m.baseUrl && m.token) {
       omniMeta = { baseUrl: String(m.baseUrl), token: String(m.token) };
+      /* wsRoot = workspace root pushed by the daemon (live session's
+       * `session.directory`); optional — meta without it keeps old behavior */
+      if (m.wsRoot && typeof m.wsRoot === 'string' && m.wsRoot.charAt(0) === '/') {
+        omniMeta.wsRoot = m.wsRoot;
+      }
       try { localStorage.setItem(LS_OMNI_META_KEY, JSON.stringify(omniMeta)); } catch (e) {}
     } else {
       omniMeta = null;
@@ -2925,8 +2951,11 @@
     omni: {
       configure: function (patch) { return omniConfigure(patch); },
       setMeta: function (m) { return omniSetMeta(m); },
-      /* baseUrl only; the token stays internal (it gates file streaming) */
-      meta: function () { return omniMeta ? { baseUrl: omniMeta.baseUrl } : null; },
+      /* baseUrl only; the token stays internal (it gates file streaming).
+       * wsRoot is not secret (a workspace dir path, feeds link resolution) */
+      meta: function () {
+        return omniMeta ? { baseUrl: omniMeta.baseUrl, wsRoot: omniMeta.wsRoot || null } : null;
+      },
       linkTarget: function () { return omniCfg.linkTarget; },
       stats: function () { return { urls: omniCounts.urls, paths: omniCounts.paths, tracked: omniTracked.length, enabled: omniCfg.enabled }; },
       scan: function () { omniScan(); return omniCounts; },

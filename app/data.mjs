@@ -144,6 +144,43 @@ export function fetchContext() {
   };
 }
 
+/* ---- workspace root (omni relative-path resolution) -------------------- */
+
+/* The chat surface's relative path links (`src/foo.ts`, `../x/y`) need a base.
+ * The truth already sits in the usage DB the daemon reads anyway:
+ * `session.directory` is the workspace absolute path (v0.18 schema, probed
+ * live 2026-11-27). Same live-session preference as fetchContext: rows in
+ * `session_runtime_presence` win, else the globally latest session. Returns
+ * an absolute directory string or null — never throws. */
+let _wsCache = { at: 0, root: null };
+export function fetchWorkspaceRoot() {
+  if (Date.now() - _wsCache.at < 30_000) return _wsCache.root;
+  let root = null;
+  try {
+    const db = usageDb();
+    const live = db.prepare('SELECT session_id FROM session_runtime_presence').all()
+      .map((r) => r.session_id);
+    const row = (() => {
+      if (live?.length) {
+        const marks = live.map(() => '?').join(',');
+        const r1 = db.prepare(
+          `SELECT directory FROM session WHERE id IN (${marks}) AND directory IS NOT NULL
+            ORDER BY time_updated DESC LIMIT 1`,
+        ).get(...live);
+        if (r1?.directory) return r1;
+      }
+      return db.prepare(
+        'SELECT directory FROM session WHERE directory IS NOT NULL ORDER BY time_updated DESC LIMIT 1',
+      ).get();
+    })();
+    if (row?.directory && typeof row.directory === 'string' && row.directory.startsWith('/')) {
+      root = row.directory;
+    }
+  } catch { /* db unavailable / schema drift — resolution just stays off */ }
+  _wsCache = { at: Date.now(), root };
+  return root;
+}
+
 /* ---- usage: today's token burn from db.sqlite ------------------------ */
 
 let _db = null;

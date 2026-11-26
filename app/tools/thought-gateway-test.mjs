@@ -199,7 +199,7 @@ function ok(cond, label, extra) {
   ok(daemon.includes('zprism-thought-style'), 'daemon UNMOUNT sweeps thought style');
   ok(daemon.includes('credentials'), 'daemon wires GLM credentials');
   const boot = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
-  ok(/PRISM_VERSION = '0\.7\.2'/.test(boot), 'payload version bumped to 0.7.2');
+  ok(/PRISM_VERSION = '0\.8\.0'/.test(boot), 'payload version bumped to 0.8.0');
   ok(boot.includes('thLastError'), 'payload exposes transport lastError diagnostic');
   ok(boot.includes('thoughtBuild()'), 'mount calls thoughtBuild');
   ok(boot.includes('#zprism-thought-style'), 'payload styles thought subtitle');
@@ -208,7 +208,7 @@ function ok(cond, label, extra) {
   ok(boot.includes('__zp-th-cache') === false, 'no stray placeholder keys');
   const omni = readFileSync(join(APP_DIR, 'omni.mjs'), 'utf8');
   ok(omni.includes('/api/translate'), 'gateway exposes translate route');
-  ok(/OMNI_GATEWAY_VERSION = '0\.6\.0'/.test(omni), 'gateway version bumped');
+  ok(/OMNI_GATEWAY_VERSION = '0\.8\.0'/.test(omni), 'gateway version bumped');
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);

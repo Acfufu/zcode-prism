@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { translateText, MAX_INFLIGHT } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const OMNI_GATEWAY_VERSION = '0.6.0';
+export const OMNI_GATEWAY_VERSION = '0.8.0';
 
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
@@ -33,6 +33,7 @@ const MIME_BY_EXT = {
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
   '.ico': 'image/x-icon', '.avif': 'image/avif', '.bmp': 'image/bmp',
   '.pdf': 'application/pdf',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.csv': 'text/csv', '.tsv': 'text/tab-separated-values',
   '.jsonl': 'application/x-ndjson', '.ndjson': 'application/x-ndjson',
   '.html': 'text/html', '.htm': 'text/html',
@@ -57,6 +58,7 @@ const KIND_BY_EXT = {
   '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image',
   '.gif': 'image', '.ico': 'image', '.avif': 'image', '.bmp': 'image',
   '.pdf': 'pdf',
+  '.ttf': 'font', '.otf': 'font', '.woff': 'font', '.woff2': 'font',
   '.csv': 'table', '.tsv': 'table', '.jsonl': 'table', '.ndjson': 'table',
   '.html': 'html', '.htm': 'html',
 };
@@ -69,6 +71,7 @@ export function detectKind(filePath, mime = '') {
   if (m.startsWith('audio/')) return 'audio';
   if (m.startsWith('image/')) return 'image';
   if (m === 'application/pdf') return 'pdf';
+  if (m.startsWith('font/') || m === 'application/font-woff' || m === 'application/x-font-ttf') return 'font';
   if (m.startsWith('text/')) return 'text';
   return 'binary';
 }
@@ -225,6 +228,46 @@ function tokenEquals(expectedHex, given) {
   }
 }
 
+/* ---- sandbox mounts (v0.8) ------------------------------------------------ */
+/* A live HTML preview must let relative sibling references (<img src="./x.png">)
+ * resolve — but those walk the URL path, not the query string, so the /stream
+ * shape can't serve them. The gateway instead registers the HTML's parent
+ * directory as a mount and hands the viewer path-shaped URLs
+ * (/sandbox/<id>/<tok>/<rel…>) whose siblings just work.
+ *
+ * Isolation story:
+ *  - the viewer embeds the preview in an iframe sandboxed WITHOUT
+ *    allow-same-origin → opaque origin: it cannot touch the gateway page,
+ *    its parent, or any storage;
+ *  - every file served out of a jail re-passes vetFile (sensitive guard,
+ *    regular file) and must realpath-contain inside the registered root, so
+ *    `..` and symlink escapes die the same way /stream paths do;
+ *  - mount tokens are 192-bit random and path-carried, so relative navigation
+ *    (which drops query strings) keeps working;
+ *  - mounts are in-memory only (die with the gateway), capped LRU. */
+const SANDBOX_MOUNT_CAP = 12;
+
+function registerSandboxMount(map, rootReal) {
+  for (const entry of map.values()) {
+    if (entry.root === rootReal) { entry.at = Date.now(); return entry; }
+  }
+  while (map.size >= SANDBOX_MOUNT_CAP) {
+    let oldestKey = null;
+    let oldestAt = Infinity;
+    for (const [k, v] of map) if (v.at < oldestAt) { oldestAt = v.at; oldestKey = k; }
+    if (!oldestKey) break;
+    map.delete(oldestKey);
+  }
+  const entry = {
+    id: crypto.randomBytes(6).toString('hex'),
+    tok: crypto.randomBytes(24).toString('hex'),
+    root: rootReal,
+    at: Date.now(),
+  };
+  map.set(entry.id, entry);
+  return entry;
+}
+
 const FALLBACK_PAGE = (title, msg) =>
   `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
   `<body style="font:14px/1.6 ui-monospace,monospace;background:#101713;color:#d7e2dc;padding:40px">` +
@@ -245,6 +288,7 @@ export class OmniGateway {
     this.translate = translate || null;
     this.thoughtInflight = 0;
     this.thoughtStats = { served: 0, errors: 0, busy: 0 };
+    this.sandboxes = new Map(); // id → { id, tok, root, at } — live HTML preview jails
     this.hits = 0; // total requests served since start (diagnostics/tests)
     this._wbPromise = null;
   }
@@ -283,6 +327,7 @@ export class OmniGateway {
     this.srv = null;
     this.port = 0;
     this.baseUrl = '';
+    this.sandboxes.clear();
     for (const s of this.sockets) { try { s.destroy(); } catch {} }
     this.sockets.clear();
     if (srv) await new Promise((r) => srv.close(() => r()));
@@ -317,6 +362,16 @@ export class OmniGateway {
         return this._json(res, 403, { ok: false, error: 'Bad host' });
       }
       const url = new URL(req.url, this.baseUrl || 'http://127.0.0.1');
+      // sandbox mounts self-authorize via their path-carried mount token —
+      // the main token must NOT ride these URLs (relative navigation inside
+      // the preview iframe drops query strings), so this route family is
+      // dispatched before the global gate and vets itself in _sandbox.
+      // Raw req.url, NOT url.pathname: WHATWG parsing would normalize %2e
+      // dot segments before the jail containment gets to judge them.
+      const rawRoute = req.url.split('?')[0];
+      if (rawRoute.startsWith('/sandbox/')) {
+        return await this._sandbox(req, res, url, rawRoute);
+      }
       if (!this._authed(req, url)) {
         return this._json(res, 401, { ok: false, error: 'Unauthorized' });
       }
@@ -421,7 +476,7 @@ export class OmniGateway {
     const kind = detectKind(slice.real, lookupMime(slice.real, false));
     // binary-ness: forced for stream-style kinds, else sniffed (NUL probe) —
     // a text file with an unlisted extension must NOT flip to binary
-    const forcedBinary = kind === 'video' || kind === 'audio' || kind === 'pdf'
+    const forcedBinary = kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'font'
       || (kind === 'image' && ext !== '.svg');
     const isBinary = forcedBinary || slice.hasNul;
     const payload = {
@@ -451,7 +506,56 @@ export class OmniGateway {
     } catch (err) {
       return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
     }
-    const { real, st } = vetted;
+    return this._serveFile(req, res, vetted.real, vetted.st, { livePreview: false });
+  }
+
+  /* GET/HEAD /sandbox/<id>/<tok>/<rel…> — serve a file from a registered
+   * jail. Auth rides the path (relative navigation drops query strings); the
+   * jail containment happens on the REAL path so symlinks can't leave the
+   * root. Self-gated: sits outside the main-token check, bad creds here are
+   * an indistinguishable 404 (no existence leak). */
+  async _sandbox(req, res, url, route) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+    }
+    const parts = route.split('/').filter(Boolean); // ['sandbox', id, tok, ...rel]
+    if (parts.length < 3) return this._json(res, 404, { ok: false, error: 'No such route' });
+    const entry = this.sandboxes.get(parts[1]);
+    if (!entry || !tokenEquals(entry.tok, parts[2])) {
+      return this._json(res, 404, { ok: false, error: 'No such route' });
+    }
+    entry.at = Date.now();
+    let rel = '';
+    try {
+      rel = parts.slice(3).map((s) => decodeURIComponent(s)).join('/');
+    } catch {
+      return this._json(res, 400, { ok: false, error: 'Bad path encoding' });
+    }
+    if (/\0/.test(rel)) return this._json(res, 400, { ok: false, error: 'Bad path' });
+    const joined = path.resolve(entry.root, rel);
+    let real;
+    try {
+      real = await fs.promises.realpath(joined);
+    } catch {
+      return this._json(res, 404, { ok: false, error: 'File not found' });
+    }
+    if (real !== entry.root && !real.startsWith(entry.root + path.sep)) {
+      return this._json(res, 403, { ok: false, error: 'Outside sandbox root' });
+    }
+    let vetted;
+    try {
+      vetted = await vetFile(real);
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
+    }
+    return this._serveFile(req, res, vetted.real, vetted.st, { livePreview: true });
+  }
+
+  /* Shared byte server: Range 206/416, HEAD, and the per-surface CSP split —
+   * raw /stream navigation of executable files stays inert, while files
+   * served into the live-preview jail get a `sandbox` CSP (opaque origin even
+   * in a bare tab) instead of script-stripping. */
+  _serveFile(req, res, real, st, { livePreview }) {
     const ext = path.extname(real).toLowerCase();
     const mime = lookupMime(real, true);
     const base = {
@@ -463,10 +567,14 @@ export class OmniGateway {
       'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Range, Content-Length',
       'X-Content-Type-Options': 'nosniff',
     };
-    // raw navigation on executable-ish surfaces must never run: serve as
-    // inert bytes (CSP `sandbox` strips scripts and same-origin)
-    if (ext === '.html' || ext === '.htm' || ext === '.svg' || ext === '.xml') {
-      base['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    const executableish = ext === '.html' || ext === '.htm' || ext === '.svg' || ext === '.xml';
+    if (executableish) {
+      // livePreview: scripts must run inside the sandboxed preview iframe, so
+      // only the origin-stripping part of CSP applies; raw navigation keeps
+      // the full inert treatment (no scripts at all)
+      base['Content-Security-Policy'] = livePreview
+        ? 'sandbox allow-scripts allow-forms allow-modals allow-popups'
+        : "default-src 'none'; sandbox";
     }
     const range = parseRange(req.headers.range, st.size);
     if (range && range.unsat) {
@@ -516,6 +624,16 @@ export class OmniGateway {
     const ext = path.extname(real).toLowerCase();
     const kind = kindReq && kindReq !== 'auto' ? kindReq : detectKind(real, lookupMime(real, false));
     const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
+    // live HTML preview: jail the file's real parent dir and hand the page a
+    // path-shaped URL (path-carried auth) so relative sibling assets resolve
+    let sandboxUrl = null;
+    if (kind === 'html') {
+      try {
+        const rootReal = await fs.promises.realpath(path.dirname(real));
+        const mount = registerSandboxMount(this.sandboxes, rootReal);
+        sandboxUrl = `${this.baseUrl}/sandbox/${mount.id}/${mount.tok}/${encodeURIComponent(path.basename(real))}`;
+      } catch { sandboxUrl = null; }
+    }
     const ctx = {
       version: OMNI_GATEWAY_VERSION,
       gateway: this.baseUrl,
@@ -531,6 +649,7 @@ export class OmniGateway {
       lineEnd,
       theme,
       lang: 'zh-CN',
+      sandboxUrl,
       metaUrl: `${this.baseUrl}/meta?token=${encodeURIComponent(this.token)}&path=${encodeURIComponent(real)}`,
       streamUrl: `${this.baseUrl}/stream?token=${encodeURIComponent(this.token)}&path=${encodeURIComponent(real)}`,
     };
