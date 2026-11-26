@@ -1,0 +1,30 @@
+# 安全策略 (Security Policy)
+
+zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode 桌面版，并运行一个本地 HTTP 网关。我们认真对待这条信任边界。
+
+## 支持版本
+
+| 版本 | 支持状态 |
+| :--- | :--- |
+| 0.5.x | ✅ 支持 |
+| < 0.5 | ❌ 请升级 |
+
+## 报告漏洞
+
+**请勿在公开 Issue 中描述可利用细节。** 请使用 [GitHub Security Advisories → Report a vulnerability](https://github.com/Acfufu/zcode-prism/security/advisories/new) 私密报告。
+
+- 48 小时内确认收到；修复周期视严重程度 1–2 周；
+- 修复发布后会在 CHANGELOG 致谢报告者（可要求匿名）。
+
+## 安全模型要点
+
+- CDP 仅 loopback，`--remote-debugging-port=0` 随机端口；daemon 只 attach 自己管辖实例；
+- 激活需显式确认弹窗一次；daemon paused 出厂，`prismctl resume` 才触碰 app；
+- Omni 网关仅监听 `127.0.0.1`，32 字节令牌 constant-time 校验 + `Host` 钉死；敏感路径（`.ssh` / `.aws` / 密钥类）硬拦截，`realpath` 复检防穿越；检视台页带严格 CSP；
+- relaunch 仅温和 TERM「打开文件落在管辖目录」的实例，TERM 前 pid 复检，永不 force-kill；
+- 凭据零落盘：遥测读取的 API key 只存在于宿主自有配置文件，本项目不存储、不转发、不上报任何凭据或用量数据——所有数据面请求都发往官方接口。
+
+## 已知取舍
+
+- 注入载荷运行在宿主渲染层（与宿主自身前端同权限），这是 CDP 注入路线的固有形态；
+- 相对路径链接按 daemon 进程 cwd 解析（launchd 下 `/`），解析失败仅 toast，不报错给宿主。

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+    background: radial-gradient(1100px 700px at 18% -10%, #17222e 0%, #0a0e13 55%, #070a0e 100%);
+    color: #e6edf3;
+    display: flex; align-items: center;
+    padding: 0 84px;
+    position: relative;
+  }
+  .beam {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(115deg, transparent 42%, rgba(45,212,191,.05) 50%, transparent 58%),
+      linear-gradient(115deg, transparent 55%, rgba(139,92,246,.05) 63%, transparent 71%);
+  }
+  .left { display: flex; align-items: center; gap: 44px; }
+  img.logo { width: 176px; height: 176px; border-radius: 40px; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+  h1 { font-size: 76px; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; }
+  h1 .accent { background: linear-gradient(90deg, #2dd4bf, #8b5cf6, #f59e0b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tagline { margin-top: 18px; font-size: 27px; color: #9fb0c3; font-weight: 500; }
+  .chips { margin-top: 30px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .chip {
+    font-size: 19px; font-weight: 600; color: #bcd0e2;
+    border: 1px solid #24334a; background: rgba(148,163,184,.07);
+    padding: 9px 18px; border-radius: 999px;
+  }
+  .url { position: absolute; right: 84px; bottom: 52px; font-size: 20px; color: #64748b; font-family: "SF Mono", Menlo, monospace; }
+  .term { position: absolute; left: 84px; bottom: 52px; font-size: 20px; color: #2dd4bf; font-family: "SF Mono", Menlo, monospace; opacity: .85; }
+</style>
+</head>
+<body>
+  <div class="beam"></div>
+  <div class="left">
+    <img class="logo" src="logo.svg">
+    <div>
+      <h1>zcode<span class="accent">-prism</span></h1>
+      <div class="tagline">ZCode 桌面版增强棱镜 · 主题 / 用量 HUD / 工作台增强 / Omni 检视台</div>
+      <div class="chips">
+        <span class="chip">三套主题 · 亮暗双作用域</span>
+        <span class="chip">真实配额 HUD</span>
+        <span class="chip">1M 上下文试管</span>
+        <span class="chip">EFFORT 档位</span>
+        <span class="chip">Omni 检视台</span>
+        <span class="chip">零 npm 依赖</span>
+      </div>
+    </div>
+  </div>
+  <div class="term">$ prismctl resume</div>
+  <div class="url">github.com/Acfufu/zcode-prism</div>
+</body>
+</html>

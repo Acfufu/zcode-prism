@@ -1,0 +1,193 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="96" height="96" alt="zcode-prism Logo" />
+
+# zcode-prism
+
+**Optical enhancement suite for the ZCode desktop app**
+
+Three theme presets · Dual light/dark scopes · Live quota HUD · 1M context vial · EFFORT strip · Workbench enhancements · Omni file viewer
+
+[**简体中文**](./README.md) · [**English**](./README.en.md) · [**Changelog**](./CHANGELOG.md) · [**Issues**](https://github.com/Acfufu/zcode-prism/issues)
+
+<p>
+  <img src="https://img.shields.io/badge/Version-0.5.7-0f172a?style=flat-square" alt="Version 0.5.7" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
+  <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
+  <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-workbench.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/light-theme.webp" />
+  <img src="assets/screenshots/hero-workbench.webp" width="100%" alt="zcode-prism in action: themed workbench + quota HUD + Omni viewer floating panel" />
+</picture>
+
+<sub>Screenshots from a live production session: dark = prism theme + Omni viewer CSV panel; light = prism light scope. The HUD in the lower-left corner shows real quota and the EFFORT level.</sub>
+
+</div>
+
+> **Non-Affiliation Disclaimer**
+>
+> **zcode-prism is an independent open-source project and is not affiliated with or endorsed by Z.ai.**
+> 本项目为独立的开源社区工程，与 Z.ai 无任何隶属、赞助或官方背书关系；文中提及的 "ZCode"、"Z.ai" 与 "GLM" 仅作兼容性说明用途。
+
+---
+
+## Highlights
+
+- **Three themes, dual light/dark scopes**: `prism` (cool teal), `forest` (pine green), `ember` (warm paper) — picked independently for dark and light, auto-switching when the host flips its color scheme. Theming = scoped overrides of 247 host semantic CSS variables, zero DOM tampering.
+- **Quota you can see**: a draggable HUD in the lower-left corner shows 5-hour / weekly / MCP daily quota windows plus today's token consumption (with cache-hit stats); clicking a quota row opens the official usage console.
+- **1M context vial**: a small vial docked next to the composer shows the live context fill of the current session (input + output + reasoning), changing color at 60% / 85% thresholds, with a per-item breakdown popover; capacity is configurable per model prefix.
+- **EFFORT strip**: bridges the host's native "thinking effort" slider — a HUD row shows the current level, clicking cycles low → high → max, and a `__zprism.effort` API is exposed.
+- **A smoother workbench**: session outline popover with keyword filter, `Alt+↑` / `Alt+↓` turn jumps, manual code-block folding (sticky bar + fold-signature memory that survives restarts and streaming re-renders), adjustable fold threshold.
+- **Omni file viewer**: file paths / URLs in the conversation are highlighted and clickable, with a right-click menu (open in viewer / copy path / insert as `@` reference); backed by a local streaming gateway with frozen-header CSV/TSV/JSONL tables, native video/audio/image/PDF viewing, and an in-app floating panel or the system browser.
+- **Versioned hot upgrades**: payload changes never require restarting the app — the daemon unmounts the old script and re-injects by version. Fifteen production upgrades since v0.2.0, zero restarts.
+- **Light, fast, well-behaved**: zero npm dependencies, pure Node + Chrome DevTools Protocol; the local gateway listens on a `127.0.0.1` random port only; activation requires an explicit one-time consent dialog; `prismctl pause` or full uninstall anytime.
+
+---
+
+## Screenshots
+
+### 1. Context vial & usage breakdown
+
+The vial docks next to the composer showing live context fill; click for a per-item breakdown (fill / input / output / cache reads-writes) and a shortcut to the official usage console.
+
+<p align="center">
+  <img src="assets/screenshots/vial-popover.webp" width="100%" alt="Context vial popover with per-item breakdown" />
+</p>
+
+### 2. Workbench enhancements
+
+An independent outline entry on the left rail: keyword filter, click-to-jump; `Alt+↑` / `Alt+↓` hop between turns with a pulse animation on the target.
+
+<p align="center">
+  <img src="assets/screenshots/outline.webp" width="100%" alt="Session outline popover and turn jumps" />
+</p>
+
+### 3. Omni file viewer
+
+Bare links, `@` references, `file://` URLs and `path#L10-L20` line suffixes are highlighted automatically; right-click to open in the viewer, copy the absolute path, insert as an `@` reference, or reveal in Finder.
+
+<p align="center">
+  <img src="assets/screenshots/omni-context-menu.webp" width="100%" alt="Omni viewer: path highlighting and context menu" />
+</p>
+
+<details>
+<summary><strong>Technical details: architecture, security boundaries & test coverage (click to expand)</strong></summary>
+
+**zcode-prism (`v0.5.7`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic:
+
+- **Three-part architecture**: `daemon.mjs` (launchd state machine: watch → consent → gentle restart with `--remote-debugging-port=0` → port discovery → attach → inject → push data every minute) + `payload/boot.js` (idempotent injected payload: theme engine / HUD / vial / workbench / Omni module) + `omni.mjs` (local streaming gateway: `127.0.0.1` random port + 32-byte token + `Range 206` streaming + viewer single page).
+- **Theme engine**: the host renderer ships 247 shadcn-style semantic CSS variables (`--color-*`); a theme is a scoped variable override (`html.dark[data-zprism-theme="x"]`), with the injected `<style>` winning the cascade by ordering. Dark / light presets are remembered independently and follow the host's scheme flip via `MutationObserver`.
+- **Quota telemetry**: aggregated from two endpoints — the monitoring pool (5-hour + weekly windows) and the MCP daily pool; today's tokens come from the local `db.sqlite` (read-only WAL). The context accounting was calibrated over a 300-line live measurement: **context fill = input + output + reasoning** (`cache_read` is a subset of input, not additive). GLM-5.x defaults to 1M capacity (overridable per model prefix via `contextCapacity`).
+- **Omni streaming gateway**: listens on `127.0.0.1` only, URL-token auth (32B hex, constant-time compare); pinned `Host` + sensitive-path vetting (`.ssh` / `.aws` / `.gnupg` / `.kube` / key-like extensions) + UNC rejection + `realpath` re-check + NUL-probe binary sniffing + UTF-8 tail trimming; `/stream` supports all four `Range: bytes=` forms plus `416`, and the viewer page ships a strict CSP (bare HTML/SVG: `default-src 'none'; sandbox`). Link activation uses the CSS Custom Highlight API — zero DOM tampering.
+- **Defense-in-depth**: CDP is loopback-only on a random port; activation requires a one-time osascript consent dialog (declines enter a 30-minute cooldown); the daemon starts paused and only touches the app after `prismctl resume`; relaunch only TERMs instances whose open files live under the managed directories, with a pid re-check before TERM (TOCTOU guard) and never force-kills (25s graceful window); relaunch failures back off 2min/5min and auto-suspend after 3 consecutive failures with a macOS notification.
+- **Versioned injection & hot upgrades**: the daemon tracks each target's persist-script identifier; on version mismatch it removes the old script, unmounts, and re-injects. A document-generation counter (`window.__zpGen`) mutes stale same-version closures during upgrades. Fifteen production hot upgrades since 0.2.0, zero restarts.
+- **Test coverage**: Omni gateway standalone suite **46/46** (pure Node, no browser: auth / Host / vetting / Range / CSP / lifecycle); live-instance UI regressions v0.5 **24/24**, v0.4.4 **15/15**, v0.4.3 **26/26**, v0.4 **18/18**; plus v0.3 24/24 and v0.2 16/16 historical evidence.
+- **Known limitations**: relative-path links resolve against the daemon's cwd (likely 404 under launchd → toast; absolute paths and `@` references unaffected); timeline virtualization means unscrolled turns are missing from the outline registry; programmatic scrolling is overridden by the host's stick-to-bottom during streaming, so jumps run after the turn settles; the EFFORT level enum is hardcoded to the host's current three levels.
+
+</details>
+
+---
+
+## Quick Start
+
+Verified against the **ZCode desktop app (Electron, `4.0.0.10870`)** on macOS (Apple Silicon). Requires Node.js (`24.x` tested). Takes effect across refreshes and restarts, and uninstalls cleanly:
+
+```bash
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism/app
+
+./install.sh        # register the launchd agent (paused by default; never touches the app)
+./prismctl resume   # activate: one consent dialog → gentle restart → inject
+./prismctl status   # daemon status & config
+```
+
+### Everyday control
+
+| Command | Effect |
+| :--- | :--- |
+| `./prismctl status` | daemon status, payload version, current config |
+| `./prismctl pause` | pause: daemon stays resident but never touches the app |
+| `./prismctl resume` | activate: consent dialog → gentle CDP restart → inject |
+| `./prismctl suspend` | hard stop: never touches the app even when active; only `resume` clears |
+| `./prismctl logs [n]` | tail the last n log lines |
+| `./uninstall.sh` | full restore: stop the daemon, remove the plist, clear state |
+
+### Configuration (`app/config.json`)
+
+| Key | Meaning |
+| :--- | :--- |
+| `theme` | `null` = follow the HUD theme picker (per light/dark scope, persisted); `"prism"` / `"forest"` / `"ember"` = force on every attach |
+| `omniModule` | `"on"` / `"off"`: master switch for the Omni viewer and link activation |
+| `linkTarget` | `"panel"` = in-app floating panel (auto-degrades to the browser after 4.5s); `"external"` = always the system browser |
+| `contextCapacity` | optional `{"<model-prefix>": tokens}` overrides; default 1048576 (GLM-5.x 1M) |
+
+Config changes need `./prismctl pause && ./prismctl resume`; payload changes need nothing — the daemon hot-upgrades on its next tick.
+
+> **First activation**: the daemon gently quits ZCode and relaunches it with a local debugging port (`127.0.0.1` random only). Sessions and login state are unaffected. After a declined consent, it won't ask again for 30 minutes.
+
+<details>
+<summary><strong>Repository layout & development commands (click to expand)</strong></summary>
+
+```text
+zcode-prism/
+├── app/                            # the deliverable (clean-room, zero npm dependencies)
+│   ├── daemon.mjs                  # launchd state machine: watch → consent → restart → attach → inject → push
+│   ├── cdp.mjs                     # minimal CDP client (/json/list, WS, evaluate, persist scripts, screenshots)
+│   ├── data.mjs                    # quota aggregation + local sqlite daily usage + context snapshot
+│   ├── omni.mjs                    # Omni local streaming gateway (token auth / Range 206 / path vetting / CSP)
+│   ├── omni-workbench.mjs          # viewer single-page renderer (native viewers + frozen-header tables)
+│   ├── payload/boot.js             # injected payload: theme engine / HUD / vial / workbench / Omni module
+│   ├── prismctl                    # status|pause|resume|suspend|logs|config
+│   ├── install.sh / uninstall.sh   # launchd lifecycle
+│   ├── tools/                      # probes & regression suites (46 gateway + per-version live UI tests)
+│   └── evidence/                   # screenshots & test logs
+├── poc/                            # injection-principle PoC (30-second reproduction)
+├── assets/                         # logo, social preview & doc screenshots
+├── CHANGELOG.md                    # version history
+└── HANDOFF.md                      # engineering handoff log (measured facts / incident reviews / test pitfalls)
+```
+
+```bash
+node app/tools/omni-gateway-test.mjs   # Omni gateway standalone tests (pure Node, 46 items, no app needed)
+node app/tools/probe.mjs               # read-only probe against a live instance (--emulate-light for light values)
+node app/tools/uitest-v05.mjs          # v0.5 live regression, 24 items (needs the production daemon paused + test gateway)
+```
+
+</details>
+
+---
+
+## License & Citation
+
+### GNU General Public License v3.0 (`GPL-3.0-only`)
+
+**zcode-prism** (`Copyright (C) 2026 Acfufu`) is released under the **[GNU General Public License v3.0](./LICENSE)**. Derivative works must be licensed under `GPL-3.0` with complete corresponding source code, keeping attribution and a link back to this repository.
+
+#### Citation (`CITATION.cff` / BibTeX)
+```bibtex
+@software{acfufu_zcode_prism_2026,
+  author       = {Acfufu},
+  title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
+  year         = {2026},
+  version      = {0.5.7},
+  license      = {GPL-3.0-only},
+  url          = {https://github.com/Acfufu/zcode-prism}
+}
+```
+
+---
+
+## Credits
+
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — a comparable optical enhancement suite for Antigravity and this project's architectural inspiration. The upstream clone under `reference/` was studied read-only (ideas and mechanisms are not copyrightable); everything in `app/` is a clean-room rewrite with no upstream code copied.
+- Host debugging relies on the public **Chrome DevTools Protocol**; the data plane only reads ZCode's own local config and sqlite files.
+
+---
+
+## Engineering log
+
+The measured engineering notes (probed host behaviors, incident reviews, test pitfalls) live in [`HANDOFF.md`](./HANDOFF.md); version history in [`CHANGELOG.md`](./CHANGELOG.md). Issues and Pull Requests welcome!

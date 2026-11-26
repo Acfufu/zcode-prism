@@ -1,0 +1,31 @@
+cff-version: 1.2.0
+title: zcode-prism
+message: >-
+  If you use this software, please cite it using the
+  metadata from this file.
+type: software
+authors:
+  - name: Acfufu
+    website: 'https://github.com/Acfufu'
+repository-code: 'https://github.com/Acfufu/zcode-prism'
+url: 'https://github.com/Acfufu/zcode-prism'
+abstract: >-
+  Optical enhancement suite for the ZCode desktop app (Electron):
+  three scoped theme presets with light/dark dual scopes, a live
+  quota HUD, a 1M context vial, an EFFORT level strip, workbench
+  enhancements (outline popover, turn jumps, code folding), and an
+  Omni file viewer backed by a token-authed local streaming gateway.
+  Clean-room, zero npm dependencies, built on the public Chrome
+  DevTools Protocol.
+keywords:
+  - zcode
+  - electron
+  - chrome-devtools-protocol
+  - cdp
+  - theme
+  - quota-monitoring
+  - context-window
+  - file-viewer
+license: GPL-3.0-only
+version: 0.5.7
+date-released: '2026-11-26'
