@@ -144,9 +144,9 @@ zcode-prism/
 │   ├── prismctl                    # status|pause|resume|suspend|logs|config
 │   ├── install.sh / uninstall.sh   # launchd lifecycle
 │   ├── tools/                      # probes & regression suites (46 gateway + per-version live UI tests)
-│   └── evidence/                   # screenshots & test logs
+│   └── evidence/                   # test evidence (local-only, not committed; v05-demo.csv demo fixture)
 ├── poc/                            # injection-principle PoC (30-second reproduction)
-├── assets/                         # logo, social preview & doc screenshots
+├── assets/                         # logo, social preview & synthetic demo screenshots
 ├── CHANGELOG.md                    # version history
 └── HANDOFF.md                      # engineering handoff log (measured facts / incident reviews / test pitfalls)
 ```

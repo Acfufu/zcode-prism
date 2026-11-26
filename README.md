@@ -145,9 +145,9 @@ zcode-prism/
 │   ├── prismctl                    # status|pause|resume|suspend|logs|config
 │   ├── install.sh / uninstall.sh   # launchd 生命周期
 │   ├── tools/                      # 探针与回归测试（网关 46 项 + 各版本活实例 UI 回归）
-│   └── evidence/                   # 截图与测试日志存证
+│   └── evidence/                   # 测试存证（仅本地不入库；v05-demo.csv 为演示 fixture）
 ├── poc/                            # 注入原理 PoC（30 秒复现）
-├── assets/                         # Logo、social preview 与文档截图
+├── assets/                         # Logo、social preview 与合成演示截图
 ├── CHANGELOG.md                    # 版本历史
 └── HANDOFF.md                      # 工程交接日志（实测事实 / 事故复盘 / 测试坑）
 ```

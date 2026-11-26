@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 变更
+- README 演示截图全部换为合成 mock（假项目 / 假账号 / 假用量），不再包含真实会话画面
+- 测试存证（`app/evidence`、`poc/evidence` 下的截图与日志）改为仅留本地不入库；`v05-demo.csv` 演示 fixture 保留
+
+### 移除
+- 全部历史中的真实截图与含机器元数据的存证日志 / JSON（历史已重写，提交 SHA 变更）
+
 ### 计划中
 - 检视台深化：视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览
 - Omni 相对路径链接的 workspace 解析（待探明宿主 workspace root 获取通道）

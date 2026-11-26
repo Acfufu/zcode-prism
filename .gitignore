@@ -9,3 +9,8 @@ reference/
 
 # 本地配置(config.default.json 是模板;config.json 仅本机)
 app/config.json
+
+# 测试存证:截图与日志只留本地,不入库(截图含真实会话画面)
+app/evidence/*
+!app/evidence/v05-demo.csv
+poc/evidence/
