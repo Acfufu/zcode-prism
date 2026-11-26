@@ -70,12 +70,17 @@ export class CdpClient {
     });
   }
 
-  /** Evaluate an expression in the page, returning the JSON value if any. */
+  /** Evaluate an expression in the page, returning the JSON value if any.
+   * Page exceptions surface as { error } with the real message — .text alone
+   * is always the useless word "Uncaught"; the meat is in .exception.description. */
   async evalJson(expression) {
     const msg = await this.send('Runtime.evaluate', { expression, returnByValue: true });
     if (msg?.error) return { error: msg.error.message };
     const r = msg?.result;
-    if (r?.exceptionDetails) return { error: r.exceptionDetails.text || 'page exception' };
+    if (r?.exceptionDetails) {
+      const d = r.exceptionDetails;
+      return { error: String(d.exception?.description || d.text || 'page exception').slice(0, 500) };
+    }
     // r.result.value is the payload; response envelope is msg.result.result
     const value = r?.result?.value;
     return { value };

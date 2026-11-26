@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.4.4 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1→0.4.2→0.4.3→0.4.4 五度零重启):EFFORT 档位条——宿主原生思考程度滑块(模型面板内,三档 低/高/最高)的桥接:HUD 行显示当前档、点击循环换档(不开面板)、`__zprism.effort` API(读=aria 解析,写=React 受控 range 的原型 setter)。v0.4.3:工作台加固——折叠态按内容签名持久化(扛流式重渲染)、折叠阈值可调(HUD 设置步进器)、大纲融合 navigator aria 文案(可用时)、**折叠块穿越 harvest 不再被剥(v0.4.1 静默丢折叠的修复)**。v0.4.1:工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
+> **v0.5.7 已交付且生产已热升级**(2026-11-26,0.4.4→0.5.0→…→0.5.7 八度零重启;0.2.0 起累计十五度):**Omni 检视台**——会话文本里的文件路径/URL(本地路径、`@`引用、`file://`、`#L10-L20` 行号尾)高亮可点,右键菜单直达;本地流式网关(127.0.0.1 随机端口 + 32 字节令牌 + constant-time 校验 + Host 钉死 + 敏感路径拦截 + realpath 复检 + Range 206 流式)加持;打开面 = 可拖拽浮层面板(iframe→网关检视台页)为主、config `linkTarget` 可切系统浏览器、面板 4.5s 无响应自动降级 external;查看器 v1 = 浏览器原生(video/audio/图片+SVG 棋盘格/PDF/文本)+ CSV/TSV/JSONL 冻结表头表格 + HTML 源码视图。v0.4.4:EFFORT 档位条(宿主原生思考滑块桥接:HUD 行 + 点击循环 + API)。v0.4.3:工作台加固(折叠签名记忆/阈值可调/aria 融合/harvest 不再剥折叠)。v0.4.1:工作台增强(大纲浮层/Alt+↑↓ 跳转/代码折叠吸顶条)。v0.3.0:上下文试管 + 配额行跳官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1→0.4.2→0.4.3→0.4.4 八度实战)。** v0.4.4 回归 15/15 + v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例)。存证 `app/evidence/`(uitest-v044.log + uitest-v043.log + logs/wb43-* / v44-* / v04-* / v03-* / live-* / probe-*)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调)+ Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板查看器),payload 版本化热升级(0.2.0→…→0.5.7 十五度实战全零重启)。** v0.5 回归 24/24(独立网关测试另 46/46)+ v0.4.4 回归 15/15 + v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例,v0.5.7 上复验)。存证 `app/evidence/`(v05-panel-live.png + v05-demo.csv + logs/v05-* + uitest-v044.log + uitest-v043.log + logs/wb43-* / v44-* / v04-* / v03-* / live-* / probe-*;v05 两套测试日志另存 `logs/uitest-v05.log` / `logs/omni-gateway-test.log`)。
 
 ## 快速上手
 
@@ -25,15 +25,27 @@ open ~/Projects/zcode-prism/app/evidence/hud-prism-theme.png   # HUD + 主题效
 app/
 ├── daemon.mjs          # 状态机:watch → 确认 → TERM 重启 → 端口发现 → attach → 注入 → 推数据
 │                       # v0.2: relaunch 失败退避(2min/5min)+ 3 连败挂起 + macOS 通知;ZPRISM_CONFIG 可指隔离配置
+│                       # v0.5: OmniGateway 生命周期 + omniPush(setMeta/configure 随 pushData 合并推送)+ boot eval 失败日志
 ├── cdp.mjs             # 最小 CDP 客户端(/json/list、WS、evaluate、persist script、screenshot)
+│                       # v0.5: evalJson 透出 exception.description(.text 恒为 "Uncaught",真因在 description)
 ├── data.mjs            # quota 双接口(监控池 + MCP 日池)+ db.sqlite 只读今日用量 + fetchContext 活会话上下文快照
+├── omni.mjs            # (v0.5)Omni 检视台本地流式网关:127.0.0.1 随机端口 + 32B 令牌(constant-time)+ Host 钉死
+│                       #   /health /meta(JSON 切片)/stream(Range 206 + CSP)+ /viewer(检视台单页)
+│                       #   敏感路径拦截(.ssh/.aws/密钥类)+ UNC 拒绝 + realpath 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪
+├── omni-workbench.mjs  # (v0.5)检视台单页渲染器:顶栏(badge/复制路径/下载/明暗)+ 原生查看器
+│                       #   video/audio/图片+SVG 棋盘格/PDF iframe/文本(行号定位)/CSV·TSV·JSONL 冻结表头表格/HTML 源码/binary 兜底
+│                       #   iframe→parent hello(postMessage targetOrigin '*')接主题同步
 ├── payload/boot.js     # 注入载荷(幂等):主题引擎(三预设 × 亮暗双作用域各选预设,宿主亮暗翻转自动切换)
-│                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行)
+│                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行/EFFORT 档位条)
 │                       #   + 上下文试管(composer 旁停靠,无 composer 退 HUD 上方;点击拆解浮层;阈值变色)
 │                       #   + 工作台(v0.4):会话大纲浮层+Alt+↑↓(自建 turn 注册表,容忍 timeline 虚拟化)
-│                       #   + 围栏代码块折叠吸顶条(穿透 diffs-container open shadow,adoptedStyleSheets)+ window.__zprism API
+│                       #   + 围栏代码块折叠吸顶条(穿透 diffs-container open shadow,adoptedStyleSheets)
+│                       #   + Omni 模块(v0.5):路径/URL 高亮(CSS Custom Highlight)+ 点击/右键菜单 + 浮层面板
+│                       #     (拖拽/watchdog 4.5s 降级 external)+ __zprism.omni API + 代际计数器 __zpGen(zpStale 哑化旧闭包)
 ├── prismctl            # status|pause|resume|suspend|logs|config;suspend=硬停,resume 清挂起态
 ├── install.sh / uninstall.sh               # launchd 生命周期控制
+├── tools/omni-gateway-test.mjs # 网关独立测试 46 项(鉴权/Host/405/vetting/meta 切片/UTF-8 断尾/NUL binary/Range 四形态/416/CSP/检视台结构/转义/lifecycle)
+├── tools/uitest-v05.mjs # 对活实例跑 24 项 Omni 回归(高亮/命中测试/面板开合/watchdog/去重/API/meta 竞态容忍);环境变量指测试网关,测试期间 pause daemon
 ├── tools/probe.mjs     # 对活实例只读补探:root 类/全部 --color-* 变量/选择器清点/截图;--emulate-light 零打扰抓亮色值
 ├── tools/probe-workbench.mjs # 会话面结构探针:navigator/消息行/滚动视口/代码块/虚拟化证据
 ├── tools/uitest-v02.mjs # v0.2 时代 16 项 UI 回归(历史存证;面板结构已被 v0.3 双作用域布局取代)
@@ -46,8 +58,8 @@ app/
 ├── tools/probe-thought-slider.mjs  # 原生思考滑条 DOM 树(stop 点/thumb/aria)(三探,纯鼠标事件)
 ├── tools/probe-thought-levels.mjs  # range input 属性契约 value/min/max/step(四探)
 ├── tools/probe-thought-setter.mjs  # React 原型 setter 扫档 label↔value 映射 + 还原(五探)
-├── config.json         # {paused, theme};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
-└── evidence/           # HUD 三主题 + v0.2 新截图(面板/亮色作用域)+ 注入链/重启链日志
+├── config.json         # {paused, theme, omniModule, linkTarget};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
+└── evidence/           # HUD 三主题 + 各版本截图(v05-panel-live.png 生产面板实测)+ 测试日志(logs/)
 ```
 
 ## 已验证事实(全部实测,含 11-25 二次会话新增)
@@ -64,9 +76,12 @@ app/
 10. **(11-26)流式期间宿主强制吸底**:当前 turn 流式中,程序化滚动全被顶回(30 跳实测)——跳转/大纲在流式中不可靠,turn 结束后正常。
 11. **(11-26)注册型自定义元素坑**:`diffs-container` 的 shadow 可能在构造器挂好,外部 `attachShadow` 会抛——payload/测试代码必须 try/catch 回退用现成 `shadowRoot`。
 12. **(11-26)折叠几何:rect 高度会骗人,scrollHeight 只穿透内容裁剪**。折叠钳位(`max-height:176 + overflow:hidden`)下 `getBoundingClientRect()` 只见 176px;`scrollHeight` 能穿透**内容**裁剪(真实围栏块高度全由内容撑出,穿透有效),但穿透不了**盒子样式**的高度(fixture 曾用 `style="height:500px"` + 一行内容,折后 scrollHeight 仍 176——夹具必须内容撑高)。折叠块测高必须 `max(scrollHeight, rect.height)`,否则 harvest 判「不够高」→ 拆 bar 剥折叠 → 下轮恢复 → 无限振荡。
-13. **(11-26)同版本 payload 副本可共存且哨兵不设防**。测试手工 UNMOUNT+BOOT 与 daemon tick 相互竞速时,同文档可同时活两个同版本闭包——stale 哨兵(`api.version !== PRISM_VERSION`)只防**版本差**,同版本副本双双过哨兵、各自闭包状态漂移互拆(一个建 bar 另一个拆)。修复口径:**localStorage 是共享真源**,harvest 每轮重读 LS(阈值+折叠记忆),副本自动收敛;写路径只有 API/点击(写 LS+闭包)。
+13. **(11-26)同版本 payload 副本可共存且哨兵不设防**。测试手工 UNMOUNT+BOOT 与 daemon tick 相互竞速时,同文档可同时活两个同版本闭包——stale 哨兵(`api.version !== PRISM_VERSION`)只防**版本差**,同版本副本双双过哨兵、各自闭包状态漂移互拆(一个建 bar 另一个拆)。修复口径:**localStorage 是共享真源**,harvest 每轮重读 LS(阈值+折叠记忆),副本自动收敛;写路径只有 API/点击(写 LS+闭包)。**v0.5 根治:文档级代际计数器** `window.__zpGen`(每次完整 BOOT +1,监听器捕获该数并比对 `zpStale()`)——同版本旧闭包自动变哑,11 处哨兵挂遍 omni/workbench/hud;配合 `stopImmediatePropagation` 防同代双动作。
 14. **(11-26)宿主自带原生思考程度滑块**(composer 右上模型按钮 → `composer-model-panel`,Radix popover):模型列表之外还有 `composer-thought-*` 控件组——`input[data-testid="composer-thought-slider"]` 是 **React 受控 `<input type=range>`**,`value/min/max/step = 2/0/2/1`(三档:`0=低`、`1=高`、`2=最高`,轨道 3 个 `composer-thought-slider-stop` 点),`aria-label=思考强度`,`aria-valuetext` 本地化档名;`composer-effort-shortcut` kbd 显示 ⌃T。**读档不开面板**:模型触发器 `chat-model-select-trigger` 的 aria 恒为 `<模型名> <档名>`(如「GLM-5.3-Flash 最高」),React 状态一变即刷。**写档**:裸设 `input.value=` + 派发 input/change **无效**(React 受控),必须 `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(inp, v)` + input 事件,宿主自行持久化。面板关闭用 body 上合成 pointerdown(外点)即可,勿用合成 ESC。
 15. **(11-26)合成 Escape 键会自中断驱动它的工具调用**(本轮事故,四次「被拒」复盘实证):探针向 document 派发合成 ESC 关面板 → 桌面版 CLI 的「中断工具调用」快捷键被同一渲染层里的合成事件触发 → 调用被标「user doesn't want to proceed」,**但脚本进程照跑完**(JSON/log/截图全落盘)——工具返回值会撒谎,磁盘不会。铁律:**探针/测试一律纯鼠标合成事件;先落盘后关闭;工具结果与磁盘冲突时信磁盘**。
+16. **(11-26)宿主渲染层放行 renderer→loopback HTTP**——Omni 面板路线的生产前提,file:// 页面里 `fetch('http://127.0.0.1:<port>/health')` 拿到网关 401 JSON、iframe load 事件正常触发。Electron 默认不拦 loopback,实测无需任何宿主侧放行配置。网关鉴权用 URL 令牌(`?t=<32B hex>`),iframe src 直接带令牌即可。
+17. **(11-26)postMessage targetOrigin 限制的是「接收方」origin,方向别搞反**:iframe→parent 的 hello 必须用 `'*'`——父窗口是 file://,origin 序列化为 `"null"`,任何具体值(包括网关自己的 origin)都会让浏览器静默丢弃消息(watchdog 假报警的根因);反方向 parent→iframe 则必须钉死网关 origin。父侧校验靠 `ev.origin === 网关 origin` + 消息形状双验。
+18. **(11-26)evalJson 曾把页面异常吞成 "ok"**:`Runtime.evaluate` 的 `exceptionDetails.text` 恒为无信息量的 `"Uncaught"`,真因在 `exceptionDetails.exception.description`——页面级 ReferenceError 曾被包装成「注入成功」(见 11-26 事故记录)。cdp.mjs 已改为透出 description(截 500 字符),daemon 附加 boot eval 失败日志。铁律延伸:**eval 返回 ok ≠ 挂载段执行完整,UI 存在性要用 DOM 断言验**。
 
 ## ⚠ 事故记录(2026-11-25 04:24)
 
@@ -77,6 +92,10 @@ app/
 ## ⚠ 事故记录(2026-11-25 23:22 · opt-in 弹窗首验即哑)
 
 生产首次弹 opt-in 框:「无任何提示」但日志 46ms 内记 declined。两层雷:①osascript 命令内嵌 `2>/dev/null` 把真实错误喂给 /dev/null,catch 只见空 stderr;②真错误是 **AppleScript 语法 -2741:用了 JS 习惯的 `+` 拼字符串(那边要 `&`)**——弹窗代码从未真弹过(全部测试走 AUTO_APPROVE)。修:去内嵌重定向、记 stderr、拼成纯单字符串。复盘铁律:**用户可见的关键路径(弹窗/通知)必须有生产首验,测试替身(AUTO_APPROVE)不算覆盖**;osascript 错误要落日志。
+
+## ⚠ 事故记录(2026-11-26 · buildOmni 引用错误被 evalJson 吞成 "ok",半天级)
+
+v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而函数实名是 `omniBuild()` → ReferenceError 打断挂载段后半(omni style/监听/主题引擎全没挂)。雪上加霜:旧版 evalJson 只透出 `exceptionDetails.text`(恒为 `"Uncaught"`),页面级异常被包装成正常返回 → daemon 日志、工具输出全部显示成功。三层修复:①函数名修正;②cdp.mjs 透出 `.exception.description`(事实 18);③daemon 对 boot eval 返回 `{error}` 时落日志。发现路径:直接在页面 eval `typeof window.__zprism.omni` 得 `undefined`,再 eval `omniBuild` 抛 ReferenceError 才现形。教训:**页面异常必须读 description;「工具返回值会撒谎」(事实 15)在此升级为「成功返回值也会撒谎」——注入类交付物的验收断言必须落在 DOM 存在性上,不能停在 eval 无异常**。
 
 ## ⚠ 污染边界(法务)
 
@@ -142,6 +161,18 @@ app/
 - **已知限制**:档位枚举硬编码当前宿主三档(若官方加档,`EFF_LEVELS` 与 aria 正则 `\s(低|中|高|最高)$` 需对齐——中已进正则防显示层漏);依赖 `chat-model-select-trigger`/`composer-thought-slider` testid,官方改 testid 即失能(get 返回 null → 行隐藏,优雅降级);流式期间 set 与宿主状态机并发无防护(实测非流式路径稳定);
 - **测试坑(带教训)**:HUD 行断言必须轮询(2s tick,一次性读数读到旧值——15/15 那次唯一 FAIL 就是这个);合成 ESC 自中断见事实 15;host aria 临时改写后要还原成**捕获值**而非硬编码(React 随时可能重渲染覆盖)。
 
+## 验证记录(v0.5.0–v0.5.7 Omni 检视台,2026-11-26,生产活实例)
+
+- **热升级链 0.4.4→0.5.0→0.5.1→0.5.2→0.5.3→0.5.4→0.5.5→0.5.6→0.5.7**:kickstart 零重启八度(0.5.7 为 resume 温和重启后全新文档首注,日志 `injected payload v0.5.7`);0.2.0 起累计十五度全零重启;
+- **网关独立测试 46/46**(`evidence/logs/omni-gateway-test.log`,纯 Node 无浏览器):鉴权(无/错令牌 401、constant-time)/Host 钉死/405/敏感路径 vetting(.ssh/.aws/.gnupg/.kube/密钥扩展/UNC)/realpath 复检/meta 切片(offset+max)/UTF-8 断尾修剪/NUL 探测 binary/Range 四形态+416/CSP 头(裸 html/svg `default-src 'none'; sandbox`)/检视台页结构与 INIT 转义/lifecycle(start 幂等/stop 清 socket);
+- **活实例回归 24/24**(`evidence/logs/uitest-v05.log`,生产活实例 + 测试网关,v0.5.7 上复验):URL 正则五形态(绝对/`@`引用/`file://`/相对/#L10-L20 行号尾+尾标点剥离)/高亮 range 数/caret 命中点击/右键菜单项/面板开合+拖拽/watchdog 降级与 configure 复位/external LS 400ms 按 URL 去重/API 全套(setMeta/meta 只回 baseUrl 不回 token)/meta 竞态容忍(60s push 不覆盖假数据)/unmount 清扫;
+- **v0.5.7:omniBuild 同 id style 堆叠修复**(uitest-v05 首次跑全量时暴露):omniBuild 无查重,同文档多次 BOOT(测试 unmount→boot 循环)各插一个 `zprism-omni-style`,UNMOUNT 的 `getElementById` 只删树序第一个 → 堆到 3 个残留(querySelectorAll 实锤)。修:omniBuild 开头 querySelectorAll 全删旧 copy + daemon/测试两份 UNMOUNT_SNIPPET 的 omni style 改 sweep-all;回归 24/24 复验、旧三套 15/15+26/26+18/18 复验。旁证:HUD build 自带 `if (hud) return` 查重,theme style 是复用型——只有 omniBuild 漏了这层;
+- **生产面板实测截图**(`evidence/v05-panel-live.png`):活实例上 `__zprism.omni.panel.open('/Users/<user>/Projects/zcode-prism/app/evidence/v05-demo.csv')` —— `~` 展开经网关、浮层面板内 CSV 冻结表头表格完整渲染(TABLE badge/复制路径/下载齐全),HUD 同框;
+- **旧套件无回退**:v0.4.4 15/15 + v0.4.3 26/26 + v0.4 18/18 复跑全过(daemon UNMOUNT 清单加了 omni style/highlights/属性清理,旧功能零回归);
+- **机制探明**:渲染层放行 loopback HTTP(事实 16);hello 的 targetOrigin 必须 `'*'`(事实 17);`omniScan` 原子更新(局部 fresh/ranges 成功后 swap,异常存 `_lastErr` 保旧态——扫描半途抛错不毁已有高亮);点击/右键命中后 `stopImmediatePropagation()` + external 按 URL 去重(同版本副本双动作防线,事实 13 代际计数器);
+- **已知限制**:①相对路径链接依赖 daemon 进程 cwd 解析,launchd 下 cwd=/ 故大概率 404→toast(会话里的路径多为绝对/`@`引用,影响小);②`@`引用的 insertText 补全对真实 Lexical 编辑器仅验证到调用层(stub 捕获参数正确,未真插入过内容);③`panelBroken` 一旦置位会话内持久(4.5s watchdog),`configure({linkTarget:'panel'})` 显式复位;④网关端口与令牌随 daemon 重启轮换(daemon 启动即重推 meta,页面侧自愈);⑤v1 查看器为原生能力,上游的逐帧/A-B 循环/波形打点/字体样张/HTML 沙盒未移植(见下一步);
+- **测试坑(带教训)**:①夹具带 `data-zprism-owned` 会被自家扫描排除——测试夹具不能用自家治理属性;②长路径在窄卡片折行,union-rect 中心落行缝 → 用 `Range.getClientRects()` 取真实行段中心;③**字体加载状态改变折行几何**(同字号两轮 caret 落点漂移)→ 夹具 `white-space:nowrap;width:max-content` 单行化;④测试期间必须 pause daemon——60s pushData 会用生产 meta 覆盖测试 meta(与 v0.3 教训同源);⑤hello watchdog 曾因 targetOrigin 反用而假报警(事实 17);⑥**脚本对「上次崩掉重跑」不幂等**:崩在半途残留的浮层面板(z-index 顶层)会挡住 fixture 卡 → hover/click 落在 panel 上,hover 假 FAIL、hits 假 FAIL、面板断言假 PASS——开头必须清扫残留 panel/menu/toast + setMeta(null);⑦stub 捕获类断言(复制路径/@引用 insertText)偶发时序抖动,复跑即过,复跑再 FAIL 才是真回归;⑧测试截图目录要自建(`mkdirSync(recursive)`)——曾因 `/tmp` 清理后目录缺失在 screenshot 处 ENOENT 崩掉整轮,连崩两轮才跑全。
+
 ## 验证记录(v0.4.2 + v0.4.3,2026-11-26,生产活实例)
 
 - **热升级链 0.4.1→0.4.2→0.4.3**:kickstart 零重启两度(0.4.2 中途发现振荡 bug 后 bump 0.4.3 修复,再次印证「boot.js 任何改动必须 bump 版本号」);
@@ -156,11 +187,12 @@ app/
 
 ## 下一步(按优先级)
 
-1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台。~~推理滑块~~已于 v0.4.4 以「原生滑块桥接」形态交付(宿主面板自带滑块,prism 只做 HUD 行 + API,不重复造 UI);工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
-2. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
-3. MCP iframe 侧注入(独立 target)。
-4. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
-5. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
+1. ~~Omni 检视台~~已于 v0.5.7 交付(底座+原生查看器:路径高亮/右键菜单/流式网关/浮层面板+external 双模式)。**检视台深化**(上游有而 v1 未移植,按需排期):视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览;另:相对路径链接的 workspace 解析(需探明宿主 workspace root 获取通道)。
+2. 上游对齐功能面(按需排期):思考转译(沉浸/双语)。~~推理滑块~~已于 v0.4.4 以「原生滑块桥接」形态交付(宿主面板自带滑块,prism 只做 HUD 行 + API,不重复造 UI);工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
+3. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
+4. MCP iframe 侧注入(独立 target)。
+5. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
+6. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
 
 ## 建议技能
 

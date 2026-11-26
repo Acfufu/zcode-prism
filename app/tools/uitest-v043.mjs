@@ -13,11 +13,12 @@
 // Screenshots into $ZPRISM_TEST_ROOT/logs/. Payload-state only; restores
 // everything it touches. Env: ZPRISM_TEST_PORT, ZPRISM_TEST_ROOT.
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it43';
+mkdirSync(join(rootDir, 'logs'), { recursive: true });
 if (!port) { console.error('need ZPRISM_TEST_PORT'); process.exit(1); }
 
 const targets = await listTargets(port);

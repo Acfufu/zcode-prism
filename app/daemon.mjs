@@ -19,6 +19,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, isCdpAlive, mainRendererPages } from './cdp.mjs';
 import { fetchQuota, fetchUsage, fetchContext, setCapacityOverride } from './data.mjs';
+import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const CFG = {
@@ -40,7 +41,7 @@ const CFG = {
   failBackoffMs: [2 * 60_000, 5 * 60_000],
 };
 
-let config = { paused: false, theme: null };
+let config = { paused: false, theme: null, omniModule: 'on', linkTarget: 'panel' };
 try {
   const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
@@ -53,12 +54,14 @@ const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] |
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "document.querySelectorAll('#zprism-omni-style').forEach(function(el){el.remove();});" +
+  'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'document.querySelectorAll("diffs-container").forEach(function(h){var sr=h.shadowRoot;if(!sr)return;' +
   'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
-  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
@@ -85,6 +88,26 @@ let lastCtx = null;
 
 function dataPayload() {
   return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, ts: Date.now() });
+}
+
+/* omni: local streaming gateway (v0.5). Lives for the daemon's lifetime; the
+ * renderer payload gets baseUrl+token re-pushed every data cycle (a daemon
+ * restart mints a fresh port/token, and a stale cached token must not
+ * survive in the page). `omniModule: "off"` in config.json disables both. */
+const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({});
+
+function omniPayload() {
+  if (!omniGateway || !omniGateway.running) return 'null';
+  const i = omniGateway.info();
+  return JSON.stringify({ baseUrl: i.baseUrl, token: i.token });
+}
+
+function omniPushExpr() {
+  const cfg = JSON.stringify({
+    enabled: Boolean(omniGateway),
+    linkTarget: config.linkTarget === 'external' ? 'external' : 'panel',
+  });
+  return `window.__zprism.omni.setMeta(${omniPayload()}),window.__zprism.omni.configure(${cfg})`;
 }
 
 function loadState() {
@@ -316,7 +339,8 @@ async function attachToPages(pages, port) {
         }
         if (probe.value) await c.evalJson(UNMOUNT_SNIPPET); // stale version: clear old mount
         identifier = await c.addScriptOnNewDocument(BOOT_SOURCE);
-        await c.evalJson(BOOT_SOURCE);
+        const bootRes = await c.evalJson(BOOT_SOURCE);
+        if (bootRes?.error) log(`boot eval FAILED on ${tid}:`, bootRes.error); // mount threw mid-way — never treat as injected
         touched++;
         log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${probe.value ? ` (upgrade from ${probe.value})` : ''}`);
       }
@@ -325,6 +349,9 @@ async function attachToPages(pages, port) {
       }
       if (lastQuota || lastUsage) {
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
+      }
+      if (omniGateway && omniGateway.running) {
+        await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr()})`); // omni works before the first data push
       }
       return { mounted, identifier };
     });
@@ -364,8 +391,11 @@ async function pushData(pages) {
   const targets = await listTargets(attachedPort);
   for (const page of mainRendererPages(targets)) {
     if (!injected.has(page.id)) continue;
-    const res = await withPage(page.webSocketDebuggerUrl, (c) =>
-      c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`));
+    const res = await withPage(page.webSocketDebuggerUrl, (c) => {
+      const parts = [`window.__zprism.setData(${dataPayload()})`];
+      if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr()})`);
+      return c.evalJson(`window.__zprism&&(${parts.join(',')})`);
+    });
     if (res?.error) log(`data push ${page.id}:`, res.error);
   }
 }
@@ -430,6 +460,13 @@ function main() {
   log(`zcode-prism daemon start (pid ${process.pid})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
   if (config.contextCapacity) setCapacityOverride(config.contextCapacity);
+  if (omniGateway) {
+    omniGateway.start()
+      .then((i) => log(`omni gateway on ${i.baseUrl}`))
+      .catch((e) => log('omni gateway failed:', e.message));
+  } else {
+    log('omni gateway disabled (omniModule=off)');
+  }
   mkdirSync(CFG.stateDir, { recursive: true });
   setInterval(() => { tick().catch((e) => log('tick error:', e.message)); }, CFG.pollMs);
   setInterval(quotaLoop, CFG.quotaMs);

@@ -1,0 +1,501 @@
+// omni.mjs — local read-only streaming gateway for the Omni workbench.
+// Binds 127.0.0.1 on a random port with a per-run random token; serves file
+// metadata, HTTP Range streaming, and the workbench page. Local-only tool:
+// every request must carry the token, every path must resolve to a regular
+// local file outside the sensitive-path guard lists. No external deps.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+export const OMNI_GATEWAY_VERSION = '0.5.0';
+
+const DEFAULT_HEAD_BYTES = 256 * 1024;
+const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
+const BINARY_PROBE_BYTES = 4096;
+
+/* ---- kinds & mimes (v1 surface) ---------------------------------------- */
+/* Kinds drive the workbench page layout; anything not listed lands in the
+ * generic binary fallback. `.svg` keeps its own kind: rendered via <img>
+ * (script-less context) rather than inline. */
+
+const MIME_BY_EXT = {
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
+  '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
+  '.ogv': 'video/ogg',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.opus': 'audio/opus', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+  '.ico': 'image/x-icon', '.avif': 'image/avif', '.bmp': 'image/bmp',
+  '.pdf': 'application/pdf',
+  '.csv': 'text/csv', '.tsv': 'text/tab-separated-values',
+  '.jsonl': 'application/x-ndjson', '.ndjson': 'application/x-ndjson',
+  '.html': 'text/html', '.htm': 'text/html',
+  '.json': 'application/json', '.xml': 'application/xml',
+  '.js': 'text/javascript', '.mjs': 'text/javascript', '.cjs': 'text/javascript',
+  '.css': 'text/css', '.ts': 'text/plain',
+  '.md': 'text/markdown', '.markdown': 'text/markdown',
+  '.txt': 'text/plain', '.log': 'text/plain', '.yml': 'text/yaml', '.yaml': 'text/yaml',
+  '.toml': 'text/plain', '.ini': 'text/plain', '.sh': 'text/x-shellscript',
+  '.py': 'text/x-python', '.rs': 'text/plain', '.go': 'text/plain',
+  '.c': 'text/plain', '.h': 'text/plain', '.cpp': 'text/plain', '.hpp': 'text/plain',
+  '.java': 'text/plain', '.kt': 'text/plain', '.rb': 'text/plain', '.php': 'text/plain',
+  '.sql': 'text/plain', '.mmd': 'text/plain', '.srt': 'text/plain', '.vtt': 'text/plain',
+};
+
+const KIND_BY_EXT = {
+  '.mp4': 'video', '.m4v': 'video', '.mov': 'video', '.webm': 'video',
+  '.mkv': 'video', '.avi': 'video', '.ogv': 'video',
+  '.mp3': 'audio', '.wav': 'audio', '.ogg': 'audio', '.opus': 'audio',
+  '.m4a': 'audio', '.aac': 'audio', '.flac': 'audio',
+  '.svg': 'svg',
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image',
+  '.gif': 'image', '.ico': 'image', '.avif': 'image', '.bmp': 'image',
+  '.pdf': 'pdf',
+  '.csv': 'table', '.tsv': 'table', '.jsonl': 'table', '.ndjson': 'table',
+  '.html': 'html', '.htm': 'html',
+};
+
+export function detectKind(filePath, mime = '') {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  if (KIND_BY_EXT[ext]) return KIND_BY_EXT[ext];
+  const m = String(mime || '').toLowerCase();
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  if (m.startsWith('image/')) return 'image';
+  if (m === 'application/pdf') return 'pdf';
+  if (m.startsWith('text/')) return 'text';
+  return 'binary';
+}
+
+export function lookupMime(filePath, isBinary = false) {
+  const ext = path.extname(String(filePath || '')).toLowerCase();
+  const m = MIME_BY_EXT[ext];
+  if (m) return isBinary && m.startsWith('text/') ? m.replace(/^text\//, 'text/').split(';')[0] + '; charset=utf-8' : m;
+  return 'application/octet-stream';
+}
+
+/* ---- path guards -------------------------------------------------------- */
+/* Defense in depth for a token-authed local file server: credentials and
+ * key material never stream, no matter what the query says. */
+
+const SENSITIVE_DIR_SEGS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.password-store', '.config/gcloud']);
+const SENSITIVE_EXTS = new Set(['.pem', '.key', '.pfx', '.p12', '.kdbx', '.jks', '.keystore', '.ppk', '.ovpn', '.crt']);
+const SENSITIVE_NAMES = new Set([
+  '.env', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.pgpass',
+  'credentials.json', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa',
+  'authorized_keys', 'known_hosts', 'secring.gpg', 'kubeconfig',
+]);
+
+function stripPathDecorations(raw) {
+  let s = String(raw || '').trim();
+  // chat mention prefix (`@/Users/..`); an absolute path behind `@` is unambiguous
+  if (s.startsWith('@') && s.slice(1).trimStart().startsWith('/')) s = s.slice(1).trimStart();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(s)) {
+    try { s = decodeURIComponent(s.slice(7)); } catch { s = s.slice(7); }
+  }
+  // renderer-side code has no business knowing the home path; expand here
+  if (s === '~') s = homedir();
+  else if (s.startsWith('~/')) s = path.join(homedir(), s.slice(2));
+  return s;
+}
+
+function isSensitivePath(absPath) {
+  const segs = String(absPath || '').split(path.sep);
+  const base = segs[segs.length - 1].toLowerCase();
+  const ext = path.extname(base);
+  if (SENSITIVE_NAMES.has(base)) return true;
+  if (SENSITIVE_EXTS.has(ext)) return true;
+  return segs.some((seg) => SENSITIVE_DIR_SEGS.has(seg.toLowerCase()));
+}
+
+/* Remote-share shapes (UNC / SMB) have no business on a macOS loopback
+ * gateway; reject before touching the filesystem. */
+function isRemoteSharePath(raw) {
+  const s = String(raw || '');
+  return /^\\\\/.test(s) || /^file:\/\/[^/]/i.test(s) || /\0/.test(s);
+}
+
+/* Resolve a query-supplied path to a vetted local regular file.
+ * Throws {statusCode} errors; the caller turns them into JSON replies. */
+async function vetFile(absPath) {
+  if (!absPath) { const e = new Error('Missing path'); e.statusCode = 400; throw e; }
+  if (isRemoteSharePath(absPath)) { const e = new Error('Remote share path blocked'); e.statusCode = 403; throw e; }
+  if (isSensitivePath(absPath)) { const e = new Error('Sensitive file blocked'); e.statusCode = 403; throw e; }
+  let real;
+  try {
+    real = await fs.promises.realpath(absPath);
+  } catch (e) {
+    const err = new Error('File not found'); err.statusCode = 404; throw err;
+  }
+  if (isSensitivePath(real)) { const e = new Error('Sensitive file blocked'); e.statusCode = 403; throw e; }
+  const st = await fs.promises.stat(real).catch(() => null);
+  if (!st || !st.isFile()) { const e = new Error('Not a regular file'); e.statusCode = 400; throw e; }
+  return { real, st };
+}
+
+/* Trim a trailing incomplete UTF-8 sequence so sliced text never ends in
+ * U+FFFD when a multibyte char straddles the slice boundary. */
+function trimBrokenUtf8Tail(buf) {
+  const len = buf.length;
+  if (len < 4) return len;
+  let cont = 0;
+  let i = len - 1;
+  while (i >= 0 && cont < 3 && (buf[i] & 0xc0) === 0x80) { cont++; i--; }
+  if (i < 0) return len;
+  const lead = buf[i];
+  if (lead < 0x80) return len;
+  let want = 0;
+  if (lead >= 0xc2 && lead <= 0xdf) want = 2;
+  else if (lead >= 0xe0 && lead <= 0xef) want = 3;
+  else if (lead >= 0xf0 && lead <= 0xf4) want = 4;
+  else return len;
+  return 1 + cont < want ? i : len;
+}
+
+async function readHeadSlice(absPath, offset, maxBytes) {
+  const { real, st } = await vetFile(absPath);
+  const off = Math.min(Math.max(Math.floor(Number(offset) || 0), 0), Math.max(st.size - 1, 0));
+  const cap = Math.min(Math.max(Math.floor(Number(maxBytes) || DEFAULT_HEAD_BYTES), 1), MAX_TEXT_SLICE_BYTES);
+  const avail = Math.max(st.size - off, 0);
+  const want = Math.min(avail, cap);
+  const buf = Buffer.alloc(want);
+  const fh = await fs.promises.open(real, 'r');
+  let got = 0;
+  try {
+    if (want > 0) got = (await fh.read(buf, 0, want, off)).bytesRead;
+  } finally {
+    await fh.close();
+  }
+  const slice = buf.subarray(0, got);
+  // binary sniff: a NUL in the probed head says "don't hand this to a <pre>"
+  let hasNul = false;
+  const probe = Math.min(slice.length, BINARY_PROBE_BYTES);
+  for (let i = 0; i < probe; i++) if (slice[i] === 0) { hasNul = true; break; }
+  const moreLeft = off + got < st.size;
+  let textLen = got;
+  if (!hasNul && moreLeft) textLen = trimBrokenUtf8Tail(slice);
+  const clean = slice.subarray(0, textLen);
+  return {
+    real, st, buffer: clean, hasNul, offset: off,
+    truncated: off + textLen < st.size,
+    nextOffset: off + textLen < st.size ? off + textLen : null,
+  };
+}
+
+/* Single-range `bytes=` parsing (suffix / start-end / open-end); multi-range
+ * requests collapse to the first spec — media players never need more. */
+function parseRange(header, total) {
+  if (!header || !header.startsWith('bytes=')) return null;
+  if (total <= 0) return { unsat: true };
+  const spec = header.slice(6).split(',')[0].trim();
+  const m = /^(\d*)-(\d*)$/.exec(spec);
+  if (!m || (!m[1] && !m[2])) return { unsat: true };
+  let start, end;
+  if (!m[1]) {
+    const suffix = parseInt(m[2], 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { unsat: true };
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = parseInt(m[1], 10);
+    end = m[2] !== '' ? parseInt(m[2], 10) : total - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+      return { unsat: true };
+    }
+    end = Math.min(end, total - 1);
+  }
+  return { start, end, length: end - start + 1 };
+}
+
+function tokenEquals(expectedHex, given) {
+  if (typeof given !== 'string' || given.length !== expectedHex.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expectedHex, 'utf8'), Buffer.from(given, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+const FALLBACK_PAGE = (title, msg) =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
+  `<body style="font:14px/1.6 ui-monospace,monospace;background:#101713;color:#d7e2dc;padding:40px">` +
+  `<h1 style="font-size:16px">zcode-prism omni</h1><p>${msg}</p></body>`;
+
+export class OmniGateway {
+  constructor({ workbenchRenderer } = {}) {
+    this.token = crypto.randomBytes(32).toString('hex');
+    this.srv = null;
+    this.port = 0;
+    this.baseUrl = '';
+    this.sockets = new Set();
+    this.renderWorkbench = workbenchRenderer || null;
+    this.hits = 0; // total requests served since start (diagnostics/tests)
+    this._wbPromise = null;
+  }
+
+  get running() {
+    return Boolean(this.srv && this.port > 0);
+  }
+
+  info() {
+    return { ok: this.running, baseUrl: this.baseUrl, token: this.token, port: this.port, version: OMNI_GATEWAY_VERSION, hits: this.hits };
+  }
+
+  async start() {
+    if (this.running) return this.info();
+    const srv = http.createServer((req, res) => {
+      this._handle(req, res).catch(() => {
+        try { if (!res.headersSent) { res.writeHead(500); res.end(); } else res.destroy(); } catch {}
+      });
+    });
+    srv.on('connection', (s) => {
+      this.sockets.add(s);
+      s.on('close', () => this.sockets.delete(s));
+    });
+    await new Promise((resolve, reject) => {
+      srv.once('error', reject);
+      srv.listen(0, '127.0.0.1', () => resolve());
+    });
+    this.srv = srv;
+    this.port = srv.address().port;
+    this.baseUrl = `http://127.0.0.1:${this.port}`;
+    return this.info();
+  }
+
+  async stop() {
+    const srv = this.srv;
+    this.srv = null;
+    this.port = 0;
+    this.baseUrl = '';
+    for (const s of this.sockets) { try { s.destroy(); } catch {} }
+    this.sockets.clear();
+    if (srv) await new Promise((r) => srv.close(() => r()));
+  }
+
+  _authed(req, url) {
+    const q = url.searchParams.get('token') || '';
+    const h = String(req.headers['x-zprism-token'] || '').trim();
+    return tokenEquals(this.token, h || q);
+  }
+
+  _json(res, code, obj, extra = {}) {
+    if (res.headersSent) return;
+    const body = Buffer.from(JSON.stringify(obj), 'utf8');
+    res.writeHead(code, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      ...extra,
+    });
+    res.end(body);
+  }
+
+  async _handle(req, res) {
+    try {
+      this.hits++;
+      // loopback discipline: the Host header must name this exact listener
+      const host = String(req.headers.host || '').trim().toLowerCase();
+      if (host !== `127.0.0.1:${this.port}` && host !== '127.0.0.1') {
+        return this._json(res, 403, { ok: false, error: 'Bad host' });
+      }
+      const url = new URL(req.url, this.baseUrl || 'http://127.0.0.1');
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+      }
+      if (!this._authed(req, url)) {
+        return this._json(res, 401, { ok: false, error: 'Unauthorized' });
+      }
+
+      const route = url.pathname;
+      if (route === '/health') {
+        return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION });
+      }
+
+      if (route === '/meta') {
+        return await this._meta(req, res, url);
+      }
+      if (route === '/stream') {
+        return await this._stream(req, res, url);
+      }
+      if (route === '/viewer') {
+        return await this._viewer(req, res, url);
+      }
+      return this._json(res, 404, { ok: false, error: 'No such route' });
+    } catch (err) {
+      const code = err && err.statusCode ? err.statusCode : 500;
+      return this._json(res, code, { ok: false, error: (err && err.message) || 'Internal error' });
+    }
+  }
+
+  async _meta(req, res, url) {
+    const raw = stripPathDecorations(url.searchParams.get('path') || '');
+    const headBytes = parseInt(url.searchParams.get('max') || '', 10) || DEFAULT_HEAD_BYTES;
+    const offset = parseInt(url.searchParams.get('offset') || '', 10) || 0;
+    let slice;
+    try {
+      slice = await readHeadSlice(raw, offset, headBytes);
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
+    }
+    const ext = path.extname(slice.real).toLowerCase();
+    const kind = detectKind(slice.real, lookupMime(slice.real, false));
+    // binary-ness: forced for stream-style kinds, else sniffed (NUL probe) —
+    // a text file with an unlisted extension must NOT flip to binary
+    const forcedBinary = kind === 'video' || kind === 'audio' || kind === 'pdf'
+      || (kind === 'image' && ext !== '.svg');
+    const isBinary = forcedBinary || slice.hasNul;
+    const payload = {
+      ok: true,
+      path: slice.real,
+      name: path.basename(slice.real),
+      ext,
+      size: slice.st.size,
+      mtimeMs: slice.st.mtimeMs,
+      mime: lookupMime(slice.real, isBinary),
+      binary: isBinary,
+      kind,
+    };
+    if (!isBinary) {
+      payload.text = slice.buffer.toString('utf8');
+      payload.truncated = slice.truncated;
+      payload.nextOffset = slice.nextOffset;
+    }
+    return this._json(res, 200, payload);
+  }
+
+  async _stream(req, res, url) {
+    const raw = stripPathDecorations(url.searchParams.get('path') || '');
+    let vetted;
+    try {
+      vetted = await vetFile(raw);
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
+    }
+    const { real, st } = vetted;
+    const ext = path.extname(real).toLowerCase();
+    const mime = lookupMime(real, true);
+    const base = {
+      'Content-Type': mime,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, max-age=0, must-revalidate',
+      'Referrer-Policy': 'no-referrer',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Range, Content-Length',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    // raw navigation on executable-ish surfaces must never run: serve as
+    // inert bytes (CSP `sandbox` strips scripts and same-origin)
+    if (ext === '.html' || ext === '.htm' || ext === '.svg' || ext === '.xml') {
+      base['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    }
+    const range = parseRange(req.headers.range, st.size);
+    if (range && range.unsat) {
+      res.writeHead(416, { ...base, 'Content-Range': `bytes */${st.size}`, 'Content-Length': 0 });
+      return void res.end();
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...base,
+        'Content-Range': `bytes ${range.start}-${range.end}/${st.size}`,
+        'Content-Length': range.length,
+      });
+      if (req.method === 'HEAD') return void res.end();
+      return this._pipe(res, real, { start: range.start, end: range.end });
+    }
+    res.writeHead(200, { ...base, 'Content-Length': st.size });
+    if (req.method === 'HEAD' || st.size === 0) return void res.end();
+    return this._pipe(res, real, {});
+  }
+
+  _pipe(res, real, opts) {
+    const rs = fs.createReadStream(real, opts);
+    const cleanup = () => { if (!rs.destroyed) rs.destroy(); };
+    res.on('close', cleanup);
+    rs.on('error', () => {
+      cleanup();
+      try { if (!res.headersSent) this._json(res, 500, { ok: false, error: 'Read error' }); else res.destroy(); } catch {}
+    });
+    rs.pipe(res);
+  }
+
+  async _viewer(req, res, url) {
+    const raw = stripPathDecorations(url.searchParams.get('path') || '');
+    const kindReq = String(url.searchParams.get('kind') || 'auto').toLowerCase();
+    const lineStart = parseInt(url.searchParams.get('lineStart') || '', 10) || null;
+    const lineEnd = parseInt(url.searchParams.get('lineEnd') || '', 10) || null;
+    let vetted = null;
+    if (raw) {
+      try {
+        vetted = await vetFile(raw);
+      } catch (err) {
+        return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
+      }
+    }
+    if (!vetted) return this._json(res, 400, { ok: false, error: 'Missing path' });
+    const { real, st } = vetted;
+    const ext = path.extname(real).toLowerCase();
+    const kind = kindReq && kindReq !== 'auto' ? kindReq : detectKind(real, lookupMime(real, false));
+    const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
+    const ctx = {
+      version: OMNI_GATEWAY_VERSION,
+      gateway: this.baseUrl,
+      token: this.token,
+      path: real,
+      name: path.basename(real),
+      ext,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      mime: lookupMime(real, false),
+      kind,
+      lineStart,
+      lineEnd,
+      theme,
+      lang: 'zh-CN',
+      metaUrl: `${this.baseUrl}/meta?token=${encodeURIComponent(this.token)}&path=${encodeURIComponent(real)}`,
+      streamUrl: `${this.baseUrl}/stream?token=${encodeURIComponent(this.token)}&path=${encodeURIComponent(real)}`,
+    };
+    let html;
+    try {
+      if (typeof this.renderWorkbench === 'function') {
+        html = await Promise.resolve(this.renderWorkbench(ctx));
+      } else {
+        if (!this._wbPromise) {
+          this._wbPromise = import(path.join(APP_DIR, 'omni-workbench.mjs')).catch(() => null);
+        }
+        const wb = await this._wbPromise;
+        html = wb && typeof wb.renderWorkbenchHtml === 'function' ? wb.renderWorkbenchHtml(ctx) : null;
+      }
+    } catch {
+      html = null;
+    }
+    if (!html) {
+      html = FALLBACK_PAGE(ctx.name, `${ctx.kind} · ${ctx.path}`);
+    }
+    const body = Buffer.from(String(html), 'utf8');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      // the page is fully inline: one script, one style, same-origin fetches
+      // to the gateway only — no remote code paths
+      'Content-Security-Policy':
+        "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; " +
+        "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data: blob:; " +
+        "connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'",
+    });
+    if (req.method === 'HEAD') return void res.end();
+    res.end(body);
+  }
+}
