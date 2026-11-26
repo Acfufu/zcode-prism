@@ -9,6 +9,8 @@
     "omniModule": "\"on\" = run the local streaming gateway and activate bare URL/path links in chat (v0.5 omni workbench) | \"off\" = no gateway, no link activation",
     "linkTarget": "\"panel\" = open the workbench in an in-app floating panel (auto-degrades to the browser if the iframe route is blocked) | \"external\" = always the system browser",
     "contextCapacity": "optional {\"<model-prefix>\": tokens} overrides for the context vial capacity; default 1048576 (GLM-5.x 1M family config limit)",
-    "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>"
-  }
+    "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>",
+    "thoughtModel": "null = glm-5.3-flash (coding-plan endpoint, thinking disabled) for the GLM subtitle engine; override with any coding-plan model id if needed"
+  },
+  "thoughtModel": null
 }

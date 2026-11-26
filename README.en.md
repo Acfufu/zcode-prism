@@ -6,12 +6,12 @@
 
 **Optical enhancement suite for the ZCode desktop app**
 
-Three theme presets · Dual light/dark scopes · Live quota HUD · 1M context vial · EFFORT strip · Workbench enhancements · Omni file viewer
+Three theme presets · Dual light/dark scopes · Live quota HUD · 1M context vial · EFFORT strip · Workbench enhancements · Omni file viewer · Thought subtitles
 
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**Changelog**](./CHANGELOG.md) · [**Issues**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.5.7-0f172a?style=flat-square" alt="Version 0.5.7" />
+  <img src="https://img.shields.io/badge/Version-0.6.3-0f172a?style=flat-square" alt="Version 0.6.3" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -43,6 +43,7 @@ Three theme presets · Dual light/dark scopes · Live quota HUD · 1M context vi
 - **EFFORT strip**: bridges the host's native "thinking effort" slider — a HUD row shows the current level, clicking cycles low → high → max, and a `__zprism.effort` API is exposed.
 - **A smoother workbench**: session outline popover with keyword filter, `Alt+↑` / `Alt+↓` turn jumps, manual code-block folding (sticky bar + fold-signature memory that survives restarts and streaming re-renders), adjustable fold threshold.
 - **Omni file viewer**: file paths / URLs in the conversation are highlighted and clickable, with a right-click menu (open in viewer / copy path / insert as `@` reference); backed by a local streaming gateway with frozen-header CSV/TSV/JSONL tables, native video/audio/image/PDF viewing, and an in-app floating panel or the system browser.
+- **Thought subtitles (immersive / bilingual)**: live translated captions for the model's reasoning — the host only renders thinking while it streams, so prism diffs the rolling ticker, chunks at sentence boundaries and translates via the local gateway; a caption is anchored under the thinking row (bilingual original+translation / immersive translation-only). Defaults to a free MT engine (zero config, zero quota), switchable to a GLM engine (the key never leaves the daemon); CJK thinking skips automatically.
 - **Versioned hot upgrades**: payload changes never require restarting the app — the daemon unmounts the old script and re-injects by version. Fifteen production upgrades since v0.2.0, zero restarts.
 - **Light, fast, well-behaved**: zero npm dependencies, pure Node + Chrome DevTools Protocol; the local gateway listens on a `127.0.0.1` random port only; activation requires an explicit one-time consent dialog; `prismctl pause` or full uninstall anytime.
 
@@ -77,7 +78,7 @@ Bare links, `@` references, `file://` URLs and `path#L10-L20` line suffixes are 
 <details>
 <summary><strong>Technical details: architecture, security boundaries & test coverage (click to expand)</strong></summary>
 
-**zcode-prism (`v0.5.7`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic:
+**zcode-prism (`v0.6.3`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic, now including live thought-subtitle translation:
 
 - **Three-part architecture**: `daemon.mjs` (launchd state machine: watch → consent → gentle restart with `--remote-debugging-port=0` → port discovery → attach → inject → push data every minute) + `payload/boot.js` (idempotent injected payload: theme engine / HUD / vial / workbench / Omni module) + `omni.mjs` (local streaming gateway: `127.0.0.1` random port + 32-byte token + `Range 206` streaming + viewer single page).
 - **Theme engine**: the host renderer ships 247 shadcn-style semantic CSS variables (`--color-*`); a theme is a scoped variable override (`html.dark[data-zprism-theme="x"]`), with the injected `<style>` winning the cascade by ordering. Dark / light presets are remembered independently and follow the host's scheme flip via `MutationObserver`.
@@ -173,7 +174,7 @@ node app/tools/uitest-v05.mjs          # v0.5 live regression, 24 items (needs t
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.5.7},
+  version      = {0.6.3},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

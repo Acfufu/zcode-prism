@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { translateText, MAX_INFLIGHT } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const OMNI_GATEWAY_VERSION = '0.5.0';
+export const OMNI_GATEWAY_VERSION = '0.6.0';
 
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
@@ -230,13 +231,20 @@ const FALLBACK_PAGE = (title, msg) =>
   `<h1 style="font-size:16px">zcode-prism omni</h1><p>${msg}</p></body>`;
 
 export class OmniGateway {
-  constructor({ workbenchRenderer } = {}) {
+  constructor({ workbenchRenderer, translate } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     this.srv = null;
     this.port = 0;
     this.baseUrl = '';
     this.sockets = new Set();
     this.renderWorkbench = workbenchRenderer || null;
+    /* thought-subtitle translation (v0.6): { glmApiKey, glmModel, allowMock,
+     * fetchImpl? } — fetchImpl is a test seam (offline suites stub the
+     * engines); production omits it and the engines use globalThis.fetch.
+     * null → POST /api/translate answers 403 (feature off). */
+    this.translate = translate || null;
+    this.thoughtInflight = 0;
+    this.thoughtStats = { served: 0, errors: 0, busy: 0 };
     this.hits = 0; // total requests served since start (diagnostics/tests)
     this._wbPromise = null;
   }
@@ -309,14 +317,20 @@ export class OmniGateway {
         return this._json(res, 403, { ok: false, error: 'Bad host' });
       }
       const url = new URL(req.url, this.baseUrl || 'http://127.0.0.1');
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        return this._json(res, 405, { ok: false, error: 'Method not allowed' });
-      }
       if (!this._authed(req, url)) {
         return this._json(res, 401, { ok: false, error: 'Unauthorized' });
       }
 
       const route = url.pathname;
+      // the one POST route (thought subtitles); everything else stays GET/HEAD
+      if (route === '/api/translate') {
+        if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+        return await this._apiTranslate(req, res);
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+      }
+
       if (route === '/health') {
         return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION });
       }
@@ -334,6 +348,62 @@ export class OmniGateway {
     } catch (err) {
       const code = err && err.statusCode ? err.statusCode : 500;
       return this._json(res, code, { ok: false, error: (err && err.message) || 'Internal error' });
+    }
+  }
+
+  /* POST /api/translate — thought-subtitle translation. Body (JSON, ≤32KB):
+   * { text, target?, engine? }. Engine-side only: API keys never leave the
+   * daemon. Gateway-wide concurrency cap keeps a streaming burst from
+   * stampeding the upstream engines. */
+  _readBody(req, cap = 32 * 1024) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      let over = false;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > cap) { over = true; return; } // drain the rest; reply after end
+        if (!over) chunks.push(c);
+      });
+      req.on('end', () => {
+        if (over) { const e = new Error('Body too large'); e.statusCode = 413; reject(e); return; }
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+      req.on('error', reject);
+    });
+  }
+
+  async _apiTranslate(req, res) {
+    if (!this.translate) return this._json(res, 403, { ok: false, error: 'Translate disabled' });
+    let body;
+    try {
+      body = JSON.parse(await this._readBody(req) || '{}');
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: 'Bad JSON body' });
+    }
+    if (this.thoughtInflight >= MAX_INFLIGHT) {
+      this.thoughtStats.busy++;
+      return this._json(res, 429, { ok: false, error: 'Busy' });
+    }
+    this.thoughtInflight++;
+    try {
+      const out = await translateText({
+        text: body.text,
+        target: body.target,
+        engine: body.engine,
+        allowMock: this.translate.allowMock === true,
+        glmApiKey: this.translate.glmApiKey,
+        glmModel: this.translate.glmModel,
+        fetchImpl: this.translate.fetchImpl,
+      });
+      this.thoughtStats.served++;
+      return this._json(res, 200, { ok: true, ...out });
+    } catch (err) {
+      this.thoughtStats.errors++;
+      const code = err && err.statusCode ? err.statusCode : 502;
+      return this._json(res, code, { ok: false, error: (err && err.message) || 'Translate failed' });
+    } finally {
+      this.thoughtInflight--;
     }
   }
 

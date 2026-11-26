@@ -14,8 +14,17 @@
 ### 计划中
 - 检视台深化：视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览
 - Omni 相对路径链接的 workspace 解析（待探明宿主 workspace root 获取通道）
-- 思考转译（沉浸 / 双语对照）对齐上游
 - MCP iframe 侧注入（独立 target）
+
+## [0.6.3] - 2026-11-26
+
+### 新增 — 思考字幕（思考转译 v1，沉浸 / 双语；v0.6.0 → v0.6.3 四度热升级）
+- **实时思考字幕**：宿主的推理块只在流式期间存在（`data-reasoning-streaming-text` 单行滚动 ticker，段结束整块卸载），prism 每 350ms 差分捕获滚动窗口的新增尾部（最大后缀/前缀重叠，8 字符信任阈值防误并），句界分块（~600 字符 + 900ms 空闲冲刷 + 段尾冲刷）送翻译，在 ticker 行下方锚定一行 prism 自有字幕（fixed 定位 portal，零 React DOM 篡改）：**双语** = 原文行 + 译文行，**沉浸** = 只译文；思考已是中文自动跳过（零请求零噪声）
+- **双引擎 daemon 侧翻译**（`translate.mjs`，净室重写）：`mt` = 免费 gtx 机器翻译（零配置零配额，默认）；`glm` = coding-plan 端点 chat completions（复用配额监控已读的同一把 key，`thinking: disabled` 防翻译自烧推理配额）——**key 永不出 daemon**，页面只见译文；网关并发 ≤2，429 背压；引擎端哈希缓存（LRU 2000）+ 页面 LS 缓存（djb2 双签名，FIFO 300）
+- **网关新路由** `POST /api/translate`（令牌鉴权 + Host 钉死沿用 Omni 通道；翻译关闭态 403；mock 引擎仅测试构造器放行；413/400 体量与内容守卫）
+- **设置面**：HUD ⚙ 面板新增「字幕」(双语→沉浸→关) 与「引擎」(MT↔GLM) 两个循环钮，LS 持久化；API `__zprism.thought`（get / set / cycle / setEngine / stats 含 lastError 传输诊断 / scan）
+- **韧性**：死网关 4 连败自动弃守（段级复位），恢复即续；迟到的翻译响应不复活已隐藏字幕（可见性门）；`UNMOUNT` 清单补 `#zprism-thought-style` sweep-all
+- **热升级途中修**：idle 冲刷原挂在「ticker 有变化」分支内，流一冻结余量永不冲刷（改为每 tick 检查）；补 `stats.lastError` 传输诊断位
 
 ## [0.5.7] - 2026-11-26
 

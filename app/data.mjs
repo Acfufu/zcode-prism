@@ -14,7 +14,7 @@ const USAGE_DB = process.env.ZPRISM_USAGE_DB || join(homedir(), '.zcode', 'cli',
 /* ---- credentials ----------------------------------------------------- */
 
 let _creds = null;
-function credentials() {
+export function credentials() {
   if (_creds) return _creds;
   const raw = JSON.parse(readFileSync(V2_CONFIG, 'utf8'));
   const prov = raw?.provider || {};

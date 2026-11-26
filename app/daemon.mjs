@@ -18,7 +18,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, isCdpAlive, mainRendererPages } from './cdp.mjs';
-import { fetchQuota, fetchUsage, fetchContext, setCapacityOverride } from './data.mjs';
+import { fetchQuota, fetchUsage, fetchContext, setCapacityOverride, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -54,7 +54,7 @@ const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] |
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
-  "document.querySelectorAll('#zprism-omni-style').forEach(function(el){el.remove();});" +
+  "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'document.querySelectorAll("diffs-container").forEach(function(h){var sr=h.shadowRoot;if(!sr)return;' +
@@ -90,11 +90,23 @@ function dataPayload() {
   return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, ts: Date.now() });
 }
 
-/* omni: local streaming gateway (v0.5). Lives for the daemon's lifetime; the
- * renderer payload gets baseUrl+token re-pushed every data cycle (a daemon
- * restart mints a fresh port/token, and a stale cached token must not
- * survive in the page). `omniModule: "off"` in config.json disables both. */
-const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({});
+/* omni: local streaming gateway (v0.5) + thought-subtitle translation
+ * (v0.6). Lives for the daemon's lifetime; the renderer payload gets
+ * baseUrl+token re-pushed every data cycle (a daemon restart mints a fresh
+ * port/token, and a stale cached token must not survive in the page).
+ * `omniModule: "off"` in config.json disables both. The GLM translation
+ * engine reuses the coding-plan key the quota monitor already reads — the
+ * key stays daemon-side, the page only ever sees translations. */
+function translateOpts() {
+  try {
+    const { apiKey } = credentials();
+    return { glmApiKey: apiKey, glmModel: config.thoughtModel, allowMock: false };
+  } catch (e) {
+    log('translate: glm engine unavailable (', e.message, '); mt only');
+    return { allowMock: false };
+  }
+}
+const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({ translate: translateOpts() });
 
 function omniPayload() {
   if (!omniGateway || !omniGateway.running) return 'null';
