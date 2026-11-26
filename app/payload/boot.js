@@ -9,11 +9,13 @@
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.4.1';
+  var PRISM_VERSION = '0.4.3';
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
   var LS_HUD_POS_KEY = '__zprism-hud-pos';
   var LS_HUD_HIDDEN_KEY = '__zprism-hud-hidden';
+  var LS_WB_FOLDMEMO_KEY = '__zprism-wb-foldmemo'; // content-signature fold memory (v0.4.2)
+  var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
   var USAGE_URL = 'https://z.ai/manage-apikey/subscription'; // host's own "manage plan" link
 
   /* ---- theme presets ------------------------------------------------ */
@@ -413,6 +415,8 @@
       '#zprism-hud .zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center}' +
       '#zprism-hud .zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;width:36px;text-transform:uppercase}' +
+      '#zprism-hud .zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;' +
+      'min-width:44px;text-align:center;font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 8px;border-radius:5px;' +
       'font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.6;color:inherit}' +
       '#zprism-hud .zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}';
@@ -461,6 +465,10 @@
       var open = panel.style.display === 'none';
       if (open) {
         panel.innerHTML = themeButtons() +
+          '<div class="zp-scoperow"><span class="zp-scope" title="code fold threshold (rendered height)">fold</span>' +
+          '<button class="zp-th" id="zp-fmin-dec" title="lower fold threshold">−</button>' +
+          '<span class="zp-fminval" id="zp-fmin-val">' + wbFoldMin + 'px</span>' +
+          '<button class="zp-th" id="zp-fmin-inc" title="raise fold threshold">+</button></div>' +
           '<button class="zp-hide" id="zp-hidebtn">hide HUD</button>';
         var kids = panel.querySelectorAll('.zp-th');
         for (var i = 0; i < kids.length; i++) {
@@ -477,6 +485,17 @@
         }
         panel.querySelector('#zp-hidebtn').addEventListener('click', function () {
           window.__zprism.hide();
+        });
+        // fold threshold stepper (±60px, clamped by wbSetFoldMin)
+        var fminShow = function () {
+          var el = panel.querySelector('#zp-fmin-val');
+          if (el) el.textContent = wbFoldMin + 'px';
+        };
+        panel.querySelector('#zp-fmin-dec').addEventListener('click', function () {
+          wbSetFoldMin(wbFoldMin - 60); fminShow();
+        });
+        panel.querySelector('#zp-fmin-inc').addEventListener('click', function () {
+          wbSetFoldMin(wbFoldMin + 60); fminShow();
         });
       }
       panel.style.display = open ? 'grid' : 'none';
@@ -732,14 +751,64 @@
    * skipped before mount are learned only when scrolled through; while the
    * current turn streams the host force-follows the bottom and overrides
    * programmatic scrolls (jumps included) until the stream settles. */
-  var WB_FOLD_MIN_HEIGHT = 360; // px of rendered code height
-  var wbTurns = new Map(); // data-row-id -> { id, text }
+  /* v0.4.2 hardening: the fold threshold is user-adjustable (HUD settings),
+   * and fold state is remembered by CONTENT signature — the host rebuilds
+   * diffs-container shadow roots while a turn streams (per-node state dies
+   * with them), so a fold is re-applied whenever a block with the same code
+   * text re-appears. Memory persists in localStorage (survives restarts),
+   * FIFO-capped. Blocks with identical content fold as one. */
+  var wbFoldMin = 360; // fold threshold, rendered code height in px
+  var wbFoldMemo = new Set();
+  /* LS is the shared source of truth: same-version payload copies can be
+   * co-resident (a test's unmount/boot racing a daemon tick) and each holds
+   * its own closure state — reloading both settings on every harvest makes
+   * copies converge instead of fighting (one creates the bar, the next
+   * removes it). */
+  function wbReloadPersisted() {
+    try {
+      var v = parseInt(localStorage.getItem(LS_WB_FOLDMIN_KEY), 10);
+      if (v >= 120 && v <= 2000) wbFoldMin = v;
+    } catch (e) {}
+    try {
+      var arr = JSON.parse(localStorage.getItem(LS_WB_FOLDMEMO_KEY) || '[]');
+      wbFoldMemo = new Set(Array.isArray(arr) ? arr.filter(function (s) { return typeof s === 'string'; }) : []);
+    } catch (e) {}
+  }
+  wbReloadPersisted();
+  function wbSetFoldMin(px) {
+    px = Math.round(Number(px));
+    if (!isFinite(px)) return wbFoldMin;
+    wbFoldMin = Math.max(120, Math.min(2000, px));
+    try { localStorage.setItem(LS_WB_FOLDMIN_KEY, String(wbFoldMin)); } catch (e) {}
+    wbScheduleHarvest();
+    return wbFoldMin;
+  }
+  function wbSig(pre) {
+    // djb2 over head+tail sample plus full length (cheap, stable across
+    // shadow-root rebuilds; streaming partial renders hash differently until
+    // the text settles — by design)
+    var t = String(pre.textContent || '');
+    var s = t.slice(0, 8192) + (t.length > 8192 ? t.slice(-1024) : '');
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return h + ':' + t.length;
+  }
+  function wbMemoFold(sig, folded) {
+    if (folded) { wbFoldMemo.delete(sig); wbFoldMemo.add(sig); } // refresh recency
+    else wbFoldMemo.delete(sig);
+    var keep = Array.from(wbFoldMemo);
+    if (keep.length > 400) keep = keep.slice(keep.length - 400);
+    wbFoldMemo = new Set(keep);
+    try { localStorage.setItem(LS_WB_FOLDMEMO_KEY, JSON.stringify(keep)); } catch (e) {}
+  }
+
+  var wbTurns = new Map(); // data-row-id -> { id, text, nav? }
   var wbConvKey = null;
   var wbLastJumpId = null;
   var wbHarvestTimer = 0;
   var wbBoundTimeline = null;
   var wbShadowSheet = null;
-  var wbStats = { folds: 0, jumps: 0 };
+  var wbStats = { folds: 0, jumps: 0, restores: 0 };
 
   var wbEsc = function (s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -786,8 +855,13 @@
         try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.concat(sheet); } catch (e) { continue; }
       }
       var bar = sr.querySelector('[data-zprism-owned].zp-wbar');
-      var h = Math.round(pre.getBoundingClientRect().height);
-      if (h < WB_FOLD_MIN_HEIGHT) {
+      /* Tallness must be FOLD-AGNOSTIC: a folded block clamps at 176px, so
+       * rect height alone reads "short" and the next harvest would strip the
+       * bar AND the user's fold — then the pass after that re-folds it
+       * (oscillation; this is also what silently ate user folds in v0.4.1).
+       * scrollHeight sees through the overflow:hidden clamp. */
+      var h = Math.max(pre.scrollHeight, Math.round(pre.getBoundingClientRect().height));
+      if (h < wbFoldMin) {
         if (bar) bar.remove();
         pre.classList.remove('zp-wfold');
         continue;
@@ -804,9 +878,17 @@
           if (!p || !p.isConnected || p.tagName !== 'PRE') return;
           var folded = p.classList.toggle('zp-wfold');
           b.textContent = folded ? '▴ expand' : '▾ fold';
+          wbMemoFold(wbSig(p), folded); // remember by content, not by node
           if (folded) wbStats.folds++;
         });
         pre.insertAdjacentElement('beforebegin', bar); // pre sits directly under the shadowRoot
+      }
+      // rebuilt shadow root (streaming re-render / fresh mount): re-apply the
+      // user's remembered fold before the label below syncs to it
+      var sig = wbSig(pre);
+      if (wbFoldMemo.has(sig) && !pre.classList.contains('zp-wfold')) {
+        pre.classList.add('zp-wfold');
+        wbStats.restores++;
       }
       var want = pre.classList.contains('zp-wfold') ? '▴ expand' : '▾ fold';
       if (bar.textContent !== want) bar.textContent = want;
@@ -817,12 +899,34 @@
     }
   }
 
+  /* Host's turn navigator renders its dots lazily — often zero labeled nodes
+   * (and sometimes no navigator at all in this view), so this is strictly
+   * opportunistic: when ANY navigator on the page carries labeled items AND
+   * the count matches the registry, labels map by index (dots are in
+   * conversation order, registry sorts by row id) and become fallback copy
+   * for outline entries. Otherwise stale nav text is dropped. */
+  function wbNavLabels() {
+    var navs = document.querySelectorAll('[data-testid="v4-turn-navigator"]');
+    for (var i = 0; i < navs.length; i++) {
+      var labeled = navs[i].querySelectorAll('[aria-label]');
+      if (!labeled.length) continue;
+      var arr = [];
+      for (var j = 0; j < labeled.length; j++) {
+        arr.push(String(labeled[j].getAttribute('aria-label') || '')
+          .replace(/^(jump to|go to|跳转到|前往)\s*[:：]?\s*/i, ''));
+      }
+      return arr;
+    }
+    return null;
+  }
+
   function wbHarvest() {
     wbHarvestTimer = 0;
     // stale-payload sentinel: after a hot upgrade the old copy's document
     // observers/intervals keep firing — stay inert unless we own the API
     var api = window.__zprism;
     if (!api || api.version !== PRISM_VERSION) return;
+    wbReloadPersisted(); // converge with sibling copies + other tabs of state
     var conv = wbConv();
     if (!conv) return;
     var key = wbSessionKey();
@@ -837,6 +941,13 @@
       // labels (copy/edit…) would pollute the outline text
       var bubble = r.querySelector('[data-v4-user-input-bubble]');
       wbTurns.set(id, { id: id, text: String((bubble || r).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90) });
+    }
+    var nav = wbNavLabels();
+    if (nav && nav.length === wbTurns.size) {
+      var list = wbTurnList();
+      for (var k = 0; k < list.length; k++) list[k].nav = nav[k] || null;
+    } else {
+      wbTurns.forEach(function (t) { delete t.nav; });
     }
     wbBindTimeline();
     wbSyncCodeBlocks(conv);
@@ -954,9 +1065,13 @@
     var html = [];
     for (var i = 0; i < turns.length; i++) {
       var t = turns[i];
-      if (filter && t.text.toLowerCase().indexOf(filter) < 0) continue;
-      html.push('<div class="zp-w-item' + (i === cur ? ' cur' : '') + '" data-id="' + t.id + '">' +
-        '<span class="zp-w-n">' + (i + 1) + '</span><span class="zp-w-t">' + wbEsc(t.text || '(prompt)') + '</span></div>');
+      var txt = t.text || t.nav || '(prompt)';
+      if (filter && txt.toLowerCase().indexOf(filter) < 0) continue;
+      // tooltip prefers whichever copy is richer (navigator label vs bubble)
+      var tip = (t.text || '').length >= (t.nav || '').length ? (t.text || t.nav) : t.nav;
+      html.push('<div class="zp-w-item' + (i === cur ? ' cur' : '') + '" data-id="' + t.id + '"' +
+        (tip ? ' title="' + wbEsc(tip) + '"' : '') + '>' +
+        '<span class="zp-w-n">' + (i + 1) + '</span><span class="zp-w-t">' + wbEsc(txt) + '</span></div>');
     }
     var list = pop.querySelector('#zp-w-list');
     if (list) list.innerHTML = html.length ? html.join('') : '<div class="zp-w-empty">no matching turns</div>';
@@ -1124,10 +1239,12 @@
     wb: {
       stats: wbStats,
       turns: function () {
-        return wbTurnList().map(function (t) { return { id: t.id, text: t.text }; });
+        return wbTurnList().map(function (t) { return { id: t.id, text: t.text, nav: t.nav || null }; });
       },
       jump: function (delta) { return wbJump(delta); },
       jumpTo: function (id) { return wbJumpTo(id); },
+      foldMin: function () { return wbFoldMin; },
+      setFoldMin: function (px) { return wbSetFoldMin(px); },
       sync: function () { wbHarvest(); return wbTurns.size; },
       outline: function (open) {
         var pop = document.getElementById('zprism-wb-outline');

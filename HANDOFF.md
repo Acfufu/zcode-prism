@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.4.1 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1 两度零重启):工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
+> **v0.4.3 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1→0.4.2→0.4.3 四度零重启):工作台加固——折叠态按内容签名持久化(扛流式重渲染)、折叠阈值可调(HUD 设置步进器)、大纲融合 navigator aria 文案(可用时)、**折叠块穿越 harvest 不再被剥(v0.4.1 静默丢折叠的修复)**。v0.4.1:工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文 + 工作台(大纲/跳转/代码折叠),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1 五度实战)。** v0.4 回归 18/18(生产活实例,含合成 diffs-container 确定性夹具)。存证 `app/evidence/`(v04-* / v03-* / live-* / probe-*)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1→0.4.2→0.4.3 七度实战)。** v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例,含合成 diffs-container 确定性夹具)。存证 `app/evidence/`(uitest-v043.log + logs/wb43-* / v04-* / v03-* / live-* / probe-*)。
 
 ## 快速上手
 
@@ -39,6 +39,7 @@ app/
 ├── tools/uitest-v02.mjs # v0.2 时代 16 项 UI 回归(历史存证;面板结构已被 v0.3 双作用域布局取代)
 ├── tools/uitest-v03.mjs # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/官方跳转/试管停靠与浮层/阈值色/竞态容忍断言)
 ├── tools/uitest-v04.mjs # 对活实例跑 18 项工作台回归(注册表/大纲/跳转/pulse/composer 守卫/折叠条/unmount shadow 清扫/重挂重建)
+├── tools/uitest-v043.mjs # 对活实例跑 26 项加固回归(签名记忆含 unmount→fresh boot 循环/折叠抗 harvest 不振荡/阈值 API+步进器/aria 融合与计数失配丢弃)
 ├── config.json         # {paused, theme};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
 └── evidence/           # HUD 三主题 + v0.2 新截图(面板/亮色作用域)+ 注入链/重启链日志
 ```
@@ -56,6 +57,8 @@ app/
 9. **(11-26)timeline 虚拟化 + navigator 懒渲染**:只挂首条用户行 + 尾部窗口(row id 过 190 而节点仅十来个);宿主自带 turn navigator(`v4-turn-navigator`,aria「对话问题导航」)的 dot 懒渲染(`data-rendered-item-count=0`,强制可见+hover 模拟都不出)→ 不可依赖。跳转/大纲走自建注册表 + 滚动搜索(滚动移动窗口使目标行挂载)。
 10. **(11-26)流式期间宿主强制吸底**:当前 turn 流式中,程序化滚动全被顶回(30 跳实测)——跳转/大纲在流式中不可靠,turn 结束后正常。
 11. **(11-26)注册型自定义元素坑**:`diffs-container` 的 shadow 可能在构造器挂好,外部 `attachShadow` 会抛——payload/测试代码必须 try/catch 回退用现成 `shadowRoot`。
+12. **(11-26)折叠几何:rect 高度会骗人,scrollHeight 只穿透内容裁剪**。折叠钳位(`max-height:176 + overflow:hidden`)下 `getBoundingClientRect()` 只见 176px;`scrollHeight` 能穿透**内容**裁剪(真实围栏块高度全由内容撑出,穿透有效),但穿透不了**盒子样式**的高度(fixture 曾用 `style="height:500px"` + 一行内容,折后 scrollHeight 仍 176——夹具必须内容撑高)。折叠块测高必须 `max(scrollHeight, rect.height)`,否则 harvest 判「不够高」→ 拆 bar 剥折叠 → 下轮恢复 → 无限振荡。
+13. **(11-26)同版本 payload 副本可共存且哨兵不设防**。测试手工 UNMOUNT+BOOT 与 daemon tick 相互竞速时,同文档可同时活两个同版本闭包——stale 哨兵(`api.version !== PRISM_VERSION`)只防**版本差**,同版本副本双双过哨兵、各自闭包状态漂移互拆(一个建 bar 另一个拆)。修复口径:**localStorage 是共享真源**,harvest 每轮重读 LS(阈值+折叠记忆),副本自动收敛;写路径只有 API/点击(写 LS+闭包)。
 
 ## ⚠ 事故记录(2026-11-25 04:24)
 
@@ -116,18 +119,29 @@ app/
 - **代码折叠吸顶条**:真 fixture 446→176px(maxH 176/overflow hidden/mask 渐隐);合成块确定性夹具 500→176;`▾ fold`↔`▴ expand` 标签翻转;吸顶条 sticky 生效、底色从 pre 采样跟随主题(root class 翻转 → harvest → 重采样);
 - **unmount shadow 清扫**:注入条/共享 sheet/`zp-wfold` 类全清,重挂后注册表与折叠条重建(boot 400ms 首次 harvest);
 - **回归 18/18**(`uitest-v04.log`,生产活实例;合成 diffs-container 夹具保证确定性,真实块做可跳过加分项);
-- **已知限制**:流式重渲染会重建 shadow(折叠态丢失,静止时开关正常);mount 前被跳过的 turn 只有滚过才进注册表;流式中跳转被吸底覆盖;折叠阈值按渲染高度(≥360px)而非行数(行数不可测,见事实 8);
+- **已知限制**:流式重渲染会重建 shadow(折叠态丢失,静止时开关正常——**丢折叠实为 harvest 量错钳位高度所致,已于 v0.4.3 修复**);mount 前被跳过的 turn 只有滚过才进注册表;流式中跳转被吸底覆盖;折叠阈值按渲染高度(≥360px)而非行数(行数不可测,见事实 8);
 - **陈旧载荷哨兵**:document 级监听/interval 挂版本号比较,热升级后旧副本自动怠工——防未来升级双绑定;
 - **测试坑**:合成 keydown 要派发到聚焦元素本身(派到 body 时 target≠composer,守卫测的是假路径);探针必须写 shadow 穿透版(querySelectorAll/textContent 全被骗,fixture 曾「查无」);合成 diffs-container 要 attachShadow 守卫(事实 11)且须挂在 conversation 内(sync 只扫会话范围)。
 
+## 验证记录(v0.4.2 + v0.4.3,2026-11-26,生产活实例)
+
+- **热升级链 0.4.1→0.4.2→0.4.3**:kickstart 零重启两度(0.4.2 中途发现振荡 bug 后 bump 0.4.3 修复,再次印证「boot.js 任何改动必须 bump 版本号」);
+- **折叠签名记忆**:折叠→replant(全新 shadow root+pre)→自动恢复折叠;UNMOUNT→fresh boot 循环后记忆仍生效(LS 持久化,重启 app 也活);unfold 后 replant 保持展开;签名为 djb2(头 8192+尾 1024 采样+全长),流式半成品内容哈希不同——设计使然,内容稳定后恢复;
+- **v0.4.1 静默丢折叠 bug 修复(重要)**:v0.4.1 用户手折的块,任何 harvest(200ms 防抖,流式期间不断触发)都会量到钳位后的 176px < 360 → 判「不够高」→ 拆 bar+剥折叠。当时测试在单个 JS turn 内完成 fold+断言+unfold,完全没暴露;生产表现即 HANDOFF 里那条已知限制「折叠态丢失」。0.4.3 改 `max(scrollHeight, rect.height)` 折叠无感测高,夹具回归 `folded block SURVIVES harvest passes` 实证;
+- **同版本副本共存战(事故+修复)**:首轮 23/24 复现 bar 忽有忽无;rect 探针抓到同毫秒 500/176 两次读数 + `distinctSheets=2` 实锤双闭包。修法见事实 13(LS 每轮重读);
+- **折叠阈值可调**:HUD 设置面板 `fold − 360px +` 步进器(±60,clamp 120–2000),LS 持久化;API `wb.foldMin()/setFoldMin()`;动态阈值测试(块高 H:H+80 拆 bar / H−80 还 bar / clamp 2000 / 还原 360);
+- **大纲融合 navigator aria**:当前视图 navigator 不存在(懒渲染/视图相关,事实 9 再证);合成 fixture(条目数=注册表数)→ 按序映射入 `turn.nav`,大纲 tooltip 取两者较长文案;计数失配/导航消失 → nav 文案丢弃不残留;
+- **回归 26/26 + v0.4 套件 18/18**(`uitest-v043.log`,生产活实例);
+- **已知限制更新**:流式重渲染仍重建 shadow,但折叠态由签名记忆恢复(流式中内容未稳时暂不恢复,稳定后下一轮 harvest 补上);折叠阈值语义 = 未折叠渲染高度,阈值调高会让已折叠但「不够高」的块连同 bar 一起被收(几何优先于记忆);折叠签名命中相同内容的块会一起折;
+- **测试坑(带教训)**:rect 探针 hook 在元素上,读取路径要穿透 shadow(`pre.__zpLog` 不是 `window.__zpRectLog`);`scrollHeight` 穿透不了盒子样式高度,夹具必须内容撑高(80 行代码 ~1600px);CDP 内联 eval 引号地狱——调试脚本落文件跑,别 `node -e` 硬拼。
+
 ## 下一步(按优先级)
 
-1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。工作台增强四子项(长代码块折叠/吸顶/会话大纲/Alt+↑↓)已于 v0.4.1 交付。
-2. 工作台加固(小项):折叠态按内容签名持久化(扛宿主流式重渲染);大纲可用时融合 navigator aria 文案;折叠阈值可调。
-3. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
-4. MCP iframe 侧注入(独立 target)。
-5. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
-6. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
+1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
+2. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
+3. MCP iframe 侧注入(独立 target)。
+4. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
+5. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
 
 ## 建议技能
 
