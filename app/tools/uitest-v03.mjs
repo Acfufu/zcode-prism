@@ -140,11 +140,14 @@ const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
   // and that's fine: whatever ctx is live, fill must match it exactly
   const r = await ev('(function(){ var api = window.__zprism; var v = document.getElementById("zprism-vial"); if (!v || !api.getContext()) return null; var ctx = api.getContext(); var expect = Math.max(1.5, Math.min(100, ctx.tokens / ctx.capacity * 100)); var f = v.querySelector(".zp-vfill"); return { fill: f.style.height, pct: parseFloat(f.style.height), expect: expect, title: v.title, display: v.style.display, ok: Math.abs(parseFloat(f.style.height) - expect) < 0.01 && v.title.indexOf((expect).toFixed(1) + "%") >= 0 }; })()');
   check('vial mounts, fill matches live ctx ratio', r.value && r.value.ok && r.value.display !== 'none', JSON.stringify(r.value ?? r.error));
-  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var vr = document.getElementById("zprism-vial").getBoundingClientRect(); return { dx: Math.round(vr.right - cr.right), dy: Math.round(vr.bottom - cr.bottom) }; })()');
+  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var vr = document.getElementById("zprism-vial").getBoundingClientRect(); return { dx: Math.round(vr.right - cr.right), dy: Math.round(vr.bottom - cr.bottom), w: Math.round(vr.width) }; })()');
   if (comp.value === 'no-composer') {
     console.log('SKIP  composer dock (no composer in this view; fallback covered below)');
   } else {
-    const docked = comp.value && Math.abs(comp.value.dx - 10) <= 8 && Math.abs(comp.value.dy) <= 8;
+    // v0.7 optical vial: tube is width-variable (8px CSS → 22px canvas stage);
+    // the invariant is the LEFT edge at composer.right + 10, bottom-aligned.
+    // (The old |dx-10|<=8 form implicitly assumed the 8px tube: dx = 10 + w.)
+    const docked = comp.value && Math.abs(comp.value.dx - (10 + comp.value.w)) <= 2 && Math.abs(comp.value.dy) <= 8;
     check('vial docks right of composer', docked === true, JSON.stringify(comp.value));
     await sleep(750); // one placement tick with popup closed
     await shot('vial-composer-dock');

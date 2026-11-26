@@ -2,6 +2,16 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.7.2] - 2026-11-27
+
+### 新增 — 光学上下文试管（试管美化；v0.7.0 → v0.7.2 三度热升级）
+- **WebGL2 光学渲染**：输入框旁的 8px 纯 CSS 试管升级为 22×54 光学玻璃试管——净室重写的玻璃/液柱 shader（胶囊 SDF 玻璃壳 + 折射丝 + 外缘棱光、品牌色液柱垂直渐变 + 流动噪声、3D 液面椭圆 + 弯月面刀锋 + 液下折影、缓升气泡），调色跟随当前主题作用域的 `--color-brand`，阈值液色（琥珀/红）与 CSS 契约层同源
+- **微物理水面**：16 节点浅水波 idle——填充变化缓动液位、rising fill 冒泡、点击试管戳出涟漪+气泡（`__zprism.vial.poke`）；settle 检测后 rAF 完全泊车（配合 `document.hidden` 可见性门，静止零空转）；`prefers-reduced-motion` 走静态光学帧
+- **契约与降级**：`.zp-vfill` 仍是权威契约层（填充高度 + 阈值精确色，回归断言逐字保留），仅 GL 作画时视觉隐藏；无 WebGL2 / GPU 上下文丢失（`webglcontextlost` → CSS 顶上）/ 上下文恢复（重建程序）全路径降级保 v0.3 观感
+- **API**：`__zprism.vial` = `{ mode() / poke() / state() }`（引擎模式、手动涟漪、物理+渲染状态快照，供测试与调试）
+- **回归**：新套件 `uitest-v07.mjs` 15/15（引擎挂载/22×54 舞台、契约层、戳水→激发→泊车生命周期、阈值 tint/crit、暗色作用域翻转重取色、context-lost 降级与合成恢复不可用时的安全停靠、reduced-motion、fresh boot 重挂载）；遗产套件 v0.6.3 基线 A/B 全量对齐
+- **热升级途中修（0.7.1/0.7.2）**：GLSL ES 保留字 `half` 作形参名致 shader 编译必挂（引擎静默降级 CSS）；GL 缺失/丢失时 `vialRenderGl` 未清 dirty 致 rAF 循环永不泊车；波能黏滞阻尼 1.4/s 过弱致 settle 轮询超时（提至 3.6/s）；GL 类容器 `border:none` 消除宿主 `border-box` 下的 2px 内容盒偏差；停靠断言升级为宽度无关（左缘 = composer 右缘 +10，旧式隐含 8px 宽度）
+
 ## [Unreleased]
 
 ### 变更

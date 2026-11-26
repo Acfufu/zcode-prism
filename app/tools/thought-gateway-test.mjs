@@ -199,7 +199,7 @@ function ok(cond, label, extra) {
   ok(daemon.includes('zprism-thought-style'), 'daemon UNMOUNT sweeps thought style');
   ok(daemon.includes('credentials'), 'daemon wires GLM credentials');
   const boot = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
-  ok(/PRISM_VERSION = '0\.6\.3'/.test(boot), 'payload version bumped to 0.6.1');
+  ok(/PRISM_VERSION = '0\.7\.2'/.test(boot), 'payload version bumped to 0.7.2');
   ok(boot.includes('thLastError'), 'payload exposes transport lastError diagnostic');
   ok(boot.includes('thoughtBuild()'), 'mount calls thoughtBuild');
   ok(boot.includes('#zprism-thought-style'), 'payload styles thought subtitle');

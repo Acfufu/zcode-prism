@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.6.3 已交付且生产已热升级**(2026-11-26,0.5.7→0.6.0→…→0.6.3 四度零重启;0.2.0 起累计十九度):**思考字幕(思考转译 v1,沉浸/双语)**——宿主推理块只在流式期间存在(`data-reasoning-streaming-text` 滚动 ticker,段终整块卸载),payload 差分捕获滚动窗口尾部、句界分块经网关 `POST /api/translate` 翻译,字幕锚定在思考行下方(双语/沉浸可切,中文思考零请求跳过);双引擎 daemon 侧翻译(免费 gtx MT 默认 / GLM coding-plan 补全,key 永不出 daemon);**Omni 检视台**已于 v0.5.7 交付(路径高亮/右键菜单/流式网关/浮层面板)。v0.4.4:EFFORT 档位条(原生滑块桥接)。v0.4.3:工作台加固(折叠签名记忆/阈值可调/aria 融合/harvest 不再剥折叠)。v0.4.1:工作台增强(大纲浮层/Alt+↑↓ 跳转/代码折叠吸顶条)。v0.3.0:上下文试管 + 配额行跳官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
+> **v0.7.2 已交付且生产已热升级**(2026-11-27,0.6.3→0.7.0→0.7.1→0.7.2 三度零重启;0.2.0 起累计二十二度):**光学上下文试管(试管美化)**——8px 纯 CSS 升级为 22×54 WebGL2 光学玻璃试管(净室重写:胶囊 SDF 玻璃壳/折射丝/品牌色液柱/弯月面刀锋/缓升气泡 + 16 节点浅水波微物理,点击戳涟漪,`__zprism.vial` API;settle 即泊车 rAF,`prefers-reduced-motion` 静态帧,无 GL/上下文丢失/reduced-motion 降级回 CSS 液柱;`.zp-vfill` 契约层逐字保留)。**思考字幕**已于 v0.6.3 交付(思考转译 v1,沉浸/双语)。**Omni 检视台**已于 v0.5.7 交付(路径高亮/右键菜单/流式网关/浮层面板)。v0.4.4:EFFORT 档位条(原生滑块桥接)。v0.4.3:工作台加固(折叠签名记忆/阈值可调/aria 融合/harvest 不再剥折叠)。v0.4.1:工作台增强(大纲浮层/Alt+↑↓ 跳转/代码折叠吸顶条)。v0.3.0:上下文试管 + 配额行跳官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调)+ Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板查看器)+ 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切),payload 版本化热升级(0.2.0→…→0.6.3 十九度实战全零重启)。** v0.6 回归 23/23 + 网关翻译离线套件 62/62(独立)+ v0.5 回归 24/24(独立网关测试另 62/62)+ v0.4.4 回归 15/15 + v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例,v0.6.3 上复验)。存证 `app/evidence/`(v06-subtitle-live.png 生产真引擎字幕实测 + logs/uitest-v06.log + logs/thought-gateway-test.log;此前 v05-panel-live.png + v05-demo.csv + logs/v05-* / uitest-v044.log / uitest-v043.log / logs/wb43-* / v44-* / v04-* / v03-* / live-* / probe-*;v05 两套测试日志另存 logs/uitest-v05.log / logs/omni-gateway-test.log)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 光学试管(WebGL2 玻璃/液柱/弯月面/气泡 + 浅水波微物理,真实上下文)+ 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调)+ Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板查看器)+ 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切),payload 版本化热升级(0.2.0→…→0.7.2 二十二度实战全零重启)。** v0.7 光学套件 15/15(`uitest-v07.mjs`,含 dock 宽度无关新契约)+ 离线网关套件 46/46 + 62/62(版本钉随 0.7.2 更新)+ v0.4.3 26/26 + v0.4.4 15/15(生产活实例 0.7.2 上复验);v02/v03/v04/v05/v06 与 0.6.3 基线 A/B 失败集逐条对齐(仅 v03 dock 一条真回归,已修;其余为预设演化/活档案 flaky 既有漂移,两版全同)。存证 `app/evidence/v07-optical-vial/`(光学/临界/戳水/CSS 降级截图 + logs/ 两版全量套件日志 + context-loss 探针脚本;此前 v06-subtitle-live.png + v05-panel-live.png + v05-demo.csv 等沿用)。
 
 ## 快速上手
 
@@ -212,10 +212,18 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
 
 1. ~~Omni 检视台~~已于 v0.5.7 交付(底座+原生查看器:路径高亮/右键菜单/流式网关/浮层面板+external 双模式)。**检视台深化**(上游有而 v1 未移植,按需排期):视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览;另:相对路径链接的 workspace 解析(需探明宿主 workspace root 获取通道)。
 2. ~~思考转译(沉浸/双语)~~已于 v0.6.3 以「思考字幕」形态交付(宿主思考是流式临时块,静态转译不可照搬——见事实 19)。深化按需排期:展开思考块的全文翻译(closed 不挂载,需展开后分块转译)、思考存档(段终保留双语存档供回看)、OS 系统代理检测(gtx 不可达地区)、工具摘要/会话标题翻译(上游有,未移植)。~~推理滑块~~已于 v0.4.4 以「原生滑块桥接」形态交付(宿主面板自带滑块,prism 只做 HUD 行 + API,不重复造 UI);工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
-3. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
+3. ~~试管美化~~已于 v0.7.2 以「光学试管」形态交付(净室重写上游 optical water vial 机制:自研 shader + 16 节点浅水波,品牌色阈值液色,戳水交互,settle 泊车,CSS 降级)。深化按需排期:上游还有指针倾斜/下落光滴/内壁润湿三件物理修饰未移植(22px 小尺寸下收益存疑);悬停切片图例(逐项拆解在管身上标注)。
 4. MCP iframe 侧注入(独立 target)。
 5. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
 6. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
+
+## 技术债(2026-11-27 随 v0.7.2 交付立账)
+
+1. **遗产套件断言现代化**(优先):v02 14/16、v03 22/24(2 条 panel 断言)、v04 16/18 的常驻 fail 在 0.6.3/0.7.2 两版失败集全同——panel 行数/按钮数断言(当年 2 行/8 钮 vs 现在 5 行/12 钮)随功能演化过时,v04 Alt 跳转断言与宿主虚拟化漂移。每版回归都被迫做 payload A/B 归因,应一次性把过时断言更新到当前契约(或改成计数无关的不变式),防真回归淹没在基线噪声里。
+2. **v06 stub 网关污染路径**:`ticker growth→translation requests`/`mock prefix`/`glm engine` 族 fail 在两版全同——活档案下测试翻译请求被真实 daemon 网关截胡(LS baseUrl 污染嫌疑,详见 `app/evidence/v07-optical-vial/logs/uitest-v06.*.log`)。需探明 thought/omni LS key 在活档案的读写时序并在测试前隔离(stub 钉死或 LS 清扫),恢复 v06 生产档案口径。
+3. **v05 clipboard/LS 缓存 flaky 族**:「menu 复制路径→clipboard captured」与「LS meta cache survived」随运行顺序漂移(两版同病);clipboard 断言改轮询重试或降级非阻塞警告。
+4. **光学试管深化**(按需):见下一步 3;浅色作用域光学视觉未眼验(宿主强制暗色挡住截图,`html.dark` flag 机制已断言覆盖),待真实浅色环境看 DAY 配色路径。
+5. **合成 context-loss 恢复不可离线验证**:Chromium 152 上 `WEBGL_lose_context` 丢弃后 `restoreContext()` 无效(`isContextLost` 恒 true、restored 事件永不触发,探针存证 `app/evidence/v07-optical-vial/logs/`);真实 GPU 损失的恢复 handler 保留,只能活体观察——若生产出现试管永久 CSS 态,优先怀疑真实 context loss 后恢复路径未走通。
 
 ## 建议技能
 

@@ -3,7 +3,9 @@
  * Mounts: theme engine (CSS custom-property presets, chosen per light/dark
  * scope so a system appearance switch flips between presets), quota/usage
  * HUD (draggable, rows link to the official usage console, settings panel),
- * a context "vial" gauge docked next to the composer, an effort row that
+ * an optical context "vial" (WebGL2 glass/water renderer over a small
+ * shallow-water physics idle, settle-sleep discipline, CSS fallback) docked
+ * next to the composer, an effort row that
  * bridges the host's native thought-effort slider (read from the model
  * trigger's aria, set via the React-controlled range input), the omni
  * activation layer (bare URL/path highlighting via the CSS Custom Highlight
@@ -16,7 +18,7 @@
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.6.3';
+  var PRISM_VERSION = '0.7.2';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -278,6 +280,7 @@
   /* Re-render the theme <style> from the active scope. name === 'none' or a
    * preset without a map for this scope → app stock (style emptied). */
   function applyTheme(name, opts) {
+    if (typeof zpVialWake === 'function') zpVialWake(); // vial tint follows the scope
     if (name && name !== 'none') {
       // explicit set: apply to BOTH scopes (v0.2 "one preset" behavior)
       if (!THEMES[name]) name = 'prism';
@@ -317,6 +320,7 @@
   }
 
   function clearTheme() {
+    if (typeof zpVialWake === 'function') zpVialWake();
     scopes.dark = 'none';
     scopes.light = 'none';
     saveScopes();
@@ -764,18 +768,458 @@
   }
   setInterval(effortRowSync, 2000);
 
-  /* ---- context vial --------------------------------------------------- */
-  /* Small vertical gauge docked next to the composer showing the live
+  /* ---- context vial (optical, v0.7.0) ----------------------------------
+   * Slim optical water vial docked next to the composer showing the live
    * conversation's context fill (token snapshot from the daemon's db read).
-   * Without a composer (login wall, focused panels) it docks above the HUD
-   * instead. Click opens a breakdown popover. CSS only — no canvas/GL. */
+   * v0.7.0: a WebGL2 renderer paints glass shell, liquid column, meniscus
+   * and rising bubbles; the liquid colour follows the active scope's
+   * --color-brand and slides to the amber/red thresholds exactly like the
+   * CSS path. Clean-room re-implementation of the upstream optical-vial
+   * mechanism (reference/obsidian-prism) — own shader, own physics, no
+   * copied code. The physics is a 16-node shallow-water idle (fill easing,
+   * poke splashes, bubble pool) with settle detection: the rAF loop parks
+   * completely once the surface is still, on document.hidden and when the
+   * element is gone (same discipline as the thought-subtitle gate).
+   * Fallbacks: no WebGL2 / context lost / prefers-reduced-motion → the
+   * v0.3 pure-CSS liquid. .zp-vfill is BOTH that fallback and the
+   * authoritative contract layer — fill height + threshold colour are
+   * always written to it (only visually hidden while the canvas paints).
+   * Without a composer (login wall, focused panels) it docks above the
+   * HUD. Click opens the breakdown popover (and pokes the water). */
   var ctxData = null;
+  var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
+  var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
+  var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
+  var zpVialWake = null; // set by buildVial; theme hooks call it guarded
+  var VP = null; // physics state
 
   function ctxPct(d) {
     return d && d.capacity > 0 ? Math.min(100, (d.tokens / d.capacity) * 100) : 0;
   }
   function ctxColor(p) {
     return p > 80 ? '#ef4444' : p > 50 ? '#f59e0b' : '';
+  }
+  function vialHexRgb(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return null;
+    var n = parseInt(m[1], 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+  var vialTintMemo = { at: 0, val: null };
+  function vialTintNow(pct) {
+    var thr = ctxColor(pct);
+    if (thr) return vialHexRgb(thr);
+    var now = Date.now();
+    if (!vialTintMemo.val || now - vialTintMemo.at > 2000) {
+      var cs = getComputedStyle(document.documentElement).getPropertyValue('--color-brand');
+      vialTintMemo.val = vialHexRgb(cs) || (hostIsDark() ? [0.176, 0.831, 0.749] : [0.051, 0.58, 0.533]);
+      vialTintMemo.at = now;
+    }
+    return vialTintMemo.val;
+  }
+
+  /* optical physics: 16-node shallow-water idle -------------------------- */
+  function vialPhys() {
+    if (VP) return VP;
+    VP = {
+      N: 16,
+      h: new Float32Array(16), // wave height, px
+      v: new Float32Array(16), // wave velocity
+      fill: 0.08,
+      target: 0.08,
+      crit: 0,
+      tint: [0.176, 0.831, 0.749],
+      dark: hostIsDark(),
+      bub: [],
+      still: 0,
+      settled: true,
+      dirty: true,
+      clock: 0,
+      raf: 0,
+      last: 0,
+      bubArr: new Float32Array(24),
+      reduceMotion: false
+    };
+    try { VP.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { VP.reduceMotion = false; }
+    return VP;
+  }
+  function vialWaveAt(p, u) {
+    var t = Math.max(0, Math.min(1, (u + 1) * 0.5)) * (p.N - 1);
+    var i = Math.max(0, Math.min(p.N - 2, Math.floor(t)));
+    var f = t - i;
+    return p.h[i] * (1 - f) + p.h[i + 1] * f;
+  }
+  function vialSurfaceY(p, dxOff) {
+    return VIAL_CH_BOT - p.fill * (VIAL_CH_BOT - VIAL_CH_TOP) + vialWaveAt(p, dxOff / VIAL_R_IN);
+  }
+  function vialSpawnBub(p, xOff) {
+    if (p.bub.length >= 6) return;
+    var r = 0.55 + Math.random() * 0.85;
+    var bore = Math.max(0.5, VIAL_R_IN - r - 1.4);
+    p.bub.push({
+      x: xOff == null ? (Math.random() * 2 - 1) * bore : Math.max(-bore, Math.min(bore, xOff)),
+      y: VIAL_CH_BOT - 1.5,
+      r: r,
+      a: 0.9,
+      vy: 10 + Math.random() * 9,
+      ph: Math.random() * 6.283
+    });
+  }
+  function vialStep(p, dt) {
+    p.clock += dt;
+    var i, h = p.h, v = p.v, N = p.N;
+    for (var pass = 0; pass < 2; pass++) {
+      for (i = 0; i < N; i++) {
+        v[i] += ((h[(i + N - 1) % N] + h[(i + 1) % N]) * 0.5 - h[i]) * 42.0 * dt;
+      }
+    }
+    var energy = 0;
+    for (i = 0; i < N; i++) {
+      v[i] -= h[i] * 3.0 * dt;
+      v[i] *= Math.max(0, 1 - 3.6 * dt);
+      h[i] += v[i] * dt;
+      if (h[i] > 2.4) h[i] = 2.4; else if (h[i] < -2.4) h[i] = -2.4;
+      energy += Math.abs(h[i]) + Math.abs(v[i]) * 0.35;
+    }
+    var df = p.target - p.fill;
+    p.fill += df * Math.min(1, 5.5 * dt);
+    if (df > 0.0004 && Math.random() < dt * 9) vialSpawnBub(p);
+    for (i = p.bub.length - 1; i >= 0; i--) {
+      var b = p.bub[i];
+      b.ph += dt * 5.0;
+      b.y -= b.vy * dt;
+      b.x += Math.sin(b.ph) * 1.6 * dt;
+      if (b.y < vialSurfaceY(p, b.x) + 1.2) p.bub.splice(i, 1);
+    }
+    if (Math.abs(p.target - p.fill) < 0.0015 && energy < 0.12 && p.bub.length === 0) {
+      p.still += dt;
+      if (p.still > 0.45) { p.fill = p.target; p.settled = true; }
+    } else {
+      p.still = 0;
+    }
+  }
+  function vialPoke(u) {
+    var p = VP;
+    if (!p || p.reduceMotion) return false;
+    u = Math.max(-0.9, Math.min(0.9, Number(u) || 0));
+    for (var i = 0; i < p.N; i++) {
+      var un = -1 + (2 * i) / (p.N - 1);
+      var g = Math.exp(-((un - u) * (un - u)) / 0.1);
+      p.v[i] += 11.0 * g * (0.75 + Math.random() * 0.5);
+    }
+    vialSpawnBub(p, u * 5);
+    if (Math.random() < 0.5) vialSpawnBub(p, u * 5 + (Math.random() - 0.5) * 4);
+    p.settled = false;
+    p.still = 0;
+    vialWake();
+    return true;
+  }
+
+  /* optical renderer: WebGL2 glass/water, clean-room shader -------------- */
+  var VIAL_VERT = [
+    '#version 300 es',
+    'in vec2 a_pos;',
+    'out vec2 v_uv;',
+    'void main() {',
+    '  v_uv = a_pos * 0.5 + 0.5;',
+    '  gl_Position = vec4(a_pos, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+  var VIAL_FRAG = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 v_uv;',
+    'out vec4 outColor;',
+    'uniform vec2 u_res;',
+    'uniform float u_time;',
+    'uniform float u_dark;',
+    'uniform float u_fill;',
+    'uniform float u_crit;',
+    'uniform vec3 u_tint;',
+    'uniform float u_wave[16];',
+    'uniform vec4 u_bub[6];',
+    'const float CX = 11.0;',
+    'const float R_OUT = 10.0;',
+    'const float R_IN = 8.85;',
+    'const float YMID = 27.0;',
+    'const float H_OUT = 26.0;',
+    'const float RC_OUT = 5.6;',
+    'const float H_IN = 24.8;',
+    'const float RC_IN = 4.7;',
+    'const float CH_TOP = 6.0;',
+    'const float CH_BOT = 48.0;',
+    'void layerOver(inout vec3 c, inout float a, vec3 sc, float sa) {',
+    '  float s = clamp(sa, 0.0, 1.0);',
+    '  if (s <= 1e-4) return;',
+    '  float oa = s + a * (1.0 - s);',
+    '  c = (sc * s + c * a * (1.0 - s)) / max(oa, 1e-4);',
+    '  a = oa;',
+    '}',
+    'float rBox(vec2 p, vec2 he, float r) {',
+    '  vec2 d = abs(p) - (he - vec2(r));',
+    '  return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - r;',
+    '}',
+    'float capsuleHalf(float y, float rSide, float rc) {',
+    '  float top = YMID - rSide;',
+    '  float bot = YMID + rSide;',
+    '  if (y < top || y > bot) return 0.0;',
+    '  float cyT = top + rc;',
+    '  if (y < cyT) { float ddt = cyT - y; return rSide - rc + sqrt(max(0.0, rc * rc - ddt * ddt)); }',
+    '  float cyB = bot - rc;',
+    '  if (y > cyB) { float db = y - cyB; return rSide - rc + sqrt(max(0.0, rc * rc - db * db)); }',
+    '  return rSide;',
+    '}',
+    'float waveAt(float u) {',
+    '  float t = clamp((u + 1.0) * 0.5, 0.0, 1.0) * 15.0;',
+    '  float acc = u_wave[0];',
+    '  for (int i = 0; i < 15; i++) acc = mix(acc, u_wave[i + 1], clamp(t - float(i), 0.0, 1.0));',
+    '  return acc;',
+    '}',
+    'float hash12(vec2 p) {',
+    '  vec3 p3 = fract(vec3(p.xyx) * 0.1031);',
+    '  p3 += dot(p3, p3.zyx + 31.32);',
+    '  return fract((p3.x + p3.y) * p3.z);',
+    '}',
+    'float vnoise(vec2 p) {',
+    '  vec2 i = floor(p);',
+    '  vec2 f = fract(p);',
+    '  vec2 u = f * f * (3.0 - 2.0 * f);',
+    '  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),',
+    '             mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);',
+    '}',
+    'void main() {',
+    '  vec2 px = vec2(v_uv.x * 22.0, (1.0 - v_uv.y) * 54.0);',
+    '  float dx = px.x - CX;',
+    '  float dOut = -rBox(vec2(dx, px.y - YMID), vec2(R_OUT, H_OUT), RC_OUT);',
+    '  if (dOut <= -0.7) { outColor = vec4(0.0); return; }',
+    '  float dIn = -rBox(vec2(dx, px.y - YMID), vec2(R_IN, H_IN), RC_IN);',
+    '  float bodyAA = smoothstep(-0.55, 0.45, dOut);',
+    '  float uOut = clamp(dx / R_OUT, -1.0, 1.0);',
+    '  float rIn = capsuleHalf(px.y, R_IN, RC_IN);',
+    '  float uIn = rIn > 0.5 ? clamp(dx / rIn, -1.0, 1.0) : clamp(dx / R_IN, -1.0, 1.0);',
+    '  float nz = sqrt(max(0.0, 1.0 - uIn * uIn));',
+    '  bool inBore = dIn > -0.5;',
+    '  float boreMask = smoothstep(-0.45, 0.55, dIn);',
+    '  float baseSurf = CH_BOT - clamp(u_fill, 0.0, 1.0) * (CH_BOT - CH_TOP);',
+    '  float surfC = baseSurf + waveAt(uIn) + waveAt(uIn * 0.8) * 0.3;',
+    '  float persp = 1.05 * nz;',
+    '  float surfB = surfC - persp;',
+    '  float surfF = surfC + persp;',
+    '  vec3 col = vec3(0.0);',
+    '  float alpha = 0.0;',
+    // glass air backing, edge-biased lens
+    '  float lens = pow(abs(uOut), 2.6);',
+    '  vec3 airCol = u_dark > 0.5 ? vec3(0.60, 0.72, 0.78) : vec3(0.85, 0.90, 0.93);',
+    '  layerOver(col, alpha, airCol, (u_dark > 0.5 ? 0.10 : 0.22) * (0.30 + 0.70 * lens) * bodyAA);',
+    // liquid body: brand gradient + flow noise + surface crown + critical shift
+    '  if (inBore && px.y >= surfB - 0.5) {',
+    '    float depth = max(0.0, px.y - surfC);',
+    '    vec3 body = mix(u_tint * 0.52, u_tint, 0.30 + 0.70 * nz) * (0.62 + 0.38 * nz);',
+    '    float flow = vnoise(vec2(dx * 0.55, px.y * 0.55 + u_time * 3.0));',
+    '    body *= 0.90 + 0.20 * flow * nz;',
+    '    body += mix(u_tint, vec3(1.0), 0.42) * exp(-depth / 6.0) * (0.35 + 0.65 * nz) * 0.14;',
+    '    if (u_crit > 0.5) body *= 1.10;',
+    '    body = mix(body, u_tint * 0.42, smoothstep(2.2, 0.35, dIn) * 0.30);',
+    '    float botScatter = exp(-dx * dx / 49.0 - (px.y - 45.0) * (px.y - 45.0) / 12.0);',
+    '    body += mix(u_tint, vec3(1.0), 0.35) * botScatter * 0.14;',
+    '    layerOver(col, alpha, clamp(body, vec3(0.0), vec3(1.0)), boreMask * 0.94);',
+    '  }',
+    // speckles (twinkle freezes when the physics sleeps — intended)
+    '  if (inBore && px.y > surfC + 1.5) {',
+    '    float rnd = hash12(floor(vec2(dx * 2.1, px.y * 2.1 - u_time * 4.0)));',
+    '    float tw = 0.5 + 0.5 * sin(u_time * 1.7 + rnd * 40.0);',
+    '    layerOver(col, alpha, mix(vec3(1.0), u_tint, 0.25), step(0.965, rnd) * tw * nz * boreMask * 0.5);',
+    '  }',
+    // bubbles
+    '  for (int i = 0; i < 6; i++) {',
+    '    vec4 b = u_bub[i];',
+    '    if (b.w <= 0.0 || px.y < surfC + 0.8) continue;',
+    '    float bd = length(px - vec2(CX + b.x, b.y)) / max(0.55, b.z);',
+    '    float halo = exp(-bd * bd * 1.6) * b.w * boreMask;',
+    '    float ring = (1.0 - smoothstep(0.62, 1.05, bd)) * smoothstep(0.30, 0.72, bd) * b.w * boreMask;',
+    '    float core = (1.0 - smoothstep(0.16, 0.60, bd)) * b.w * boreMask;',
+    '    layerOver(col, alpha, mix(u_tint, vec3(1.0), 0.5), halo * 0.35);',
+    '    layerOver(col, alpha, mix(u_tint, vec3(0.85, 0.95, 1.0), 0.6), ring * 0.7);',
+    '    layerOver(col, alpha, vec3(0.96, 0.99, 1.0), core * 0.85);',
+    '  }',
+    // surface disc + meniscus blade + under-shadow
+    '  if (inBore) {',
+    '    if (px.y >= surfB - 0.5 && px.y <= surfF + 0.5) {',
+    '      float dv = clamp((px.y - surfB) / max(0.7, surfF - surfB), 0.0, 1.0);',
+    '      vec3 disc = mix(u_tint * 0.85, mix(u_tint, vec3(1.0), 0.5), 0.3 + 0.7 * dv);',
+    '      float dm = smoothstep(-0.45, 0.45, px.y - surfB) * smoothstep(-0.45, 0.45, surfF - px.y) * boreMask;',
+    '      layerOver(col, alpha, disc, dm * (u_dark > 0.5 ? 0.62 : 0.55));',
+    '    }',
+    '    float dF = abs(px.y - surfF);',
+    '    vec3 mCol = mix(u_tint, vec3(1.0), 0.55);',
+    '    if (u_crit > 0.5) mCol = mix(mCol, vec3(1.0, 0.93, 0.82), 0.45);',
+    '    layerOver(col, alpha, mCol, exp(-dF * dF / 3.6) * boreMask * 0.35);',
+    '    layerOver(col, alpha, mix(mCol, vec3(1.0), 0.35), (1.0 - smoothstep(0.30, 0.90, dF)) * boreMask * 0.9);',
+    '    float dU = abs(px.y - (surfF + 1.1));',
+    '    layerOver(col, alpha, u_tint * 0.45, (1.0 - smoothstep(0.20, 0.90, dU)) * boreMask * 0.4);',
+    '  }',
+    // vertical glass specular thread
+    '  if (px.y > 4.0 && px.y < 50.0) {',
+    '    bool sub = px.y >= surfC;',
+    '    float th = (1.0 - smoothstep(0.20, 0.85, abs(dx + 6.2)))',
+    '      * smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))',
+    '      * smoothstep(0.60, 1.60, dOut);',
+    '    vec3 thCol = sub ? vec3(0.97, 0.99, 1.0) : (u_dark > 0.5 ? vec3(0.72, 0.84, 0.90) : vec3(0.45, 0.62, 0.68));',
+    '    layerOver(col, alpha, thCol, th * (sub ? 0.42 : 0.26));',
+    '  }',
+    // outer capsule rim
+    '  float rim = smoothstep(1.50, 0.85, dOut) * smoothstep(-0.35, 0.35, dOut);',
+    '  vec3 rimL = u_dark > 0.5 ? vec3(0.58, 0.72, 0.80) : vec3(0.20, 0.30, 0.34);',
+    '  vec3 rimR = u_dark > 0.5 ? vec3(0.16, 0.24, 0.30) : vec3(0.28, 0.38, 0.42);',
+    '  layerOver(col, alpha, mix(rimL, rimR, smoothstep(-0.60, 0.70, uOut)), rim * 0.85);',
+    // dither against 8-bit banding
+    '  float dith = (hash12(gl_FragCoord.xy + fract(u_time * 7.0) * 31.0) - 0.5) / 255.0;',
+    '  outColor = vec4(clamp(col + vec3(dith), 0.0, 1.0), clamp(alpha + dith * step(0.01, alpha), 0.0, 1.0));',
+    '}'
+  ].join('\n');
+
+  function vialCompile(gl) {
+    function make(type, src) {
+      var sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        var log = gl.getShaderInfoLog(sh) || 'shader error';
+        gl.deleteShader(sh);
+        throw new Error(log);
+      }
+      return sh;
+    }
+    var vs = make(gl.VERTEX_SHADER, VIAL_VERT);
+    var fs = make(gl.FRAGMENT_SHADER, VIAL_FRAG);
+    var prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link error');
+    return prog;
+  }
+  /* program + buffer + attribs for one GL context (fresh or restored) */
+  function vialGlSetup(gl) {
+    var prog = vialCompile(gl);
+    var u = {
+      res: gl.getUniformLocation(prog, 'u_res'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      dark: gl.getUniformLocation(prog, 'u_dark'),
+      fill: gl.getUniformLocation(prog, 'u_fill'),
+      crit: gl.getUniformLocation(prog, 'u_crit'),
+      tint: gl.getUniformLocation(prog, 'u_tint'),
+      wave: gl.getUniformLocation(prog, 'u_wave[0]'),
+      bub: gl.getUniformLocation(prog, 'u_bub[0]')
+    };
+    var buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    return { prog: prog, u: u };
+  }
+  function vialInitGl(v) {
+    var cv = document.createElement('canvas');
+    var gl = null;
+    try { gl = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false }); } catch (e) { gl = null; }
+    if (!gl) return null;
+    var st;
+    try {
+      st = vialGlSetup(gl);
+    } catch (e) {
+      if (typeof console !== 'undefined') console.warn('[zprism] vial optical init failed:', e && e.message);
+      return null;
+    }
+    var state = { gl: gl, prog: st.prog, u: st.u, canvas: cv, lost: false };
+    cv.addEventListener('webglcontextlost', function (e) {
+      e.preventDefault();
+      state.lost = true;
+      v.classList.remove('zp-vial-gl'); // CSS fallback takes over instantly
+      vialWake();
+    }, false);
+    cv.addEventListener('webglcontextrestored', function () {
+      try {
+        var gl2 = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false });
+        var s2 = vialGlSetup(gl2);
+        state.gl = gl2;
+        state.prog = s2.prog;
+        state.u = s2.u;
+        state.lost = false;
+        v.classList.add('zp-vial-gl');
+      } catch (e) {
+        state.lost = true;
+      }
+      vialWake();
+    }, false);
+    return state;
+  }
+  function vialRenderGl(p) {
+    if (!vialGl || vialGl.lost) { p.dirty = false; return; } // CSS fallback: let the loop park
+    var gl = vialGl.gl, u = vialGl.u, cv = vialGl.canvas;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.round(VIAL_W * dpr), hh = Math.round(VIAL_H * dpr);
+    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+    gl.viewport(0, 0, w, hh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(vialGl.prog);
+    var bub = p.bubArr;
+    for (var i = 0; i < 6; i++) {
+      var b = p.bub[i];
+      bub[i * 4] = b ? b.x : 0;
+      bub[i * 4 + 1] = b ? b.y : 0;
+      bub[i * 4 + 2] = b ? b.r : 0;
+      bub[i * 4 + 3] = b ? b.a : 0;
+    }
+    gl.uniform2f(u.res, w, hh);
+    gl.uniform1f(u.time, p.clock);
+    gl.uniform1f(u.dark, p.dark ? 1 : 0);
+    gl.uniform1f(u.fill, p.fill);
+    gl.uniform1f(u.crit, p.crit);
+    gl.uniform3fv(u.tint, p.tint);
+    gl.uniform1fv(u.wave, p.h);
+    gl.uniform4fv(u.bub, bub);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    p.dirty = false;
+  }
+  /* rAF loop with settle parking: runs only while the surface is excited,
+   * the document is visible and the element is alive. */
+  function vialLoop(ts) {
+    var p = VP;
+    if (!p || zpStale()) { if (p) p.raf = 0; return; }
+    var v = document.getElementById('zprism-vial');
+    if (!v || !v.isConnected || v.style.display === 'none' || document.hidden) { p.raf = 0; return; }
+    if (!p.last) p.last = ts;
+    var dt = Math.max(0.001, Math.min(0.05, (ts - p.last) / 1000));
+    p.last = ts;
+    if (p.reduceMotion) {
+      p.clock += dt;
+      p.fill += (p.target - p.fill) * Math.min(1, dt * 30);
+      p.settled = Math.abs(p.target - p.fill) < 0.002;
+      if (p.settled) p.fill = p.target;
+    } else {
+      vialStep(p, dt);
+    }
+    vialRenderGl(p);
+    if (p.settled && !p.dirty) { p.raf = 0; return; } // still surface → park
+    p.raf = requestAnimationFrame(vialLoop);
+  }
+  function vialWake() {
+    var p = VP;
+    if (!p || zpStale() || p.raf) return;
+    if (ctxData) { // re-tint on every wake: theme/scope flips land without a data push
+      p.tint = vialTintNow(ctxPct(ctxData));
+      p.crit = ctxPct(ctxData) > 80 ? 1 : 0;
+    }
+    if (document.hidden || !ctxData) { p.dirty = true; return; }
+    var v = document.getElementById('zprism-vial');
+    if (!v || v.style.display === 'none') { p.dirty = true; return; }
+    p.last = 0;
+    p.raf = requestAnimationFrame(vialLoop);
   }
 
   function buildVial() {
@@ -791,6 +1235,11 @@
       '#zprism-vial:hover{border-color:var(--color-brand,#2dd4bf)}' +
       '#zprism-vial .zp-vfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
       'background:var(--color-brand,#2dd4bf);border-radius:0 0 4px 4px;transition:height .3s ease}' +
+      '#zprism-vial canvas{display:none}' +
+      '#zprism-vial.zp-vial-gl{width:' + VIAL_W + 'px;height:' + VIAL_H + 'px;background:transparent;' +
+      'border:none;transition:none}' + // border:none: content box = 22x54 under any box-sizing
+      '#zprism-vial.zp-vial-gl .zp-vfill{visibility:hidden}' +
+      '#zprism-vial.zp-vial-gl canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
       '#zprism-vial-pop{position:fixed;z-index:2147483647;min-width:190px;padding:8px 9px;' +
       'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;gap:4px;' +
       'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
@@ -815,6 +1264,8 @@
     document.documentElement.appendChild(pop);
     v.addEventListener('click', function (e) {
       e.stopPropagation();
+      var r = v.getBoundingClientRect();
+      vialPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
       var pop2 = document.getElementById('zprism-vial-pop');
       var show = pop2.style.display !== 'block';
       if (show) {
@@ -831,7 +1282,22 @@
         pop2.style.display = 'none';
       }
     }, true);
-    setInterval(placeVial, 700);
+    /* optical engine (WebGL2); any failure → the CSS path stays */
+    var p = vialPhys();
+    vialGl = vialInitGl(v);
+    if (vialGl) {
+      v.appendChild(vialGl.canvas);
+      v.classList.add('zp-vial-gl');
+    }
+    zpVialWake = vialWake;
+    setInterval(function () {
+      placeVial();
+      var d = hostIsDark();
+      if (d !== p.dark) { p.dark = d; vialWake(); } // scope flip → re-tint
+    }, 700);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) vialWake();
+    });
     return v;
   }
 
@@ -845,6 +1311,19 @@
     fill.style.height = Math.max(1.5, pct) + '%';
     fill.style.background = col || 'var(--color-brand,#2dd4bf)';
     v.title = 'context ' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
+    var p = VP;
+    if (p) {
+      p.tint = vialTintNow(pct);
+      p.crit = pct > 80 ? 1 : 0;
+      var target = Math.max(0.001, Math.min(1, pct / 100));
+      if (target !== p.target) {
+        p.target = target;
+        p.settled = false;
+        p.still = 0;
+        if (p.reduceMotion) p.fill = target;
+      }
+      vialWake();
+    }
   }
 
   function renderVialPop() {
@@ -2392,6 +2871,28 @@
       }
     },
     getContext: function () { return ctxData; },
+    vial: {
+      /* optical engine introspection + manual splash (uitest hooks);
+       * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
+      mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
+      poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
+      state: function () {
+        var p = VP;
+        if (!p) return null;
+        return {
+          mode: vialGl && !vialGl.lost ? 'webgl2' : 'css',
+          fill: +p.fill.toFixed(4),
+          target: +p.target.toFixed(4),
+          settled: p.settled,
+          crit: p.crit,
+          tint: p.tint,
+          bubbles: p.bub.length,
+          dark: p.dark,
+          reduceMotion: p.reduceMotion,
+          running: !!p.raf
+        };
+      }
+    },
     effort: {
       levels: EFF_LEVELS.slice(),
       get: function () { return effortRead(); }, // {model, level, label} | null (sync)

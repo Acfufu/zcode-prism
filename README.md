@@ -6,12 +6,12 @@
 
 **为 ZCode 桌面版打造的光学增强套件**
 
-三套主题 · 亮暗双作用域 · 真实配额 HUD · 1M 上下文试管 · EFFORT 档位条 · 工作台增强 · Omni 检视台 · 思考字幕
+三套主题 · 亮暗双作用域 · 真实配额 HUD · 1M 光学上下文试管 · EFFORT 档位条 · 工作台增强 · Omni 检视台 · 思考字幕
 
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**问题反馈 (Issues)**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.6.3-0f172a?style=flat-square" alt="Version 0.6.3" />
+  <img src="https://img.shields.io/badge/Version-0.7.2-0f172a?style=flat-square" alt="Version 0.7.2" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -39,7 +39,7 @@
 
 - **三套主题，亮暗双作用域**：`prism` 冷青、`forest` 松绿、`ember` 暖纸三套预设，深色与浅色各自独立选择，宿主亮暗翻转自动跟随；主题 = 247 个宿主语义 CSS 变量的作用域覆盖，零 DOM 篡改。
 - **看得见的配额**：左下角可拖拽 HUD 实时显示 5 小时 / 周度 / MCP 日池三窗口配额与今日 Token 消耗（含缓存命中率），点击配额行直达官方用量控制台。
-- **1M 上下文试管**：输入框旁的小试管实时显示当前会话上下文填充（input + output + reasoning 口径），60% / 85% 阈值变色，点开可见逐项拆解；容量按模型前缀可配置。
+- **1M 光学上下文试管**：输入框旁的小试管实时显示当前会话上下文填充（input + output + reasoning 口径），WebGL2 光学渲染——玻璃壳折射丝、品牌色液柱、弯月面刀锋、缓升气泡，液色随 60% / 85% 阈值滑向琥珀 / 红；点开可见逐项拆解，点击试管本身还会戳出涟漪；水面静止即泊车 rAF（零空转），无 WebGL2 / 减弱动态 / GPU 上下文丢失自动落回纯 CSS 液柱；容量按模型前缀可配置。
 - **EFFORT 档位条**：桥接宿主原生「思考强度」滑块——HUD 一行显示当前档位，点击即循环 低→高→最高，并提供 `__zprism.effort` 编程 API。
 - **更顺手的工作台**：会话大纲浮层 + 关键词过滤、`Alt+↑` / `Alt+↓` 轮次跳转、长代码块手动折叠（吸顶条 + 折叠签名记忆，重启与流式重渲染后自动恢复）、折叠阈值可调。
 - **Omni 检视台**：会话里的文件路径 / URL 自动高亮可点，右键直达「在检视台打开 / 复制路径 / 作为 @引用插入」；本地流式网关加持，CSV/TSV/JSONL 冻结表头表格、视频/音频/图片/PDF 原生检视，应用内浮层面板与系统浏览器双通道。
@@ -53,7 +53,7 @@
 
 ### 1. 上下文试管与用量拆解
 
-试管停靠在输入框旁，实时显示上下文填充比例；点击展开逐项拆解（fill / input / output / cache 读写），底部直达官方用量控制台。
+光学试管停靠在输入框旁（WebGL2 玻璃 / 液柱 / 弯月面 / 气泡，阈值变色，静止即休眠），实时显示上下文填充比例；点击展开逐项拆解（fill / input / output / cache 读写），底部直达官方用量控制台。
 
 <p align="center">
   <img src="assets/screenshots/vial-popover.webp" width="100%" alt="上下文试管浮层：逐项拆解与官方用量页直达" />
@@ -78,7 +78,7 @@
 <details>
 <summary><strong>技术细节：架构、安全边界与测试覆盖（点击展开）</strong></summary>
 
-**zcode-prism (`v0.6.3`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
+**zcode-prism (`v0.7.2`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
 
 - **三通道架构**：`daemon.mjs`（launchd 状态机：watch → 确认 → 温和重启带 `--remote-debugging-port=0` → 端口发现 → attach → 注入 → 每分钟推数据）+ `payload/boot.js`（幂等注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块）+ `omni.mjs`（本地流式网关：`127.0.0.1` 随机端口 + 32 字节令牌 + `Range 206` 流式 + 检视台单页）。
 - **主题引擎**：宿主渲染层自带 247 个 shadcn 风格语义 CSS 变量（`--color-*`），主题 = `html.dark[data-zprism-theme="x"]` 作用域变量覆盖，注入 `<style>` 靠后天然赢 cascade；dark / light 各自独立记忆预设，`prefers-color-scheme` 翻转经 `MutationObserver` 自动跟随。
@@ -176,7 +176,7 @@ node app/tools/uitest-v05.mjs          # v0.5 活实例回归 24 项（需生产
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.6.3},
+  version      = {0.7.2},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }
