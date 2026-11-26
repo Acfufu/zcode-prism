@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.4.3 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1→0.4.2→0.4.3 四度零重启):工作台加固——折叠态按内容签名持久化(扛流式重渲染)、折叠阈值可调(HUD 设置步进器)、大纲融合 navigator aria 文案(可用时)、**折叠块穿越 harvest 不再被剥(v0.4.1 静默丢折叠的修复)**。v0.4.1:工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
+> **v0.4.4 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1→0.4.2→0.4.3→0.4.4 五度零重启):EFFORT 档位条——宿主原生思考程度滑块(模型面板内,三档 低/高/最高)的桥接:HUD 行显示当前档、点击循环换档(不开面板)、`__zprism.effort` API(读=aria 解析,写=React 受控 range 的原型 setter)。v0.4.3:工作台加固——折叠态按内容签名持久化(扛流式重渲染)、折叠阈值可调(HUD 设置步进器)、大纲融合 navigator aria 文案(可用时)、**折叠块穿越 harvest 不再被剥(v0.4.1 静默丢折叠的修复)**。v0.4.1:工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1→0.4.2→0.4.3 七度实战)。** v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例,含合成 diffs-container 确定性夹具)。存证 `app/evidence/`(uitest-v043.log + logs/wb43-* / v04-* / v03-* / live-* / probe-*)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + EFFORT 档位条(原生滑块桥接)+ 试管真实上下文 + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1→0.4.2→0.4.3→0.4.4 八度实战)。** v0.4.4 回归 15/15 + v0.4.3 回归 26/26 + v0.4 回归 18/18(生产活实例)。存证 `app/evidence/`(uitest-v044.log + uitest-v043.log + logs/wb43-* / v44-* / v04-* / v03-* / live-* / probe-*)。
 
 ## 快速上手
 
@@ -40,6 +40,12 @@ app/
 ├── tools/uitest-v03.mjs # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/官方跳转/试管停靠与浮层/阈值色/竞态容忍断言)
 ├── tools/uitest-v04.mjs # 对活实例跑 18 项工作台回归(注册表/大纲/跳转/pulse/composer 守卫/折叠条/unmount shadow 清扫/重挂重建)
 ├── tools/uitest-v043.mjs # 对活实例跑 26 项加固回归(签名记忆含 unmount→fresh boot 循环/折叠抗 harvest 不振荡/阈值 API+步进器/aria 融合与计数失配丢弃)
+├── tools/uitest-v044.mjs # 对活实例跑 15 项 EFFORT 回归(aria↔get 契约/原型 setter 落档/别名/click 循环含 wrap/无档位隐藏与恢复/fresh boot/还原)
+├── tools/probe-model-menu.mjs      # 模型菜单触发器清点 + 开菜单清点条目(一探)
+├── tools/probe-model-menu2.mjs     # composer-model-panel 全量结构(二探;先落盘再派发关闭事件——合成 ESC 会自中断调用)
+├── tools/probe-thought-slider.mjs  # 原生思考滑条 DOM 树(stop 点/thumb/aria)(三探,纯鼠标事件)
+├── tools/probe-thought-levels.mjs  # range input 属性契约 value/min/max/step(四探)
+├── tools/probe-thought-setter.mjs  # React 原型 setter 扫档 label↔value 映射 + 还原(五探)
 ├── config.json         # {paused, theme};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
 └── evidence/           # HUD 三主题 + v0.2 新截图(面板/亮色作用域)+ 注入链/重启链日志
 ```
@@ -59,6 +65,8 @@ app/
 11. **(11-26)注册型自定义元素坑**:`diffs-container` 的 shadow 可能在构造器挂好,外部 `attachShadow` 会抛——payload/测试代码必须 try/catch 回退用现成 `shadowRoot`。
 12. **(11-26)折叠几何:rect 高度会骗人,scrollHeight 只穿透内容裁剪**。折叠钳位(`max-height:176 + overflow:hidden`)下 `getBoundingClientRect()` 只见 176px;`scrollHeight` 能穿透**内容**裁剪(真实围栏块高度全由内容撑出,穿透有效),但穿透不了**盒子样式**的高度(fixture 曾用 `style="height:500px"` + 一行内容,折后 scrollHeight 仍 176——夹具必须内容撑高)。折叠块测高必须 `max(scrollHeight, rect.height)`,否则 harvest 判「不够高」→ 拆 bar 剥折叠 → 下轮恢复 → 无限振荡。
 13. **(11-26)同版本 payload 副本可共存且哨兵不设防**。测试手工 UNMOUNT+BOOT 与 daemon tick 相互竞速时,同文档可同时活两个同版本闭包——stale 哨兵(`api.version !== PRISM_VERSION`)只防**版本差**,同版本副本双双过哨兵、各自闭包状态漂移互拆(一个建 bar 另一个拆)。修复口径:**localStorage 是共享真源**,harvest 每轮重读 LS(阈值+折叠记忆),副本自动收敛;写路径只有 API/点击(写 LS+闭包)。
+14. **(11-26)宿主自带原生思考程度滑块**(composer 右上模型按钮 → `composer-model-panel`,Radix popover):模型列表之外还有 `composer-thought-*` 控件组——`input[data-testid="composer-thought-slider"]` 是 **React 受控 `<input type=range>`**,`value/min/max/step = 2/0/2/1`(三档:`0=低`、`1=高`、`2=最高`,轨道 3 个 `composer-thought-slider-stop` 点),`aria-label=思考强度`,`aria-valuetext` 本地化档名;`composer-effort-shortcut` kbd 显示 ⌃T。**读档不开面板**:模型触发器 `chat-model-select-trigger` 的 aria 恒为 `<模型名> <档名>`(如「GLM-5.3-Flash 最高」),React 状态一变即刷。**写档**:裸设 `input.value=` + 派发 input/change **无效**(React 受控),必须 `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(inp, v)` + input 事件,宿主自行持久化。面板关闭用 body 上合成 pointerdown(外点)即可,勿用合成 ESC。
+15. **(11-26)合成 Escape 键会自中断驱动它的工具调用**(本轮事故,四次「被拒」复盘实证):探针向 document 派发合成 ESC 关面板 → 桌面版 CLI 的「中断工具调用」快捷键被同一渲染层里的合成事件触发 → 调用被标「user doesn't want to proceed」,**但脚本进程照跑完**(JSON/log/截图全落盘)——工具返回值会撒谎,磁盘不会。铁律:**探针/测试一律纯鼠标合成事件;先落盘后关闭;工具结果与磁盘冲突时信磁盘**。
 
 ## ⚠ 事故记录(2026-11-25 04:24)
 
@@ -123,6 +131,17 @@ app/
 - **陈旧载荷哨兵**:document 级监听/interval 挂版本号比较,热升级后旧副本自动怠工——防未来升级双绑定;
 - **测试坑**:合成 keydown 要派发到聚焦元素本身(派到 body 时 target≠composer,守卫测的是假路径);探针必须写 shadow 穿透版(querySelectorAll/textContent 全被骗,fixture 曾「查无」);合成 diffs-container 要 attachShadow 守卫(事实 11)且须挂在 conversation 内(sync 只扫会话范围)。
 
+## 验证记录(v0.4.4,2026-11-26,生产活实例)
+
+- **热升级链 0.4.3→0.4.4**:kickstart 零重启第五度(日志 `injected payload v0.4.4 … upgrade from 0.4.3`);
+- **EFFORT 档位条**:HUD 新行(配额行下方,分隔线隔开)显示当前档名,点击循环 低→高→最高→低;档名真源是触发器 aria,每 2s tick + renderBody 后同步(同版本副本读同一 aria 自动收敛,事实 13 口径);
+- **API**:`__zprism.effort = { levels:['低','高','最高'], get(), set(v), cycle(), last }`;get 同步返回 `{model, level, label} | null`;set 接受 0/1/2、档名、'low'/'high'/'max' 别名;**set/cycle 异步**(开面板→setter→验 aria→关面板),CDP 不能 await promise → 轮询 `last`(seq 推进 + pending 翻 false)后以触发器 aria 为准;
+- **落档链路**:开面板(合成鼠标)→ 等滑条出现(≤2.4s)→ 原型 setter + input/change(裸 .value= 无效,事实 14)→ 轮询 aria 跟随(≤1.2s)→ body 外点关面板;自己开的面板自己关,用户已开着的不动;同档 no-op 即时返回;越界值按宿主 input.max wrap;
+- **回归 15/15**(`uitest-v044.log`,生产活实例):aria↔get 契约/bad-level 即拒/三档落档+无残留面板/别名/click 循环含 wrap/无档位 aria→行隐藏+get null→还原恢复/fresh boot 重建/原档位还原(最高);
+- **旧套件无回退**:v0.4.3 26/26 + v0.4 18/18 复跑全过(UNMOUNT 清单未变——effort 行在 #zp-body 内随 HUD 移除,无新 LS/监听);
+- **已知限制**:档位枚举硬编码当前宿主三档(若官方加档,`EFF_LEVELS` 与 aria 正则 `\s(低|中|高|最高)$` 需对齐——中已进正则防显示层漏);依赖 `chat-model-select-trigger`/`composer-thought-slider` testid,官方改 testid 即失能(get 返回 null → 行隐藏,优雅降级);流式期间 set 与宿主状态机并发无防护(实测非流式路径稳定);
+- **测试坑(带教训)**:HUD 行断言必须轮询(2s tick,一次性读数读到旧值——15/15 那次唯一 FAIL 就是这个);合成 ESC 自中断见事实 15;host aria 临时改写后要还原成**捕获值**而非硬编码(React 随时可能重渲染覆盖)。
+
 ## 验证记录(v0.4.2 + v0.4.3,2026-11-26,生产活实例)
 
 - **热升级链 0.4.1→0.4.2→0.4.3**:kickstart 零重启两度(0.4.2 中途发现振荡 bug 后 bump 0.4.3 修复,再次印证「boot.js 任何改动必须 bump 版本号」);
@@ -137,7 +156,7 @@ app/
 
 ## 下一步(按优先级)
 
-1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
+1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台。~~推理滑块~~已于 v0.4.4 以「原生滑块桥接」形态交付(宿主面板自带滑块,prism 只做 HUD 行 + API,不重复造 UI);工作台增强四子项已于 v0.4.1 交付;加固三小项(签名持久化/阈值可调/aria 融合)已于 v0.4.3 交付。
 2. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
 3. MCP iframe 侧注入(独立 target)。
 4. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。

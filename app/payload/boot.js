@@ -3,13 +3,15 @@
  * Mounts: theme engine (CSS custom-property presets, chosen per light/dark
  * scope so a system appearance switch flips between presets), quota/usage
  * HUD (draggable, rows link to the official usage console, settings panel),
- * a context "vial" gauge docked next to the composer, and the
+ * a context "vial" gauge docked next to the composer, an effort row that
+ * bridges the host's native thought-effort slider (read from the model
+ * trigger's aria, set via the React-controlled range input), and the
  * window.__zprism control API. No external deps.
  */
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.4.3';
+  var PRISM_VERSION = '0.4.4';
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
   var LS_HUD_POS_KEY = '__zprism-hud-pos';
@@ -402,6 +404,11 @@
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
+      '#zprism-hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;' +
+      'cursor:pointer;border-top:1px solid rgba(255,255,255,.07);padding-top:4px}' +
+      '#zprism-hud .zp-eff:hover .zp-eff-val{color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}' +
+      '#zprism-hud .zp-eff-val{font-weight:700}' +
       '#zprism-hud .zp-link{cursor:pointer}' +
       '#zprism-hud .zp-link:hover .zp-lab span:first-child{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;padding:6px;' +
@@ -456,6 +463,10 @@
      * (renderer window.open → host's window-open handler → openExternal) */
     hud.querySelector('#zp-body').addEventListener('click', function (e) {
       if (e.target.closest('.zp-link')) window.__zprism.openUsage();
+      if (e.target.closest('#zp-eff')) {
+        var api = window.__zprism;
+        if (api && api.effort) api.effort.cycle();
+      }
     });
 
     /* settings panel: per-scope theme pickers + hide */
@@ -568,6 +579,7 @@
     }
     html.push('<div class="zp-age" id="zp-age"></div>');
     body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">no data</div>';
+    effortRowSync(); // renderBody wipes the body; re-add the effort row now
   }
 
   /* "sync Ns ago" ticker for the age line */
@@ -579,6 +591,152 @@
     var s = Math.round((Date.now() - api.dataAt) / 1000);
     el.textContent = 'sync ' + (s < 10 ? 'now' : s + 's ago');
   }, 5000);
+
+  /* ---- effort strip ---------------------------------------------------- */
+  /* The host ships a NATIVE thought-effort slider inside the model panel
+   * (composer-model-panel → input[data-testid="composer-thought-slider"],
+   * a React-controlled range 0..2 = 低/高/最高, aria-valuetext localized).
+   * Bridge it without duplicating UI:
+   *   read  — any time, from the model trigger's aria ("<model> 低|高|最高"),
+   *           even while the panel is closed;
+   *   set   — open the panel (synthetic mouse only), drive the range input
+   *           via the HTMLInputElement.prototype value setter (React ignores
+   *           bare .value=), verify the trigger aria followed, close the
+   *           panel with an outside pointerdown. NO synthetic keyboard
+   *           events anywhere: a synthetic Escape would trip the desktop
+   *           CLI's interrupt shortcut in this very renderer.
+   * The HUD row is display + click-to-cycle; the host persists the level. */
+  var EFF_TRIGGER = '[data-testid="chat-model-select-trigger"]';
+  var EFF_PANEL = '[data-testid="composer-model-panel"]';
+  var EFF_SLIDER = 'input[data-testid="composer-thought-slider"]';
+  var EFF_RE = /\s(低|中|高|最高)$/;
+  var EFF_LEVELS = ['低', '高', '最高']; // host range 0..2, verified 0.4.4
+  var effortLast = { seq: 0, pending: false, ok: false, level: null, label: null, error: null };
+
+  function effortRead() {
+    var trig = document.querySelector(EFF_TRIGGER);
+    if (!trig) return null;
+    var aria = trig.getAttribute('aria-label') || '';
+    var m = aria.match(EFF_RE);
+    if (!m) return null; // model without a thought suffix (or no composer)
+    return { model: aria.replace(EFF_RE, ''), level: EFF_LEVELS.indexOf(m[1]), label: m[1] };
+  }
+
+  function effMouse(el) {
+    var r = el.getBoundingClientRect();
+    var o = { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 };
+    el.dispatchEvent(new PointerEvent('pointerdown', o));
+    el.dispatchEvent(new PointerEvent('pointerup', o));
+    el.dispatchEvent(new MouseEvent('click', o));
+  }
+
+  function effClosePanel() {
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  }
+
+  function effNormLevel(v) {
+    if (typeof v === 'number' && v >= 0 && v < EFF_LEVELS.length) return v;
+    if (typeof v === 'string') {
+      var i = EFF_LEVELS.indexOf(v);
+      if (i >= 0) return i;
+      var alias = { low: 0, high: 1, max: 2 }[v.toLowerCase()];
+      if (alias != null) return alias;
+    }
+    return null;
+  }
+
+  function effortSet(v) {
+    var level = effNormLevel(v);
+    effortLast.seq++;
+    effortLast.pending = true;
+    effortLast.ok = false;
+    effortLast.error = null;
+    effortLast.level = null;
+    effortLast.label = null;
+    if (level == null) {
+      effortLast.pending = false;
+      effortLast.error = 'bad-level';
+      return effortLast.seq;
+    }
+    var cur = effortRead();
+    if (cur && cur.level === level) { // no-op already there
+      effortLast.pending = false;
+      effortLast.ok = true;
+      effortLast.level = level;
+      effortLast.label = cur.label;
+      return effortLast.seq;
+    }
+    var trig = document.querySelector(EFF_TRIGGER);
+    if (!trig) { effortLast.pending = false; effortLast.error = 'no-trigger'; return effortLast.seq; }
+    var panelOpen = !!document.querySelector(EFF_PANEL);
+    if (!panelOpen) effMouse(trig); // if the user had it open, leave it open
+    var tries = 0;
+    (function pollPanel() {
+      var inp = document.querySelector(EFF_SLIDER);
+      if (!inp) {
+        if (++tries > 16) { if (!panelOpen) effClosePanel(); effortLast.pending = false; effortLast.error = 'panel-timeout'; return; }
+        setTimeout(pollPanel, 150);
+        return;
+      }
+      var max = Number(inp.max || EFF_LEVELS.length - 1);
+      if (level > max) level = 0; // cycle wrap against the host's own scale
+      var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(inp, String(level));
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      var vtries = 0;
+      (function pollVerify() {
+        var now = effortRead();
+        if (now && now.level === level) {
+          if (!panelOpen) effClosePanel();
+          effortLast.pending = false;
+          effortLast.ok = true;
+          effortLast.level = level;
+          effortLast.label = now.label;
+          return;
+        }
+        if (++vtries > 10) { if (!panelOpen) effClosePanel(); effortLast.pending = false; effortLast.error = 'verify-timeout'; return; }
+        setTimeout(pollVerify, 120);
+      })();
+    })();
+    return effortLast.seq;
+  }
+
+  function effortCycle() {
+    var cur = effortRead();
+    if (!cur || cur.level < 0) {
+      effortLast.seq++;
+      effortLast.pending = false;
+      effortLast.ok = false;
+      effortLast.error = cur ? 'unknown-level' : 'no-effort';
+      return effortLast.seq;
+    }
+    return effortSet((cur.level + 1) % EFF_LEVELS.length);
+  }
+
+  /* sync the HUD row from the trigger aria — host truth re-read every tick,
+   * so same-version payload copies converge (no closure state displayed) */
+  function effortRowSync() {
+    var body = document.getElementById('zp-body');
+    if (!body) return;
+    var api = window.__zprism;
+    if (!api || api.version !== PRISM_VERSION) return; // stale-payload sentinel
+    var row = document.getElementById('zp-eff');
+    var e = effortRead();
+    if (!e) { if (row) row.remove(); return; }
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'zp-eff';
+      row.className = 'zp-eff';
+      body.appendChild(row);
+      row.innerHTML = '<span class="zp-eff-lab">EFFORT</span><span class="zp-eff-val"></span>';
+    }
+    row.title = 'thinking effort · ' + e.model + ' (host-native slider bridge; click to cycle)';
+    var val = row.querySelector('.zp-eff-val');
+    var txt = effortLast.pending ? '…' : e.label;
+    if (val.textContent !== txt) val.textContent = txt;
+  }
+  setInterval(effortRowSync, 2000);
 
   /* ---- context vial --------------------------------------------------- */
   /* Small vertical gauge docked next to the composer showing the live
@@ -1236,6 +1394,16 @@
       }
     },
     getContext: function () { return ctxData; },
+    effort: {
+      levels: EFF_LEVELS.slice(),
+      get: function () { return effortRead(); }, // {model, level, label} | null (sync)
+      /* set/cycle run async page-side (panel open → setter → verify → close);
+       * CDP can't await promises — poll `last` until seq advances and
+       * pending flips false, then read the trigger aria as the truth */
+      set: function (v) { return effortSet(v); },
+      cycle: function () { return effortCycle(); },
+      last: effortLast // {seq, pending, ok, level, label, error}
+    },
     wb: {
       stats: wbStats,
       turns: function () {
