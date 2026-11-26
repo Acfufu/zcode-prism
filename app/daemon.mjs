@@ -52,7 +52,13 @@ const BOOT_SOURCE = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
 const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  'document.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
+  'document.querySelectorAll("diffs-container").forEach(function(h){var sr=h.shadowRoot;if(!sr)return;' +
+  'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
+  'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
+  'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
+  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');

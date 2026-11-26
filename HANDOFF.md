@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.3.0 已交付且生产已热升级**(2026-11-26,0.2.1→0.3.0 零重启):composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设(跟随系统)。v0.2.1 基座:daemon 优雅降级 + 三预设 dark/light 全校准 + HUD 拖拽/设置面板 + 版本化注入热升级。
+> **v0.4.1 已交付且生产已热升级**(2026-11-26,0.3.0→0.4.0→0.4.1 两度零重启):工作台增强——会话大纲浮层(过滤/点击跳转)+ Alt+↑↓ 跨虚拟化间隙跳转 + 围栏代码块折叠吸顶条(diffs-container shadow root 内)。v0.3.0:composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文,payload 版本化热升级(0.2.0→0.2.1→0.3.0 两度实战)。** v0.3 回归 24/24(生产活实例)。存证 `app/evidence/`(v03-* 系列 + live-* / probe-*)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文 + 工作台(大纲/跳转/代码折叠),payload 版本化热升级(0.2.0→0.2.1→0.3.0→0.4.0→0.4.1 五度实战)。** v0.4 回归 18/18(生产活实例,含合成 diffs-container 确定性夹具)。存证 `app/evidence/`(v04-* / v03-* / live-* / probe-*)。
 
 ## 快速上手
 
@@ -29,12 +29,16 @@ app/
 ├── data.mjs            # quota 双接口(监控池 + MCP 日池)+ db.sqlite 只读今日用量 + fetchContext 活会话上下文快照
 ├── payload/boot.js     # 注入载荷(幂等):主题引擎(三预设 × 亮暗双作用域各选预设,宿主亮暗翻转自动切换)
 │                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行)
-│                       #   + 上下文试管(composer 旁停靠,无 composer 退 HUD 上方;点击拆解浮层;阈值变色)+ window.__zprism API;v0.3.0
+│                       #   + 上下文试管(composer 旁停靠,无 composer 退 HUD 上方;点击拆解浮层;阈值变色)
+│                       #   + 工作台(v0.4):会话大纲浮层+Alt+↑↓(自建 turn 注册表,容忍 timeline 虚拟化)
+│                       #   + 围栏代码块折叠吸顶条(穿透 diffs-container open shadow,adoptedStyleSheets)+ window.__zprism API
 ├── prismctl            # status|pause|resume|suspend|logs|config;suspend=硬停,resume 清挂起态
 ├── install.sh / uninstall.sh               # launchd 生命周期控制
 ├── tools/probe.mjs     # 对活实例只读补探:root 类/全部 --color-* 变量/选择器清点/截图;--emulate-light 零打扰抓亮色值
+├── tools/probe-workbench.mjs # 会话面结构探针:navigator/消息行/滚动视口/代码块/虚拟化证据
 ├── tools/uitest-v02.mjs # v0.2 时代 16 项 UI 回归(历史存证;面板结构已被 v0.3 双作用域布局取代)
 ├── tools/uitest-v03.mjs # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/官方跳转/试管停靠与浮层/阈值色/竞态容忍断言)
+├── tools/uitest-v04.mjs # 对活实例跑 18 项工作台回归(注册表/大纲/跳转/pulse/composer 守卫/折叠条/unmount shadow 清扫/重挂重建)
 ├── config.json         # {paused, theme};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
 └── evidence/           # HUD 三主题 + v0.2 新截图(面板/亮色作用域)+ 注入链/重启链日志
 ```
@@ -48,6 +52,10 @@ app/
 5. **主窗口无 CSP meta**,`Page.addScriptToEvaluateOnNewDocument`(持久)+ `Runtime.evaluate`(即时)全通;Runtime.evaluate 取返回值路径 = `msg.result.result.value`(send 已剥一层 envelope,写错得 undefined)。
 6. **数据面全通,凭证不需要解密**:`~/.zcode/v2/config.json` 里 `provider/builtin:bigmodel-coding-plan/options/apiKey`(明文套餐 key,监控接口 `Authorization: <key>` 裸头)+ `provider/builtin:bigmodel-start-plan/options/apiKey`(明文 JWT,MCP 日池 `Authorization: Bearer <jwt>` + `X-Bigmodel-Authorization: Bearer <key>` + `Bigmodel-Target-Type: PERSONAL`)。credentials.json 的 enc:v2 依旧解不开,但绕开了。usage=`~/.zcode/cli/db/db.sqlite`(WAL,readonly 打开不挡写;`model_usage.started_at` 是**毫秒**;日界用 Node `setHours(0,0,0,0)` 算,SQLite strftime 修饰符组合会返回空)。
 7. MCP Apps/plugin 沙盒 iframe 依旧够不到(v0 未处理,独立 target)。
+8. **(11-26)聊天围栏代码块渲染在 shadow DOM 里**:每条 assistant 消息的围栏代码进 per-row `diffs-container`(**open** shadow root),`pre[data-file=""]` 直接是 shadowRoot 子元素——chat 面根本没有 Streamdown code-block 包装(asar 里那套 header/actions/body 属于别的 surface),没有文件名头栏,没有 `.line` 元素(gutter 是窗口化渲染,行数不可测);light DOM 只漏一个孤立语言 token("js")。文件 diff 卡(`data-file="路径"`)自带折叠 UI,不碰。样式穿透用 `adoptedStyleSheets`(共享 CSSStyleSheet,标 `__zprism` 供卸载识别)。
+9. **(11-26)timeline 虚拟化 + navigator 懒渲染**:只挂首条用户行 + 尾部窗口(row id 过 190 而节点仅十来个);宿主自带 turn navigator(`v4-turn-navigator`,aria「对话问题导航」)的 dot 懒渲染(`data-rendered-item-count=0`,强制可见+hover 模拟都不出)→ 不可依赖。跳转/大纲走自建注册表 + 滚动搜索(滚动移动窗口使目标行挂载)。
+10. **(11-26)流式期间宿主强制吸底**:当前 turn 流式中,程序化滚动全被顶回(30 跳实测)——跳转/大纲在流式中不可靠,turn 结束后正常。
+11. **(11-26)注册型自定义元素坑**:`diffs-container` 的 shadow 可能在构造器挂好,外部 `attachShadow` 会抛——payload/测试代码必须 try/catch 回退用现成 `shadowRoot`。
 
 ## ⚠ 事故记录(2026-11-25 04:24)
 
@@ -99,13 +107,27 @@ app/
 - **回归 24/24**(`uitest-v03.log`):含 unmount→fresh boot 存活、迁移、跟随切换、面板 2×4、跳转 stub、试管全链路、60%/85% 阈值变色;
 - **测试坑**:placement tick(700ms)之前断言停靠位=必挂(时序);daemon 60s 推送会覆盖测试假数据——断言改成「fill 与同 JS turn 内 getContext() 自洽」即竞态容忍;`(async()=>{})` IIFE 在本 CDP 客户端 evalJson 不 await promise(没开 awaitPromise),返回 `{}`,验证要用链式同步 eval。
 
+## 验证记录(v0.4.1,2026-11-26,生产活实例)
+
+- **热升级链 0.3.0→0.4.0→0.4.1**:kickstart 零重启两度;教训——**boot.js 任何改动必须 bump 版本号**:daemon 只按版本差重注入,0.4.0 内部改源不 bump 的话,重启 app 后旧 persist script 源码复活且永不自愈;
+- **turn 注册表**:活会话 2 turn 实抓;snippet 从用户气泡取(整行会混入工具条「复制/编辑」文案);turn id = `data-row-id`(数值有序,排序即会话序);
+- **大纲浮层**:开/条目数对齐注册表/过滤清零/Escape 关/外点关,触发器 ☰ 停靠 timeline 界内(900ms tick);
+- **Alt+↑↓**:jump 计数 +1、目标气泡 pulse 动画(data-zprism-pulse 950ms);composer 聚焦时按键被守卫拦截(isContentEditable/INPUT 检查);
+- **代码折叠吸顶条**:真 fixture 446→176px(maxH 176/overflow hidden/mask 渐隐);合成块确定性夹具 500→176;`▾ fold`↔`▴ expand` 标签翻转;吸顶条 sticky 生效、底色从 pre 采样跟随主题(root class 翻转 → harvest → 重采样);
+- **unmount shadow 清扫**:注入条/共享 sheet/`zp-wfold` 类全清,重挂后注册表与折叠条重建(boot 400ms 首次 harvest);
+- **回归 18/18**(`uitest-v04.log`,生产活实例;合成 diffs-container 夹具保证确定性,真实块做可跳过加分项);
+- **已知限制**:流式重渲染会重建 shadow(折叠态丢失,静止时开关正常);mount 前被跳过的 turn 只有滚过才进注册表;流式中跳转被吸底覆盖;折叠阈值按渲染高度(≥360px)而非行数(行数不可测,见事实 8);
+- **陈旧载荷哨兵**:document 级监听/interval 挂版本号比较,热升级后旧副本自动怠工——防未来升级双绑定;
+- **测试坑**:合成 keydown 要派发到聚焦元素本身(派到 body 时 target≠composer,守卫测的是假路径);探针必须写 shadow 穿透版(querySelectorAll/textContent 全被骗,fixture 曾「查无」);合成 diffs-container 要 attachShadow 守卫(事实 11)且须挂在 conversation 内(sync 只扫会话范围)。
+
 ## 下一步(按优先级)
 
-1. 上游对齐功能面(按需排期):工作台增强(长代码块折叠/吸顶/会话大纲/`Alt+↑↓`)、思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。
-2. 试管美化:上游 WebGL2 试管 shader( optical water vial)可作视觉升级;当前纯 CSS 已达标。
-3. MCP iframe 侧注入(独立 target)。
-4. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid,probe 一轮即知;优雅降级已兜底。
-5. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效。
+1. 上游对齐功能面(按需排期):思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。工作台增强四子项(长代码块折叠/吸顶/会话大纲/Alt+↑↓)已于 v0.4.1 交付。
+2. 工作台加固(小项):折叠态按内容签名持久化(扛宿主流式重渲染);大纲可用时融合 navigator aria 文案;折叠阈值可调。
+3. 试管美化:上游 WebGL2 试管 shader(optical water vial)可作视觉升级;当前纯 CSS 已达标。
+4. MCP iframe 侧注入(独立 target)。
+5. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构,probe 一轮即知;优雅降级已兜底。
+6. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
 
 ## 建议技能
 
