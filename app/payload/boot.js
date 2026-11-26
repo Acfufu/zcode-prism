@@ -1,16 +1,20 @@
 /* ZCode Prism payload — injected via CDP into the app renderer.
  * Idempotent: safe to evaluate repeatedly and on every new document.
- * Mounts: theme engine (CSS custom-property presets, dark + light scopes,
- * follows the host's dark/light switch), quota/usage HUD (draggable, with a
- * small settings panel), and the window.__zprism control API. No external deps.
+ * Mounts: theme engine (CSS custom-property presets, chosen per light/dark
+ * scope so a system appearance switch flips between presets), quota/usage
+ * HUD (draggable, rows link to the official usage console, settings panel),
+ * a context "vial" gauge docked next to the composer, and the
+ * window.__zprism control API. No external deps.
  */
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.2.1';
-  var LS_THEME_KEY = '__zprism-theme';
+  var PRISM_VERSION = '0.3.0';
+  var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
+  var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
   var LS_HUD_POS_KEY = '__zprism-hud-pos';
   var LS_HUD_HIDDEN_KEY = '__zprism-hud-hidden';
+  var USAGE_URL = 'https://z.ai/manage-apikey/subscription'; // host's own "manage plan" link
 
   /* ---- theme presets ------------------------------------------------ */
   /* Values override the app's own semantic token layer (--color-* custom
@@ -212,17 +216,56 @@
     }
   };
 
-  var curTheme = 'prism';
+  /* ---- theme state: per-scope presets --------------------------------
+   * scopes.dark / scopes.light hold a preset name or 'none' (stock).
+   * The host's dark/light root flip (which tracks the OS appearance)
+   * re-resolves the active preset — this is the "follow system" behavior:
+   * e.g. dark → prism, light → ember switch automatically. */
+  var scopes = { dark: 'prism', light: 'prism' };
+
+  function loadScopes() {
+    var raw = null;
+    try { raw = localStorage.getItem(LS_SCOPES_KEY); } catch (e) {}
+    if (raw) {
+      try {
+        var m = JSON.parse(raw);
+        scopes.dark = THEMES[m.dark] ? m.dark : (m.dark === 'none' ? 'none' : 'prism');
+        scopes.light = THEMES[m.light] ? m.light : (m.light === 'none' ? 'none' : 'prism');
+        return;
+      } catch (e) {}
+    }
+    // migrate v0.2 single-preset choice into both scopes
+    var legacy = null;
+    try { legacy = localStorage.getItem(LS_THEME_KEY); } catch (e) {}
+    if (legacy === 'none') { scopes.dark = 'none'; scopes.light = 'none'; }
+    else if (legacy && THEMES[legacy]) { scopes.dark = legacy; scopes.light = legacy; }
+  }
+  function saveScopes() {
+    try { localStorage.setItem(LS_SCOPES_KEY, JSON.stringify(scopes)); } catch (e) {}
+    // keep the legacy key roughly in sync so a v0.2-era payload (downgrade)
+    // still restores something sensible
+    try {
+      localStorage.setItem(LS_THEME_KEY, scopes.dark === scopes.light ? scopes.dark : 'prism');
+    } catch (e) {}
+  }
 
   function hostIsDark() {
     return document.documentElement.classList.contains('dark');
   }
 
+  function activeScopeName() {
+    return (hostIsDark() ? scopes.dark : scopes.light) || 'none';
+  }
+
+  /* Re-render the theme <style> from the active scope. name === 'none' or a
+   * preset without a map for this scope → app stock (style emptied). */
   function applyTheme(name, opts) {
-    var preset = THEMES[name];
-    if (!preset) { curTheme = 'prism'; preset = THEMES.prism; } else { curTheme = name; }
-    if (!opts || !opts.noSave) {
-      try { localStorage.setItem(LS_THEME_KEY, curTheme); } catch (e) {}
+    if (name && name !== 'none') {
+      // explicit set: apply to BOTH scopes (v0.2 "one preset" behavior)
+      if (!THEMES[name]) name = 'prism';
+      scopes.dark = name;
+      scopes.light = name;
+      if (!opts || !opts.noSave) saveScopes();
     }
     var style = document.getElementById('zprism-theme-style');
     if (!style) {
@@ -230,35 +273,54 @@
       style.id = 'zprism-theme-style';
       document.documentElement.appendChild(style);
     }
-    var isDark = hostIsDark();
-    var vars = isDark ? preset.dark : preset.light;
-    document.documentElement.setAttribute('data-zprism-theme', curTheme);
-    if (!vars) {
-      // light host + uncalibrated preset (or explicit stock): leave app stock
+    var cur = activeScopeName();
+    if (cur === 'none') {
       style.textContent = '';
-      return curTheme;
+      document.documentElement.removeAttribute('data-zprism-theme');
+      return 'none';
+    }
+    var preset = THEMES[cur];
+    var vars = hostIsDark() ? preset.dark : preset.light;
+    document.documentElement.setAttribute('data-zprism-theme', cur);
+    if (!vars) {
+      // this scope has no calibrated map for the preset: leave app stock
+      style.textContent = '';
+      return cur;
     }
     // scope: dark root keeps high specificity (html.dark[...]); light root
     // ties host's html.theme-zai-light at (0,1,1) and wins by document order
     // (this <style> is appended last).
-    var scope = isDark ? 'html.dark' : 'html';
-    var lines = [scope + '[data-zprism-theme="' + curTheme + '"]{'];
+    var scope = hostIsDark() ? 'html.dark' : 'html';
+    var lines = [scope + '[data-zprism-theme="' + cur + '"]{'];
     for (var k in vars) lines.push(k + ':' + vars[k] + ';');
     lines.push('}');
     style.textContent = lines.join('');
-    return curTheme;
+    return cur;
   }
 
   function clearTheme() {
-    try { localStorage.setItem(LS_THEME_KEY, 'none'); } catch (e) {}
-    curTheme = null;
+    scopes.dark = 'none';
+    scopes.light = 'none';
+    saveScopes();
     var style = document.getElementById('zprism-theme-style');
     if (style) style.textContent = '';
     document.documentElement.removeAttribute('data-zprism-theme');
   }
 
-  // follow the host's dark/light flip (system appearance change)
-  new MutationObserver(function () { if (curTheme) applyTheme(curTheme, { noSave: true }); })
+  function setScopeTheme(scopeName, name) {
+    if (scopeName !== 'dark' && scopeName !== 'light') return activeScopeName();
+    if (name === 'none' || !THEMES[name]) {
+      if (name !== 'none') name = 'prism';
+    }
+    scopes[scopeName] = name;
+    saveScopes();
+    return applyTheme(null, { noSave: true });
+  }
+
+  // follow the host's dark/light flip (system appearance change): the
+  // observer re-resolves per-scope presets, so dark→prism / light→ember
+  // style pairings switch live
+  new MutationObserver(function () { applyTheme(null, { noSave: true }); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
   /* ---- HUD ---------------------------------------------------------- */
@@ -282,12 +344,18 @@
   };
 
   function themeButtons() {
-    var html = ['<button class="zp-th" data-th="none">stock</button>'];
-    for (var i = 0; i < __zpApi.themes.length; i++) {
-      var t = __zpApi.themes[i];
-      html.push('<button class="zp-th" data-th="' + t + '">' + THEMES[t].label.toLowerCase() + '</button>');
-    }
-    return html.join('');
+    var rows = [];
+    ['dark', 'light'].forEach(function (sc) {
+      rows.push('<div class="zp-scoperow"><span class="zp-scope">' + sc + '</span>');
+      var names = ['none'].concat(__zpApi.themes);
+      for (var i = 0; i < names.length; i++) {
+        var t = names[i];
+        rows.push('<button class="zp-th" data-scope="' + sc + '" data-th="' + t + '">' +
+          (t === 'none' ? 'stock' : THEMES[t].label.toLowerCase()) + '</button>');
+      }
+      rows.push('</div>');
+    });
+    return rows.join('');
   }
 
   function buildHud() {
@@ -332,7 +400,9 @@
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
-      '#zprism-hud .zp-panel{position:absolute;right:8px;top:26px;min-width:150px;padding:6px;' +
+      '#zprism-hud .zp-link{cursor:pointer}' +
+      '#zprism-hud .zp-link:hover .zp-lab span:first-child{color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;padding:6px;' +
       'display:grid;gap:4px;border-radius:8px;font-weight:400;letter-spacing:normal;' +
       'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
@@ -341,6 +411,8 @@
       'font:10px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.06em;color:inherit}' +
       '#zprism-hud .zp-panel .zp-th:hover{background:rgba(255,255,255,.08)}' +
       '#zprism-hud .zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-hud .zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center}' +
+      '#zprism-hud .zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;width:36px;text-transform:uppercase}' +
       '#zprism-hud .zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 8px;border-radius:5px;' +
       'font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.6;color:inherit}' +
       '#zprism-hud .zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}';
@@ -376,7 +448,13 @@
       }
     });
 
-    /* settings panel */
+    /* quota rows open the official usage console in the system browser
+     * (renderer window.open → host's window-open handler → openExternal) */
+    hud.querySelector('#zp-body').addEventListener('click', function (e) {
+      if (e.target.closest('.zp-link')) window.__zprism.openUsage();
+    });
+
+    /* settings panel: per-scope theme pickers + hide */
     var panel = hud.querySelector('#zp-panel');
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -384,15 +462,17 @@
       if (open) {
         panel.innerHTML = themeButtons() +
           '<button class="zp-hide" id="zp-hidebtn">hide HUD</button>';
-        var cur = window.__zprism && window.__zprism.getTheme();
         var kids = panel.querySelectorAll('.zp-th');
         for (var i = 0; i < kids.length; i++) {
-          if (kids[i].getAttribute('data-th') === (cur || 'none')) kids[i].classList.add('cur');
+          var sc = kids[i].getAttribute('data-scope');
+          if (scopes[sc] === kids[i].getAttribute('data-th')) kids[i].classList.add('cur');
           kids[i].addEventListener('click', function (ev) {
-            var th = ev.target.getAttribute('data-th');
-            if (th === 'none') clearTheme(); else applyTheme(th);
-            ev.target.parentElement.querySelectorAll('.zp-th').forEach(function (b) { b.classList.remove('cur'); });
-            ev.target.classList.add('cur');
+            var btn = ev.target;
+            setScopeTheme(btn.getAttribute('data-scope'), btn.getAttribute('data-th'));
+            panel.querySelectorAll('.zp-th').forEach(function (b) { b.classList.remove('cur'); });
+            panel.querySelectorAll('.zp-th').forEach(function (b) {
+              if (scopes[b.getAttribute('data-scope')] === b.getAttribute('data-th')) b.classList.add('cur');
+            });
           });
         }
         panel.querySelector('#zp-hidebtn').addEventListener('click', function () {
@@ -400,6 +480,13 @@
         });
       }
       panel.style.display = open ? 'grid' : 'none';
+      if (open) {
+        // anchor toward the side with room (HUD may sit near either edge)
+        var pw = panel.offsetWidth || 200;
+        var roomRight = window.innerWidth - (hud.offsetLeft + hud.offsetWidth) - pw - 16;
+        if (roomRight < 8) { panel.style.left = 'auto'; panel.style.right = '8px'; }
+        else { panel.style.left = '8px'; panel.style.right = 'auto'; }
+      }
     });
     document.addEventListener('pointerdown', function (e) {
       if (panel.style.display !== 'none' && !hud.contains(e.target)) panel.style.display = 'none';
@@ -429,27 +516,28 @@
     var body = document.getElementById('zp-body');
     if (!body) return;
     var html = [];
+    var rowOpen = '<div class="zp-row zp-link" title="open official usage console">';
     var q = d.quota || {};
     if (q.fiveHour) {
-      html.push('<div class="zp-row"><div class="zp-lab"><span>5H</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>5H</span><span class="zp-val">' +
         fmt(q.fiveHour.used) + '/' + fmt(q.fiveHour.limit) + '</span></div>' +
         bar(q.fiveHour.used, q.fiveHour.limit) +
         '<div class="zp-sub">reset ' + until(q.fiveHour.resetAt) + '</div></div>');
     }
     if (q.weekly) {
-      html.push('<div class="zp-row"><div class="zp-lab"><span>WEEK</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>WEEK</span><span class="zp-val">' +
         fmt(q.weekly.used) + '/' + fmt(q.weekly.limit) + '</span></div>' +
         bar(q.weekly.used, q.weekly.limit) +
         '<div class="zp-sub">reset ' + until(q.weekly.resetAt) + '</div></div>');
     }
     if (q.mcp) {
-      html.push('<div class="zp-row"><div class="zp-lab"><span>MCP DAY</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>MCP DAY</span><span class="zp-val">' +
         fmt(q.mcp.used) + '/' + fmt(q.mcp.limit) + '</span></div>' +
         bar(q.mcp.used, q.mcp.limit) + '</div>');
     }
     var u = d.usage;
     if (u) {
-      html.push('<div class="zp-row"><div class="zp-lab"><span>TODAY</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>TODAY</span><span class="zp-val">' +
         'in ' + fmt(u.tokensIn) + ' · out ' + fmt(u.tokensOut) + '</span></div>' +
         '<div class="zp-sub">cache ' + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + ' req</div></div>');
       if (u.models && u.models.length) {
@@ -473,6 +561,152 @@
     el.textContent = 'sync ' + (s < 10 ? 'now' : s + 's ago');
   }, 5000);
 
+  /* ---- context vial --------------------------------------------------- */
+  /* Small vertical gauge docked next to the composer showing the live
+   * conversation's context fill (token snapshot from the daemon's db read).
+   * Without a composer (login wall, focused panels) it docks above the HUD
+   * instead. Click opens a breakdown popover. CSS only — no canvas/GL. */
+  var ctxData = null;
+
+  function ctxPct(d) {
+    return d && d.capacity > 0 ? Math.min(100, (d.tokens / d.capacity) * 100) : 0;
+  }
+  function ctxColor(p) {
+    return p > 80 ? '#ef4444' : p > 50 ? '#f59e0b' : '';
+  }
+
+  function buildVial() {
+    var v = document.getElementById('zprism-vial');
+    if (v) return v;
+    var style = document.createElement('style');
+    style.id = 'zprism-vial-style';
+    style.textContent =
+      '#zprism-vial{position:fixed;z-index:2147483646;width:8px;height:46px;' +
+      'border-radius:5px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
+      'background:rgba(127,127,127,.18);border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent);' +
+      'overflow:hidden;transition:height .15s ease}' +
+      '#zprism-vial:hover{border-color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-vial .zp-vfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
+      'background:var(--color-brand,#2dd4bf);border-radius:0 0 4px 4px;transition:height .3s ease}' +
+      '#zprism-vial-pop{position:fixed;z-index:2147483647;min-width:190px;padding:8px 9px;' +
+      'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;gap:4px;' +
+      'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
+      'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
+      'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);backdrop-filter:blur(8px)}' +
+      '#zprism-vial-pop .zp-v-head{letter-spacing:.09em;font-weight:700;display:flex;gap:6px;align-items:center}' +
+      '#zprism-vial-pop .zp-v-head .zp-gem{color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-vial-pop .zp-v-big{font-size:14px;font-weight:700;margin:3px 0 1px;font-variant-numeric:tabular-nums}' +
+      '#zprism-vial-pop .zp-v-row{display:flex;justify-content:space-between;gap:12px;opacity:.8}' +
+      '#zprism-vial-pop .zp-v-row .zp-val{font-variant-numeric:tabular-nums}' +
+      '#zprism-vial-pop .zp-v-sub{opacity:.5;font-size:10px;margin-top:2px}' +
+      '#zprism-vial-pop .zp-v-link{margin-top:5px;cursor:pointer;color:var(--color-brand,#2dd4bf);font-size:10px}' +
+      '#zprism-vial-pop .zp-v-link:hover{text-decoration:underline}';
+    document.documentElement.appendChild(style);
+    v = document.createElement('div');
+    v.id = 'zprism-vial';
+    v.title = 'context usage';
+    v.innerHTML = '<div class="zp-vfill"></div>';
+    var pop = document.createElement('div');
+    pop.id = 'zprism-vial-pop';
+    document.documentElement.appendChild(v);
+    document.documentElement.appendChild(pop);
+    v.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var pop2 = document.getElementById('zprism-vial-pop');
+      var show = pop2.style.display !== 'block';
+      if (show) {
+        renderVialPop();
+        pop2.style.display = 'block';
+        placeVialPop();
+      } else {
+        pop2.style.display = 'none';
+      }
+    });
+    document.addEventListener('pointerdown', function (e) {
+      var pop2 = document.getElementById('zprism-vial-pop');
+      if (pop2 && pop2.style.display === 'block' && !pop2.contains(e.target) && e.target.id !== 'zprism-vial') {
+        pop2.style.display = 'none';
+      }
+    }, true);
+    setInterval(placeVial, 700);
+    return v;
+  }
+
+  function renderVial() {
+    if (!ctxData) return;
+    var v = buildVial();
+    v.style.display = '';
+    var pct = ctxPct(ctxData);
+    var fill = v.querySelector('.zp-vfill');
+    var col = ctxColor(pct);
+    fill.style.height = Math.max(1.5, pct) + '%';
+    fill.style.background = col || 'var(--color-brand,#2dd4bf)';
+    v.title = 'context ' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
+  }
+
+  function renderVialPop() {
+    var pop = document.getElementById('zprism-vial-pop');
+    if (!pop || !ctxData) return;
+    var pct = ctxPct(ctxData);
+    var col = ctxColor(pct);
+    var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
+    pop.innerHTML =
+      '<div class="zp-v-head"><span class="zp-gem">◆</span> CONTEXT</div>' +
+      '<div class="zp-v-big" style="color:' + (col || 'var(--color-brand,#2dd4bf)') + '">' +
+      pct.toFixed(1) + '%</div>' +
+      '<div class="zp-v-row"><span>fill</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
+      '<div class="zp-v-row"><span>input</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
+      '<div class="zp-v-row"><span>output</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
+      '<div class="zp-v-row"><span>cache r/w</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
+      '<div class="zp-v-sub">' + String(ctxData.model || '–').replace(/^.*\//, '') + ' · last turn ' + when + '</div>' +
+      '<div class="zp-v-sub">last request estimate · capacity configurable</div>' +
+      '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
+    pop.querySelector('#zp-v-usage').addEventListener('click', function () {
+      window.__zprism.openUsage();
+      pop.style.display = 'none';
+    });
+  }
+
+  function placeVial() {
+    var v = document.getElementById('zprism-vial');
+    if (!v || !ctxData) return;
+    var h = v.offsetHeight || 46, w = v.offsetWidth || 8;
+    var x = null, y = null;
+    var comp = document.querySelector('[data-testid="v4-composer"]');
+    if (comp) {
+      var r = comp.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) { x = r.right + 10; y = r.bottom - h; }
+    }
+    if (x == null) {
+      var hud = document.getElementById('zprism-hud');
+      if (hud) {
+        var hr = hud.getBoundingClientRect();
+        x = hr.left + 8; y = hr.top - h - 8;
+      }
+    }
+    if (x == null) return;
+    x = Math.max(4, Math.min(x, window.innerWidth - w - 4));
+    y = Math.max(4, Math.min(y, window.innerHeight - h - 4));
+    v.style.left = x + 'px';
+    v.style.top = y + 'px';
+  }
+
+  function placeVialPop() {
+    var pop = document.getElementById('zprism-vial-pop');
+    var v = document.getElementById('zprism-vial');
+    if (!pop || !v) return;
+    var vr = v.getBoundingClientRect();
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    var pw = pop.offsetWidth || 200, ph = pop.offsetHeight || 140;
+    var x = vr.left - pw / 2 + vr.width / 2;
+    x = Math.max(4, Math.min(x, window.innerWidth - pw - 4));
+    var y = vr.top - ph - 10;
+    if (y < 4) y = vr.bottom + 10;
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+  }
+
   /* ---- public API ---------------------------------------------------- */
   var __zpApi = {
     version: PRISM_VERSION,
@@ -484,16 +718,34 @@
       this.data = d;
       this.dataAt = Date.now();
       renderBody(d);
+      if (d && d.ctx) this.setContext(d.ctx);
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
     setTheme: function (name) { return applyTheme(name); },
-    getTheme: function () { return curTheme; },
+    getTheme: function () { return activeScopeName(); },
+    getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
+    setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
     cycleTheme: function () {
-      var cur = curTheme || 'prism';
-      var i = this.themes.indexOf(cur);
+      var cur = scopes.dark === 'none' ? null : scopes.dark;
+      var i = cur ? this.themes.indexOf(cur) : -1;
       var next = this.themes[(i + 1) % this.themes.length];
       return this.setTheme(next);
+    },
+    setContext: function (ctx) {
+      ctxData = ctx;
+      if (ctx) renderVial();
+      else {
+        var v = document.getElementById('zprism-vial');
+        if (v) v.style.display = 'none';
+        var pop = document.getElementById('zprism-vial-pop');
+        if (pop) pop.style.display = 'none';
+      }
+    },
+    getContext: function () { return ctxData; },
+    openUsage: function () {
+      try { window.open(USAGE_URL, '_blank'); } catch (e) {}
+      return USAGE_URL;
     },
     hide: function () {
       var hud = document.getElementById('zprism-hud');
@@ -510,9 +762,8 @@
 
   /* ---- mount --------------------------------------------------------- */
   buildHud();
-  var saved = 'prism';
-  try { saved = localStorage.getItem(LS_THEME_KEY) || 'prism'; } catch (e) {}
-  if (saved === 'none') clearTheme(); // user picked stock; keep it across boots
-  else applyTheme(THEMES[saved] ? saved : 'prism');
+  loadScopes();
+  if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
+  else applyTheme(null, { noSave: true });
   document.documentElement.setAttribute('data-zprism', 'on');
 })();

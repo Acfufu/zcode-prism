@@ -3,7 +3,8 @@
   "theme": null,
   "_comment": {
     "paused": "true = daemon runs but never touches the app; flip false (prismctl resume) to activate. prismctl suspend = hard stop even when active",
-    "theme": "null = follow the HUD theme picker (per-profile, persists) | \"prism\" | \"forest\" | \"ember\" = force on every attach; light-host support: prism applies accents, forest/ember stay stock until calibrated",
+    "theme": "null = follow the HUD theme picker (per light/dark scope, persists) | \"prism\" | \"forest\" | \"ember\" = force on every attach; light-host support: prism applies accents, forest/ember stay stock until calibrated",
+    "contextCapacity": "optional {\"<model-prefix>\": tokens} overrides for the context vial capacity; default 1048576 (GLM-5.x 1M family config limit)",
     "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>"
   }
 }

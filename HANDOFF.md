@@ -1,11 +1,11 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
-> **v0.2.1 已交付且生产已激活**(2026-11-25 23:25 用户 opt-in,真实登录态运行中):daemon 优雅降级 + 主题双作用域(三预设 dark/light 全校准)+ HUD 拖拽/设置面板 + 版本化注入热升级。
+> **v0.3.0 已交付且生产已热升级**(2026-11-26,0.2.1→0.3.0 零重启):composer 旁上下文试管(真数据)+ 配额行跳官方用量页 + 主题按亮暗作用域各选预设(跟随系统)。v0.2.1 基座:daemon 优雅降级 + 三预设 dark/light 全校准 + HUD 拖拽/设置面板 + 版本化注入热升级。
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 显示真实配额,payload 版本化热升级(0.2.0→0.2.1 实战验证)。** light 模式三预设经 CDP `Emulation.setEmulatedMedia` 零打扰校准并截图验证。隔离实例回归 16/16 + 生产激活全链路。存证 `app/evidence/`(live-dark.png / live-light-{forest,ember}.png / probe-live-{dark,light}.json)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 试管真实上下文,payload 版本化热升级(0.2.0→0.2.1→0.3.0 两度实战)。** v0.3 回归 24/24(生产活实例)。存证 `app/evidence/`(v03-* 系列 + live-* / probe-*)。
 
 ## 快速上手
 
@@ -26,13 +26,15 @@ app/
 ├── daemon.mjs          # 状态机:watch → 确认 → TERM 重启 → 端口发现 → attach → 注入 → 推数据
 │                       # v0.2: relaunch 失败退避(2min/5min)+ 3 连败挂起 + macOS 通知;ZPRISM_CONFIG 可指隔离配置
 ├── cdp.mjs             # 最小 CDP 客户端(/json/list、WS、evaluate、persist script、screenshot)
-├── data.mjs            # quota 双接口(监控池 + MCP 日池)+ db.sqlite 只读今日用量
-├── payload/boot.js     # 注入载荷(幂等):主题引擎(三预设 dark+light 双 map + MutationObserver 跟随宿主亮暗)
-│                       #   + HUD(可拖拽/设置面板/stock 项/隐藏持久化/sync 年龄行)+ window.__zprism API;v0.2.1
+├── data.mjs            # quota 双接口(监控池 + MCP 日池)+ db.sqlite 只读今日用量 + fetchContext 活会话上下文快照
+├── payload/boot.js     # 注入载荷(幂等):主题引擎(三预设 × 亮暗双作用域各选预设,宿主亮暗翻转自动切换)
+│                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行)
+│                       #   + 上下文试管(composer 旁停靠,无 composer 退 HUD 上方;点击拆解浮层;阈值变色)+ window.__zprism API;v0.3.0
 ├── prismctl            # status|pause|resume|suspend|logs|config;suspend=硬停,resume 清挂起态
 ├── install.sh / uninstall.sh               # launchd 生命周期控制
 ├── tools/probe.mjs     # 对活实例只读补探:root 类/全部 --color-* 变量/选择器清点/截图;--emulate-light 零打扰抓亮色值
-├── tools/uitest-v02.mjs # 对活实例跑 16 项 UI 回归(主题作用域/stock/面板/拖拽/年龄行)
+├── tools/uitest-v02.mjs # v0.2 时代 16 项 UI 回归(历史存证;面板结构已被 v0.3 双作用域布局取代)
+├── tools/uitest-v03.mjs # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/官方跳转/试管停靠与浮层/阈值色/竞态容忍断言)
 ├── config.json         # {paused, theme};config.default.json 是模板;测试用 ZPRISM_CONFIG 指隔离副本
 └── evidence/           # HUD 三主题 + v0.2 新截图(面板/亮色作用域)+ 注入链/重启链日志
 ```
@@ -85,12 +87,25 @@ app/
 - **三主题 light 真机截图验证**(live-light-{forest,ember}.png):浅绿/暖纸两套全 UI 生效,对比度正常,HUD 自动浅化;dark/light 作用域互切正常;
 - **版本化注入**:daemon 记录每 target 的 persist-script identifier,live version ≠ boot.js 版本 → remove 旧脚本 + UNMOUNT_SNIPPET 清挂载 + 重注入;实战 0.2.0→0.2.1 热升级,**改 payload 不用重启 app**。
 
+## 验证记录(v0.3.0,2026-11-26,生产活实例)
+
+- **热升级 0.2.1→0.3.0**:daemon kickstart 重载新代码后下一 tick 自动 remove+unmount+重注入,零重启;`pushData: ctx=96K` 起真数据在推(会话燃烧中 85.9K→123.5K 连续可见);
+- **上下文语义(重要,300 行实测)**:`model_usage.input_tokens` 是**总 prompt(含缓存)**,`cache_read` 是其子集而非加项——判据:每行 cacheRead≈input 且差值随会话升温收敛(4445→331),input−cacheRead=每轮新增非缓存 token;`cache_creation` 恒 0。**上下文填充 = input+output+reasoning**,cache 字段只作拆解展示(最初「input 为非缓存增量、三项加总」的注释是错读,已修);
+- **活会话识别**:`session_runtime_presence` 表(process_id 可对上 daemon 管辖实例);无行时退全局最新一条(app 已关/stale 场景);
+- **容量口径**:GLM-5.x 系 1M 配置上限(zcode docs「GLM-5.4 稳定的 1M 上下文」+ Flash 1,048,576 config limit);上游「512K」是 Antigravity/Claude 口径,不盲抄。config.json `contextCapacity` 可按模型前缀覆盖;浮层明示「capacity configurable」;
+- **试管停靠**:composer 右缘外 10px、底对齐(dx=18/dy=0 实测);登录态必有 composer;无 composer 场景(payload 级模拟)退 HUD 上方;弹出框开合循环(open/close/reopen/outside-close)四态实测;
+- **官方用量页**:宿主自身引用 `https://z.ai/manage-apikey/subscription`(asar 内 `zaiTeamCodingPlanManageUrl`),`openExternal` 在宿主 58 处;配额行点击→`window.open(url,'_blank')`(stub 验证 URL+target;真实 openExternal 路由是宿主标准行为,未点真链接打扰桌面);
+- **双作用域主题**:DARK/LIGHT 各选预设,宿主亮暗翻转(class MutationObserver)自动切换(实测 dark→prism / light→ember);v0.2 单键 LS 自动迁移;面板按 HUD 位置自适应锚边(贴左屏不再裁边);
+- **回归 24/24**(`uitest-v03.log`):含 unmount→fresh boot 存活、迁移、跟随切换、面板 2×4、跳转 stub、试管全链路、60%/85% 阈值变色;
+- **测试坑**:placement tick(700ms)之前断言停靠位=必挂(时序);daemon 60s 推送会覆盖测试假数据——断言改成「fill 与同 JS turn 内 getContext() 自洽」即竞态容忍;`(async()=>{})` IIFE 在本 CDP 客户端 evalJson 不 await promise(没开 awaitPromise),返回 `{}`,验证要用链式同步 eval。
+
 ## 下一步(按优先级)
 
-1. **HUD 再升级**:composer 旁 512K 上下文试管(锚点已有)、点击配额行跳官方用量页、主题跟随系统开关;上游对齐的功能面(工作台增强/Omni/思考转译)按需排期。
-2. MCP iframe 侧注入(独立 target)、推理滑块(低优先)。
-3. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid,probe 一轮即知;优雅降级已兜底。
-4. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效。
+1. 上游对齐功能面(按需排期):工作台增强(长代码块折叠/吸顶/会话大纲/`Alt+↑↓`)、思考转译(沉浸/双语)、Omni 检视台、推理滑块(模型菜单,锚点已有 `[class*="model" i]`)。
+2. 试管美化:上游 WebGL2 试管 shader( optical water vial)可作视觉升级;当前纯 CSS 已达标。
+3. MCP iframe 侧注入(独立 target)。
+4. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid,probe 一轮即知;优雅降级已兜底。
+5. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效。
 
 ## 建议技能
 

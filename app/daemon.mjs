@@ -18,7 +18,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, isCdpAlive, mainRendererPages } from './cdp.mjs';
-import { fetchQuota, fetchUsage } from './data.mjs';
+import { fetchQuota, fetchUsage, fetchContext, setCapacityOverride } from './data.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const CFG = {
@@ -52,7 +52,7 @@ const BOOT_SOURCE = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
 const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
@@ -75,6 +75,11 @@ let suspended = loadState().suspended === true;
 let lastQuota = null;
 let lastQuotaAt = 0;
 let lastUsage = null;
+let lastCtx = null;
+
+function dataPayload() {
+  return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, ts: Date.now() });
+}
 
 function loadState() {
   try { return JSON.parse(readFileSync(STATE_FILE, 'utf8')); } catch { return {}; }
@@ -312,9 +317,8 @@ async function attachToPages(pages, port) {
       if (config.theme) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);
       }
-      if (lastQuota && lastUsage) {
-        const payload = JSON.stringify({ quota: lastQuota, usage: lastUsage, ts: Date.now() });
-        await c.evalJson(`window.__zprism&&window.__zprism.setData(${payload})`);
+      if (lastQuota || lastUsage) {
+        await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
       }
       return { mounted, identifier };
     });
@@ -347,13 +351,15 @@ async function pushData(pages) {
   } catch (e) {
     log('usage query failed:', e.message);
   }
-  const payload = JSON.stringify({ quota: lastQuota, usage: lastUsage, ts: Date.now() });
-  log(`pushData: quota=${!!lastQuota} usage=${!!lastUsage} targets=${injected.size}`);
+  try { lastCtx = fetchContext(); } catch (e) {
+    log('context fetch failed:', e.message);
+  }
+  log(`pushData: quota=${!!lastQuota} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} targets=${injected.size}`);
   const targets = await listTargets(attachedPort);
   for (const page of mainRendererPages(targets)) {
     if (!injected.has(page.id)) continue;
     const res = await withPage(page.webSocketDebuggerUrl, (c) =>
-      c.evalJson(`window.__zprism&&window.__zprism.setData(${payload})`));
+      c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`));
     if (res?.error) log(`data push ${page.id}:`, res.error);
   }
 }
@@ -417,6 +423,7 @@ async function quotaLoop() {
 function main() {
   log(`zcode-prism daemon start (pid ${process.pid})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
+  if (config.contextCapacity) setCapacityOverride(config.contextCapacity);
   mkdirSync(CFG.stateDir, { recursive: true });
   setInterval(() => { tick().catch((e) => log('tick error:', e.message)); }, CFG.pollMs);
   setInterval(quotaLoop, CFG.quotaMs);

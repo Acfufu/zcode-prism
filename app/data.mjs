@@ -84,6 +84,66 @@ export async function fetchQuota() {
   return out;
 }
 
+/* ---- context: live conversation fill (context "vial") ---------------- */
+
+/* Context-window capacity. 5.x family runs a 1M-token config limit
+ * (zcode docs: GLM-5.4 "1M 上下文"; GLM-5.3-Flash config limit 1,048,576).
+ * The upstream project's "512K" label belongs to Antigravity/Claude — not
+ * adopted. Override per model prefix via config.json `contextCapacity`. */
+const CAPACITY_DEFAULT = 1_048_576;
+let capacityOverride = null;
+export function setCapacityOverride(map) {
+  capacityOverride = map && typeof map === 'object' ? map : null;
+}
+function capacityFor(model) {
+  for (const [prefix, cap] of Object.entries(capacityOverride || {})) {
+    if (model.startsWith(prefix) && cap > 0) return cap;
+  }
+  return CAPACITY_DEFAULT;
+}
+
+/* Best available approximation of the current conversation's context fill:
+ * the latest completed request's input + output (+ reasoning). Here
+ * input_tokens is the TOTAL prompt (cache_read_input_tokens is the cached
+ * subset of it, not additive — verified live 2026-11-26: cacheRead ≈ input
+ * every turn with the gap shrinking 4445→331 as the conversation warms up,
+ * i.e. input−cacheRead = fresh non-cached tokens). cache_creation is also a
+ * breakdown field, not added on top. Session scoped to
+ * `session_runtime_presence` rows when present; falls back to the global
+ * latest row (app closed / stale presence). */
+export function fetchContext() {
+  const db = usageDb();
+  const pick = (live) => db.prepare(
+    `SELECT session_id AS sessionId, model_id AS model,
+            input_tokens AS input, output_tokens AS output,
+            reasoning_tokens AS reasoning,
+            cache_creation_input_tokens AS cacheWrite,
+            cache_read_input_tokens AS cacheRead,
+            completed_at AS at
+       FROM model_usage
+      WHERE status = 'completed'${live ? ` AND session_id IN (${live.map(() => '?').join(',')})` : ''}
+      ORDER BY started_at DESC LIMIT 1`,
+  ).get(...(live || []));
+  let live = null;
+  try {
+    live = db.prepare('SELECT session_id FROM session_runtime_presence').all().map((r) => r.session_id);
+  } catch {}
+  const row = pick(live?.length ? live : null) || pick(null);
+  if (!row) return null;
+  const tokens = row.input + row.output + row.reasoning;
+  return {
+    sessionId: row.sessionId,
+    model: row.model,
+    input: row.input,
+    output: row.output + row.reasoning,
+    cacheRead: row.cacheRead,
+    cacheWrite: row.cacheWrite,
+    tokens,
+    capacity: capacityFor(row.model),
+    at: row.at,
+  };
+}
+
 /* ---- usage: today's token burn from db.sqlite ------------------------ */
 
 let _db = null;
