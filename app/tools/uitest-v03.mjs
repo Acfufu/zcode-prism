@@ -86,14 +86,15 @@ const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
   await ev("window.__zprism.setScopeTheme('light', 'prism')"); // restore
 }
 
-// 6. settings panel: two scope rows × (stock + 3 presets)
+// 6. settings panel: two theme-scope rows × (stock + presets); the panel may
+//    carry extra non-theme rows (fold stepper v0.4.3, subtitle/engine v0.6)
 {
   await ev('document.getElementById("zp-gear").click()');
   await sleep(200);
-  const rows = await ev('document.querySelectorAll("#zp-panel .zp-scoperow").length');
-  check('panel shows 2 scope rows', rows.value === 2, String(rows.value ?? rows.error));
-  const ths = await ev('document.querySelectorAll("#zp-panel .zp-th").length');
-  check('panel shows 8 scope×theme buttons', ths.value === 8, String(ths.value ?? ths.error));
+  const rows = await ev('(function(){ var n = 0; document.querySelectorAll("#zp-panel .zp-scoperow").forEach(function (r) { if (r.querySelector(".zp-th[data-scope]")) n++; }); return n; })()');
+  check('panel shows 2 theme-scope rows (others allowed)', rows.value === 2, String(rows.value ?? rows.error));
+  const ths = await ev('(function(){ var a = window.__zprism; return { n: document.querySelectorAll("#zp-panel .zp-th[data-scope]").length, per: a.themes.length + 1 }; })()');
+  check('panel shows scope×theme buttons for both scopes', ths.value.n === ths.value.per * 2, `theme buttons=${ths.value.n} expected=2×${ths.value.per}`);
   const cur = await ev('(function(){ var b = document.querySelector(\'#zp-panel .zp-th[data-scope="dark"].cur\'); return b ? b.getAttribute("data-th") : null; })()');
   check('dark scope current button highlighted', cur.value === 'prism', String(cur.value ?? cur.error));
   const clicked = await ev('(function(){ var b = document.querySelector(\'#zp-panel .zp-th[data-scope="light"][data-th="forest"]\'); if (!b) return false; b.click(); return true; })()');

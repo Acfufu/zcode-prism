@@ -18,7 +18,7 @@
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.8.0';
+  var PRISM_VERSION = '0.8.1';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -1618,6 +1618,7 @@
     if (trig) trig.style.display = wbTurns.size ? '' : 'none';
   }
   function wbScheduleHarvest() {
+    if (zpStale()) return; // a same-version older closure must never harvest
     if (wbHarvestTimer) return;
     wbHarvestTimer = setTimeout(wbHarvest, 200);
   }
@@ -1755,7 +1756,7 @@
 
   function wbPlaceTrigger() {
     var api = window.__zprism;
-    if (!api || api.version !== PRISM_VERSION) return; // stale-payload sentinel
+    if (zpStale() || !api || api.version !== PRISM_VERSION) return; // stale-payload sentinel
     var trig = document.getElementById('zprism-wb-trigger');
     var tl = wbTimeline();
     if (!trig) return;
@@ -1847,7 +1848,7 @@
      * hot upgrade never double-binds behavior. */
     document.addEventListener('keydown', function (e) {
       var api = window.__zprism;
-      if (!api || api.version !== PRISM_VERSION) return;
+      if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       if (e.key === 'Escape') { if (pop.style.display === 'block') { e.stopPropagation(); wbCloseOutline(); } return; }
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       var t = e.target;

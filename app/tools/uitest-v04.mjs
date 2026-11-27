@@ -66,15 +66,23 @@ const UNMOUNT =
   check('turn snippets free of toolbar labels', clean.value === true, String(clean.value ?? clean.error));
 }
 
-// 4. trigger visible and docked inside the timeline bounds
+// 4. trigger visible and docked inside the timeline bounds — polled because
+//    a single read can catch a stale placement tick mid re-layout
 {
-  await sleep(950); // ≥1 placement tick (900ms interval)
-  const r = await ev('(function(){ var t = document.getElementById("zprism-wb-trigger"); var tl = document.querySelector(\'[data-testid="v4-timeline"]\'); if (!t || !tl) return null; var tr = t.getBoundingClientRect(), vr = tl.getBoundingClientRect(); return { shown: t.style.display !== "none", insideX: tr.left >= vr.left - 4 && tr.right <= vr.right + 4, insideY: tr.top >= vr.top - 4 && tr.bottom <= vr.bottom + 4 }; })()');
-  check('trigger shown and docked in timeline bounds', r.value && r.value.shown && r.value.insideX && r.value.insideY, JSON.stringify(r.value ?? r.error));
+  let r = null;
+  for (let i = 0; i < 4; i++) {
+    await sleep(950); // ≥1 placement tick (900ms interval)
+    r = (await ev('(function(){ var t = document.getElementById("zprism-wb-trigger"); var tl = document.querySelector(\'[data-testid="v4-timeline"]\'); if (!t || !tl) return null; var tr = t.getBoundingClientRect(), vr = tl.getBoundingClientRect(); return { shown: t.style.display !== "none", insideX: tr.left >= vr.left - 4 && tr.right <= vr.right + 4, insideY: tr.top >= vr.top - 4 && tr.bottom <= vr.bottom + 4 }; })()')).value;
+    if (r && r.shown && r.insideX && r.insideY) break;
+  }
+  check('trigger shown and docked in timeline bounds', r && r.shown && r.insideX && r.insideY, JSON.stringify(r));
   await shot('wb-trigger');
 }
 
-// 5. outline: open via API, items match turns, filter narrows, escape closes
+// 5. outline: open via API, items match turns, filter narrows, outside click
+//    closes — a synthetic Escape here once self-interrupted the driving tool
+//    call (host-wide interrupt hotkey; fact 15), so tests close via pointer
+//    only, matching the panel/popover suites
 {
   const open = await ev('window.__zprism.wb.outline(true)');
   const cnt = await ev('(function(){ var p = document.getElementById("zprism-wb-outline"); return { items: p.querySelectorAll(".zp-w-item").length, count: p.querySelector("#zp-w-count").textContent }; })()');
@@ -83,13 +91,17 @@ const UNMOUNT =
   const filtered = await ev('(function(){ var i = document.getElementById("zp-w-filter"); i.value = "zzz-no-match-zzz"; i.dispatchEvent(new Event("input", { bubbles: true })); return document.querySelectorAll("#zprism-wb-outline .zp-w-item").length; })()');
   check('outline filter narrows to zero', filtered.value === 0, String(filtered.value ?? filtered.error));
   await ev('(function(){ var i = document.getElementById("zp-w-filter"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); return true; })()');
-  await ev('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+  await ev('document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))');
   const closed = await ev('document.getElementById("zprism-wb-outline").style.display');
-  check('Escape closes outline', closed.value === 'none', String(closed.value ?? closed.error));
+  check('outside pointerdown closes outline', closed.value === 'none', String(closed.value ?? closed.error));
 }
 
-// 6. Alt+ArrowDown: jump stat + pulse on the target bubble
+// 6. Alt+ArrowDown: jump stat + pulse on the target bubble. Long sessions
+//    virtualize early turns out of the DOM, so scroll back to the top first —
+//    the jump's 40-hop scroll search can't cross an hours-long transcript.
 {
+  await ev('(function(){ var tl = document.querySelector(\'[data-testid="v4-timeline"]\'); if (tl) tl.scrollTop = 0; return tl ? tl.scrollTop : null; })()');
+  await sleep(700); // harvest debounce + virtualized row remount
   const before = await ev('window.__zprism.wb.stats.jumps');
   await ev('document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }))');
   let pulsed = null;

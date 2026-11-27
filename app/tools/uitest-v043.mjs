@@ -178,10 +178,12 @@ const blockState =
 }
 
 // 8. outline merges navigator aria copy when counts align (synthetic fixture;
-// the real navigator renders its dots lazily and is absent here)
+// the host navigator's testid is PARKED while the fixture is up — with 2+
+// turns it renders labeled dots ("跳转到第 N 条问题") that win wbNavLabels'
+// first-match regardless of DOM order; restored in section 10)
 {
   const syncN = await ev('window.__zprism.wb.sync()');
-  const plantNav = await ev('(function(){ var old = document.getElementById("zp-wb-testnav"); if (old) old.remove(); var n = window.__zprism.wb.turns(); if (!n.length) return "no-turns"; var nav = document.createElement("div"); nav.id = "zp-wb-testnav"; nav.setAttribute("data-testid", "v4-turn-navigator"); for (var i = 0; i < n.length; i++) { var b = document.createElement("button"); b.setAttribute("aria-label", "aria-fallback-copy-for-turn-" + n[i].id + "-" + "Z".repeat(110)); nav.appendChild(b); } document.body.appendChild(nav); return "planted:" + n.length; })()');
+  const plantNav = await ev('(function(){ var saved = window.__zpSavedNav || []; for (var k = 0; k < saved.length; k++) { saved[k].el.setAttribute("data-testid", "v4-turn-navigator"); saved[k].el.removeAttribute("data-zp-saved-nav"); } window.__zpSavedNav = []; var old = document.getElementById("zp-wb-testnav"); if (old) old.remove(); var reals = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); for (var i = 0; i < reals.length; i++) { window.__zpSavedNav.push({ el: reals[i] }); reals[i].setAttribute("data-zp-saved-nav", "1"); reals[i].removeAttribute("data-testid"); } var n = window.__zprism.wb.turns(); if (!n.length) return "no-turns"; var nav = document.createElement("div"); nav.id = "zp-wb-testnav"; nav.setAttribute("data-testid", "v4-turn-navigator"); for (var j = 0; j < n.length; j++) { var b = document.createElement("button"); b.setAttribute("aria-label", "aria-fallback-copy-for-turn-" + n[j].id + "-" + "Z".repeat(110)); nav.appendChild(b); } document.body.appendChild(nav); return "planted:" + n.length; })()');
   check('synthetic navigator planted with matching label count', String(plantNav.value).startsWith('planted:') && plantNav.value === 'planted:' + syncN.value, `${plantNav.value} vs turns=${syncN.value}`);
   await ev('window.__zprism.wb.sync()');
   const merged = await ev('(function(){ var t = window.__zprism.wb.turns(); return { withNav: t.filter(function(x){ return x.nav; }).length, sample: t[0] && t[0].nav }; })()');
@@ -199,14 +201,16 @@ const blockState =
 {
   const extra = await ev('(function(){ var nav = document.getElementById("zp-wb-testnav"); var b = document.createElement("button"); b.setAttribute("aria-label", "extra"); nav.appendChild(b); window.__zprism.wb.sync(); return window.__zprism.wb.turns().filter(function(x){ return x.nav; }).length; })()');
   check('label-count mismatch clears nav copy', extra.value === 0, String(extra.value ?? extra.error));
-  const navGone = await ev('(function(){ document.getElementById("zp-wb-testnav").remove(); window.__zprism.wb.sync(); return window.__zprism.wb.turns().filter(function(x){ return x.nav; }).length; })()');
-  check('navigator removed → nav copy stays clear', navGone.value === 0, String(navGone.value ?? navGone.error));
+  // after the fixture is removed a REAL navigator (2+ turns render labeled
+  // dots) legally repopulates nav copy — assert "fixture copy gone", not "0"
+  const navGone = await ev('(function(){ document.getElementById("zp-wb-testnav").remove(); window.__zprism.wb.sync(); var t = window.__zprism.wb.turns().filter(function(x){ return x.nav; }); var navs = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); var real = 0; for (var i = 0; i < navs.length; i++) { if (navs[i].id === "zp-wb-testnav") continue; if (navs[i].querySelectorAll("[aria-label]").length) { real = Math.min(navs[i].querySelectorAll("[aria-label]").length, t.length); break; } } return { n: t.length, real: real, sample: t[0] && t[0].nav }; })()');
+  check('navigator removed → nav copy only from real source', navGone.value.n === navGone.value.real && (!navGone.value.sample || !/aria-fallback-copy-for-turn-/.test(navGone.value.sample)), JSON.stringify(navGone.value));
 }
 
-// 10. cleanup: fixtures off the page
+// 10. cleanup: fixtures off the page + host navigator testid restored
 {
-  const gone = await ev('(function(){ var h = document.getElementById("zp-wb-testblock"); if (h) h.remove(); var n = document.getElementById("zp-wb-testnav"); if (n) n.remove(); return !document.getElementById("zp-wb-testblock") && !document.getElementById("zp-wb-testnav"); })()');
-  check('fixtures removed', gone.value === true, String(gone.value ?? gone.error));
+  const gone = await ev('(function(){ var h = document.getElementById("zp-wb-testblock"); if (h) h.remove(); var n = document.getElementById("zp-wb-testnav"); if (n) n.remove(); var saved = window.__zpSavedNav || []; for (var k = 0; k < saved.length; k++) { saved[k].el.setAttribute("data-testid", "v4-turn-navigator"); saved[k].el.removeAttribute("data-zp-saved-nav"); } window.__zpSavedNav = []; return !document.getElementById("zp-wb-testblock") && !document.getElementById("zp-wb-testnav") && !document.querySelector("[data-zp-saved-nav]"); })()');
+  check('fixtures removed + navigator testid restored', gone.value === true, String(gone.value ?? gone.error));
 }
 
 await shot('wb43-final');

@@ -90,8 +90,10 @@ await shot('theme-prism');
   const clicked = await ev('(function(){ var b = document.querySelector(\'#zp-panel .zp-th[data-th="none"]\'); if (!b) return false; b.click(); return true; })()');
   check('panel stock item clickable', clicked.value === true, String(clicked.value));
   await new Promise((r0) => setTimeout(r0, 200));
-  const r2 = await ev('localStorage.getItem("__zprism-theme")');
-  check('stock via panel → LS "none"', r2.value === 'none', String(r2.value ?? r2.error));
+  // v0.3+ truth is the per-scope LS key; the legacy single key only mirrors
+  // it when both scopes agree, so assert the real source here
+  const r2 = await ev('JSON.parse(localStorage.getItem("__zprism-theme-scopes")||"null")');
+  check('stock via panel → scopes LS dark="none"', !!r2.value && r2.value.dark === 'none', JSON.stringify(r2.value ?? r2.error));
   const r3 = await ev('document.documentElement.getAttribute("data-zprism-theme")');
   check('stock via panel → theme attribute removed', r3.value === null, String(r3.value ?? r3.error));
   await ev("window.__zprism.setTheme('prism')"); // restore for screenshots
@@ -105,8 +107,10 @@ await shot('theme-prism');
   await new Promise((r) => setTimeout(r, 200));
   const open = await ev('document.getElementById("zp-panel").style.display');
   check('gear click opens panel (display grid)', open.value === 'grid', String(open.value ?? open.error));
-  const nThemes = await ev('document.querySelectorAll("#zp-panel .zp-th").length');
-  check('panel lists stock + 3 presets', nThemes.value === 4, String(nThemes.value ?? nThemes.error));
+  // count-invariant: theme pickers = 2 scopes × (presets + stock); the panel
+  // may carry extra rows (fold stepper, subtitle/engine cyclers since v0.4/v0.6)
+  const nThemes = await ev('(function(){ var a = window.__zprism; return { n: document.querySelectorAll("#zp-panel .zp-th[data-scope]").length, per: a.themes.length + 1 }; })()');
+  check('panel lists stock + presets for both scopes', nThemes.value.n === nThemes.value.per * 2, `theme buttons=${nThemes.value.n} expected=2×${nThemes.value.per}`);
   await shot('hud-panel-open');
   await ev('document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}))');
   await new Promise((r) => setTimeout(r, 200));
