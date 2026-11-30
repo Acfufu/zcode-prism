@@ -6,13 +6,15 @@
 // growing-stream window sequence, bilingual/immersive/off rendering, CJK
 // skip (zero requests), dead-gateway give-up + recovery, API surface, and
 // unmount→fresh-boot cleanliness (style uniqueness).
-// Synthetic MOUSE events only, no synthetic Escape (fact 15). Run while the
-// daemon is PAUSED so the 3s attach tick can't overwrite the test meta
-// (resume afterwards). Page-side stats are cumulative for the session —
-// assertions use deltas; gateway counters are per-run absolutes. The suite
-// opens with an UNMOUNT+BOOT cycle so the module closure state is fresh
-// regardless of what earlier runs left behind. Restores everything it
-// touches (fixture, meta, LS prefs). Env: ZPRISM_TEST_PORT, ZPRISM_TEST_ROOT.
+// Synthetic MOUSE events only, no synthetic Escape (fact 15). Acquires a
+// short-lived in-memory page lease (`window.__zprismTestLease`) so the active
+// production daemon skips 3s attach / 60s pushData ticks during the run
+// without needing a manual pause or kickstart, and snapshots/restores all
+// touched localStorage keys (omni meta, thought cache, mode/engine) so test
+// stub traffic can neither be hijacked by the production gateway nor pollute
+// the live profile. Page-side stats are cumulative for the session —
+// assertions use deltas; gateway counters are per-run absolutes.
+// Env: ZPRISM_TEST_PORT, ZPRISM_TEST_ROOT.
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
@@ -75,6 +77,13 @@ const served = () => gw.thoughtStats.served;
 const setMetaJs = (meta) => `window.__zprism.omni.setMeta(${meta ? JSON.stringify(meta) : 'null'})`;
 const thGetJs = 'JSON.stringify(window.__zprism.thought.get())';
 const thStatsJs = 'JSON.stringify(window.__zprism.thought.stats())';
+const LS_KEYS = ['__zprism-omni-meta', '__zprism-thought-mode', '__zprism-thought-engine', '__zprism-thought-cache'];
+const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest-v06', until: Date.now() + ${ttlMs} }; 'leased'`;
+const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
+const currentMetaBase = async () => {
+  const r = await ev('window.__zprism && window.__zprism.omni && window.__zprism.omni.meta ? (window.__zprism.omni.meta() || {}).baseUrl || null : null');
+  return r.value ?? null;
+};
 const statsDelta = (after, before, keys) => {
   const d = {};
   for (const k of keys) d[k] = (after[k] ?? 0) - (before[k] ?? 0);
@@ -157,17 +166,64 @@ const mkPara = (tag) => `The parser walks the token stream [${NONCE}${tag}] and 
 const STREAM = mkPara('a') + mkPara('b').replace('parser', 'walker') + mkPara('c').replace('parser', 'builder');
 const WINDOWS = [STREAM.slice(0, 60), STREAM.slice(0, 130), STREAM.slice(30, 200), STREAM.slice(110, 280)];
 
+let lsSnap = null;
+let savedData = null;
+let savedPrefs = null;
+const restoreProfile = async () => {
+  try { await ev(REMOVE_FX_JS); } catch {}
+  if (lsSnap) {
+    try {
+      await ev(`(function(snap, data){
+        for (var k in snap) {
+          if (snap[k] === null) localStorage.removeItem(k);
+          else localStorage.setItem(k, snap[k]);
+        }
+        ${UNMOUNT};
+        ${BOOT};
+        if (data && window.__zprism && window.__zprism.setData) window.__zprism.setData(data);
+        return 'restored';
+      })(${JSON.stringify(lsSnap)}, ${JSON.stringify(savedData)})`);
+    } catch {}
+  }
+  try { await ev(releaseLeaseJs); } catch {}
+};
+
 try {
-  /* 0. fresh module closure + known prefs + test meta */
+  /* 0. acquire lease, snapshot live profile LS/prefs, atomic UNMOUNT+LS-isolate+BOOT */
+  await ev(leaseJs(90_000));
   const ver = await ev('window.__zprism && window.__zprism.version');
   check('payload is ' + BOOT_VERSION, ver.value === BOOT_VERSION, String(ver.value));
-  await ev(UNMOUNT);
-  await ev(BOOT);
-  await ev(setMetaJs({ baseUrl: gwInfo.baseUrl, token: gwInfo.token }));
+  const snapRes = await ev(`(function(keys){
+    var ls = {};
+    for (var i = 0; i < keys.length; i++) ls[keys[i]] = localStorage.getItem(keys[i]);
+    var t = window.__zprism && window.__zprism.thought ? window.__zprism.thought.get() : null;
+    var data = window.__zprism && window.__zprism.data ? window.__zprism.data : null;
+    return JSON.stringify({
+      ls: ls,
+      prefs: t ? { mode: t.mode, engine: t.engine } : null,
+      data: data
+    });
+  })(${JSON.stringify(LS_KEYS)})`);
+  const snapParsed = JSON.parse(snapRes.value);
+  lsSnap = snapParsed.ls;
+  savedData = snapParsed.data;
+  savedPrefs = snapParsed.prefs;
+
+  // Atomic UNMOUNT + seed stub meta & isolated empty thought cache + BOOT in one
+  // JS turn so the freshly booted closure never sees the production gateway meta
+  // or pollutes the production thought translation cache.
+  await ev(`(function(meta){
+    ${UNMOUNT};
+    localStorage.setItem('__zprism-omni-meta', JSON.stringify(meta));
+    localStorage.setItem('__zprism-thought-cache', '{}');
+    ${BOOT};
+    return 'isolated-boot';
+  })(${JSON.stringify({ baseUrl: gwInfo.baseUrl, token: gwInfo.token })})`);
   await ev('window.__zprism.thought.set({ mode: "bilingual", engine: "mt" })');
   const api = await ev(`(function(){ var t = window.__zprism.thought; return t && typeof t.get === 'function' && typeof t.set === 'function' && typeof t.cycle === 'function' && typeof t.setEngine === 'function' && typeof t.stats === 'function' && typeof t.scan === 'function' ? 'ok' : 'missing'; })()`);
   check('thought API surface (fresh boot)', api.value === 'ok', String(api.value));
-  const saved = JSON.parse((await ev(`(function(){ var t = window.__zprism.thought; return JSON.stringify({ mode: t.get().mode, engine: t.get().engine }); })()`)).value);
+  const pinned0 = await currentMetaBase();
+  check('stub gateway meta pinned (isolated from prod daemon)', pinned0 === gwInfo.baseUrl, `want=${gwInfo.baseUrl} got=${pinned0}`);
   const base0 = JSON.parse((await ev(thStatsJs)).value);
 
   /* 1. bad values rejected */
@@ -176,6 +232,7 @@ try {
 
   /* 2. capture: growing-window feeds → requests + bilingual subtitle */
   if (await ensureQuiet('pre-capture')) {
+    await ev(leaseJs(90_000));
     await ev(FIXTURE_JS);
     await sleep(600); // one tick sees the empty ticker (segment start)
     const servedBefore = served();
@@ -186,7 +243,8 @@ try {
     await sleep(1300); // idle flush (900ms past last growth) + round trip
     const st1 = JSON.parse((await ev(thStatsJs)).value);
     const d1 = statsDelta(st1, base0, ['req', 'chars', 'fails']);
-    check('ticker growth produced translation requests', served() > servedBefore && d1.req > 0, `gw ${servedBefore}→${served()} page reqΔ${d1.req} charsΔ${d1.chars} failsΔ${d1.fails}`);
+    const meta1 = await currentMetaBase();
+    check('ticker growth produced translation requests', served() > servedBefore && d1.req > 0, `gw ${servedBefore}→${served()} page reqΔ${d1.req} charsΔ${d1.chars} failsΔ${d1.fails} meta=${meta1}`);
     check('no duplicate capture (chars ≈ captured window)', d1.chars >= 150 && d1.chars <= 340, 'charsΔ=' + d1.chars);
     const g1 = JSON.parse((await ev(thGetJs)).value);
     check('segment active + lines present', g1.active === true && g1.lines > 0, JSON.stringify(g1));
@@ -246,6 +304,7 @@ try {
 
   /* 7. dead gateway: failures accumulate then give up without a crash */
   if (await ensureQuiet('pre-dead')) {
+    await ev(leaseJs(90_000));
     const gwDead = new OmniGateway({ translate: { allowMock: true } });
     const deadInfo = await gwDead.start();
     const deadUrl = deadInfo.baseUrl;
@@ -257,7 +316,8 @@ try {
     await sleep(9500); // 4 attempts × ~2s backoff
     await endSegment();
     const stDead = JSON.parse((await ev(thStatsJs)).value);
-    check('dead gateway → give-up after retry streak', stDead.fails >= 3, JSON.stringify({ fails: stDead.fails, lastError: stDead.lastError }));
+    const deadMetaAfter = await currentMetaBase();
+    check('dead gateway → give-up after retry streak', stDead.fails >= 3 && deadMetaAfter === deadUrl, JSON.stringify({ fails: stDead.fails, lastError: stDead.lastError, meta: deadMetaAfter, want: deadUrl }));
     const aliveAfterDead = await ev('window.__zprism.thought.get().busy');
     check('page survives dead gateway (not stuck busy)', aliveAfterDead.value === false, String(aliveAfterDead.value));
   }
@@ -311,17 +371,34 @@ try {
   check('post-boot tick loop alive', staleTick.value === 'alive', String(staleTick.value));
   await shot('v06-final');
 
-  /* cleanup: fixture, prefs restored to pre-suite values, meta cleared */
-  await ev(REMOVE_FX_JS);
-  await ev(`window.__zprism.thought.set(${JSON.stringify(saved)})`);
-  const subGone = await ev(`(function(){ var s = document.getElementById('zprism-thought-sub'); return s && s.style.display === 'block' && s.classList.contains('show') ? 'visible' : 'hidden'; })()`);
-  check('cleanup: fixture removed, prefs restored, subtitle hidden', subGone.value === 'hidden', String(subGone.value));
-  await ev(setMetaJs(null)); // daemon resume re-pushes production meta within ~3s
+  /* cleanup: restore live profile LS keys (meta, cache, prefs), release lease */
+  await restoreProfile();
+  const postClean = JSON.parse((await ev(`(function(nonce){
+    var s = document.getElementById('zprism-thought-sub');
+    var subVis = s && s.style.display === 'block' && s.classList.contains('show') ? 'visible' : 'hidden';
+    var cacheRaw = localStorage.getItem('__zprism-thought-cache') || '';
+    var metaRaw = localStorage.getItem('__zprism-omni-meta');
+    var t = window.__zprism && window.__zprism.thought ? window.__zprism.thought.get() : null;
+    return JSON.stringify({
+      subVis: subVis,
+      fixtureGone: !document.getElementById('zp-th-fixture'),
+      nonceResidue: cacheRaw.indexOf(nonce) >= 0,
+      metaRaw: metaRaw,
+      prefs: t ? { mode: t.mode, engine: t.engine } : null,
+      leaseCleared: !window.__zprismTestLease
+    });
+  })(${JSON.stringify(NONCE)})`)).value);
+  const prefsOk = !savedPrefs || (postClean.prefs && postClean.prefs.mode === savedPrefs.mode && postClean.prefs.engine === savedPrefs.engine);
+  const metaOk = postClean.metaRaw === lsSnap['__zprism-omni-meta'];
+  check('cleanup: fixture removed, prefs restored, subtitle hidden', postClean.fixtureGone && postClean.subVis === 'hidden' && prefsOk, JSON.stringify({ subVis: postClean.subVis, prefs: postClean.prefs, wantPrefs: savedPrefs }));
+  check('cleanup: LS thought cache & omni meta restored (zero residue)', !postClean.nonceResidue && metaOk && postClean.leaseCleared, JSON.stringify({ nonceResidue: postClean.nonceResidue, metaOk, leaseCleared: postClean.leaseCleared }));
 } catch (e) {
   check('suite crashed', false, String(e && e.stack || e));
-  try { await ev(REMOVE_FX_JS); await ev(setMetaJs(null)); } catch {}
+  await restoreProfile();
 } finally {
+  await ev(releaseLeaseJs).catch(() => {});
   await gw.stop();
+  c.close();
 }
 
 const fails = results.filter((r) => !r.ok).length;

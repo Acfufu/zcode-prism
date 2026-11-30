@@ -119,8 +119,28 @@ const pollStats = async (want, timeoutMs = 4000) => {
 
 const setMetaJs = (meta) =>
   `window.__zprism.omni.setMeta(${meta ? JSON.stringify(meta) : 'null'})`;
+const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest-v05', until: Date.now() + ${ttlMs} }; 'leased'`;
+const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
+const LS_KEYS = ['__zprism-omni-meta', '__zprism-omni-linktarget', '__zprism-omni-panel'];
+
+let lsSnap = null;
+let savedData = null;
+
+await ev(leaseJs(90_000));
+{
+  const snapRes = await ev(`(function(keys){
+    var ls = {};
+    for (var i = 0; i < keys.length; i++) ls[keys[i]] = localStorage.getItem(keys[i]);
+    return JSON.stringify({ ls: ls, data: window.__zprism && window.__zprism.data ? window.__zprism.data : null });
+  })(${JSON.stringify(LS_KEYS)})`);
+  const parsed = JSON.parse(snapRes.value);
+  lsSnap = parsed.ls;
+  savedData = parsed.data;
+}
 
 let pass = true;
+
+try {
 
 // 1. version
 {
@@ -325,22 +345,44 @@ await ev(`(function(){
   await ev(BOOT);
   await sleep(600);
 }
-
+} finally {
 /* ---- cleanup ----------------------------------------------------------- */
-await ev(`(function(){
+await ev(`(function(snap, data, testBase){
   var fx = document.getElementById('zp-omni-fixture'); if (fx) fx.remove();
   if (window.__zpOrigOpen) { window.open = window.__zpOrigOpen; delete window.__zpOrigOpen; delete window.__zpOpened; }
   if (window.__zpOrigClip && navigator.clipboard) { navigator.clipboard.writeText = window.__zpOrigClip; delete window.__zpOrigClip; delete window.__zpClip; }
   if (window.__zpOrigExec) { document.execCommand = window.__zpOrigExec; delete window.__zpOrigExec; delete window.__zpExec; }
-  try { localStorage.removeItem('__zprism-omni-meta'); localStorage.removeItem('__zprism-omni-linktarget'); localStorage.removeItem('__zprism-omni-panel'); } catch (e) {}
-  if (window.__zprism && window.__zprism.omni) window.__zprism.omni.setMeta(null);
-  window.__zprism.omni.configure({ enabled: true, linkTarget: 'panel' });
+  try {
+    var rm = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf('__zprism-omni-open:') === 0 && (k.indexOf(testBase) >= 0 || k.indexOf('https://example.com/omni-path') >= 0)) rm.push(k);
+    }
+    for (var j = 0; j < rm.length; j++) localStorage.removeItem(rm[j]);
+    if (snap) {
+      for (var sk in snap) {
+        if (snap[sk] === null) localStorage.removeItem(sk);
+        else localStorage.setItem(sk, snap[sk]);
+      }
+    }
+  } catch (e) {}
+  if (window.__zprism && window.__zprism.omni) {
+    var origMeta = null;
+    try { origMeta = snap && snap['__zprism-omni-meta'] ? JSON.parse(snap['__zprism-omni-meta']) : null; } catch (e) {}
+    window.__zprism.omni.setMeta(origMeta);
+    window.__zprism.omni.configure({ enabled: true, linkTarget: (snap && snap['__zprism-omni-linktarget'] === 'external') ? 'external' : 'panel' });
+  }
+  if (data && window.__zprism && window.__zprism.setData) window.__zprism.setData(data);
+  try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; }
   return 'clean';
-})()`);
+})(${JSON.stringify(lsSnap)}, ${JSON.stringify(savedData)}, ${JSON.stringify(gwInfo.baseUrl)})`).catch(() => {});
+await ev(releaseLeaseJs).catch(() => {});
 await gw.stop();
 rmSync(fxDir, { recursive: true, force: true });
+}
 
 const fails = results.filter((r) => !r.ok);
 console.log(`\nv05 omni: ${results.length - fails.length}/${results.length} pass` + (fails.length ? ` — FAILURES: ${fails.map((f) => f.name).join('; ')}` : ''));
 await shot('v05-final');
+c.close();
 process.exit(fails.length ? 1 : 0);

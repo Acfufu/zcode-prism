@@ -198,8 +198,12 @@ function ok(cond, label, extra) {
   const daemon = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
   ok(daemon.includes('zprism-thought-style'), 'daemon UNMOUNT sweeps thought style');
   ok(daemon.includes('credentials'), 'daemon wires GLM credentials');
+  ok(daemon.includes('__zprismTestLease'), 'daemon honors short-lived page test lease');
+  ok(daemon.includes('needPush') && daemon.includes('hasOmniMeta'), 'daemon skips redundant 3s omni/data push on steady-state pages');
+  const v06 = readFileSync(join(APP_DIR, 'tools', 'uitest-v06.mjs'), 'utf8');
+  ok(v06.includes('__zprismTestLease') && v06.includes('__zprism-thought-cache'), 'uitest-v06 isolates test lease and snapshots/restores thought cache');
   const boot = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
-  ok(/PRISM_VERSION = '0\.8\.0'/.test(boot), 'payload version bumped to 0.8.0');
+  ok(/PRISM_VERSION = '0\.(?:[89]|\d{2,})\.\d+'/.test(boot), 'payload version is >= 0.8.0');
   ok(boot.includes('thLastError'), 'payload exposes transport lastError diagnostic');
   ok(boot.includes('thoughtBuild()'), 'mount calls thoughtBuild');
   ok(boot.includes('#zprism-thought-style'), 'payload styles thought subtitle');

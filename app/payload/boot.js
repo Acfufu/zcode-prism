@@ -18,7 +18,7 @@
 ;(function () {
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.8.1';
+  var PRISM_VERSION = '0.9.0';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -277,6 +277,141 @@
     return (hostIsDark() ? scopes.dark : scopes.light) || 'none';
   }
 
+  var syncTick = 0;
+  function nudgeHostThemeObservers(clearOnly) {
+    try {
+      if (clearOnly) {
+        if (document.documentElement.style.getPropertyValue('--zprism-sync')) {
+          document.documentElement.style.removeProperty('--zprism-sync');
+        }
+      } else {
+        document.documentElement.style.setProperty('--zprism-sync', String(++syncTick));
+      }
+    } catch (e) {}
+  }
+
+  // Mapping from ZCode's root semantic tokens to MCP Apps standard style
+  // variables (matches the host's hostContext variable contract) and Gen-UI tokens.
+  var MCP_VAR_MAP = [
+    ['--color-background-primary', '--color-background'],
+    ['--color-background-secondary', '--color-panel'],
+    ['--color-background-tertiary', '--color-surface'],
+    ['--color-background-inverse', '--color-primary'],
+    ['--color-background-ghost', '--color-surface-hover', '--color-hover'],
+    ['--color-background-info', '--color-accent'],
+    ['--color-background-danger', '--color-destructive'],
+    ['--color-background-success', '--color-success'],
+    ['--color-background-warning', '--color-warning'],
+    ['--color-background-disabled', '--color-secondary'],
+    ['--color-text-primary', '--color-foreground'],
+    ['--color-text-secondary', '--color-foreground-subtle'],
+    ['--color-text-tertiary', '--color-foreground-subtlest'],
+    ['--color-text-inverse', '--color-primary-foreground'],
+    ['--color-text-ghost', '--color-foreground-subtlest'],
+    ['--color-text-info', '--color-brand'],
+    ['--color-text-danger', '--color-destructive'],
+    ['--color-text-success', '--color-success'],
+    ['--color-text-warning', '--color-warning'],
+    ['--color-text-disabled', '--color-foreground-subtlest'],
+    ['--color-border-primary', '--color-border'],
+    ['--color-border-secondary', '--color-border-hover'],
+    ['--color-border-tertiary', '--color-card-border'],
+    ['--color-border-inverse', '--color-primary'],
+    ['--color-border-ghost', '--color-surface'],
+    ['--color-border-info', '--color-brand'],
+    ['--color-border-danger', '--color-destructive'],
+    ['--color-border-success', '--color-success'],
+    ['--color-border-warning', '--color-warning'],
+    ['--color-border-disabled', '--color-secondary'],
+    ['--color-ring-primary', '--color-brand'],
+    ['--color-ring-secondary', '--color-border-hover'],
+    ['--color-ring-inverse', '--color-primary'],
+    ['--color-ring-info', '--color-brand'],
+    ['--color-ring-danger', '--color-destructive'],
+    ['--color-ring-success', '--color-success'],
+    ['--color-ring-warning', '--color-warning']
+  ];
+  var GENUI_VAR_MAP = [
+    ['--gen-ui-primary', '--color-primary'],
+    ['--gen-ui-primary-foreground', '--color-primary-foreground'],
+    ['--gen-ui-secondary', '--color-secondary'],
+    ['--gen-ui-foreground-subtlest', '--color-foreground-subtlest'],
+    ['--gen-ui-card', '--color-card'],
+    ['--gen-ui-card-border', '--color-card-border'],
+    ['--gen-ui-input', '--color-input'],
+    ['--gen-ui-input-focused', '--color-input-focused'],
+    ['--gen-ui-input-border', '--color-input-border'],
+    ['--gen-ui-input-border-hover', '--color-input-border-hover'],
+    ['--gen-ui-input-border-focused', '--color-input-border-focused'],
+    ['--gen-ui-hover', '--color-surface-hover', '--color-hover'],
+    ['--gen-ui-selected', '--color-selected'],
+    ['--gen-ui-border', '--color-border'],
+    ['--gen-ui-border-hover', '--color-border-hover']
+  ];
+
+  function hashThemeSig(str) {
+    var h = 5381;
+    for (var i = 0; i < str.length; i++) {
+      h = ((h << 5) + h) ^ str.charCodeAt(i);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function sandboxThemeSnapshot() {
+    var dark = hostIsDark();
+    var cur = activeScopeName();
+    var preset = cur !== 'none' ? THEMES[cur] : null;
+    var presetVars = preset ? (dark ? preset.dark : preset.light) : null;
+    if (!presetVars) {
+      return {
+        theme: 'none',
+        dark: dark,
+        scopes: { dark: scopes.dark, light: scopes.light },
+        sig: 'none|' + (dark ? 'd' : 'l'),
+        vars: {}
+      };
+    }
+    var cs = getComputedStyle(document.documentElement);
+    var pick = function (keys) {
+      for (var i = 1; i < keys.length; i++) {
+        var k = keys[i];
+        var v = presetVars[k] || cs.getPropertyValue(k).trim();
+        if (v) return v;
+      }
+      return '';
+    };
+    var vars = {};
+    for (var pk in presetVars) {
+      if (Object.prototype.hasOwnProperty.call(presetVars, pk)) vars[pk] = presetVars[pk];
+    }
+    var tables = [MCP_VAR_MAP, GENUI_VAR_MAP];
+    for (var ti = 0; ti < tables.length; ti++) {
+      var tbl = tables[ti];
+      for (var i = 0; i < tbl.length; i++) {
+        var val = pick(tbl[i]);
+        if (val) vars[tbl[i][0]] = val;
+      }
+    }
+    // Official ZCode MCP panels (typst-workbench, presentations/documents) extra tokens
+    var brand = vars['--color-brand'] || cs.getPropertyValue('--color-brand').trim();
+    var sel = vars['--color-selected'] || cs.getPropertyValue('--color-selected').trim();
+    if (brand) { vars['--z-accent'] = brand; vars['--z-agent'] = brand; }
+    if (sel) { vars['--z-selected'] = sel; vars['--selected'] = sel; }
+    if (presetVars['--color-popover']) vars['--popover'] = presetVars['--color-popover'];
+    if (presetVars['--color-menu-hover']) vars['--menu-hover'] = presetVars['--color-menu-hover'];
+    if (presetVars['--color-input']) vars['--input'] = presetVars['--color-input'];
+
+    var sigSrc = cur + '|' + (dark ? 'd' : 'l') + '|' +
+      Object.keys(vars).sort().map(function (k) { return k + '=' + vars[k]; }).join(';');
+    return {
+      theme: cur,
+      dark: dark,
+      scopes: { dark: scopes.dark, light: scopes.light },
+      sig: cur + '|' + (dark ? 'd' : 'l') + '|' + hashThemeSig(sigSrc),
+      vars: vars
+    };
+  }
+
   /* Re-render the theme <style> from the active scope. name === 'none' or a
    * preset without a map for this scope → app stock (style emptied). */
   function applyTheme(name, opts) {
@@ -298,6 +433,7 @@
     if (cur === 'none') {
       style.textContent = '';
       document.documentElement.removeAttribute('data-zprism-theme');
+      nudgeHostThemeObservers(true);
       return 'none';
     }
     var preset = THEMES[cur];
@@ -306,6 +442,7 @@
     if (!vars) {
       // this scope has no calibrated map for the preset: leave app stock
       style.textContent = '';
+      nudgeHostThemeObservers(true);
       return cur;
     }
     // scope: dark root keeps high specificity (html.dark[...]); light root
@@ -316,6 +453,7 @@
     for (var k in vars) lines.push(k + ':' + vars[k] + ';');
     lines.push('}');
     style.textContent = lines.join('');
+    nudgeHostThemeObservers(false);
     return cur;
   }
 
@@ -327,6 +465,7 @@
     var style = document.getElementById('zprism-theme-style');
     if (style) style.textContent = '';
     document.documentElement.removeAttribute('data-zprism-theme');
+    nudgeHostThemeObservers(true);
   }
 
   function setScopeTheme(scopeName, name) {
@@ -2881,6 +3020,7 @@
     getTheme: function () { return activeScopeName(); },
     getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
+    sandboxTheme: function () { return sandboxThemeSnapshot(); },
     cycleTheme: function () {
       var cur = scopes.dark === 'none' ? null : scopes.dark;
       var i = cur ? this.themes.indexOf(cur) : -1;

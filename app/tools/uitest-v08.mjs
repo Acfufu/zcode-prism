@@ -76,6 +76,8 @@ const UNMOUNT =
 
 const setMetaJs = (meta) =>
   `window.__zprism.omni.setMeta(${meta ? JSON.stringify(meta) : 'null'})`;
+const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest-v08', until: Date.now() + ${ttlMs} }; 'leased'`;
+const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
 
 // fixture card: one plain relative link, one dot-dot link, one absolute path
 const fixtureJs = `(function(){
@@ -128,8 +130,22 @@ const pollPanelSrc = async (substr, timeoutMs = 4000) => {
 };
 const waitQuiet = async (ms = 1200) => { await sleep(ms); };
 
+let savedMetaRaw = null;
+let savedData = null;
+
 try {
-  /* 0. reset to THIS suite's payload, regardless of what the daemon injected */
+  /* 0. acquire lease, snapshot live meta/data, reset to THIS suite's payload */
+  await ev(leaseJs(90_000));
+  const snapRes = await ev(`(function(){
+    return JSON.stringify({
+      metaRaw: localStorage.getItem('__zprism-omni-meta'),
+      data: window.__zprism && window.__zprism.data ? window.__zprism.data : null
+    });
+  })()`);
+  const snap = JSON.parse(snapRes.value);
+  savedMetaRaw = snap.metaRaw;
+  savedData = snap.data;
+
   await ev(setMetaJs(null));
   await ev(UNMOUNT);
   await waitQuiet();
@@ -225,11 +241,21 @@ try {
     && residue.value.styles === 0 && !residue.value.api && !residue.value.fx,
     JSON.stringify(residue.value));
 } finally {
-  // leave the page as the daemon expects to find it: fresh production payload
-  // mounted, no test meta (resume will re-push the real gateway)
-  try { await ev(setMetaJs(null)); } catch {}
-  try { await ev(UNMOUNT); } catch {}
-  try { await ev(BOOT); } catch {}
+  // restore original production meta + HUD data and release test lease
+  try {
+    await ev(`(function(metaRaw, data){
+      if (metaRaw === null) localStorage.removeItem('__zprism-omni-meta');
+      else localStorage.setItem('__zprism-omni-meta', metaRaw);
+      ${UNMOUNT};
+      ${BOOT};
+      if (data && window.__zprism && window.__zprism.setData) window.__zprism.setData(data);
+      try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; }
+      return 'restored';
+    })(${JSON.stringify(savedMetaRaw)}, ${JSON.stringify(savedData)})`);
+  } catch {}
+  await ev(releaseLeaseJs).catch(() => {});
+  await gw.stop();
+  c.close();
 }
 
 const failed = results.filter((r) => !r.ok);

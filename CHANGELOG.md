@@ -2,6 +2,16 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.9.0] - 2026-11-27
+
+### 新增 — MCP iframe 侧注入（独立 target 主题同步）
+- **独立沙盒注入载荷**（[app/payload/sandbox.js](app/payload/sandbox.js)）：针对 ZCode 的 `zcode-sandbox://plugin-<64hex>/instance/<sbId>/` 跨源 `iframe` target（覆盖 MCP Apps、Gen UI `visualize` 与 Extension Views，明确排除内置网页浏览器与外站网页）提供幂等注入与干净卸载；通过 `:root[data-zprism-theme="..."]` + `!important` 压过 `gen-ui.js`/`@modelcontextprotocol/ext-apps` 写入的内联变量以及 `typst`/`presentations` 等官方面板硬编码色值，切换 `stock`（`none`）或卸载时零残留还原
+- **宿主主题桥与观察器唤醒**（[app/payload/boot.js](app/payload/boot.js)）：新增 `__zprism.sandboxTheme()` 生成包含 ZCode `--color-*`、MCP Apps 标准 37 项 `styles.variables`、Gen UI 15 项 `--gen-ui-*` 及面板兼容 token 的主题快照，并以 `--zprism-sync` 属性更新唤醒宿主原生的 `Gen UI`/`Extension View` `MutationObserver`
+- **CDP 目标发现与即时同步**（[app/cdp.mjs](app/cdp.mjs)、[app/daemon.mjs](app/daemon.mjs)）：新增 `sandboxIframeTargets`、`getBrowserWsUrl` 与 `CdpClient` 事件分发；`daemon.mjs` 启用 Browser-WS `Target.setDiscoverTargets` 即时捕获新建沙盒 `iframe`，并在沙盒打开期间启用 800ms 主题变化轮询（`config.mcpIframe: "on"|"off"` 可配）
+- **修复**：`CdpClient.addScriptOnNewDocument` 在 Chromium 152 下未先调用 `Page.enable` 时会静默返回 identifier 却在页面 reload 时失效，现已前置 `Page.enable`
+- **修复（技术债 #2：v06 stub 网关污染路径）**：`daemon.mjs` 的 `attachToPages()` 改为仅首次 attach、重注或页面缺失 `omniMeta` 时立即补推（消除稳态每 3s 无条件覆写 `localStorage['__zprism-omni-meta']` 与全 DOM 重扫），并在 `attachToPages` / `pushData` / `pollSandboxTheme` 中尊重短时效内存测试租约 `window.__zprismTestLease`；`uitest-v06` / `v05` / `v08` 接入租约隔离与生产 LS 快照无损还原（并修复 `v06` 先改偏好再读 `saved` 的时序 bug 及 `__zprism-thought-cache` 测试残留）
+- **回归与热升级**：新增 `sandbox-test.mjs` 28/28（纯 Node + headless Chrome 跨源 OOPIF）与 `uitest-v09.mjs` 8/8（活体官方 `Typst` MCP App）；`omni-gateway-test.mjs` 71/71、`thought-gateway-test.mjs` 65/65、`omni-viewer-test.mjs` 21/21；活实例 `uitest-v02`/`v03`/`v044`/`v05`（24/24）/`v06`（25/25）/`v07`/`v08`（13/13）全绿（`v05`/`v06`/`v08` 已在生产 daemon 活跃未暂停态复验零劫持、零 LS 残留）；`0.8.1 → 0.9.0` 第 25 度零重启热升级（615–821ms 自动同步 `prism ↔ forest ↔ ember`）
+
 ## [0.8.0] - 2026-11-27
 
 ### 新增 — 检视台深化(视频/音频/字体/HTML 四面 + workspace 相对路径解析)
@@ -34,9 +44,7 @@
 - 全部历史中的真实截图与含机器元数据的存证日志 / JSON（历史已重写，提交 SHA 变更）
 
 ### 计划中
-- 检视台深化：视频逐帧步进 + A-B 循环、音频波形 + 打点、字体样张、HTML 沙盒预览
-- Omni 相对路径链接的 workspace 解析（待探明宿主 workspace root 获取通道）
-- MCP iframe 侧注入（独立 target）
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
 ## [0.6.3] - 2026-11-26
 

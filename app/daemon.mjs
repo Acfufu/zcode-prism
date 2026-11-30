@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CdpClient, listTargets, isCdpAlive, mainRendererPages } from './cdp.mjs';
+import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { fetchQuota, fetchUsage, fetchContext, fetchWorkspaceRoot, setCapacityOverride, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
@@ -41,7 +41,7 @@ const CFG = {
   failBackoffMs: [2 * 60_000, 5 * 60_000],
 };
 
-let config = { paused: false, theme: null, omniModule: 'on', linkTarget: 'panel' };
+let config = { paused: false, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel' };
 try {
   const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
@@ -51,6 +51,8 @@ const BOOT_SOURCE = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
 // versioned injection: re-inject (after unmounting) when the live payload is
 // missing OR an older version, so payload upgrades land without an app restart
 const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
+const SANDBOX_SOURCE = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
+const SANDBOX_VERSION = (SANDBOX_SOURCE.match(/SANDBOX_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
@@ -62,17 +64,39 @@ const UNMOUNT_SNIPPET =
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
   '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  'document.documentElement.style.removeProperty("--zprism-sync");' +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
+const SANDBOX_UNMOUNT_SNIPPET =
+  '(function(){ try { if (window.__zprismSandbox && window.__zprismSandbox.unmount) window.__zprismSandbox.unmount(); } catch (e) {}' +
+  "document.querySelectorAll('#zprism-sandbox-style').forEach(function(el){el.remove();});" +
+  'document.documentElement.removeAttribute("data-zprism-theme");' +
+  'try { delete window.__zprismSandbox; } catch (e) { window.__zprismSandbox = undefined; } })()';
+// Short-lived in-memory lease set by live CDP test suites (e.g. uitest-v06) so
+// they can point the page at an in-test stub gateway without racing the active
+// daemon's 3s attach / 60s pushData ticks or having to kickstart/pause it.
+// Auto-expires via `until` even if the test runner is SIGKILL'd.
+const TEST_LEASE_EXPR = '(window.__zprismTestLease&&Number(window.__zprismTestLease.until)>Date.now())';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 /* ---- state ----------------------------------------------------------- */
 
 const injected = new Map(); // targetId -> { attachedAt }
+const sandboxInjected = new Map(); // targetId -> { attachedAt, identifier, lastSig }
 let attachedPort = null;
+let lastMainPageWsUrl = null;
+let lastThemeSnapshot = null;
+let watcherClient = null;
+let watcherPort = null;
+let watcherConnecting = false;
+let sandboxSyncTimer = null;
+let sandboxSyncRunning = false;
+let sandboxSyncPending = false;
+let sandboxThemeTimer = null;
+let sandboxThemeChecking = false;
 let relaunching = false;
 let graceUntil = 0;
 // graceful degradation bookkeeping. `watchPortUntil` = deadline for the port
@@ -340,42 +364,235 @@ async function withPage(targetUrl, fn) {
   }
 }
 
+function resetAttachedState() {
+  injected.clear();
+  sandboxInjected.clear();
+  attachedPort = null;
+  lastMainPageWsUrl = null;
+  lastThemeSnapshot = null;
+  closeTargetWatcher();
+  syncSandboxThemeTimer();
+}
+
+function closeTargetWatcher() {
+  clearTimeout(sandboxSyncTimer);
+  sandboxSyncTimer = null;
+  watcherPort = null;
+  watcherConnecting = false;
+  if (watcherClient) {
+    try { watcherClient.close(); } catch {}
+    watcherClient = null;
+  }
+}
+
+function syncSandboxThemeTimer() {
+  const want = config.mcpIframe !== 'off' && Boolean(attachedPort) && sandboxInjected.size > 0 && !config.paused && !suspended;
+  if (want && !sandboxThemeTimer) {
+    sandboxThemeTimer = setInterval(() => {
+      pollSandboxTheme().catch((e) => log('sandbox theme poll error:', e.message));
+    }, 800);
+  } else if (!want && sandboxThemeTimer) {
+    clearInterval(sandboxThemeTimer);
+    sandboxThemeTimer = null;
+  }
+}
+
+async function pollSandboxTheme() {
+  if (sandboxThemeChecking || !attachedPort || !lastMainPageWsUrl || !sandboxInjected.size) return;
+  sandboxThemeChecking = true;
+  try {
+    const res = await withPage(lastMainPageWsUrl, (c) =>
+      c.evalJson(`${TEST_LEASE_EXPR} ? null : (window.__zprism && window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null)`),
+    );
+    const snap = res?.value;
+    if (snap && (!lastThemeSnapshot || snap.sig !== lastThemeSnapshot.sig)) {
+      lastThemeSnapshot = snap;
+      await syncSandboxesNow();
+    }
+  } finally {
+    sandboxThemeChecking = false;
+  }
+}
+
+function scheduleSandboxSync(delayMs = 50) {
+  if (config.mcpIframe === 'off' || !attachedPort || config.paused || suspended) return;
+  clearTimeout(sandboxSyncTimer);
+  sandboxSyncTimer = setTimeout(() => {
+    sandboxSyncTimer = null;
+    syncSandboxesNow().catch((e) => log('sandbox sync error:', e.message));
+  }, delayMs);
+}
+
+async function syncSandboxesNow(prelistedTargets = null) {
+  if (config.mcpIframe === 'off' || !attachedPort || config.paused || suspended) return 0;
+  if (sandboxSyncRunning) {
+    sandboxSyncPending = true;
+    return 0;
+  }
+  sandboxSyncRunning = true;
+  let totalTouched = 0;
+  try {
+    do {
+      sandboxSyncPending = false;
+      const targets = prelistedTargets || await listTargets(attachedPort);
+      prelistedTargets = null;
+      const sandboxes = sandboxIframeTargets(targets);
+      totalTouched += await attachToSandboxes(sandboxes, lastThemeSnapshot);
+    } while (sandboxSyncPending && attachedPort && !config.paused && !suspended);
+  } finally {
+    sandboxSyncRunning = false;
+  }
+  return totalTouched;
+}
+
+async function ensureTargetWatcher(port) {
+  if (config.mcpIframe === 'off' || !port) return;
+  if (watcherClient && watcherPort === port && !watcherClient._closed) return;
+  if (watcherConnecting && watcherPort === port) return;
+  closeTargetWatcher();
+  watcherPort = port;
+  watcherConnecting = true;
+  try {
+    const wsUrl = await getBrowserWsUrl(port);
+    if (!wsUrl || attachedPort !== port || config.paused || suspended) return;
+    const c = new CdpClient(wsUrl);
+    await c.connect();
+    if (attachedPort !== port || config.paused || suspended) { c.close(); return; }
+    watcherClient = c;
+    c.onClose(() => {
+      if (watcherClient === c) {
+        watcherClient = null;
+        watcherPort = null;
+      }
+    });
+    const onTarget = (params) => {
+      const info = params?.targetInfo;
+      if (!info) return;
+      if (info.type === 'iframe' && /^zcode-sandbox:\/\/plugin-[a-f0-9]{64}\/instance\/[^/]+\//i.test(info.url || '')) {
+        scheduleSandboxSync(60);
+      }
+    };
+    c.on('Target.targetCreated', onTarget);
+    c.on('Target.targetInfoChanged', onTarget);
+    c.on('Target.targetDestroyed', (params) => {
+      if (params?.targetId && sandboxInjected.delete(params.targetId)) syncSandboxThemeTimer();
+    });
+    const disc = await c.send('Target.setDiscoverTargets', { discover: true });
+    if (disc?.error) log('target watcher error:', disc.error.message || JSON.stringify(disc.error));
+  } catch (e) {
+    if (watcherPort === port) watcherPort = null;
+  } finally {
+    watcherConnecting = false;
+  }
+}
+
+async function attachToSandboxes(sandboxes, themeSnap) {
+  if (!sandboxes.length) {
+    sandboxInjected.clear();
+    syncSandboxThemeTimer();
+    return 0;
+  }
+  let touched = 0;
+  for (const sb of sandboxes) {
+    const tid = sb.id;
+    const prev = sandboxInjected.get(tid);
+    const res = await withPage(sb.webSocketDebuggerUrl, async (c) => {
+      const probe = await c.evalJson('window.__zprismSandbox ? window.__zprismSandbox.state() : null');
+      const liveVer = probe.value?.version || null;
+      const mounted = SANDBOX_VERSION ? liveVer === SANDBOX_VERSION : Boolean(liveVer);
+      let identifier = null;
+      if (!mounted) {
+        if (prev && prev.identifier) {
+          await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.identifier }).catch(() => {});
+        }
+        if (liveVer) await c.evalJson(SANDBOX_UNMOUNT_SNIPPET);
+        identifier = await c.addScriptOnNewDocument(SANDBOX_SOURCE).catch(() => null);
+        const bootRes = await c.evalJson(SANDBOX_SOURCE);
+        if (bootRes?.error) log(`sandbox eval FAILED on ${tid}:`, bootRes.error);
+        touched++;
+        log(`injected sandbox v${SANDBOX_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
+      }
+      let sig = prev?.lastSig || '';
+      if (themeSnap) {
+        const needApply =
+          !mounted ||
+          !probe.value?.styleMounted ||
+          probe.value?.sig !== themeSnap.sig ||
+          prev?.lastSig !== themeSnap.sig ||
+          (themeSnap.theme !== 'none' && !probe.value?.activeRules);
+        if (needApply) {
+          const applyRes = await c.evalJson(`window.__zprismSandbox&&window.__zprismSandbox.apply(${JSON.stringify(themeSnap)})`);
+          if (applyRes?.error) log(`sandbox apply ${tid}:`, applyRes.error);
+          else sig = themeSnap.sig;
+        }
+      }
+      return { mounted, identifier, sig };
+    });
+    if (res && !res.error) {
+      sandboxInjected.set(tid, {
+        attachedAt: prev?.attachedAt ?? Date.now(),
+        identifier: res.identifier ?? prev?.identifier ?? null,
+        lastSig: res.sig || prev?.lastSig || '',
+      });
+    } else if (res?.error) {
+      log(`sandbox attach ${tid}:`, res.error);
+    }
+  }
+  const live = new Set(sandboxes.map((s) => s.id));
+  for (const tid of [...sandboxInjected.keys()]) if (!live.has(tid)) sandboxInjected.delete(tid);
+  syncSandboxThemeTimer();
+  return touched;
+}
+
 async function attachToPages(pages, port) {
-  if (attachedPort !== port) { injected.clear(); attachedPort = port; }
+  if (attachedPort !== port) { resetAttachedState(); attachedPort = port; }
+  lastMainPageWsUrl = pages[0]?.webSocketDebuggerUrl || lastMainPageWsUrl;
   let touched = 0;
   for (const page of pages) {
     const tid = page.id;
-    const already = injected.has(tid);
+    const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
-      const probe = await c.evalJson('window.__zprism && window.__zprism.version');
-      const mounted = BOOT_VERSION ? probe.value === BOOT_VERSION : probe.value === true;
+      const probe = await c.evalJson(
+        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
+      );
+      if (probe.value?.lease) return { leased: true };
+      const liveVer = probe.value?.version || null;
+      const mounted = BOOT_VERSION ? liveVer === BOOT_VERSION : liveVer === true;
+      const needPush = !mounted || isNewTarget;
       let identifier = null;
       if (!mounted) {
         const prev = injected.get(tid);
         if (prev && prev.identifier) {
           await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.identifier }).catch(() => {});
         }
-        if (probe.value) await c.evalJson(UNMOUNT_SNIPPET); // stale version: clear old mount
+        if (liveVer) await c.evalJson(UNMOUNT_SNIPPET); // stale version: clear old mount
         identifier = await c.addScriptOnNewDocument(BOOT_SOURCE);
         const bootRes = await c.evalJson(BOOT_SOURCE);
         if (bootRes?.error) log(`boot eval FAILED on ${tid}:`, bootRes.error); // mount threw mid-way — never treat as injected
         touched++;
-        log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${probe.value ? ` (upgrade from ${probe.value})` : ''}`);
+        log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
       }
-      if (config.theme) {
+      if (config.theme && (needPush || probe.value?.theme?.theme !== config.theme)) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);
       }
-      if (lastQuota || lastUsage) {
+      if ((lastQuota || lastUsage) && needPush) {
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
       }
-      if (omniGateway && omniGateway.running) {
+      if (omniGateway && omniGateway.running && (needPush || probe.value?.hasOmniMeta === false)) {
         await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr()})`); // omni works before the first data push
       }
-      return { mounted, identifier };
+      let theme = probe.value?.theme || null;
+      if (!mounted || config.theme || !theme) {
+        const th = await c.evalJson('window.__zprism&&window.__zprism.sandboxTheme?window.__zprism.sandboxTheme():null');
+        if (th?.value) theme = th.value;
+      }
+      return { mounted, identifier, theme };
     });
     if (res && !res.error) {
+      if (res.leased) continue;
       const prev = injected.get(tid);
       injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null });
+      if (res.theme) lastThemeSnapshot = res.theme;
     }
     if (res?.error) log(`attach ${tid}:`, res.error);
   }
@@ -412,7 +629,7 @@ async function pushData(pages) {
     const res = await withPage(page.webSocketDebuggerUrl, (c) => {
       const parts = [`window.__zprism.setData(${dataPayload()})`];
       if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr()})`);
-      return c.evalJson(`window.__zprism&&(${parts.join(',')})`);
+      return c.evalJson(`!${TEST_LEASE_EXPR}&&window.__zprism&&(${parts.join(',')})`);
     });
     if (res?.error) log(`data push ${page.id}:`, res.error);
   }
@@ -429,13 +646,12 @@ function portFileFresh() {
 }
 
 async function tick() {
-  if (config.paused) return;
-  if (suspended) return; // hard stop: no detection, no dialog, no relaunch
+  if (config.paused) { closeTargetWatcher(); syncSandboxThemeTimer(); return; }
+  if (suspended) { closeTargetWatcher(); syncSandboxThemeTimer(); return; } // hard stop: no detection, no dialog, no relaunch
   const app = detectApp();
   if (!app) {
-    if (injected.size) log('app gone; detaching');
-    injected.clear();
-    attachedPort = null;
+    if (injected.size || sandboxInjected.size) log('app gone; detaching');
+    resetAttachedState();
     watchPortUntil = 0; // app went away on its own; don't blame the relaunch
     return;
   }
@@ -457,6 +673,10 @@ async function tick() {
   const pages = mainRendererPages(targets);
   if (!pages.length) return;
   await attachToPages(pages, port);
+  if (config.mcpIframe !== 'off') {
+    await syncSandboxesNow(targets);
+    ensureTargetWatcher(port).catch(() => {});
+  }
   if (injected.size) clearRelaunchFails();
   if (Date.now() - lastDataPush >= CFG.dataPushMs) {
     lastDataPush = Date.now();
@@ -489,8 +709,8 @@ function main() {
   setInterval(() => { tick().catch((e) => log('tick error:', e.message)); }, CFG.pollMs);
   setInterval(quotaLoop, CFG.quotaMs);
   quotaLoop();
-  process.on('SIGTERM', () => { log('SIGTERM; bye'); process.exit(0); });
-  process.on('SIGINT', () => { log('SIGINT; bye'); process.exit(0); });
+  process.on('SIGTERM', () => { closeTargetWatcher(); log('SIGTERM; bye'); process.exit(0); });
+  process.on('SIGINT', () => { closeTargetWatcher(); log('SIGINT; bye'); process.exit(0); });
 }
 
 main();

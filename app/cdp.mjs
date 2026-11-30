@@ -13,7 +13,19 @@ export class CdpClient {
     this.timeoutMs = timeoutMs;
     this._id = 0;
     this._pending = new Map();
+    this._events = new Map();
+    this._closeListeners = [];
     this._closed = false;
+  }
+
+  on(method, fn) {
+    if (!this._events.has(method)) this._events.set(method, new Set());
+    this._events.get(method).add(fn);
+    return () => this._events.get(method)?.delete(fn);
+  }
+
+  onClose(fn) {
+    this._closeListeners.push(fn);
   }
 
   connect() {
@@ -39,12 +51,19 @@ export class CdpClient {
           const { resolve: res } = this._pending.get(msg.id);
           this._pending.delete(msg.id);
           res(msg);
+        } else if (msg.method && this._events.has(msg.method)) {
+          for (const fn of this._events.get(msg.method)) {
+            try { fn(msg.params); } catch {}
+          }
         }
       };
       ws.onclose = () => {
         this._closed = true;
         for (const { resolve: res } of this._pending.values()) res({ error: { message: 'ws closed' } });
         this._pending.clear();
+        for (const fn of this._closeListeners) {
+          try { fn(); } catch {}
+        }
       };
     });
   }
@@ -88,6 +107,7 @@ export class CdpClient {
 
   /** Register a script that re-runs on every new document of this target. */
   async addScriptOnNewDocument(source) {
+    await this.send('Page.enable').catch(() => {});
     const msg = await this.send('Page.addScriptToEvaluateOnNewDocument', { source });
     return msg?.result?.identifier || null;
   }
@@ -128,6 +148,18 @@ export async function isCdpAlive(port) {
   }
 }
 
+/** Fetch the browser-level DevTools WebSocket URL for target discovery. */
+export async function getBrowserWsUrl(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return null;
+    const info = await res.json();
+    return typeof info?.webSocketDebuggerUrl === 'string' ? info.webSocketDebuggerUrl : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Find the app's main renderer page targets.
  * They look like file://.../app.asar/out/renderer/index.html?...
@@ -135,5 +167,19 @@ export async function isCdpAlive(port) {
 export function mainRendererPages(targets) {
   return targets.filter(
     (t) => t.type === 'page' && /app\.asar\/out\/renderer\/index\.html/.test(t.url || ''),
+  );
+}
+
+/**
+ * Find ZCode's isolated plugin/MCP/Gen-UI sandbox iframe targets.
+ * Restricts strictly to zcode-sandbox://plugin-<64hex>/instance/<id>/... so
+ * browser-webview, external pages, and nested third-party frames are untouched.
+ */
+export function sandboxIframeTargets(targets) {
+  return targets.filter(
+    (t) =>
+      t.type === 'iframe' &&
+      Boolean(t.webSocketDebuggerUrl) &&
+      /^zcode-sandbox:\/\/plugin-[a-f0-9]{64}\/instance\/[^/]+\//i.test(t.url || ''),
   );
 }
