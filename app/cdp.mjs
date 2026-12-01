@@ -138,10 +138,11 @@ export async function listTargets(port) {
   }
 }
 
-/** True when a port serves a live DevTools endpoint. */
-export async function isCdpAlive(port) {
+/** True when a port serves a live DevTools endpoint. Callers deciding a
+ * relaunch pass a longer timeout — a busy endpoint is alive, not absent. */
+export async function isCdpAlive(port, timeoutMs = 2000) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
     return res.ok;
   } catch {
     return false;
@@ -161,12 +162,44 @@ export async function getBrowserWsUrl(port) {
 }
 
 /**
+ * True when a renderer index.html URL represents a main workspace window
+ * rather than an auxiliary dialog (e.g. ?windowKind=update-status) that
+ * reuses the same index.html bundle.
+ */
+export function isMainRendererUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !/app\.asar\/out\/renderer\/index\.html/i.test(rawUrl)) return false;
+  try {
+    const u = new URL(rawUrl);
+    const kind = (u.searchParams.get('windowKind') || '').trim().toLowerCase();
+    if (kind && kind !== 'main' && kind !== 'workspace') return false;
+    if (/^#\/?update-status\b/i.test(u.hash || '')) return false;
+  } catch {
+    if (/[?&]windowKind=(?!main(?:&|$)|workspace(?:&|$))[^&#]+/i.test(rawUrl)) return false;
+  }
+  return true;
+}
+
+/**
  * Find the app's main renderer page targets.
  * They look like file://.../app.asar/out/renderer/index.html?...
+ * Auxiliary windows (such as ?windowKind=update-status) are excluded.
  */
 export function mainRendererPages(targets) {
   return targets.filter(
-    (t) => t.type === 'page' && /app\.asar\/out\/renderer\/index\.html/.test(t.url || ''),
+    (t) => t.type === 'page' && isMainRendererUrl(t.url || ''),
+  );
+}
+
+/**
+ * Find auxiliary ZCode renderer pages (e.g. ?windowKind=update-status) that
+ * reuse out/renderer/index.html so stale injections can be unmounted.
+ */
+export function auxiliaryRendererPages(targets) {
+  return targets.filter(
+    (t) =>
+      t.type === 'page' &&
+      /app\.asar\/out\/renderer\/index\.html/i.test(t.url || '') &&
+      !isMainRendererUrl(t.url || ''),
   );
 }
 

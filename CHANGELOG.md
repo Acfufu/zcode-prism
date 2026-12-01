@@ -2,6 +2,28 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.9.2] - 2026-12-01
+
+### 修复 — 排除升级状态弹窗等辅助窗口（双份 HUD/试管重影根治）
+- **根因**：ZCode 4.0 的「版本更新已准备就绪」弹窗（`openUpdateStatusWindow`，512×170..224）复用同一个 `app.asar/out/renderer/index.html` 入口并携带 `?restoreSession=false&supportsSettings=false&windowKind=update-status`；旧版 `mainRendererPages` 仅按路径正则 `/app\.asar\/out\/renderer\/index\.html/` 过滤，将该辅助弹窗一并识别为主实例并注入 `boot.js`（生产日志 `06:18:37` 实录 `targets=2`），在窄弹窗内叠出第二套 HUD 与回退定位的上下文试管（共享同源 `localStorage`）。
+- **CDP 目标过滤**（[app/cdp.mjs](app/cdp.mjs)）：新增 `isMainRendererUrl` 与 `auxiliaryRendererPages`，在 `mainRendererPages` 中排除携带非主窗口 `windowKind`（仅放行无 `windowKind` 或 `main`/`workspace`，拦截 `update-status` 及其他辅助弹窗）与 `#/update-status` 路由的页面。
+- **载荷自守卫**（[app/payload/boot.js](app/payload/boot.js)）：入口处增设 `windowKind` 与 hash 守卫，拒绝对 `update-status` 等非主页面挂载任何 DOM 或全局状态（`PRISM_VERSION` 升至 `0.9.2`）。
+- **热升级清扫**（[app/daemon.mjs](app/daemon.mjs)）：新增 `cleanupAuxiliaryPages`，每个附加端口会话首次扫描（以及先前已追踪 `injected` 目标转为辅助态时）自动卸载残留旧挂载并移除 `addScriptOnNewDocument`；对后续新弹出的更新窗口保持零 CDP 连接。
+- **回归**：新增 [app/tools/window-filter-test.mjs](app/tools/window-filter-test.mjs) **20/20**（URL 过滤 + 隔离 mock CDP 含预污染清扫与新弹窗零连接验证 + headless Chrome `boot.js` 守卫实测）；`sandbox-test.mjs` **29/29**、`thought-gateway-test.mjs` **65/65**、`omni-gateway-test.mjs` **71/71**、`relaunch-guard-test.mjs` **12/12** 全过。
+- **热升级**：`0.9.1 → 0.9.2`（payload `0.9.0 → 0.9.2`）经 `launchctl kickstart` 热重载，活体 ZCode（`<zcode_pid>`）零重启完成升级。
+
+## [0.9.1] - 2026-12-01
+
+### 修复 — relaunch 防误杀三重门（2026-11-29/12-01 三次误杀活实例事故的根治）
+- **事故**：daemon 每 3s 的 `tick()` 里同步跑 `execSync('lsof -p')`（单次实测 1.2–1.4s，冻结整个事件循环；`-n -P` 无改善），与并发 tick 的 CDP 探活互相踩踏，把探活拖成假超时；而单次探活失败即被当作「未开调试口」，对正在跑任务的活实例发 TERM。11-29 16:04/16:20/16:44（UTC）、11-30 18:52、12-01 02:52/03:45（CST）共 6 次 TERM、3 次得手：02:52 杀掉已稳定运行 26.5h 的实例，03:45 时宿主日志明载 `app-quit … count=3`（三个并行任务被中断）；02:53 还有一次「25 秒未退」未遂。`injected.size > 0` 时打印 `app gone; detaching` 是误杀的签名证据；同毫秒双 `injected payload` 日志是无重入锁下并发 tick 的签名。
+- **守卫一（确认制）**：新增 `confirmedCdp`（pid → ps lstart 映射）——凡端点应答过 CDP、或由 `relaunchWithCdp` 亲自拉起的 pid 一经确认，探针再失败也只记 `holding` 等待（同进程的调试 flag 是 spawn 时定死的，TERM+relaunch 无法恢复同进程 flag）；lstart 复核防 pid 复用继承守卫，命中上限自动裁剪。
+- **守卫二（耐心探针 + 阈值）**：`discoverPort` 改两级探针（fast 3s → slow 6s，`probeFastMs`/`probeSlowMs`），忙端点的慢响应读作「活着」；未确认实例也要连续错过 `cdpMissThreshold`（3）次才允许 condemning，pid 更换即清零。
+- **守卫三（最终守卫）**：`relaunchWithCdp` 在 TERM 前最后一刻重探端口文件端点（slow 预算），有活端点应答即 `relaunch abort: live CDP endpoint answered`——单此一条即可拦截迄今全部误杀。
+- **去阻塞**：`execSync`（ps/lsof/osascript×2）全部改异步 `promisify(execFile)`；`detectApp` 结果缓存 30s（`appCacheMs`，期间 signal-0 探活零开销，进程死即刻重扫）；主循环改串行调度（`ticking` 锁，慢探针/实例扫描不再与下一 tick 重叠）。
+- **cdp.mjs**：`isCdpAlive(port, timeoutMs = 2000)` 超时参数化（默认不变，决策方传耐心值）。
+- **回归**：新增 [app/tools/relaunch-guard-test.mjs](app/tools/relaunch-guard-test.mjs) **12/12**——S1 事故直接复现（确认 flagged + 端点拖到 8s 超两级探针预算，45s 窗口零 TERM、只记 `holding`、实例存活）；S2 原功能保留（真未开 flag + 陈旧死端口文件，连续错过阈值后仍温和重启拉起 flagged 实例并武装守卫）。全程临时目录 + mock app 隔离，不触碰真实 ZCode。
+- **热升级**：`0.9.0 → 0.9.1` daemon kickstart 重载，ZCode 零重启（0.2.0 起第二十六度）；kickstart 后 4 秒 `app `<zcode_pid>` confirmed flagged; relaunch guard armed`，pushData 无缝续推。payload 版本不变（0.9.0，daemon-only 改动）。
+
 ## [0.9.0] - 2026-11-27
 
 ### 新增 — MCP iframe 侧注入（独立 target 主题同步）

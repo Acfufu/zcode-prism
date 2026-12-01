@@ -16,9 +16,17 @@
  * No external deps.
  */
 ;(function () {
+  var zpWinKind = '';
+  try {
+    zpWinKind = (new URLSearchParams((window.location && window.location.search) || '').get('windowKind') || '').trim().toLowerCase();
+  } catch (e) {}
+  if ((zpWinKind && zpWinKind !== 'main' && zpWinKind !== 'workspace') ||
+      /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
+    return;
+  }
   if (window.__zprism) { window.__zprism.touch(); return; }
 
-  var PRISM_VERSION = '0.9.0';
+  var PRISM_VERSION = '0.9.2';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a

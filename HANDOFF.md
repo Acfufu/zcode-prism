@@ -1,6 +1,7 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
+> **v0.9.2 已交付且生产已热升级**(2026-12-01,0.9.1→0.9.2 kickstart 零重启;payload `0.9.0→0.9.2`):**辅助弹窗排除(`update-status` 双份画面修复)**——查明 ZCode 升级弹窗(`openUpdateStatusWindow`)复用 `out/renderer/index.html` 并附 `?windowKind=update-status`;在 [app/cdp.mjs](app/cdp.mjs) 新增 `isMainRendererUrl` / `auxiliaryRendererPages` 过滤非主窗口 `windowKind`,在 [app/payload/boot.js](app/payload/boot.js) 入口补纵深守卫,并在 [app/daemon.mjs](app/daemon.mjs) 加 `cleanupAuxiliaryPages` 对热升级前已污染弹窗做一次性卸载且对后续新弹窗零连接。新增 `window-filter-test.mjs` 20/20、`sandbox-test.mjs` 29/29、`thought-gateway-test.mjs` 65/65、`omni-gateway-test.mjs` 71/71、`relaunch-guard-test.mjs` 12/12 全过。
 > **v0.9.0 已交付且生产已热升级**(2026-11-27,0.8.1→0.9.0 kickstart 零重启;0.2.0 起累计二十五度):**MCP iframe 侧注入(独立 target)**——探明 ZCode 对 MCP Apps / Gen UI(`visualize`) / Extension Views 三类沙盒均采用 `<webview src="zcode-sandbox://shell-...">` 内嵌跨源 `<iframe src="zcode-sandbox://plugin-<64hex>/instance/<sbId>/">` 架构;新增 `app/payload/sandbox.js` 独立注入载荷与 `app/cdp.mjs` `sandboxIframeTargets` + `getBrowserWsUrl` + `CdpClient` 事件路由 + `addScriptOnNewDocument` 前置 `Page.enable` 修复(Chromium 152 未 enable 时静默返回 id 却在 reload 失灵);`daemon.mjs` 补齐 Browser-WS `Target.setDiscoverTargets` 秒级感知 + 沙盒打开期 `800ms` 主题轮询;主端 `boot.js` 暴露 `sandboxTheme()`(覆盖 ZCode `--color-*`、MCP Apps `--color-background-primary` 等 37 项、`--gen-ui-*` 15 项及 `typst`/`presentations` 等官方面板硬编码 token),并以 `--zprism-sync` 唤醒宿主原生 `Gen UI`/`Extension View` `MutationObserver`。活体 `Typst` 官方 MCP App 实测 `prism ↔ forest ↔ ember ↔ stock` 615–821ms 自动同步、`!important` 压过内联 `style` 与 `:root[data-theme=dark]` 硬编码且 `none`/卸载零残留。
 > **v0.8.1 已交付且生产已热升级**(2026-11-27,0.8.0→0.8.1 kickstart 零重启;0.2.0 起累计二十四度):**payload 修真 bug + 套件现代化**——wb(workbench)模块在 v0.5 代际哨兵改造中被整漏(keydown/harvest 入口/900ms tick 三处只有版本哨兵),同版本旧闭包永生、capture 键盘路径被多代副本拆台(活体取证:单文档累积 118 代 BOOT);0.8.1 补挂三处 `zpStale()`。同轮把技术债 1(遗产套件断言现代化)清账:v02/v03 四条过时 panel 断言改结构不变式、v04 合成 Escape 改外点关闭(事实 15 自中断再现实录)、v043 navigator fixture 改 testid 暂存/还原。v02 16/16、v03 24/24、v04 18/18、v043 26/26、v044 15/15 历史首次全套全绿。
 > **v0.8.0 已交付且生产已热升级**(2026-11-27,0.7.2→0.8.0 一度零重启):**检视台深化**——视频逐帧步进 + A-B 循环 + 抓帧 PNG + 打点、音频波形(离线峰值 + 实时兜底)+ scrub + 打点、字体样张(FontFace + 瀑布 + 连字开关)、HTML 沙盒预览(网关 sandbox 挂载 jail + 无 same-origin 的预览 iframe + 视口/三态切换)、workspace 相对路径解析(`session.directory` 直读 wsRoot 随 meta 下推);顺手修掉 v0.5 起媒体文件全进 binary 兜底的潜伏 bug。**光学上下文试管**已于 v0.7.2 交付(WebGL2 光学玻璃 + 浅水波微物理)。**思考字幕**已于 v0.6.3 交付(思考转译 v1,沉浸/双语)。**Omni 检视台底座**已于 v0.5.7 交付(路径高亮/右键菜单/流式网关/浮层面板)。v0.4.4:EFFORT 档位条(原生滑块桥接)。v0.4.3:工作台加固。v0.4.1:工作台增强。v0.3.0:上下文试管 + 官方用量页 + 双作用域主题。v0.2.1 基座:daemon 优雅降级 + 三预设全校准 + HUD + 版本化热升级。
@@ -65,7 +66,8 @@ app/
 │                       #   压过宿主内联 style 与 :root[data-theme=dark],stock/unmount 无损还原)+ CSS 键值校验
 ├── prismctl            # status|pause|resume|suspend|logs|config;suspend=硬停,resume 清挂起态
 ├── install.sh / uninstall.sh               # launchd 生命周期控制
-├── tools/sandbox-test.mjs      # (v0.9)MCP iframe 离线套件 28 项(target 过滤/静态接线/sandbox.js VM 清洗/headless Chrome 跨源 OOPIF 主题切换+reload 持久化+卸载清扫)
+├── tools/window-filter-test.mjs  # (v0.9.2)辅助弹窗过滤回归 20 项(isMainRendererUrl/mock CDP 预污染卸载与零连接/headless Chrome boot.js 守卫)
+├── tools/sandbox-test.mjs      # (v0.9)MCP iframe 离线套件 29 项(target 过滤/静态接线/sandbox.js VM 清洗/headless Chrome 跨源 OOPIF 主题切换+reload 持久化+卸载清扫)
 ├── tools/uitest-v09.mjs        # (v0.9)活体 MCP iframe 回归 8 项(对实时 Typst 沙盒 iframe:version/sandboxTheme/forest+ember+stock 实算验证/unmount 重注)
 ├── tools/omni-gateway-test.mjs # 网关独立测试 71 项(鉴权/Host/405/vetting/meta 切片/UTF-8 断尾/NUL binary/Range 四形态/416/CSP/检视台结构/转义/lifecycle;v0.8 + sandbox jail 全套:路径令牌/同级资源/逃逸/敏感拦截/LRU/Range/双 CSP)
 ├── tools/omni-viewer-test.mjs  # (v0.8)检视台离线套件 21 项:自起 headless Chrome 对真网关——MediaRecorder 现录 webm 驱动逐帧/A-B 回卷/抓帧,合成 wav 驱动波形/scrub/打点/A-B,系统 ttf 驱动 FontFace,html 站点驱动沙盒资源解析(--keep 留夹具,--evidence 落截图)
@@ -261,6 +263,14 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
 - **离线套件**:`sandbox-test.mjs` **28/28**(target 过滤/静态接线/sandbox.js VM 清洗+幂等/headless Chrome 跨源 OOPIF 主题切换+`--zprism-sync` 观察器唤醒+reload 持久脚本+卸载零残留)、`omni-gateway-test.mjs` **71/71**、`thought-gateway-test.mjs` **62/62**(version 断言放宽为 `>= 0.8.0`)、`omni-viewer-test.mjs` **21/21**。
 - **活实例套件**:`uitest-v09.mjs` **8/8**;`uitest-v02` **16/16**、`v03` **24/24**、`v044` **15/15**、`v05` **24/24**、`v06` **23/23**(顺手暴露并修复 `daemon.mjs` 常量插入位置破坏 `uitest-v06` 正则提取的回归)、`v07` **15/15**、`v08` **13/13** 全绿;`uitest-v04` 9/18 与 `v043` 20/26 因测试时ZCode 切在空新建任务页(`turns=0`,无 `[data-testid="conversation"]`),其中 `v043` 合成折叠项 1–20 全过。
 - **已知限制**:①沙盒打开后从 HUD 切预设依赖 daemon `800ms` 轮询(首次挂载则由 `Target.setDiscoverTargets` ~60ms 触发);②未对 MCP iframe 注入 Omni 路径高亮与代码块折叠(按设计刻意避免干扰交互式组件与 `connect-src 'none'` CSP);③`browser-webview` 与外站页面刻意排除。
+
+## 验证记录(v0.9.1 relaunch 防误杀三重门,2026-12-01,生产活实例)
+
+- **事故定性(三次 TERM 误杀,全部 prism 所为)**:11-30 18:52 UTC 杀 99383(26.5h 稳定实例)、18:53 未遂(25s 未退 abort)、12-01 19:45 UTC 杀 20043(宿主日志 `app-quit … count=3` 三个并行任务中断)。根因链:`tick()` 每 3s 同步 `execSync('lsof -p')`(实测 1.2–1.4s 冻结事件循环)→ 与上一 tick 在飞的 `isCdpAlive`(2s 超时)互相踩踏出假超时 → `discoverPort()` 返回 null → 超过 grace/portFileFresh 即 `handleUnflaggedApp` → optIn=true 直接 TERM。误杀签名:`injected.size>0` 时打 `app gone; detaching`;无重入锁的并发 tick 同毫秒双 `injected payload`。
+- **修复 = 三重门**:①确认制 `confirmedCdp`(pid→lstart,应答过 CDP 或本 daemon 拉起即武装,之后探针失败只记 `holding`,永不 TERM 同进程——flag 是 spawn 期属性;lstart 复核防 pid 复用);②两级耐心探针(3s→6s)+未确认实例连续错过 3 次才 condemning;③`relaunchWithCdp` TERM 前最终守卫(端口文件端点此刻有活应答即 abort)。另:全部 `execSync` 改异步 `pexec`,`detectApp` 缓存 30s(signal-0 廉价探活),主循环 `ticking` 串行锁。
+- **隔离回归 `app/tools/relaunch-guard-test.mjs` 12/12**:S1 事故复现(确认 flagged+端点拖 8s→45s 零 TERM 只记 holding);S2 原功能保留(真 unflagged+陈旧死端口文件→连续错过仍温和重启并武装新实例)。mock 隔离,零真实 ZCode 接触。
+- **热升级 0.9.0→0.9.1**:kickstart 零重启(0.2.0 起第二十六度),4 秒内 `app `<zcode_pid>` confirmed flagged; relaunch guard armed`,pushData 无缝续推。payload 不动(0.9.0)。
+- **新事实**:①`execSync('lsof -p <electron 主进程>')` 在本机实测 1.2–1.4s/次,加 `-n -P` 无改善(lsof 固有开销),同步调用等于每 tick 冻结事件循环;②误杀面在「已注入态」照样发生——冷却文件/退避只挡重试,不挡首次误判(12-01 三连击都在 injected>0 态);③「带调试口但 PPID=1 的 ZCode 实例」= app 自身 relaunch 形态(13:36 用户在更新弹窗点「退出并安装 4.1.2」,安装失败 OSStatus -60006,app 以原 argv 自行重启,flag 保留)——不是 daemon 拉起,勿据此判归属;归属判据仍是 userData 文件持有;④mock 实例扫描可用 `process.title='ZCode'`(ps comm 列认 title;ucomm 仍是 node);⑤mock DevTools HTTP handler 必须挂 `res.on('error')` 吞探针 abort。
 
 ## 下一步(按优先级)
 

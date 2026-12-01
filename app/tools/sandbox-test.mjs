@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { CdpClient, listTargets, getBrowserWsUrl, sandboxIframeTargets, mainRendererPages } from '../cdp.mjs';
+import { CdpClient, listTargets, getBrowserWsUrl, sandboxIframeTargets, mainRendererPages, auxiliaryRendererPages } from '../cdp.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
@@ -44,6 +44,7 @@ console.log('1. target filter & static contracts:');
   const h64 = 'a'.repeat(64);
   const sample = [
     { id: 'p1', type: 'page', url: 'file:///Applications/ZCode.app/Contents/Resources/app.asar/out/renderer/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1:1/p1' },
+    { id: 'p2', type: 'page', url: 'file:///Applications/ZCode.app/Contents/Resources/app.asar/out/renderer/index.html?restoreSession=false&supportsSettings=false&windowKind=update-status&locale=zh-CN', webSocketDebuggerUrl: 'ws://127.0.0.1:1/p2' },
     { id: 'w1', type: 'webview', url: `zcode-sandbox://shell-${h64}/instance/sb-1/`, webSocketDebuggerUrl: 'ws://127.0.0.1:1/w1' },
     { id: 'i1', type: 'iframe', url: `zcode-sandbox://plugin-${h64}/instance/sb-1/index.html`, webSocketDebuggerUrl: 'ws://127.0.0.1:1/i1' },
     { id: 'i2', type: 'iframe', url: 'https://example.com/embed', webSocketDebuggerUrl: 'ws://127.0.0.1:1/i2' },
@@ -52,8 +53,10 @@ console.log('1. target filter & static contracts:');
     { id: 'i4', type: 'iframe', url: 'zcode-sandbox://plugin-short/instance/sb-3/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1:1/i4' },
   ];
   const pages = mainRendererPages(sample);
+  const aux = auxiliaryRendererPages(sample);
   const sbs = sandboxIframeTargets(sample);
-  ok(pages.length === 1 && pages[0].id === 'p1', 'mainRendererPages matches only renderer');
+  ok(pages.length === 1 && pages[0].id === 'p1', 'mainRendererPages matches only main renderer (excludes update-status)');
+  ok(aux.length === 1 && aux[0].id === 'p2', 'auxiliaryRendererPages identifies update-status dialog');
   ok(sbs.length === 1 && sbs[0].id === 'i1', 'sandboxIframeTargets matches only zcode-sandbox://plugin-<64hex> iframe with WS', sbs);
 
   const daemon = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');

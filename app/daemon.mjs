@@ -12,12 +12,14 @@
 //   ZPRISM_STATE_DIR    default ~/Library/Application Support/zcode-prism
 //   ZPRISM_NO_RELAUNCH  =1 → never quit/relaunch, only attach to live CDP
 //   ZPRISM_AUTO_APPROVE =1 → skip confirm dialog (tests only)
-import { execSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, sandboxIframeTargets } from './cdp.mjs';
+const pexec = promisify(execFile);
+import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { fetchQuota, fetchUsage, fetchContext, fetchWorkspaceRoot, setCapacityOverride, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
@@ -39,6 +41,17 @@ const CFG = {
   maxRelaunchFails: 3,
   // backoff before retrying relaunch after fail #1 and #2; after #3 → suspend
   failBackoffMs: [2 * 60_000, 5 * 60_000],
+  // CDP probe patience: a busy app can stall its DevTools endpoint for
+  // seconds; a slow (or single missed) answer must never read as "unflagged" —
+  // that misjudgment TERMed live, task-running instances on 11-29/12-01.
+  probeFastMs: 3_000,
+  probeSlowMs: 6_000,
+  // consecutive missed probes before an UNCONFIRMED app may be condemned
+  cdpMissThreshold: 3,
+  // full ps+lsof instance scan at most this often; in between, the cached pid
+  // is checked with a zero-cost signal-0
+  appCacheMs: 30_000,
+  maxConfirmedPids: 64,
 };
 
 let config = { paused: false, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel' };
@@ -109,6 +122,16 @@ let lastQuota = null;
 let lastQuotaAt = 0;
 let lastUsage = null;
 let lastCtx = null;
+// relaunch guard bookkeeping (v0.9.1): a same-process CDP flag can only be set
+// at spawn; once an instance proves flagged, probe misses must degrade to
+// waiting — never to a TERM. `confirmedCdp` maps pid → ps lstart at
+// confirmation time so a recycled pid number can't inherit the guard.
+const confirmedCdp = new Map();
+let cdpMissStreak = 0;
+let lastSeenAppPid = null;
+let ticking = false; // serial-tick lock
+let appCache = { pid: null, at: 0 };
+let auxSweptForPort = null; // port already swept once for stale auxiliary-window mounts
 
 function dataPayload() {
   return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, ts: Date.now() });
@@ -180,12 +203,11 @@ function markCooldown() {
  * Only `prismctl resume` (or uninstall) lifts a suspension. */
 
 function notifyUser(msg) {
-  try {
-    execSync(
-      `osascript -e 'display notification ${JSON.stringify(msg)} with title "ZCode Prism" sound name "Glass"'`,
-      { encoding: 'utf8', timeout: 10_000 },
-    );
-  } catch {} // notification is best-effort; never fatal
+  pexec(
+    'osascript',
+    ['-e', `display notification ${JSON.stringify(msg)} with title "ZCode Prism" sound name "Glass"`],
+    { timeout: 10_000 },
+  ).catch(() => {}); // notification is best-effort; never fatal
 }
 
 function recordRelaunchFail() {
@@ -225,10 +247,10 @@ function clearRelaunchFails() {
  * live there). "Has CDP" is decided by port-file liveness plus a
  * post-relaunch grace window. */
 
-function detectApp() {
+async function detectApp() {
   let rows;
   try {
-    rows = execSync('ps -axo pid=,ppid=,comm=', { encoding: 'utf8' });
+    rows = (await pexec('ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })).stdout;
   } catch (e) {
     log('ps failed:', e.message);
     return null;
@@ -242,7 +264,7 @@ function detectApp() {
     if (comm !== 'ZCode') continue; // mains only; helpers keep longer names
     let txt;
     try {
-      txt = execSync(`lsof -p ${pid} 2>/dev/null`, { encoding: 'utf8', timeout: 8000 });
+      txt = (await pexec('lsof', ['-n', '-P', '-p', String(pid)], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 8000 })).stdout;
     } catch { continue; }
     // managed instance = the one holding files under THIS daemon's userData
     const ours = txt.split('\n').some((l) => l.includes(userDataDir));
@@ -251,31 +273,89 @@ function detectApp() {
   return null;
 }
 
+function isPidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+/* Full ps+lsof scans cost >1s of subprocess churn; cache the detected pid and
+ * only rescan when it dies or the cache ages out (sync exec used to freeze the
+ * event loop mid-tick and starve a concurrent probe into a false timeout). */
+async function detectAppCached() {
+  if (appCache.pid && isPidAlive(appCache.pid) && Date.now() - appCache.at < CFG.appCacheMs) {
+    return { pid: appCache.pid };
+  }
+  const app = await detectApp();
+  appCache = { pid: app ? app.pid : null, at: Date.now() };
+  return app;
+}
+
+/* ---- relaunch guard ------------------------------------------------------ */
+/* Flagging is a spawn-time property: a process that ever answered CDP stays
+ * flagged until it dies. Confirmations record the ps lstart so a recycled pid
+ * number can't inherit the guard. */
+
+async function pidLstart(pid) {
+  try {
+    const { stdout } = await pexec('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 4000 });
+    return stdout.trim() || null;
+  } catch { return null; }
+}
+
+async function confirmFlagged(pid) {
+  if (confirmedCdp.has(pid)) return;
+  const ls = await pidLstart(pid);
+  if (!ls) return;
+  confirmedCdp.set(pid, ls);
+  while (confirmedCdp.size > CFG.maxConfirmedPids) confirmedCdp.delete(confirmedCdp.keys().next().value);
+  log(`app ${pid} confirmed flagged (CDP answered); relaunch guard armed`);
+}
+
+async function isConfirmedFlagged(pid) {
+  const atConfirm = confirmedCdp.get(pid);
+  if (atConfirm === undefined) return false;
+  const now = await pidLstart(pid);
+  if (now && now === atConfirm) return true;
+  confirmedCdp.delete(pid); // pid reused by a different process
+  log(`confirmed pid ${pid} lstart changed; guard lifted (pid reuse)`);
+  return false;
+}
+
 /* ---- port discovery ---------------------------------------------------- */
 
-async function discoverPort() {
+function readPortFilePort() {
   let raw;
   try { raw = readFileSync(PORT_FILE, 'utf8'); } catch { return null; }
   const port = Number(raw.split('\n')[0]?.trim());
   if (!port || port < 1024 || port > 65535) return null;
-  return (await isCdpAlive(port)) ? port : null;
+  return port;
+}
+
+async function discoverPort() {
+  const port = readPortFilePort();
+  if (!port) return null;
+  // two-stage patience: one fast probe, then one slow re-probe. A busy app
+  // (heavy render, agent turn) can stall its DevTools HTTP handler for
+  // seconds; a slow answer must read as "alive", not as "unflagged".
+  if (await isCdpAlive(port, CFG.probeFastMs)) return port;
+  if (await isCdpAlive(port, CFG.probeSlowMs)) return port;
+  return null;
 }
 
 /* ---- opt-in dialog ------------------------------------------------------ */
 
-function confirmDialog() {
+async function confirmDialog() {
   if (CFG.autoApprove) { log('auto-approve (test mode)'); return true; }
   const script =
     'display dialog "ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\\n\\n' +
     'ZCode 将温和重启一次,会话已自动持久化。\\n\\n随时可用 uninstall.sh 完全还原。" ' +
     'with title "ZCode Prism" buttons {"取消", "启用"} default button "启用" giving up after 90';
   try {
-    const out = execSync(`osascript -e ${JSON.stringify(script)}`, { encoding: 'utf8', timeout: 120_000 });
+    const out = (await pexec('osascript', ['-e', script], { encoding: 'utf8', timeout: 120_000 })).stdout;
     return /button returned:启用/.test(out);
   } catch (e) {
     // launchd context: osascript may fail outright (TCC, session context…);
     // surface the real error instead of silently treating it as "declined"
-    const err = e.stderr ? e.stderr.toString().trim() : e.message;
+    const err = e.stderr ? String(e.stderr).trim() : e.message;
     log(`confirm dialog error (status ${e.status}):`, String(err).slice(0, 300));
     return false; // gave up / error / cancelled
   }
@@ -288,9 +368,18 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 async function relaunchWithCdp(app) {
   if (CFG.noRelaunch) { log('NO_RELAUNCH set; skipping relaunch'); return false; }
   if (relaunching) return false;
+  // FINAL guard: if the port file's endpoint answers right now — even slowly —
+  // this instance is flagged and no probe miss can justify a TERM. This check
+  // alone would have prevented every misTERM incident to date.
+  const pfPort = readPortFilePort();
+  if (pfPort && (await isCdpAlive(pfPort, CFG.probeSlowMs))) {
+    log(`relaunch abort: live CDP endpoint answered on ${pfPort}; app ${app.pid} is flagged`);
+    await confirmFlagged(app.pid);
+    return false;
+  }
   // belt and braces (TOCTOU): never TERM a pid that is no longer the
   // instance holding this daemon's userData open.
-  const current = detectApp();
+  const current = await detectApp();
   if (!current || current.pid !== app.pid) {
     log(`relaunch abort: pid ${app.pid} is no longer the managed instance`);
     return false;
@@ -323,6 +412,11 @@ async function relaunchWithCdp(app) {
   });
   child.unref();
   relaunching = false;
+  // the spawned instance is flagged by construction: arm its guard + cache now
+  if (child.pid) {
+    appCache = { pid: child.pid, at: Date.now() };
+    await confirmFlagged(child.pid);
+  }
   watchPortUntil = Date.now() + CFG.relaunchWatchMs;
   return true;
 }
@@ -338,7 +432,7 @@ async function handleUnflaggedApp(app) {
     return;
   }
   log('unflagged app detected; asking for opt-in');
-  const approved = confirmDialog();
+  const approved = await confirmDialog();
   if (!approved) {
     log('opt-in declined; cooling down');
     saveState({ optIn: false });
@@ -370,6 +464,7 @@ function resetAttachedState() {
   attachedPort = null;
   lastMainPageWsUrl = null;
   lastThemeSnapshot = null;
+  auxSweptForPort = null;
   closeTargetWatcher();
   syncSandboxThemeTimer();
 }
@@ -544,6 +639,38 @@ async function attachToSandboxes(sandboxes, themeSnap) {
   return touched;
 }
 
+async function cleanupAuxiliaryPages(targets, port) {
+  const auxPages = auxiliaryRendererPages(targets);
+  const needInitialSweep = auxSweptForPort !== port;
+  let allOk = true;
+  for (const aux of auxPages) {
+    const prev = injected.get(aux.id);
+    if (!needInitialSweep && !prev) continue;
+    if (!aux.webSocketDebuggerUrl) { allOk = false; continue; }
+    const res = await withPage(aux.webSocketDebuggerUrl, async (c) => {
+      if (prev?.identifier) {
+        await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.identifier }).catch(() => {});
+      }
+      const has = await c.evalJson(
+        `!${TEST_LEASE_EXPR} && Boolean(window.__zprism || document.documentElement.hasAttribute('data-zprism'))`,
+      );
+      if (has?.error) return { error: has.error };
+      if (!has?.value) return { cleaned: false };
+      const unRes = await c.evalJson(UNMOUNT_SNIPPET);
+      if (unRes?.error) return { error: unRes.error };
+      return { cleaned: true };
+    });
+    if (res?.error) {
+      allOk = false;
+      log(`auxiliary cleanup ${aux.id}:`, res.error);
+      continue;
+    }
+    if (prev) injected.delete(aux.id);
+    if (res?.cleaned) log(`unmounted stale payload from auxiliary target ${aux.id}`);
+  }
+  if (allOk) auxSweptForPort = port;
+}
+
 async function attachToPages(pages, port) {
   if (attachedPort !== port) { resetAttachedState(); attachedPort = port; }
   lastMainPageWsUrl = pages[0]?.webSocketDebuggerUrl || lastMainPageWsUrl;
@@ -648,13 +775,17 @@ function portFileFresh() {
 async function tick() {
   if (config.paused) { closeTargetWatcher(); syncSandboxThemeTimer(); return; }
   if (suspended) { closeTargetWatcher(); syncSandboxThemeTimer(); return; } // hard stop: no detection, no dialog, no relaunch
-  const app = detectApp();
+  const app = await detectAppCached();
   if (!app) {
     if (injected.size || sandboxInjected.size) log('app gone; detaching');
     resetAttachedState();
     watchPortUntil = 0; // app went away on its own; don't blame the relaunch
+    cdpMissStreak = 0;
+    lastSeenAppPid = null;
+    confirmedCdp.clear(); // full scan says no managed instance is alive
     return;
   }
+  if (app.pid !== lastSeenAppPid) { lastSeenAppPid = app.pid; cdpMissStreak = 0; }
   const port = await discoverPort();
   if (!port) {
     // no live CDP: relaunch boot-in-progress, fresh port file, or unflagged run
@@ -666,10 +797,26 @@ async function tick() {
       recordRelaunchFail();
       return;
     }
+    // a confirmed-flagged instance can only lose its endpoint by dying or a
+    // genuine Chromium fault — neither is fixable by TERM+relaunch. Hold.
+    if (await isConfirmedFlagged(app.pid)) {
+      cdpMissStreak++;
+      if (cdpMissStreak === 1 || cdpMissStreak % 20 === 0) {
+        log(`flagged app ${app.pid}: CDP probe failing x${cdpMissStreak}; holding (relaunch cannot restore a same-process flag)`);
+      }
+      return;
+    }
+    // unconfirmed: still require several consecutive misses before condemning
+    cdpMissStreak++;
+    if (cdpMissStreak < CFG.cdpMissThreshold) return;
     await handleUnflaggedApp(app);
     return;
   }
+  cdpMissStreak = 0;
+  await confirmFlagged(app.pid); // endpoint answered → this instance is flagged, forever
+  if (attachedPort !== port) { resetAttachedState(); attachedPort = port; }
   const targets = await listTargets(port);
+  await cleanupAuxiliaryPages(targets, port);
   const pages = mainRendererPages(targets);
   if (!pages.length) return;
   await attachToPages(pages, port);
@@ -706,7 +853,15 @@ function main() {
     log('omni gateway disabled (omniModule=off)');
   }
   mkdirSync(CFG.stateDir, { recursive: true });
-  setInterval(() => { tick().catch((e) => log('tick error:', e.message)); }, CFG.pollMs);
+  // serial ticks: a slow probe or instance scan must never overlap the next
+  // tick (two ticks deciding concurrently was the double-inject signature of
+  // the 12-01 02:52 incident, and overlapping probes starved each other into
+  // false timeouts).
+  setInterval(() => {
+    if (ticking) return;
+    ticking = true;
+    tick().catch((e) => log('tick error:', e.message)).finally(() => { ticking = false; });
+  }, CFG.pollMs);
   setInterval(quotaLoop, CFG.quotaMs);
   quotaLoop();
   process.on('SIGTERM', () => { closeTargetWatcher(); log('SIGTERM; bye'); process.exit(0); });
