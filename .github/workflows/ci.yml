@@ -58,6 +58,9 @@ jobs:
       - name: Session-following context vial suite (Headless Chrome + mock CDP)
         run: node app/tools/session-follow-test.mjs
 
+      - name: HUD bilingual & quota counter mode suite (Headless Chrome)
+        run: node app/tools/hud-i18n-quota-test.mjs
+
       # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
       # proprietary codecs (absent from runner Chromium); run locally on macOS.
       # uitest-v0x / probe-* are live-app suites by design (login-state ZCode

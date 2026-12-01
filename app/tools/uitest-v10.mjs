@@ -54,7 +54,7 @@ const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest
 const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
 
 // Snapshot live state BEFORE taking over so we restore cleanly
-const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, reset: a.getReset ? a.getReset() : null, scopes: a.getScopes ? a.getScopes() : null, peak: a.peak && a.peak.state ? a.peak.state() : null, hidden: (document.getElementById("zprism-hud") && document.getElementById("zprism-hud").style.display === "none") || false, collapsed: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-collapsed")) }; })()')).value;
+const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, reset: a.getReset ? a.getReset() : null, scopes: a.getScopes ? a.getScopes() : null, lang: a.getLang ? a.getLang() : null, quotaMode: a.getQuotaMode ? a.getQuotaMode() : null, peak: a.peak && a.peak.state ? a.peak.state() : null, hidden: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-hidden")), collapsed: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-collapsed")) }; })()')).value;
 
 try {
   await ev(leaseJs());
@@ -66,8 +66,8 @@ try {
     check(`payload v${BOOT_VERSION} exposes speed, reset & peak APIs`, !!ok, JSON.stringify(r.value ?? r.error));
   }
 
-  // Ensure HUD is visible & expanded for layout assertions
-  await ev('(function(){ var h = document.getElementById("zprism-hud"); if (h) { h.style.display = ""; h.classList.remove("zp-collapsed"); } })()');
+  // Ensure HUD is visible, expanded & in default EN/used mode for v10 assertions
+  await ev('(function(){ var h = document.getElementById("zprism-hud"); if (h) { h.style.display = ""; h.classList.remove("zp-collapsed", "zp-hidden"); } var a = window.__zprism; if (a && a.setLang) a.setLang("en"); if (a && a.setQuotaMode) a.setQuotaMode("used"); })()');
 
   // v0.11 session-following guard drops setData({ ctx/speed }) whose sessionId
   // disagrees with the live pane's data-session-id — scope synthetic fixtures
@@ -210,7 +210,7 @@ try {
     const okWeekOnly = rWeekOnly.value && rWeekOnly.value.has5h === false &&
       rWeekOnly.value.week && rWeekOnly.value.week.row === 'WEEK' &&
       rWeekOnly.value.week.text === '↺ 3' &&
-      /周重置卡 3 张/.test(rWeekOnly.value.week.title) && /2026-12-21/.test(rWeekOnly.value.week.title);
+      /(Weekly reset card ×3|周重置卡 3 张)/.test(rWeekOnly.value.week.title) && /2026-12-21/.test(rWeekOnly.value.week.title);
     check('week-only resets render "↺ 3" strictly on WEEK row (5H row untouched)', !!okWeekOnly, JSON.stringify(rWeekOnly.value ?? rWeekOnly.error));
     await shot('v10-hud-reset-week-only');
 
@@ -345,9 +345,11 @@ try {
       if (snap.peak) {
         await ev(`window.__zprism && window.__zprism.peak && window.__zprism.peak.configure({ enabled: ${JSON.stringify(snap.peak.enabled)}, rules: ${JSON.stringify(snap.peak.rules)}, nowMs: null })`);
       }
+      if (snap.lang) await ev(`window.__zprism && window.__zprism.setLang && window.__zprism.setLang(${JSON.stringify(snap.lang)})`);
+      if (snap.quotaMode) await ev(`window.__zprism && window.__zprism.setQuotaMode && window.__zprism.setQuotaMode(${JSON.stringify(snap.quotaMode)})`);
       if (snap.data) await ev(`window.__zprism && window.__zprism.setData(${JSON.stringify({ ...snap.data, speed: snap.speed, reset: snap.reset })})`);
       else if (snap.ctx) await ev(`window.__zprism && window.__zprism.setContext(${JSON.stringify(snap.ctx)})`);
-      if (snap.hidden) await ev('var h = document.getElementById("zprism-hud"); if (h) h.style.display = "none";');
+      if (snap.hidden) await ev('window.__zprism && window.__zprism.hide && window.__zprism.hide();');
       if (snap.collapsed) await ev('var h = document.getElementById("zprism-hud"); if (h) h.classList.add("zp-collapsed");');
     }
     await ev('var p = document.getElementById("zprism-vial-pop"); if (p) p.style.display = "none";');

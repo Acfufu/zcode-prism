@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.11.1';
+  var PRISM_VERSION = '0.12.3';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -80,6 +80,8 @@ var zpBootMain = function () {
   var LS_HUD_HIDDEN_KEY = '__zprism-hud-hidden';
   var LS_WB_FOLDMEMO_KEY = '__zprism-wb-foldmemo'; // content-signature fold memory (v0.4.2)
   var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
+  var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)
+  var LS_QUOTA_MODE_KEY = '__zprism-quota-mode'; // quota counter: 'used' | 'remaining' (v0.12.0)
   var USAGE_URL = 'https://z.ai/manage-apikey/subscription'; // host's own "manage plan" link
 
   /* ---- theme presets ------------------------------------------------ */
@@ -90,6 +92,7 @@ var zpBootMain = function () {
   var THEMES = {
     prism: {
       label: 'Prism',
+      zhLabel: '棱镜',
       dark: {
         '--color-brand': '#2dd4bf',
         '--color-resize-handle': '#2dd4bf',
@@ -116,6 +119,7 @@ var zpBootMain = function () {
     },
     forest: {
       label: 'Forest',
+      zhLabel: '森林',
       light: {
         '--color-background': '#eef4f0',
         '--color-background-alt': '#e2ebe6cc',
@@ -199,6 +203,7 @@ var zpBootMain = function () {
     },
     ember: {
       label: 'Ember',
+      zhLabel: '余烬',
       light: {
         '--color-background': '#f6f1ea',
         '--color-background-alt': '#ede5d9cc',
@@ -546,12 +551,213 @@ var zpBootMain = function () {
     if (ms == null || !isFinite(ms) || ms < 0) return null;
     return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms';
   };
-  var until = function (ts) {
+  /* ---- UI i18n & quota counter mode (v0.12.0) ------------------------- */
+  var UI_I18N = {
+    en: {
+      settingsTitle: 'settings',
+      collapseTitle: 'collapse',
+      expandTitle: 'expand',
+      waitData: 'waiting for data…',
+      noData: 'no data',
+      openUsageTitle: 'open official usage console',
+      quotaRowUsedTitle: 'used quota · open official usage console',
+      quotaRowRemTitle: 'remaining quota · open official usage console',
+      row5h: '5H',
+      rowWeek: 'WEEK',
+      rowMcp: 'MCP DAY',
+      rowReset: 'RESET',
+      rowToday: 'TODAY',
+      rowSpeed: 'SPEED',
+      rowEffort: 'EFFORT',
+      inTok: 'in ',
+      outTok: 'out ',
+      cacheTok: 'cache ',
+      reqUnit: ' req',
+      ttft: 'TTFT ',
+      speedAvgTip: 'session avg ',
+      speedLastTip: 'last ',
+      speedTurnsTip: ' turns',
+      speedSubTip: 'subagents ',
+      syncNow: 'sync now',
+      syncAgoPrefix: 'sync ',
+      syncAgoSuffix: 's ago',
+      effortTipPrefix: 'thinking effort · ',
+      effortTipSuffix: ' (host-native slider bridge; click to cycle)',
+      scopeDark: 'dark',
+      scopeLight: 'light',
+      themeStock: 'stock',
+      foldLabel: 'fold',
+      foldTitle: 'code fold threshold (rendered height)',
+      foldDecTitle: 'lower fold threshold',
+      foldIncTitle: 'raise fold threshold',
+      quotaLabel: 'quota',
+      quotaTitle: 'quota counter: used (count-up) / left (count-down)',
+      quotaUsed: 'used',
+      quotaRem: 'left',
+      quotaUsedTitle: 'count-up: show used / limit',
+      quotaRemTitle: 'count-down: show remaining % and left / limit',
+      langLabel: 'lang',
+      langTitle: 'UI language (HUD & context vial): EN / 中文',
+      subLabel: 'subs',
+      subTitle: 'thinking subtitles: bilingual / immersive / off',
+      subModeTitle: 'thinking subtitles: click to cycle bilingual → immersive → off',
+      subOff: 'off',
+      subBi: 'bilingual',
+      subImm: 'immersive',
+      engLabel: 'engine',
+      engTitle: 'subtitle engine: MT (free) / GLM (plan quota)',
+      engBtnTitle: 'translation engine: MT = free machine translation, GLM = coding-plan model',
+      engMt: 'MT',
+      engGlm: 'GLM',
+      hideHud: 'hide HUD',
+      showHudTitle: 'show HUD',
+      vialTitleInit: 'context usage',
+      vialCompacted: 'context compacted · next turn refreshes',
+      vialEmpty: 'no completed turn yet in this session',
+      vialCtxPrefix: 'context ',
+      vialHead: 'CONTEXT',
+      vialSession: 'session',
+      vialDraft: 'draft',
+      vialCompactedSub: 'compacted · next turn refreshes the fill',
+      vialFollowSub: 'following current session · capacity configurable',
+      vialUsageLink: 'official usage console ↗',
+      vialFill: 'fill',
+      vialInput: 'input',
+      vialOutput: 'output',
+      vialCacheRw: 'cache r/w',
+      vialAvgSpeed: 'avg speed',
+      vialLastTurn: 'last turn',
+      vialTtft: 'TTFT',
+      vialSubagents: 'subagents',
+      vialSubActive: 'subagent active',
+      vialLastTurnAt: ' · last turn ',
+      vialEstSub: 'current session · last request estimate'
+    },
+    zh: {
+      settingsTitle: '设置',
+      collapseTitle: '收起',
+      expandTitle: '展开',
+      waitData: '等待数据…',
+      noData: '暂无数据',
+      openUsageTitle: '打开官方用量控制台',
+      quotaRowUsedTitle: '正计（已用额度）· 打开官方用量控制台',
+      quotaRowRemTitle: '倒计（剩余额度）· 打开官方用量控制台',
+      row5h: '5小时',
+      rowWeek: '每周',
+      rowMcp: 'MCP 今日',
+      rowReset: '重置卡',
+      rowToday: '今日',
+      rowSpeed: '速度',
+      rowEffort: '思考强度',
+      inTok: '输入 ',
+      outTok: '输出 ',
+      cacheTok: '缓存 ',
+      reqUnit: ' 次',
+      ttft: '首字 ',
+      speedAvgTip: '会话均速 ',
+      speedLastTip: '上轮 ',
+      speedTurnsTip: ' 轮',
+      speedSubTip: '子代理 ',
+      syncNow: '刚刚同步',
+      syncAgoPrefix: '',
+      syncAgoSuffix: '秒前同步',
+      effortTipPrefix: '思考强度 · ',
+      effortTipSuffix: '（桥接原生滑块，点击切换）',
+      scopeDark: '深色',
+      scopeLight: '浅色',
+      themeStock: '原生',
+      foldLabel: '折叠',
+      foldTitle: '代码块折叠高度阈值',
+      foldDecTitle: '降低折叠阈值',
+      foldIncTitle: '提高折叠阈值',
+      quotaLabel: '额度',
+      quotaTitle: '额度统计方式：正计（已用）/ 倒计（剩余）',
+      quotaUsed: '正计',
+      quotaRem: '倒计',
+      quotaUsedTitle: '正计：显示已用 / 总额',
+      quotaRemTitle: '倒计：显示剩余百分比与余量 / 总额',
+      langLabel: '语言',
+      langTitle: '界面语言（统计面板与水位胶囊）：EN / 中文',
+      subLabel: '字幕',
+      subTitle: '思考字幕：双语 / 沉浸 / 关',
+      subModeTitle: '思考字幕：点击切换 双语 → 沉浸 → 关',
+      subOff: '关',
+      subBi: '双语',
+      subImm: '沉浸',
+      engLabel: '引擎',
+      engTitle: '翻译引擎：机翻（免费）/ GLM（消耗额度）',
+      engBtnTitle: '翻译引擎：机翻 = 免费机翻，GLM = Coding Plan 模型',
+      engMt: '机翻',
+      engGlm: 'GLM',
+      hideHud: '隐藏面板',
+      showHudTitle: '唤回面板',
+      vialTitleInit: '上下文水位',
+      vialCompacted: '上下文已压缩 · 下轮对话刷新',
+      vialEmpty: '当前会话暂无已完成轮次',
+      vialCtxPrefix: '上下文 ',
+      vialHead: '上下文',
+      vialSession: '会话',
+      vialDraft: '草稿',
+      vialCompactedSub: '已压缩 · 下一轮对话后刷新水位',
+      vialFollowSub: '跟随当前会话 · 容量可配置',
+      vialUsageLink: '官方用量控制台 ↗',
+      vialFill: '已用',
+      vialInput: '输入',
+      vialOutput: '输出',
+      vialCacheRw: '缓存 读/写',
+      vialAvgSpeed: '平均速度',
+      vialLastTurn: '上轮速度',
+      vialTtft: '首字延迟',
+      vialSubagents: '子代理',
+      vialSubActive: '子代理运行中',
+      vialLastTurnAt: ' · 上轮 ',
+      vialEstSub: '当前会话 · 最近一次请求估算'
+    }
+  };
+  var uiLang = 'en';
+  var quotaMode = 'used';
+  try {
+    var savedLang = localStorage.getItem(LS_LANG_KEY);
+    if (savedLang === 'en' || savedLang === 'zh') uiLang = savedLang;
+  } catch (e) {}
+  try {
+    var savedQM = localStorage.getItem(LS_QUOTA_MODE_KEY);
+    if (savedQM === 'used' || savedQM === 'remaining') quotaMode = savedQM;
+  } catch (e) {}
+  var uiT = function (k) {
+    var pack = UI_I18N[uiLang] || UI_I18N.en;
+    return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
+  };
+  var normUiLang = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'zh' || s === 'zh-cn' || s === 'zh-hans' || s === 'cn' || s === '中文') return 'zh';
+    if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
+    return null;
+  };
+  var normQuotaMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'used' || s === 'up' || s === 'countup' || s === '正计') return 'used';
+    if (s === 'remaining' || s === 'left' || s === 'down' || s === 'countdown' || s === '倒计') return 'remaining';
+    return null;
+  };
+
+  var fmtReset = function (ts) {
     if (!ts) return '';
     var s = Math.max(0, Math.round((ts - Date.now()) / 1000));
-    if (s <= 0) return 'now';
     var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-    return h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's');
+    if (uiLang === 'zh') {
+      if (s <= 0) return '即将重置';
+      if (h >= 24) {
+        var d = Math.floor(h / 24), rh = h % 24;
+        return d + '天' + (rh ? rh + '小时' : '') + '后重置';
+      }
+      if (h > 0) return h + '小时' + (m ? m + '分' : '') + '后重置';
+      return (m > 0 ? m + '分' : s + '秒') + '后重置';
+    }
+    if (s <= 0) return 'reset now';
+    return 'reset ' + (h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's'));
   };
   var fmtExpire = function (ts) {
     if (!ts || !isFinite(ts)) return '';
@@ -561,31 +767,176 @@ var zpBootMain = function () {
     return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) +
       ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes());
   };
-  var resetPillHtml = function (count, kindLabel, expireAt, id, kind) {
+  var resetPillHtml = function (count, expireAt, id, kind) {
     if (!(count > 0)) return '';
-    var tip = kindLabel + ' ' + count + ' 张';
     var expStr = fmtExpire(expireAt);
-    if (expStr) tip += ' · 最近到期 ' + expStr;
+    var tip;
+    if (uiLang === 'zh') {
+      tip = (kind === '5h' ? '5小时重置卡' : '周重置卡') + ' ' + count + ' 张';
+      if (expStr) tip += ' · 最近到期 ' + expStr;
+    } else {
+      tip = (kind === '5h' ? '5H reset card' : 'Weekly reset card') + ' ×' + count;
+      if (expStr) tip += ' · expires ' + expStr;
+    }
     return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
   };
-  var bar = function (used, limit) {
-    var pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
-    return '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>';
+  var quotaStats = function (used, limit) {
+    var u = Math.max(0, Number(used) || 0);
+    var l = Math.max(0, Number(limit) || 0);
+    var usedPct = l > 0 ? Math.min(100, Math.round((u / l) * 100)) : 0;
+    var rem = Math.max(0, l - u);
+    var remPct = l > 0 ? Math.max(0, Math.min(100, Math.round((rem / l) * 100))) : 0;
+    return { used: u, limit: l, rem: rem, usedPct: usedPct, remPct: remPct };
+  };
+  var quotaRowHtml = function (labelHtml, used, limit, resetAt, kind) {
+    var st = quotaStats(used, limit);
+    var isRem = quotaMode === 'remaining';
+    var pct = isRem ? st.remPct : st.usedPct;
+    var valText = isRem
+      ? (st.limit > 0 ? (st.remPct + '% · ' + fmt(st.rem) + '/' + fmt(st.limit)) : (fmt(st.rem) + '/' + fmt(st.limit)))
+      : (fmt(st.used) + '/' + fmt(st.limit));
+    var title = isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle');
+    var sub = resetAt ? '<div class="zp-sub">' + fmtReset(resetAt) + '</div>' : '';
+    return '<div class="zp-row zp-link" data-zp-quota-kind="' + kind + '" data-zp-quota-mode="' + quotaMode + '" title="' + title + '">' +
+      '<div class="zp-lab"><span>' + labelHtml + '</span><span class="zp-val">' + valText + '</span></div>' +
+      '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>' +
+      sub + '</div>';
   };
 
   function themeButtons() {
     var rows = [];
     ['dark', 'light'].forEach(function (sc) {
-      rows.push('<div class="zp-scoperow"><span class="zp-scope">' + sc + '</span>');
+      var scLabel = sc === 'dark' ? uiT('scopeDark') : uiT('scopeLight');
+      rows.push('<div class="zp-scoperow"><span class="zp-scope">' + scLabel + '</span>');
       var names = ['none'].concat(__zpApi.themes);
       for (var i = 0; i < names.length; i++) {
         var t = names[i];
+        var label = t === 'none'
+          ? uiT('themeStock')
+          : (uiLang === 'zh' && THEMES[t].zhLabel ? THEMES[t].zhLabel : THEMES[t].label.toLowerCase());
         rows.push('<button class="zp-th" data-scope="' + sc + '" data-th="' + t + '">' +
-          (t === 'none' ? 'stock' : THEMES[t].label.toLowerCase()) + '</button>');
+          label + '</button>');
       }
       rows.push('</div>');
     });
     return rows.join('');
+  }
+
+  function renderPanel() {
+    var panel = document.getElementById('zp-panel');
+    if (!panel) return;
+    panel.innerHTML = themeButtons() +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('foldTitle') + '">' + uiT('foldLabel') + '</span>' +
+      '<button class="zp-th" id="zp-fmin-dec" title="' + uiT('foldDecTitle') + '">−</button>' +
+      '<span class="zp-fminval" id="zp-fmin-val">' + wbFoldMin + 'px</span>' +
+      '<button class="zp-th" id="zp-fmin-inc" title="' + uiT('foldIncTitle') + '">+</button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('quotaTitle') + '">' + uiT('quotaLabel') + '</span>' +
+      '<button class="zp-th' + (quotaMode === 'used' ? ' cur' : '') + '" id="zp-qm-used" data-qmode="used" title="' + uiT('quotaUsedTitle') + '">' + uiT('quotaUsed') + '</button>' +
+      '<button class="zp-th' + (quotaMode === 'remaining' ? ' cur' : '') + '" id="zp-qm-rem" data-qmode="remaining" title="' + uiT('quotaRemTitle') + '">' + uiT('quotaRem') + '</button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('langTitle') + '">' + uiT('langLabel') + '</span>' +
+      '<button class="zp-th' + (uiLang === 'en' ? ' cur' : '') + '" id="zp-lang-en" data-lang="en">EN</button>' +
+      '<button class="zp-th' + (uiLang === 'zh' ? ' cur' : '') + '" id="zp-lang-zh" data-lang="zh">中文</button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('subTitle') + '">' + uiT('subLabel') + '</span>' +
+      '<button class="zp-th" id="zp-th-mode" title="' + uiT('subModeTitle') + '"></button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('engTitle') + '">' + uiT('engLabel') + '</span>' +
+      '<button class="zp-th" id="zp-th-eng" title="' + uiT('engBtnTitle') + '"></button></div>' +
+      '<button class="zp-hide" id="zp-hidebtn">' + uiT('hideHud') + '</button>';
+    var kids = panel.querySelectorAll('.zp-th[data-scope]');
+    for (var i = 0; i < kids.length; i++) {
+      var sc = kids[i].getAttribute('data-scope');
+      if (scopes[sc] === kids[i].getAttribute('data-th')) kids[i].classList.add('cur');
+      kids[i].addEventListener('click', function (ev) {
+        var btn = ev.target;
+        setScopeTheme(btn.getAttribute('data-scope'), btn.getAttribute('data-th'));
+        panel.querySelectorAll('.zp-th[data-scope]').forEach(function (b) { b.classList.remove('cur'); });
+        panel.querySelectorAll('.zp-th[data-scope]').forEach(function (b) {
+          if (scopes[b.getAttribute('data-scope')] === b.getAttribute('data-th')) b.classList.add('cur');
+        });
+      });
+    }
+    panel.querySelectorAll('.zp-th[data-qmode]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setQuotaMode(b.getAttribute('data-qmode'));
+      });
+    });
+    panel.querySelectorAll('.zp-th[data-lang]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setUiLang(b.getAttribute('data-lang'));
+      });
+    });
+    panel.querySelector('#zp-hidebtn').addEventListener('click', function () {
+      window.__zprism.hide();
+    });
+    var fminShow = function () {
+      var el = panel.querySelector('#zp-fmin-val');
+      if (el) el.textContent = wbFoldMin + 'px';
+    };
+    panel.querySelector('#zp-fmin-dec').addEventListener('click', function () {
+      wbSetFoldMin(wbFoldMin - 60); fminShow();
+    });
+    panel.querySelector('#zp-fmin-inc').addEventListener('click', function () {
+      wbSetFoldMin(wbFoldMin + 60); fminShow();
+    });
+    thSettingsSync();
+    panel.querySelector('#zp-th-mode').addEventListener('click', function () {
+      thCycleMode(); thSettingsSync();
+    });
+    panel.querySelector('#zp-th-eng').addEventListener('click', function () {
+      thCycleEngine(); thSettingsSync();
+    });
+  }
+
+  function renderHudChrome() {
+    var hud = document.getElementById('zprism-hud');
+    if (!hud) return;
+    hud.title = hud.classList.contains('zp-hidden') ? uiT('showHudTitle') : '';
+    var gear = hud.querySelector('#zp-gear');
+    if (gear) gear.title = uiT('settingsTitle');
+    var tog = hud.querySelector('#zp-toggle');
+    if (tog) tog.title = hud.classList.contains('zp-collapsed') ? uiT('expandTitle') : uiT('collapseTitle');
+    var panel = hud.querySelector('#zp-panel');
+    if (panel && panel.style.display !== 'none') renderPanel();
+  }
+
+  function setUiLang(lang) {
+    var next = normUiLang(lang);
+    if (!next) return uiLang;
+    uiLang = next;
+    try { localStorage.setItem(LS_LANG_KEY, uiLang); } catch (e) {}
+    renderHudChrome();
+    if (__zpApi && __zpApi.data) {
+      renderBody(__zpApi.data);
+    } else {
+      var wait = document.querySelector('#zp-body .zp-wait');
+      if (wait) wait.textContent = uiT('waitData');
+      effortRowSync();
+    }
+    renderAge();
+    if (ctxData) {
+      renderVial();
+      var pop = document.getElementById('zprism-vial-pop');
+      if (pop && pop.style.display === 'block') renderVialPop();
+    } else {
+      var v = document.getElementById('zprism-vial');
+      if (v) v.title = uiT('vialTitleInit');
+    }
+    return uiLang;
+  }
+
+  function setQuotaMode(mode) {
+    var next = normQuotaMode(mode);
+    if (!next) return quotaMode;
+    quotaMode = next;
+    try { localStorage.setItem(LS_QUOTA_MODE_KEY, quotaMode); } catch (e) {}
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.style.display !== 'none') {
+      panel.querySelectorAll('.zp-th[data-qmode]').forEach(function (b) {
+        if (b.getAttribute('data-qmode') === quotaMode) b.classList.add('cur');
+        else b.classList.remove('cur');
+      });
+    }
+    if (__zpApi && __zpApi.data) renderBody(__zpApi.data);
+    return quotaMode;
   }
 
   function buildHud() {
@@ -595,10 +946,10 @@ var zpBootMain = function () {
     hud.id = 'zprism-hud';
     hud.innerHTML =
       '<div class="zp-head" id="zp-head">' +
-      '<span class="zp-gem">◆</span> PRISM <span class="zp-dot" id="zp-dot"></span>' +
-      '<span class="zp-actions"><span class="zp-btn" id="zp-gear" title="settings">⚙</span>' +
-      '<span class="zp-btn zp-toggle" id="zp-toggle" title="collapse">–</span></span></div>' +
-      '<div class="zp-body" id="zp-body"><div class="zp-wait">waiting for data…</div></div>' +
+      '<span class="zp-gem">◆</span><span class="zp-brand">PRISM</span><span class="zp-dot" id="zp-dot"></span>' +
+      '<span class="zp-actions"><span class="zp-btn" id="zp-gear" title="' + uiT('settingsTitle') + '">⚙</span>' +
+      '<span class="zp-btn zp-toggle" id="zp-toggle" title="' + uiT('collapseTitle') + '">–</span></span></div>' +
+      '<div class="zp-body" id="zp-body"><div class="zp-wait">' + uiT('waitData') + '</div></div>' +
       '<div class="zp-panel" id="zp-panel" style="display:none"></div>';
     var style = document.createElement('style');
     style.id = 'zprism-hud-style';
@@ -642,22 +993,37 @@ var zpBootMain = function () {
       '#zprism-hud .zp-eff-val{font-weight:700}' +
       '#zprism-hud .zp-link{cursor:pointer}' +
       '#zprism-hud .zp-link:hover .zp-lab span:first-child{color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;padding:6px;' +
+      '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;width:max-content;padding:6px 8px;' +
       'display:grid;gap:4px;border-radius:8px;font-weight:400;letter-spacing:normal;' +
       'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
       'box-shadow:0 8px 24px rgba(0,0,0,.5)}' +
-      '#zprism-hud .zp-panel .zp-th{all:unset;cursor:pointer;padding:2px 8px;border-radius:5px;' +
-      'font:10px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.06em;color:inherit}' +
+      '#zprism-hud .zp-panel .zp-th{all:unset;cursor:pointer;padding:2px 6px;border-radius:5px;white-space:nowrap;flex:none;' +
+      'font:10px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.04em;color:inherit}' +
       '#zprism-hud .zp-panel .zp-th:hover{background:rgba(255,255,255,.08)}' +
       '#zprism-hud .zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-hud .zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center}' +
-      '#zprism-hud .zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;width:36px;text-transform:uppercase}' +
-      '#zprism-hud .zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;' +
+      '#zprism-hud .zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center;flex-wrap:nowrap}' +
+      '#zprism-hud .zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;min-width:42px;flex:none;white-space:nowrap;text-transform:uppercase}' +
+      '#zprism-hud .zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;white-space:nowrap;' +
       'min-width:44px;text-align:center;font-variant-numeric:tabular-nums}' +
-      '#zprism-hud .zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 8px;border-radius:5px;' +
+      '#zprism-hud .zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 0;border-radius:5px;white-space:nowrap;text-align:left;' +
       'font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.6;color:inherit}' +
-      '#zprism-hud .zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}';
+      '#zprism-hud .zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}' +
+      /* hidden state: the hud itself shrinks to a gem pebble (◆ + sync dot) —
+       * a visible way back that drags like the hud and restores on click. The
+       * hint animation plays on every class attach (hide + boot restore) so the
+       * pebble announces where the hud went; resting opacity stays findable */
+      '#zprism-hud.zp-hidden{min-width:0;max-width:none;padding:2px 7px;opacity:.55;' +
+      'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 55%,transparent);' +
+      'border-color:transparent;box-shadow:none;cursor:pointer;' +
+      'animation:zp-pebble-hint 1.4s ease-out}' +
+      '#zprism-hud.zp-hidden:hover{opacity:.95;' +
+      'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 86%,transparent);' +
+      'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent)}' +
+      '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-btn,' +
+      '#zprism-hud.zp-hidden .zp-body,#zprism-hud.zp-hidden .zp-panel{display:none}' +
+      '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
+      '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
@@ -684,9 +1050,14 @@ var zpBootMain = function () {
       if (moved) {
         var r = hud.getBoundingClientRect();
         try { localStorage.setItem(LS_HUD_POS_KEY, JSON.stringify({ l: r.left, t: r.top })); } catch (e) {}
+      } else if (hud.classList.contains('zp-hidden')) {
+        window.__zprism.show(); // pebble click is the way back from hide
       } else {
         hud.classList.toggle('zp-collapsed');
-        hud.querySelector('#zp-toggle').textContent = hud.classList.contains('zp-collapsed') ? '+' : '–';
+        var isCol = hud.classList.contains('zp-collapsed');
+        var tog = hud.querySelector('#zp-toggle');
+        tog.textContent = isCol ? '+' : '–';
+        tog.title = isCol ? uiT('expandTitle') : uiT('collapseTitle');
       }
     });
 
@@ -700,58 +1071,12 @@ var zpBootMain = function () {
       }
     });
 
-    /* settings panel: per-scope theme pickers + hide */
+    /* settings panel: per-scope theme pickers, fold, quota mode, language, subtitles + hide */
     var panel = hud.querySelector('#zp-panel');
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
       var open = panel.style.display === 'none';
-      if (open) {
-        panel.innerHTML = themeButtons() +
-          '<div class="zp-scoperow"><span class="zp-scope" title="code fold threshold (rendered height)">fold</span>' +
-          '<button class="zp-th" id="zp-fmin-dec" title="lower fold threshold">−</button>' +
-          '<span class="zp-fminval" id="zp-fmin-val">' + wbFoldMin + 'px</span>' +
-          '<button class="zp-th" id="zp-fmin-inc" title="raise fold threshold">+</button></div>' +
-          '<div class="zp-scoperow"><span class="zp-scope" title="thinking subtitles: bilingual / immersive / off">字幕</span>' +
-          '<button class="zp-th" id="zp-th-mode" title="thinking subtitles: click to cycle 双语 → 沉浸 → 关"></button></div>' +
-          '<div class="zp-scoperow"><span class="zp-scope" title="subtitle engine: MT (free) / GLM (plan quota)">引擎</span>' +
-          '<button class="zp-th" id="zp-th-eng" title="translation engine: MT = free machine translation, GLM = coding-plan model"></button></div>' +
-          '<button class="zp-hide" id="zp-hidebtn">hide HUD</button>';
-        var kids = panel.querySelectorAll('.zp-th');
-        for (var i = 0; i < kids.length; i++) {
-          var sc = kids[i].getAttribute('data-scope');
-          if (scopes[sc] === kids[i].getAttribute('data-th')) kids[i].classList.add('cur');
-          kids[i].addEventListener('click', function (ev) {
-            var btn = ev.target;
-            setScopeTheme(btn.getAttribute('data-scope'), btn.getAttribute('data-th'));
-            panel.querySelectorAll('.zp-th').forEach(function (b) { b.classList.remove('cur'); });
-            panel.querySelectorAll('.zp-th').forEach(function (b) {
-              if (scopes[b.getAttribute('data-scope')] === b.getAttribute('data-th')) b.classList.add('cur');
-            });
-          });
-        }
-        panel.querySelector('#zp-hidebtn').addEventListener('click', function () {
-          window.__zprism.hide();
-        });
-        // fold threshold stepper (±60px, clamped by wbSetFoldMin)
-        var fminShow = function () {
-          var el = panel.querySelector('#zp-fmin-val');
-          if (el) el.textContent = wbFoldMin + 'px';
-        };
-        panel.querySelector('#zp-fmin-dec').addEventListener('click', function () {
-          wbSetFoldMin(wbFoldMin - 60); fminShow();
-        });
-        panel.querySelector('#zp-fmin-inc').addEventListener('click', function () {
-          wbSetFoldMin(wbFoldMin + 60); fminShow();
-        });
-        // thought subtitles: mode/engine cyclers (persist via LS)
-        thSettingsSync();
-        panel.querySelector('#zp-th-mode').addEventListener('click', function () {
-          thCycleMode(); thSettingsSync();
-        });
-        panel.querySelector('#zp-th-eng').addEventListener('click', function () {
-          thCycleEngine(); thSettingsSync();
-        });
-      }
+      if (open) renderPanel();
       panel.style.display = open ? 'grid' : 'none';
       if (open) {
         // anchor toward the side with room (HUD may sit near either edge)
@@ -770,7 +1095,9 @@ var zpBootMain = function () {
       var pos = JSON.parse(localStorage.getItem(LS_HUD_POS_KEY) || 'null');
       if (pos && isFinite(pos.l) && isFinite(pos.t)) positionHud(pos.l, pos.t);
     } catch (e) {}
-    try { if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') hud.style.display = 'none'; } catch (e) {}
+    try {
+      if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
+    } catch (e) {}
     return hud;
   }
 
@@ -785,46 +1112,61 @@ var zpBootMain = function () {
     hud.style.bottom = 'auto';
   }
 
+  var zpAgeObs = null;
+  function renderAge() {
+    var el = document.getElementById('zp-age');
+    if (!el) return;
+    var api = window.__zprism;
+    if (!api || !api.dataAt) { el.textContent = ''; return; }
+    var s = Math.round((Date.now() - api.dataAt) / 1000);
+    var txt = s < 10 ? uiT('syncNow') : (uiT('syncAgoPrefix') + s + uiT('syncAgoSuffix'));
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  function watchAgeGuard() {
+    if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
+    var el = document.getElementById('zp-age');
+    if (!el || typeof MutationObserver !== 'function') return;
+    // Neutralize pre-v0.12.1 unguarded setInterval closures still alive on a
+    // hot-upgraded document that overwrite #zp-age with English "sync ...".
+    zpAgeObs = new MutationObserver(function () {
+      if (zpStale()) { zpAgeObs.disconnect(); return; }
+      if (uiLang === 'zh' && /^sync /.test(el.textContent || '')) renderAge();
+    });
+    zpAgeObs.observe(el, { childList: true, characterData: true, subtree: true });
+  }
+
   function renderBody(d) {
     var body = document.getElementById('zp-body');
     if (!body) return;
     var html = [];
-    var rowOpen = '<div class="zp-row zp-link" title="open official usage console">';
+    var rowOpen = '<div class="zp-row zp-link" title="' + uiT('openUsageTitle') + '">';
     var q = d.quota || {};
     var rst = (d && 'reset' in d) ? d.reset : resetData;
     var pill5h = (rst && rst.fiveHour > 0)
-      ? resetPillHtml(rst.fiveHour, '5H 重置卡', rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt, 'zp-reset-5h', '5h')
+      ? resetPillHtml(rst.fiveHour, rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt, 'zp-reset-5h', '5h')
       : '';
     var pillWeek = (rst && rst.weekly > 0)
-      ? resetPillHtml(rst.weekly, '周重置卡', rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-reset-week', 'week')
+      ? resetPillHtml(rst.weekly, rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-reset-week', 'week')
       : '';
     if (q.fiveHour) {
-      html.push(rowOpen + '<div class="zp-lab"><span>5H' + pill5h + '</span><span class="zp-val">' +
-        fmt(q.fiveHour.used) + '/' + fmt(q.fiveHour.limit) + '</span></div>' +
-        bar(q.fiveHour.used, q.fiveHour.limit) +
-        '<div class="zp-sub">reset ' + until(q.fiveHour.resetAt) + '</div></div>');
+      html.push(quotaRowHtml(uiT('row5h') + pill5h, q.fiveHour.used, q.fiveHour.limit, q.fiveHour.resetAt, '5h'));
       pill5h = '';
     }
     if (q.weekly) {
-      html.push(rowOpen + '<div class="zp-lab"><span>WEEK' + pillWeek + '</span><span class="zp-val">' +
-        fmt(q.weekly.used) + '/' + fmt(q.weekly.limit) + '</span></div>' +
-        bar(q.weekly.used, q.weekly.limit) +
-        '<div class="zp-sub">reset ' + until(q.weekly.resetAt) + '</div></div>');
+      html.push(quotaRowHtml(uiT('rowWeek') + pillWeek, q.weekly.used, q.weekly.limit, q.weekly.resetAt, 'week'));
       pillWeek = '';
     }
     if (q.mcp) {
-      html.push(rowOpen + '<div class="zp-lab"><span>MCP DAY</span><span class="zp-val">' +
-        fmt(q.mcp.used) + '/' + fmt(q.mcp.limit) + '</span></div>' +
-        bar(q.mcp.used, q.mcp.limit) + '</div>');
+      html.push(quotaRowHtml(uiT('rowMcp'), q.mcp.used, q.mcp.limit, q.mcp.refreshAt || q.mcp.resetAt || null, 'mcp'));
     }
     if (pill5h || pillWeek) {
-      html.push(rowOpen + '<div class="zp-lab"><span>RESET</span><span>' + pill5h + pillWeek + '</span></div></div>');
+      html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowReset') + '</span><span>' + pill5h + pillWeek + '</span></div></div>');
     }
     var u = d.usage;
     if (u) {
-      html.push(rowOpen + '<div class="zp-lab"><span>TODAY</span><span class="zp-val">' +
-        'in ' + fmt(u.tokensIn) + ' · out ' + fmt(u.tokensOut) + '</span></div>' +
-        '<div class="zp-sub">cache ' + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + ' req</div></div>');
+      html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowToday') + '</span><span class="zp-val">' +
+        uiT('inTok') + fmt(u.tokensIn) + ' · ' + uiT('outTok') + fmt(u.tokensOut) + '</span></div>' +
+        '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div></div>');
       if (u.models && u.models.length) {
         var tops = u.models.slice(0, 3).map(function (m) {
           return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
@@ -838,29 +1180,27 @@ var zpBootMain = function () {
       if (tpsTxt) {
         var spParts = [tpsTxt];
         var ttftTxt = fmtMs(sp.lastTtftMs);
-        if (ttftTxt) spParts.push('TTFT ' + ttftTxt);
-        var tipParts = ['session avg ' + tpsTxt];
-        if (sp.lastTps != null && fmtTps(sp.lastTps)) tipParts.push('last ' + fmtTps(sp.lastTps));
-        if (ttftTxt) tipParts.push('TTFT ' + ttftTxt);
-        tipParts.push(sp.sampleCount + ' turns');
-        if (sp.subagentTokens > 0) tipParts.push('subagents ' + fmt(sp.subagentTokens));
+        if (ttftTxt) spParts.push(uiT('ttft') + ttftTxt);
+        var tipParts = [uiT('speedAvgTip') + tpsTxt];
+        if (sp.lastTps != null && fmtTps(sp.lastTps)) tipParts.push(uiT('speedLastTip') + fmtTps(sp.lastTps));
+        if (ttftTxt) tipParts.push(uiT('ttft') + ttftTxt);
+        tipParts.push(sp.sampleCount + uiT('speedTurnsTip'));
+        if (sp.subagentTokens > 0) tipParts.push(uiT('speedSubTip') + fmt(sp.subagentTokens));
         html.push('<div class="zp-row zp-speed" id="zp-speed" title="' + tipParts.join(' · ') + '">' +
-          '<div class="zp-lab"><span>SPEED</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
+          '<div class="zp-lab"><span>' + uiT('rowSpeed') + '</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
       }
     }
     html.push('<div class="zp-age" id="zp-age"></div>');
-    body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">no data</div>';
+    body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">' + uiT('noData') + '</div>';
+    renderAge();
+    watchAgeGuard();
     effortRowSync(); // renderBody wipes the body; re-add the effort row now
   }
 
-  /* "sync Ns ago" ticker for the age line */
-  setInterval(function () {
-    var el = document.getElementById('zp-age');
-    if (!el) return;
-    var api = window.__zprism;
-    if (!api || !api.dataAt) { el.textContent = ''; return; }
-    var s = Math.round((Date.now() - api.dataAt) / 1000);
-    el.textContent = 'sync ' + (s < 10 ? 'now' : s + 's ago');
+  /* "sync Ns ago" ticker for the age line (self-clears on hot upgrade) */
+  var zpAgeTimer = setInterval(function () {
+    if (zpStale()) { clearInterval(zpAgeTimer); return; }
+    renderAge();
   }, 5000);
 
   /* ---- effort strip ---------------------------------------------------- */
@@ -1000,14 +1340,20 @@ var zpBootMain = function () {
       row.id = 'zp-eff';
       row.className = 'zp-eff';
       body.appendChild(row);
-      row.innerHTML = '<span class="zp-eff-lab">EFFORT</span><span class="zp-eff-val"></span>';
+      row.innerHTML = '<span class="zp-eff-lab"></span><span class="zp-eff-val"></span>';
     }
-    row.title = 'thinking effort · ' + e.model + ' (host-native slider bridge; click to cycle)';
+    var lab = row.querySelector('.zp-eff-lab');
+    var labTxt = uiT('rowEffort');
+    if (lab && lab.textContent !== labTxt) lab.textContent = labTxt;
+    row.title = uiT('effortTipPrefix') + e.model + uiT('effortTipSuffix');
     var val = row.querySelector('.zp-eff-val');
     var txt = effortLast.pending ? '…' : e.label;
     if (val.textContent !== txt) val.textContent = txt;
   }
-  setInterval(effortRowSync, 2000);
+  var zpEffTimer = setInterval(function () {
+    if (zpStale()) { clearInterval(zpEffTimer); return; }
+    effortRowSync();
+  }, 2000);
 
   /* ---- context vial (optical, v0.7.0) ----------------------------------
    * Slim optical water vial docked next to the composer showing the live
@@ -1502,7 +1848,7 @@ var zpBootMain = function () {
     document.documentElement.appendChild(style);
     v = document.createElement('div');
     v.id = 'zprism-vial';
-    v.title = 'context usage';
+    v.title = uiT('vialTitleInit');
     v.innerHTML = '<div class="zp-vfill"></div>';
     var pop = document.createElement('div');
     pop.id = 'zprism-vial-pop';
@@ -1559,12 +1905,12 @@ var zpBootMain = function () {
       // show a dormant vial instead of another session's fill
       v.classList.add('zp-vial-empty');
       fill.style.height = '0%';
-      v.title = ctxData.compacted ? 'context compacted · next turn refreshes' : 'no completed turn yet in this session';
+      v.title = ctxData.compacted ? uiT('vialCompacted') : uiT('vialEmpty');
     } else {
       v.classList.remove('zp-vial-empty');
       fill.style.height = Math.max(1.5, pct) + '%';
       fill.style.background = col || 'var(--color-brand,#2dd4bf)';
-      v.title = 'context ' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
+      v.title = uiT('vialCtxPrefix') + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
     }
     var p = VP;
     if (p) {
@@ -1586,12 +1932,12 @@ var zpBootMain = function () {
     if (!pop || !ctxData) return;
     if (ctxData.empty) {
       pop.innerHTML =
-        '<div class="zp-v-head"><span class="zp-gem">◆</span> CONTEXT</div>' +
+        '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
         '<div class="zp-v-big" style="opacity:.45">—</div>' +
-        '<div class="zp-v-row"><span>session</span><span class="zp-val">' + (ctxData.sessionId === 'draft' ? 'draft' : (ctxData.sessionId ? wbEsc(ctxData.sessionId.slice(0, 13)) + '…' : '–')) + '</span></div>' +
-        '<div class="zp-v-sub">' + (ctxData.compacted ? 'compacted · next turn refreshes the fill' : 'no completed turn yet in this session') + '</div>' +
-        '<div class="zp-v-sub">following current session · capacity configurable</div>' +
-        '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
+        '<div class="zp-v-row"><span>' + uiT('vialSession') + '</span><span class="zp-val">' + (ctxData.sessionId === 'draft' ? uiT('vialDraft') : (ctxData.sessionId ? wbEsc(ctxData.sessionId.slice(0, 13)) + '…' : '–')) + '</span></div>' +
+        '<div class="zp-v-sub">' + (ctxData.compacted ? uiT('vialCompactedSub') : uiT('vialEmpty')) + '</div>' +
+        '<div class="zp-v-sub">' + uiT('vialFollowSub') + '</div>' +
+        '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
       pop.querySelector('#zp-v-usage').addEventListener('click', function () {
         window.__zprism.openUsage();
         pop.style.display = 'none';
@@ -1606,30 +1952,30 @@ var zpBootMain = function () {
       var spRows = [];
       if (speedData.sampleCount > 0 && speedData.sessionAvgTps != null) {
         var avgT = fmtTps(speedData.sessionAvgTps);
-        if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>avg speed</span><span class="zp-val">' + avgT + '</span></div>');
+        if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + avgT + '</span></div>');
         var lastT = fmtTps(speedData.lastTps);
-        if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>last turn</span><span class="zp-val">' + lastT + '</span></div>');
+        if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + lastT + '</span></div>');
         var ttftT = fmtMs(speedData.lastTtftMs);
-        if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>TTFT</span><span class="zp-val">' + ttftT + '</span></div>');
+        if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + ttftT + '</span></div>');
       }
       if (speedData.subagentTokens > 0) {
-        var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="subagent active">●</span>' : '';
-        spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>subagents</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
+        var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
+        spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
       }
       if (spRows.length) spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + '</div>';
     }
     pop.innerHTML =
-      '<div class="zp-v-head"><span class="zp-gem">◆</span> CONTEXT</div>' +
+      '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
       '<div class="zp-v-big" style="color:' + (col || 'var(--color-brand,#2dd4bf)') + '">' +
       pct.toFixed(1) + '%</div>' +
-      '<div class="zp-v-row"><span>fill</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
-      '<div class="zp-v-row"><span>input</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
-      '<div class="zp-v-row"><span>output</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
-      '<div class="zp-v-row"><span>cache r/w</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
+      '<div class="zp-v-row"><span>' + uiT('vialFill') + '</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
+      '<div class="zp-v-row"><span>' + uiT('vialInput') + '</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
+      '<div class="zp-v-row"><span>' + uiT('vialOutput') + '</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
+      '<div class="zp-v-row"><span>' + uiT('vialCacheRw') + '</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
       spHtml +
-      '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + ' · last turn ' + when + '</div>' +
-      '<div class="zp-v-sub">current session · last request estimate</div>' +
-      '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
+      '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + uiT('vialLastTurnAt') + when + '</div>' +
+      '<div class="zp-v-sub">' + uiT('vialEstSub') + '</div>' +
+      '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
     pop.querySelector('#zp-v-usage').addEventListener('click', function () {
       window.__zprism.openUsage();
       pop.style.display = 'none';
@@ -3269,9 +3615,9 @@ var zpBootMain = function () {
   }
   function thSettingsSync() {
     var m = document.getElementById('zp-th-mode');
-    if (m) m.textContent = thMode === 'off' ? '关' : (thMode === 'bilingual' ? '双语' : '沉浸');
+    if (m) m.textContent = thMode === 'off' ? uiT('subOff') : (thMode === 'bilingual' ? uiT('subBi') : uiT('subImm'));
     var g = document.getElementById('zp-th-eng');
-    if (g) g.textContent = thEngine === 'glm' ? 'GLM' : 'MT';
+    if (g) g.textContent = thEngine === 'glm' ? uiT('engGlm') : uiT('engMt');
   }
   function thSettingsApiGet() {
     return { mode: thMode, engine: thEngine };
@@ -3570,6 +3916,10 @@ var zpBootMain = function () {
     getTheme: function () { return activeScopeName(); },
     getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
+    getLang: function () { return uiLang; },
+    setLang: function (lang) { return setUiLang(lang); },
+    getQuotaMode: function () { return quotaMode; },
+    setQuotaMode: function (mode) { return setQuotaMode(mode); },
     sandboxTheme: function () { return sandboxThemeSnapshot(); },
     cycleTheme: function () {
       var cur = scopes.dark === 'none' ? null : scopes.dark;
@@ -3754,15 +4104,21 @@ var zpBootMain = function () {
       try { window.open(USAGE_URL, '_blank'); } catch (e) {}
       return USAGE_URL;
     },
+    /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
+     * an invisible state needs a visible way back — the pebble IS the affordance */
     hide: function () {
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.style.display = 'none';
+      if (hud) hud.classList.add('zp-hidden');
+      var panel = document.getElementById('zp-panel');
+      if (panel) panel.style.display = 'none';
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
+      renderHudChrome();
     },
     show: function () {
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.style.display = '';
+      if (hud) hud.classList.remove('zp-hidden');
       try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
+      renderHudChrome();
     }
   };
   /* ---- mount --------------------------------------------------------- */
