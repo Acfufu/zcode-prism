@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.9.3] - 2026-12-01
+
+### 修复 — 技术债 #6：persist-script 代际蒸发 + document-start 挂载死锁（双真 bug）
+
+- **根因甲（document-start 挂载死锁，潜伏期贯穿全部历史版本）**：`boot.js` 以 persist-script（`Page.addScriptToEvaluateOnNewDocument`）注册后，实际从未在新 document 上成功自挂载过——payload 顶层就有 DOM 依赖（522 行的主题观察器 `observe(document.documentElement, …)`，document-start 时连 `<html>` 都未创建，`documentElement` 为 null 即抛 TypeError），IIFE 当场整死且 Chromium 静默吞异常；每次 reload 后的「恢复」全靠 daemon 3s poll 的活体 eval 兜底。用 error 捕获 persist-script + `MutationObserver.observe` monkey-patch 探针实锤（栈帧直指顶层 observe 调用）。
+- **载荷整体 DOM-ready defer**（[app/payload/boot.js](app/payload/boot.js)）：外层 `zpBootMain` wrapper 把整个 payload 推迟到 `DOMContentLoaded`（loading 态；活体 eval 落在就绪文档立即执行）；同 document 多个 persist-script 保持注册顺序在 DOMContentLoaded 内先后执行，新代 `zpStart` 仍可清扫旧代新挂载。守卫语义对齐 sandbox.js：同版本 touch 短路；异版本（孤儿 persist-script 残留）先 `zpSweepStale()`（与 daemon `UNMOUNT_SNIPPET` 同清单的 DOM/状态清扫，旧闭包靠 `zpStale()` 代际哨兵哑化）再全新 boot，不再把旧版本活体留给 daemon poll 治愈。`ZP_GEN` 挪至 `zpStart` 挂载期分配（顶层分配会让先注册一代的挂载被后注册一代顶层 bump 静音）。`PRISM_VERSION` 升至 `0.9.3`。
+- **根因乙（代际 identifier 蒸发，技术债 #6 本体）**：daemon kickstart 换进程后，上一进程注册的 persist-script identifier 随内存 map 蒸发（CDP 无枚举接口），而 attach 逻辑「live 版本 == boot.js 即跳过注册」会让新进程永远拿不到自己的 identifier——下次升级无从 remove，旧版本孤儿脚本在每次新 document 先挂载。
+- **无条件 claim**（[app/daemon.mjs](app/daemon.mjs)）：`attachToPages` 对「fresh 进程 + live 挂载已同版本」目标（`isNewTarget && mounted`）无条件 `addScriptOnNewDocument(BOOT_SOURCE)` 并记录 identifier（日志 `claimed persist-script vX … (no prior identifier; live mount already current)`，每 target 每进程恰一次）；`attachToSandboxes` 同构补挂（`!prev && mounted`）。活体验证：二次 kickstart（同版本）日志精确命中一次 claim、零重注、稳态无重复。
+- **回归**：新增 [app/tools/persist-orphan-test.mjs](app/tools/persist-orphan-test.mjs) **39/39**（静态契约 + headless Chrome 五场景：孤儿 persist-script 挂旧版本→新代清扫重 boot、同版本双脚本幂等 touch、活体 eval 跨旧挂载清扫、同版本 eval 不重 boot、document-start 零异常 + persist-script 自挂载）；离线全绿：`sandbox-test` 29/29、`omni-gateway-test` 71/71、`thought-gateway-test` 65/65、`omni-viewer-test` 21/21、`window-filter-test` 20/20、`relaunch-guard-test` 12/12。
+- **活体套件**（生产 daemon 活跃态）：`v02` 16/16、`v03` 24/24、`v04` 19/19、`v043` 27/27（v04/v043 各新增预清扫段，基线 18/26 各 +1；v043 曾因「先暂存 navigator testid 后判空」泄漏序 + 空引用崩溃把合成折叠夹具留在活会话，已加固并由专用清理探针 `probe-wb43-cleanup.mjs` 清零，见 HANDOFF 夹具泄漏事故）、`v044` 15/15、`v05` 24/24、`v06` 25/25、`v07` 15/15、`v08` 13/13 全绿；`v09` 需开着的 MCP/Gen-UI 面板，本轮无沙盒 target 未跑。`uitest-v03` 两条作用域断言改环境自适应（开场捕获真实 scopes、收尾还原真实态，替代硬编码 prism/prism——旧还原会把用户主题归一成 prism）。
+- **热升级**：`0.9.2 → 0.9.3` 经 `launchctl kickstart` 热重载，ZCode 零重启（0.2.0 起第二十七度）；`injected payload v0.9.3 (upgrade from 0.9.2)` 后活页 10/10 断言全过（版本/全模块/GL 试管/工作台停靠/omni meta 含 wsRoot 且不透 token）。
+
 ## [0.9.2] - 2026-12-01
 
 ### 修复 — 排除升级状态弹窗等辅助窗口（双份 HUD/试管重影根治）
