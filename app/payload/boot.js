@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.10.0';
+  var PRISM_VERSION = '0.10.1';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -51,7 +51,7 @@ var zpBootMain = function () {
   function zpSweepStale() {
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-wb-style', 'zprism-wb-trigger',
-     'zprism-wb-outline'].forEach(function (id) {
+     'zprism-wb-outline', 'zprism-peak-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -59,7 +59,7 @@ var zpBootMain = function () {
     try {
       if (window.CSS && CSS.highlights) { CSS.highlights.delete('zp-omni-url'); CSS.highlights.delete('zp-omni-path'); }
     } catch (e) {}
-    document.querySelectorAll('[data-zprism-owned]').forEach(function (el) { el.remove(); });
+    document.querySelectorAll('[data-zprism-owned],[data-zprism-peak]').forEach(function (el) { el.remove(); });
     document.querySelectorAll('diffs-container').forEach(function (h) {
       var sr = h.shadowRoot;
       if (!sr) return;
@@ -552,6 +552,21 @@ var zpBootMain = function () {
     var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
     return h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's');
   };
+  var fmtExpire = function (ts) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    var pad = function (x) { return x < 10 ? '0' + x : String(x); };
+    return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) +
+      ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes());
+  };
+  var resetPillHtml = function (count, kindLabel, expireAt, id, kind) {
+    if (!(count > 0)) return '';
+    var tip = kindLabel + ' ' + count + ' 张';
+    var expStr = fmtExpire(expireAt);
+    if (expStr) tip += ' · 最近到期 ' + expStr;
+    return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
+  };
   var bar = function (used, limit) {
     var pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
     return '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>';
@@ -613,6 +628,10 @@ var zpBootMain = function () {
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      '#zprism-hud .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:0 5px;' +
+      'border-radius:999px;font-size:10px;line-height:1.45;font-weight:600;color:var(--color-brand);' +
+      'background:color-mix(in srgb,var(--color-brand) 16%,transparent);' +
+      'border:1px solid color-mix(in srgb,var(--color-brand) 34%,transparent);vertical-align:baseline}' +
       '#zprism-hud .zp-speed{border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:3px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
       '#zprism-hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;' +
@@ -771,22 +790,34 @@ var zpBootMain = function () {
     var html = [];
     var rowOpen = '<div class="zp-row zp-link" title="open official usage console">';
     var q = d.quota || {};
+    var rst = (d && 'reset' in d) ? d.reset : resetData;
+    var pill5h = (rst && rst.fiveHour > 0)
+      ? resetPillHtml(rst.fiveHour, '5H 重置卡', rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt, 'zp-reset-5h', '5h')
+      : '';
+    var pillWeek = (rst && rst.weekly > 0)
+      ? resetPillHtml(rst.weekly, '周重置卡', rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-reset-week', 'week')
+      : '';
     if (q.fiveHour) {
-      html.push(rowOpen + '<div class="zp-lab"><span>5H</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>5H' + pill5h + '</span><span class="zp-val">' +
         fmt(q.fiveHour.used) + '/' + fmt(q.fiveHour.limit) + '</span></div>' +
         bar(q.fiveHour.used, q.fiveHour.limit) +
         '<div class="zp-sub">reset ' + until(q.fiveHour.resetAt) + '</div></div>');
+      pill5h = '';
     }
     if (q.weekly) {
-      html.push(rowOpen + '<div class="zp-lab"><span>WEEK</span><span class="zp-val">' +
+      html.push(rowOpen + '<div class="zp-lab"><span>WEEK' + pillWeek + '</span><span class="zp-val">' +
         fmt(q.weekly.used) + '/' + fmt(q.weekly.limit) + '</span></div>' +
         bar(q.weekly.used, q.weekly.limit) +
         '<div class="zp-sub">reset ' + until(q.weekly.resetAt) + '</div></div>');
+      pillWeek = '';
     }
     if (q.mcp) {
       html.push(rowOpen + '<div class="zp-lab"><span>MCP DAY</span><span class="zp-val">' +
         fmt(q.mcp.used) + '/' + fmt(q.mcp.limit) + '</span></div>' +
         bar(q.mcp.used, q.mcp.limit) + '</div>');
+    }
+    if (pill5h || pillWeek) {
+      html.push(rowOpen + '<div class="zp-lab"><span>RESET</span><span>' + pill5h + pillWeek + '</span></div></div>');
     }
     var u = d.usage;
     if (u) {
@@ -997,6 +1028,7 @@ var zpBootMain = function () {
    * HUD. Click opens the breakdown popover (and pokes the water). */
   var ctxData = null;
   var speedData = null;
+  var resetData = null;
   var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
   var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
@@ -3092,6 +3124,270 @@ var zpBootMain = function () {
     return { mode: thMode, engine: thEngine };
   }
 
+  /* ---- model selector peak/off-peak multiplier badges (v0.10.1) --------- */
+  /* Pure local time calculation (zero network requests). Injects compact
+   * reference multiplier pills onto matching GLM model rows inside
+   * [data-testid="composer-model-panel"] using --color-* semantic tokens. */
+  var PEAK_DEFAULT_SCHEDULE = {
+    timeZone: 'Asia/Shanghai',
+    weekdays: [1, 2, 3, 4, 5],
+    startHour: 14,
+    endHour: 18
+  };
+  var PEAK_DEFAULT_MODELS = {
+    'GLM-5.4': { peak: 2.0, offPeak: 0.67 },
+    'GLM-5.3-Flash': { peak: 0.6, offPeak: 0.2 },
+    'GLM-5.3': { peak: 3.0, offPeak: 1.0 },
+    'GLM-5': { peak: 3.0, offPeak: 2.0 }
+  };
+  var PEAK_WD_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+  function peakNormalizeRules(override) {
+    var schedule = {
+      timeZone: PEAK_DEFAULT_SCHEDULE.timeZone,
+      weekdays: PEAK_DEFAULT_SCHEDULE.weekdays.slice(),
+      startHour: PEAK_DEFAULT_SCHEDULE.startHour,
+      endHour: PEAK_DEFAULT_SCHEDULE.endHour
+    };
+    var models = {};
+    for (var dk in PEAK_DEFAULT_MODELS) {
+      if (Object.prototype.hasOwnProperty.call(PEAK_DEFAULT_MODELS, dk)) {
+        models[dk] = { peak: PEAK_DEFAULT_MODELS[dk].peak, offPeak: PEAK_DEFAULT_MODELS[dk].offPeak };
+      }
+    }
+    if (override && typeof override === 'object' && !Array.isArray(override)) {
+      var hasStruct = Boolean(override.schedule || override.models);
+      if (override.schedule && typeof override.schedule === 'object') {
+        var s = override.schedule;
+        if (typeof s.timeZone === 'string' && s.timeZone.trim()) schedule.timeZone = s.timeZone.trim();
+        if (Array.isArray(s.weekdays)) {
+          var wds = [];
+          for (var wi = 0; wi < s.weekdays.length; wi++) {
+            var wd = Number(s.weekdays[wi]);
+            if (isFinite(wd) && Math.floor(wd) === wd && wd >= 0 && wd <= 6) wds.push(wd);
+          }
+          if (wds.length) schedule.weekdays = wds;
+        }
+        if (isFinite(s.startHour) && Math.floor(s.startHour) === s.startHour && s.startHour >= 0 && s.startHour <= 24) {
+          schedule.startHour = s.startHour;
+        }
+        if (isFinite(s.endHour) && Math.floor(s.endHour) === s.endHour && s.endHour >= 0 && s.endHour <= 24) {
+          schedule.endHour = s.endHour;
+        }
+      }
+      var src = hasStruct ? override.models : override;
+      if (src && typeof src === 'object' && !Array.isArray(src)) {
+        for (var k in src) {
+          if (!Object.prototype.hasOwnProperty.call(src, k)) continue;
+          var v = src[k];
+          if (v === null) { delete models[k]; continue; }
+          if (v && typeof v === 'object') {
+            var pk = Number(v.peak), op = Number(v.offPeak);
+            if (isFinite(pk) && pk > 0 && isFinite(op) && op > 0) models[k] = { peak: pk, offPeak: op };
+          }
+        }
+      }
+    }
+    return { schedule: schedule, models: models };
+  }
+
+  var peakCfg = {
+    enabled: true,
+    rules: peakNormalizeRules(null),
+    nowOverride: null
+  };
+  var peakRaf = 0;
+
+  function peakIsPeakTime(tsMs, sched) {
+    var s = sched || peakCfg.rules.schedule;
+    var tz = s.timeZone || PEAK_DEFAULT_SCHEDULE.timeZone;
+    var dtf;
+    try {
+      dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      });
+    } catch (e) {
+      tz = PEAK_DEFAULT_SCHEDULE.timeZone;
+      dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      });
+    }
+    var parts = {};
+    var list = dtf.formatToParts(new Date(tsMs));
+    for (var i = 0; i < list.length; i++) parts[list[i].type] = list[i].value;
+    var wd = PEAK_WD_MAP[parts.weekday];
+    if (wd == null) wd = 0;
+    var hour = Number(parts.hour) % 24;
+    var minute = Number(parts.minute) || 0;
+    var inDay = s.weekdays.indexOf(wd) >= 0;
+    var inWin = s.startHour < s.endHour
+      ? (hour >= s.startHour && hour < s.endHour)
+      : (hour >= s.startHour || hour < s.endHour);
+    return { isPeak: inDay && inWin, weekday: wd, hour: hour, minute: minute, timeZone: tz };
+  }
+
+  function peakResolve(modelId, tsMs) {
+    var raw = String(modelId || '').trim();
+    if (!raw) return null;
+    var lower = raw.toLowerCase();
+    var models = peakCfg.rules.models;
+    var keys = Object.keys(models).sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < keys.length; i++) {
+      var prefix = keys[i];
+      if (lower.indexOf(prefix.toLowerCase()) === 0) {
+        var now = tsMs != null ? tsMs : (peakCfg.nowOverride != null ? peakCfg.nowOverride : Date.now());
+        var tm = peakIsPeakTime(now, peakCfg.rules.schedule);
+        var rates = models[prefix];
+        var mult = tm.isPeak ? rates.peak : rates.offPeak;
+        return {
+          modelPrefix: prefix,
+          multiplier: mult,
+          label: mult.toFixed(2) + '×',
+          isPeak: tm.isPeak,
+          periodLabel: tm.isPeak ? '高峰' : '非高峰',
+          timeZone: tm.timeZone,
+          startHour: peakCfg.rules.schedule.startHour,
+          endHour: peakCfg.rules.schedule.endHour
+        };
+      }
+    }
+    return null;
+  }
+
+  function peakExtractModelId(el) {
+    var tid = el.getAttribute('data-testid') || '';
+    var pfx = 'chat-model-select-item-';
+    if (tid.indexOf(pfx) === 0) {
+      var rest = tid.slice(pfx.length);
+      var segs = rest.split(':');
+      var tail = segs[segs.length - 1] || '';
+      try { tail = decodeURIComponent(tail); } catch (e) {}
+      if (tail) return tail.trim();
+    }
+    var firstSpan = el.querySelector('span');
+    var txt = firstSpan ? firstSpan.textContent : el.textContent;
+    return String(txt || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function peakClear() {
+    document.querySelectorAll('[data-zprism-peak]').forEach(function (el) { el.remove(); });
+  }
+
+  function peakPad2(n) { return n < 10 ? '0' + n : String(n); }
+
+  function peakStale() {
+    var api = window.__zprism;
+    return zpStale() || !api || api.version !== PRISM_VERSION;
+  }
+
+  function peakScan() {
+    if (peakStale()) return 0;
+    if (!peakCfg.enabled) {
+      peakClear();
+      return 0;
+    }
+    var panel = document.querySelector(EFF_PANEL);
+    if (!panel) return 0;
+    var rows = panel.querySelectorAll('[role="option"][data-testid^="chat-model-select-item-"]');
+    var count = 0;
+    var now = peakCfg.nowOverride != null ? peakCfg.nowOverride : Date.now();
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var modelId = peakExtractModelId(row);
+      var info = peakResolve(modelId, now);
+      var existing = row.querySelector('[data-zprism-peak]');
+      if (!info) {
+        if (existing) existing.remove();
+        continue;
+      }
+      var period = info.isPeak ? 'peak' : 'offpeak';
+      var tip = '参考倍率（' + (info.isPeak ? '高峰时段' : '非高峰时段') + ' · 工作日 ' +
+        peakPad2(info.startHour) + ':00-' + peakPad2(info.endHour) + ':00 ' + info.timeZone + '）';
+      if (existing) {
+        if (existing.textContent !== info.label) existing.textContent = info.label;
+        if (existing.getAttribute('data-zp-period') !== period) existing.setAttribute('data-zp-period', period);
+        if (existing.title !== tip) existing.title = tip;
+      } else {
+        var badge = document.createElement('span');
+        badge.className = 'zp-peak-badge';
+        badge.setAttribute('data-zprism-peak', '1');
+        badge.setAttribute('data-zprism-owned', '1');
+        badge.setAttribute('data-zp-period', period);
+        badge.title = tip;
+        badge.textContent = info.label;
+        var last = row.lastElementChild;
+        if (last && last.tagName && last.tagName.toLowerCase() === 'svg') {
+          row.insertBefore(badge, last);
+        } else {
+          row.appendChild(badge);
+        }
+      }
+      count++;
+    }
+    return count;
+  }
+
+  function peakScheduleScan() {
+    if (peakStale() || peakRaf) return;
+    peakRaf = requestAnimationFrame(function () {
+      peakRaf = 0;
+      peakScan();
+    });
+  }
+
+  function peakConfigure(patch) {
+    if (patch && typeof patch === 'object') {
+      if ('enabled' in patch) peakCfg.enabled = Boolean(patch.enabled);
+      if ('rules' in patch) peakCfg.rules = peakNormalizeRules(patch.rules);
+      if ('nowMs' in patch) peakCfg.nowOverride = (patch.nowMs == null ? null : Number(patch.nowMs));
+    }
+    if (!peakCfg.enabled) peakClear();
+    else peakScan();
+    return peakState();
+  }
+
+  function peakState() {
+    var now = peakCfg.nowOverride != null ? peakCfg.nowOverride : Date.now();
+    var tm = peakIsPeakTime(now, peakCfg.rules.schedule);
+    return {
+      enabled: peakCfg.enabled,
+      isPeak: tm.isPeak,
+      periodLabel: tm.isPeak ? '高峰' : '非高峰',
+      activeBadges: document.querySelectorAll('[data-zprism-peak]').length,
+      rules: peakCfg.rules
+    };
+  }
+
+  function peakBuild() {
+    var style = document.getElementById('zprism-peak-style');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'zprism-peak-style';
+      style.textContent =
+        '.zp-peak-badge{display:inline-flex;align-items:center;flex:none;margin-left:auto;' +
+        'padding:1px 6px;border-radius:999px;font:600 10px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+        'font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap;pointer-events:auto}' +
+        '.zp-peak-badge[data-zp-period="offpeak"]{color:var(--color-brand);' +
+        'background:color-mix(in srgb,var(--color-brand) 14%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-brand) 30%,transparent)}' +
+        '.zp-peak-badge[data-zp-period="peak"]{color:var(--color-warning-surface-foreground,var(--color-warning));' +
+        'background:var(--color-warning-surface,color-mix(in srgb,var(--color-warning) 16%,transparent));' +
+        'border:1px solid color-mix(in srgb,var(--color-warning) 34%,transparent)}';
+      document.documentElement.appendChild(style);
+    }
+    if (document.body) {
+      new MutationObserver(function () {
+        if (peakStale()) return;
+        if (document.querySelector(EFF_PANEL)) peakScheduleScan();
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+    setInterval(function () {
+      if (peakStale()) return;
+      if (peakCfg.enabled && document.querySelector(EFF_PANEL)) peakScan();
+    }, 30000);
+    peakScan();
+  }
+
   /* ---- public API ---------------------------------------------------- */
   var __zpApi = {
     version: PRISM_VERSION,
@@ -3103,6 +3399,7 @@ var zpBootMain = function () {
       this.data = d;
       this.dataAt = Date.now();
       if (d && 'speed' in d) speedData = d.speed || null;
+      if (d && 'reset' in d) resetData = d.reset || null;
       renderBody(d);
       if (d && d.ctx) this.setContext(d.ctx);
       var pop = document.getElementById('zprism-vial-pop');
@@ -3145,6 +3442,23 @@ var zpBootMain = function () {
       if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
     },
     getSpeed: function () { return speedData; },
+    setReset: function (rst) {
+      resetData = rst || null;
+      if (this.data) {
+        var next = Object.assign({}, this.data, { reset: resetData });
+        this.data = next;
+        renderBody(next);
+      } else {
+        renderBody({ reset: resetData });
+      }
+    },
+    getReset: function () { return resetData; },
+    peak: {
+      configure: function (patch) { return peakConfigure(patch); },
+      state: function () { return peakState(); },
+      scan: function () { return peakScan(); },
+      resolve: function (modelId, tsMs) { return peakResolve(modelId, tsMs); }
+    },
     vial: {
       /* optical engine introspection + manual splash (uitest hooks);
        * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
@@ -3316,6 +3630,7 @@ var zpBootMain = function () {
     buildWorkbench();
     omniBuild();
     thoughtBuild();
+    peakBuild();
     loadScopes();
     if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
     else applyTheme(null, { noSave: true });

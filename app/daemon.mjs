@@ -20,7 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, credentials } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +55,7 @@ const CFG = {
   maxConfirmedPids: 64,
 };
 
-let config = { paused: false, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel' };
+let config = { paused: false, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on' };
 try {
   const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
@@ -69,10 +69,10 @@ const SANDBOX_SOURCE = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf
 const SANDBOX_VERSION = (SANDBOX_SOURCE.match(/SANDBOX_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
-  'document.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
+  'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
   'document.querySelectorAll("diffs-container").forEach(function(h){var sr=h.shadowRoot;if(!sr)return;' +
   'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
@@ -121,6 +121,7 @@ let watchPortUntil = 0;
 let suspended = loadState().suspended === true;
 let lastQuota = null;
 let lastQuotaAt = 0;
+let lastReset = null;
 let lastUsage = null;
 let lastCtx = null;
 let lastSpeed = null;
@@ -139,7 +140,15 @@ let appCache = { pid: null, at: 0 };
 let auxSweptForPort = null; // port already swept once for stale auxiliary-window mounts
 
 function dataPayload() {
-  return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, speed: lastSpeed, ts: Date.now() });
+  return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: lastCtx, speed: lastSpeed, ts: Date.now() });
+}
+
+function peakPushExpr() {
+  const cfg = {
+    enabled: config.peakBadge !== 'off',
+    rules: normalizePeakRules(config.peakBadgeRules),
+  };
+  return `window.__zprism.peak&&window.__zprism.peak.configure(${JSON.stringify(cfg)})`;
 }
 
 /* omni: local streaming gateway (v0.5) + thought-subtitle translation
@@ -723,7 +732,10 @@ async function attachToPages(pages, port) {
       if (config.theme && (needPush || probe.value?.theme?.theme !== config.theme)) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);
       }
-      if ((lastQuota || lastUsage || lastCtx || lastSpeed) && needPush) {
+      if (needPush) {
+        await c.evalJson(`window.__zprism&&(${peakPushExpr()})`);
+      }
+      if ((lastQuota || lastReset || lastUsage || lastCtx || lastSpeed) && needPush) {
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
       }
       if (omniGateway && omniGateway.running && (needPush || probe.value?.hasOmniMeta === false)) {
@@ -792,11 +804,17 @@ async function pushData(pages) {
   } catch (e) {
     log('quota fetch failed:', e.message);
   }
+  try {
+    lastReset = await fetchResetStatus();
+  } catch (e) {
+    log('reset status fetch failed:', e.message);
+  }
   refreshLocalMetrics(true);
   lastLocalSig = localDataSig();
   lastLocalPush = Date.now();
   const spd = lastSpeed?.sessionAvgTps != null ? `${lastSpeed.sessionAvgTps}t/s` : 'none';
-  log(`pushData: quota=${!!lastQuota} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
+  const rst = lastReset && lastReset.total > 0 ? String(lastReset.total) : '0';
+  log(`pushData: quota=${!!lastQuota} reset=${rst} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
   await deliverDataToPages();
 }
 
@@ -895,6 +913,11 @@ async function quotaLoop() {
     lastQuotaAt = Date.now();
   } catch (e) {
     log('quota loop:', e.message);
+  }
+  try {
+    lastReset = await fetchResetStatus();
+  } catch (e) {
+    log('reset loop:', e.message);
   }
 }
 

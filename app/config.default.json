@@ -4,12 +4,15 @@
   "omniModule": "on",
   "mcpIframe": "on",
   "linkTarget": "panel",
+  "peakBadge": "on",
   "_comment": {
     "paused": "true = daemon runs but never touches the app; flip false (prismctl resume) to activate. prismctl suspend = hard stop even when active",
     "theme": "null = follow the HUD theme picker (per light/dark scope, persists) | \"prism\" | \"forest\" | \"ember\" = force on every attach; light-host support: prism applies accents, forest/ember stay stock until calibrated",
     "omniModule": "\"on\" = run the local streaming gateway and activate bare URL/path links in chat (v0.5 omni workbench) | \"off\" = no gateway, no link activation",
     "mcpIframe": "\"on\" = sync active theme tokens into zcode-sandbox:// MCP App / Gen UI / Extension View iframe targets | \"off\" = leave sandbox iframes untouched",
     "linkTarget": "\"panel\" = open the workbench in an in-app floating panel (auto-degrades to the browser if the iframe route is blocked) | \"external\" = always the system browser",
+    "peakBadge": "\"on\" = show local peak/off-peak reference multiplier pills on GLM rows in the model selector | \"off\" = disabled",
+    "peakBadgeRules": "optional {\"<model-prefix>\": {\"peak\": number, \"offPeak\": number}} overrides (or {\"schedule\": {\"timeZone\": \"Asia/Shanghai\", \"weekdays\": [1,2,3,4,5], \"startHour\": 14, \"endHour\": 18}, \"models\": {...}}) for the model selector multiplier badge",
     "contextCapacity": "optional {\"<model-prefix>\": tokens} overrides for the context vial capacity; default 1048576 (GLM-5.x 1M family config limit)",
     "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>",
     "thoughtModel": "null = glm-5.3-flash (coding-plan endpoint, thinking disabled) for the GLM subtitle engine; override with any coding-plan model id if needed"

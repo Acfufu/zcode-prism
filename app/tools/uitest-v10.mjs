@@ -1,15 +1,21 @@
 #!/usr/bin/env node
-// uitest-v10.mjs — drive the injected prism payload (v0.10.0) over CDP and
-// verify Phase 1 telemetry UI & API against the LIVE renderer:
-//   - payload version & window.__zprism.getSpeed() / setSpeed() API
+// uitest-v10.mjs — drive the injected prism payload (v0.10.x) over CDP and
+// verify Phase 1 (telemetry UI) & Phase 2 (reset-card pill + peak multiplier
+// badges) against the LIVE renderer:
+//   - payload version & getSpeed/setSpeed/getReset/setReset/peak APIs
 //   - HUD compact speed row hidden (zero height / zero DOM) when no valid samples
 //   - HUD compact speed row renders `68.4 t/s · TTFT 1.2s` with valid speed data
 //   - Context vial popover renders avg speed / last turn / TTFT rows
 //   - Subagent breakdown row hidden when subagentTokens == 0, shown with active
 //     indicator dot when subagentActive == true and dot cleared when false
 //   - Live setData() updates an already-open popover in place
-//   - Unmount + re-boot cleanliness (no duplicate HUD/popover/styles)
-// Acquires __zprismTestLease and snapshots/restores original data/ctx/speed.
+//   - HUD reset-card pill (#zp-reset-pill) hidden when empty/null, renders `↺ 3`
+//     with expiry tooltip when available > 0
+//   - Model selector peak/off-peak badges ([data-zprism-peak]) render reference
+//     multipliers, flip between off-peak & peak windows, follow theme tokens,
+//     obey enabled=false, and leave zero residue on UNMOUNT
+//   - Unmount + re-boot cleanliness (no duplicate HUD/popover/styles/badges)
+// Acquires __zprismTestLease and snapshots/restores original data/ctx/speed/reset/theme.
 // Env: ZPRISM_TEST_PORT, ZPRISM_TEST_ROOT.
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
@@ -48,16 +54,16 @@ const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest
 const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
 
 // Snapshot live state BEFORE taking over so we restore cleanly
-const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, hidden: (document.getElementById("zprism-hud") && document.getElementById("zprism-hud").style.display === "none") || false, collapsed: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-collapsed")) }; })()')).value;
+const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, reset: a.getReset ? a.getReset() : null, scopes: a.getScopes ? a.getScopes() : null, peak: a.peak && a.peak.state ? a.peak.state() : null, hidden: (document.getElementById("zprism-hud") && document.getElementById("zprism-hud").style.display === "none") || false, collapsed: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-collapsed")) }; })()')).value;
 
 try {
   await ev(leaseJs());
 
   // 1. version & API presence
   {
-    const r = await ev('(function(){ var a = window.__zprism; return a ? { ver: a.version, hasGet: typeof a.getSpeed === "function", hasSet: typeof a.setSpeed === "function" } : null; })()');
-    const ok = r.value && r.value.ver === BOOT_VERSION && r.value.hasGet && r.value.hasSet;
-    check(`payload v${BOOT_VERSION} exposes getSpeed/setSpeed API`, !!ok, JSON.stringify(r.value ?? r.error));
+    const r = await ev('(function(){ var a = window.__zprism; return a ? { ver: a.version, hasGet: typeof a.getSpeed === "function", hasSet: typeof a.setSpeed === "function", hasGetReset: typeof a.getReset === "function", hasSetReset: typeof a.setReset === "function", hasPeak: !!(a.peak && typeof a.peak.configure === "function" && typeof a.peak.state === "function") } : null; })()');
+    const ok = r.value && r.value.ver === BOOT_VERSION && r.value.hasGet && r.value.hasSet && r.value.hasGetReset && r.value.hasSetReset && r.value.hasPeak;
+    check(`payload v${BOOT_VERSION} exposes speed, reset & peak APIs`, !!ok, JSON.stringify(r.value ?? r.error));
   }
 
   // Ensure HUD is visible & expanded for layout assertions
@@ -172,25 +178,169 @@ try {
     await sleep(120);
   }
 
-  // 6. Unmount + re-boot leaves zero residue and mounts cleanly
+  // 6. Phase 2.1: HUD reset-card pills (zero render when empty/null; per-period placement on 5H / WEEK)
   {
+    await ev(`window.__zprism.setReset(null)`);
+    await sleep(100);
+    const rNull = await ev('({ count: document.querySelectorAll("#zprism-hud .zp-reset-pill").length, api: window.__zprism.getReset() })');
+    await ev(`window.__zprism.setReset(${JSON.stringify({ fiveHour: 0, weekly: 0, total: 0, nearestExpireAt: null, fiveHourNearestExpireAt: null, weeklyNearestExpireAt: null })})`);
+    await sleep(100);
+    const rZero = await ev('({ count: document.querySelectorAll("#zprism-hud .zp-reset-pill").length, api: window.__zprism.getReset() })');
+    const okHidden = rNull.value?.count === 0 && rZero.value?.count === 0;
+    check('reset pills zero-rendered when null or total == 0', !!okHidden, JSON.stringify({ rNull: rNull.value, rZero: rZero.value }));
+
+    // Week-only resets must attach ONLY to WEEK row, NEVER to 5H row
+    const expWeek = new Date('2026-12-21T23:59:00+08:00').getTime();
+    await ev(`window.__zprism.setReset(${JSON.stringify({ fiveHour: 0, weekly: 3, total: 3, nearestExpireAt: expWeek, fiveHourNearestExpireAt: null, weeklyNearestExpireAt: expWeek })})`);
+    await sleep(120);
+    const rWeekOnly = await ev(`(function(){
+      var p5 = document.getElementById("zp-reset-5h");
+      var pw = document.getElementById("zp-reset-week");
+      var rowOf = function(el){ var lab = el && el.closest(".zp-lab"); return lab ? lab.firstElementChild.firstChild.textContent.trim() : null; };
+      return {
+        has5h: !!p5,
+        week: pw ? { text: pw.textContent, title: pw.title, row: rowOf(pw), color: getComputedStyle(pw).color } : null
+      };
+    })()`);
+    const okWeekOnly = rWeekOnly.value && rWeekOnly.value.has5h === false &&
+      rWeekOnly.value.week && rWeekOnly.value.week.row === 'WEEK' &&
+      rWeekOnly.value.week.text === '↺ 3' &&
+      /周重置卡 3 张/.test(rWeekOnly.value.week.title) && /2026-12-21/.test(rWeekOnly.value.week.title);
+    check('week-only resets render "↺ 3" strictly on WEEK row (5H row untouched)', !!okWeekOnly, JSON.stringify(rWeekOnly.value ?? rWeekOnly.error));
+    await shot('v10-hud-reset-week-only');
+
+    // Both 5H and WEEK resets render on their respective rows with independent expiry tooltips
+    const exp5h = new Date('2026-12-10T18:00:00+08:00').getTime();
+    await ev(`window.__zprism.setReset(${JSON.stringify({ fiveHour: 1, weekly: 2, total: 3, nearestExpireAt: exp5h, fiveHourNearestExpireAt: exp5h, weeklyNearestExpireAt: expWeek })})`);
+    await sleep(120);
+    const rBoth = await ev(`(function(){
+      var p5 = document.getElementById("zp-reset-5h");
+      var pw = document.getElementById("zp-reset-week");
+      var rowOf = function(el){ var lab = el && el.closest(".zp-lab"); return lab ? lab.firstElementChild.firstChild.textContent.trim() : null; };
+      return {
+        p5: p5 ? { text: p5.textContent, title: p5.title, row: rowOf(p5) } : null,
+        pw: pw ? { text: pw.textContent, title: pw.title, row: rowOf(pw) } : null
+      };
+    })()`);
+    const okBoth = rBoth.value &&
+      rBoth.value.p5 && rBoth.value.p5.row === '5H' && rBoth.value.p5.text === '↺ 1' && /2026-12-10/.test(rBoth.value.p5.title) &&
+      rBoth.value.pw && rBoth.value.pw.row === 'WEEK' && rBoth.value.pw.text === '↺ 2' && /2026-12-21/.test(rBoth.value.pw.title);
+    check('mixed 5H + WEEK resets attach to respective rows with independent expiry tips', !!okBoth, JSON.stringify(rBoth.value ?? rBoth.error));
+    await shot('v10-hud-reset-pill');
+
+    await ev(`window.__zprism.setReset(null)`);
+    await sleep(80);
+    const rGone = await ev('document.querySelectorAll("#zprism-hud .zp-reset-pill").length');
+    check('clearing reset status removes all reset pills cleanly', rGone.value === 0, JSON.stringify(rGone.value));
+  }
+
+  // 7. Phase 2.2: Model selector peak/off-peak multiplier badges + theme tracking
+  {
+    const openModelPanel = async () => {
+      await ev(`(function(){
+        if (document.querySelector('[data-testid="composer-model-panel"]')) return 'already-open';
+        var t = document.querySelector('[data-testid="chat-model-select-trigger"]');
+        if (!t) return 'no-trigger';
+        var r = t.getBoundingClientRect();
+        var o = { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 };
+        t.dispatchEvent(new PointerEvent('pointerdown', o));
+        t.dispatchEvent(new PointerEvent('pointerup', o));
+        t.dispatchEvent(new MouseEvent('click', o));
+        return 'opened';
+      })()`);
+      await sleep(300);
+    };
+    const closeModelPanel = async () => {
+      await ev(`(function(){
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+        return !document.querySelector('[data-testid="composer-model-panel"]');
+      })()`);
+      await sleep(200);
+    };
+    const readBadges = () => ev(`(function(){
+      var panel = document.querySelector('[data-testid="composer-model-panel"]');
+      if (!panel) return { open: false, badges: [] };
+      var badges = [].slice.call(panel.querySelectorAll('[data-zprism-peak]')).map(function(b){
+        var row = b.closest('[role="option"]');
+        return {
+          testid: row ? row.getAttribute('data-testid') : null,
+          text: b.textContent,
+          period: b.getAttribute('data-zp-period'),
+          title: b.title,
+          color: getComputedStyle(b).color
+        };
+      });
+      return { open: true, badges: badges };
+    })()`);
+
+    const tOffPeak = new Date('2026-12-01T13:59:00+08:00').getTime();
+    const tPeak = new Date('2026-12-01T14:30:00+08:00').getTime();
+
+    await ev(`window.__zprism.setTheme("prism")`);
+    await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tOffPeak} })`);
+    await openModelPanel();
+    const offRes = await readBadges();
+    const has54Off = (offRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '0.67×' && b.period === 'offpeak' && /参考倍率.*非高峰/.test(b.title || ''));
+    const hasFlashOff = (offRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.20×' && b.period === 'offpeak');
+    check('model panel renders off-peak reference multipliers (0.67× / 0.20×)', !!(offRes.value?.open && has54Off && hasFlashOff), JSON.stringify(offRes.value));
+    await shot('v10-model-panel-offpeak');
+
+    // Theme following: prism -> ember shifts off-peak badge color (--color-brand)
+    const prismColor = offRes.value?.badges?.[0]?.color || '';
+    await ev(`window.__zprism.setTheme("ember")`);
+    await sleep(150);
+    const emberRes = await readBadges();
+    const emberColor = emberRes.value?.badges?.[0]?.color || '';
+    check('off-peak badge color follows theme --color-brand (prism → ember)', Boolean(prismColor && emberColor && prismColor !== emberColor), JSON.stringify({ prismColor, emberColor }));
+
+    // Flip to peak window while panel stays open
+    await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tPeak} })`);
+    await sleep(150);
+    const peakRes = await readBadges();
+    const has54Peak = (peakRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '2.00×' && b.period === 'peak' && /参考倍率.*高峰/.test(b.title || ''));
+    const hasFlashPeak = (peakRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.60×' && b.period === 'peak');
+    check('model panel flips to peak multipliers live (2.00× / 0.60×)', !!(has54Peak && hasFlashPeak), JSON.stringify(peakRes.value));
+    await shot('v10-model-panel-peak');
+
+    // Disable peakBadge -> zero badges
+    await ev(`window.__zprism.peak.configure({ enabled: false })`);
+    await sleep(100);
+    const offCfg = await readBadges();
+    check('peak.configure({ enabled: false }) removes all [data-zprism-peak] badges', (offCfg.value?.badges || []).length === 0, JSON.stringify(offCfg.value));
+
+    // Re-enable before UNMOUNT check so UNMOUNT proves cleanup while panel is open
+    await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: null })`);
+    await sleep(120);
+    const beforeUm = await readBadges();
+    check('re-enabling peakBadge re-injects badges in open model panel', (beforeUm.value?.badges || []).length > 0, JSON.stringify(beforeUm.value?.badges?.length));
+
+    // 8. Unmount + re-boot leaves zero residue (including #zprism-peak-style & [data-zprism-peak])
     await ev(UNMOUNT);
     await sleep(120);
-    const cleared = await ev('({ api: !!window.__zprism, hud: document.querySelectorAll("#zprism-hud").length, pop: document.querySelectorAll("#zprism-vial-pop").length, sp: document.querySelectorAll("#zp-speed").length })');
-    const okCleared = cleared.value && !cleared.value.api && cleared.value.hud === 0 && cleared.value.pop === 0 && cleared.value.sp === 0;
-    check('UNMOUNT clears HUD, popover, and speed row completely', !!okCleared, JSON.stringify(cleared.value ?? cleared.error));
+    const cleared = await ev('({ api: !!window.__zprism, hud: document.querySelectorAll("#zprism-hud").length, pop: document.querySelectorAll("#zprism-vial-pop").length, sp: document.querySelectorAll("#zp-speed").length, peakStyle: document.querySelectorAll("#zprism-peak-style").length, peakBadges: document.querySelectorAll("[data-zprism-peak]").length })');
+    const okCleared = cleared.value && !cleared.value.api && cleared.value.hud === 0 && cleared.value.pop === 0 && cleared.value.sp === 0 && cleared.value.peakStyle === 0 && cleared.value.peakBadges === 0;
+    check('UNMOUNT clears HUD, popover, speed row, peak style & peak badges completely', !!okCleared, JSON.stringify(cleared.value ?? cleared.error));
+
+    await closeModelPanel();
 
     await ev(BOOT);
     await sleep(250);
-    const rebooted = await ev('({ ver: window.__zprism && window.__zprism.version, hud: document.querySelectorAll("#zprism-hud").length, style: document.querySelectorAll("#zprism-hud-style").length, hasGet: typeof (window.__zprism && window.__zprism.getSpeed) === "function" })');
-    const okReboot = rebooted.value && rebooted.value.ver === BOOT_VERSION && rebooted.value.hud === 1 && rebooted.value.style === 1 && rebooted.value.hasGet;
-    check('fresh re-boot mounts cleanly with single HUD & getSpeed API', !!okReboot, JSON.stringify(rebooted.value ?? rebooted.error));
+    const rebooted = await ev('({ ver: window.__zprism && window.__zprism.version, hud: document.querySelectorAll("#zprism-hud").length, style: document.querySelectorAll("#zprism-hud-style").length, peakStyle: document.querySelectorAll("#zprism-peak-style").length, hasGet: typeof (window.__zprism && window.__zprism.getSpeed) === "function", hasPeak: !!(window.__zprism && window.__zprism.peak) })');
+    const okReboot = rebooted.value && rebooted.value.ver === BOOT_VERSION && rebooted.value.hud === 1 && rebooted.value.style === 1 && rebooted.value.peakStyle === 1 && rebooted.value.hasGet && rebooted.value.hasPeak;
+    check('fresh re-boot mounts cleanly with single HUD, peak style & APIs', !!okReboot, JSON.stringify(rebooted.value ?? rebooted.error));
   }
 } finally {
   // Restore original live state and release lease
   try {
+    await ev('document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, pointerType: "mouse", isPrimary: true }));');
     if (snap) {
-      if (snap.data) await ev(`window.__zprism && window.__zprism.setData(${JSON.stringify({ ...snap.data, speed: snap.speed })})`);
+      if (snap.scopes) {
+        await ev(`window.__zprism && (window.__zprism.setScopeTheme("dark", ${JSON.stringify(snap.scopes.dark)}), window.__zprism.setScopeTheme("light", ${JSON.stringify(snap.scopes.light)}))`);
+      }
+      if (snap.peak) {
+        await ev(`window.__zprism && window.__zprism.peak && window.__zprism.peak.configure({ enabled: ${JSON.stringify(snap.peak.enabled)}, rules: ${JSON.stringify(snap.peak.rules)}, nowMs: null })`);
+      }
+      if (snap.data) await ev(`window.__zprism && window.__zprism.setData(${JSON.stringify({ ...snap.data, speed: snap.speed, reset: snap.reset })})`);
       else if (snap.ctx) await ev(`window.__zprism && window.__zprism.setContext(${JSON.stringify(snap.ctx)})`);
       if (snap.hidden) await ev('var h = document.getElementById("zprism-hud"); if (h) h.style.display = "none";');
       if (snap.collapsed) await ev('var h = document.getElementById("zprism-hud"); if (h) h.classList.add("zp-collapsed");');

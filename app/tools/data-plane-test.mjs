@@ -26,6 +26,9 @@ const {
   fetchMonitorPool,
   fetchMcpPool,
   fetchQuota,
+  fetchResetStatus,
+  isPeakTime,
+  resolvePeakMultiplier,
   fetchUsage,
   fetchContext,
   fetchSpeed,
@@ -482,6 +485,157 @@ try {
   const qAllOk = await fetchQuota();
   ok(monitorCalls === 2 && mcpCalls === 3 && qAllOk.fiveHour?.used === 10 && qAllOk.mcp?.used === 3 && !qAllOk.errors,
     'API key rotation unfreezes Monitor and restores healthy quota', { monitorCalls, mcpCalls, qAllOk });
+
+  /* ---- 8. Reset status (read-only, TTL, expired filter, fail-closed) ----- */
+  console.log('8. Coding-plan reset status (read-only + fail-closed):');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW;
+  writeCreds('key-r1', 'jwt-r1', 10);
+  let resetCalls = 0;
+  let lastResetReq = null;
+  let resetHandler = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      code: 0,
+      msg: 'success',
+      data: {
+        available_five_hour_resets: [
+          { expire_at: fakeNow + 3600_000 }, // valid (ms)
+          { expire_at: fakeNow - 1000 },     // expired -> filtered
+        ],
+        available_week_resets: [
+          { expire_at: Math.floor((fakeNow + 1800_000) / 1000) }, // valid (sec -> ms), nearest!
+          { expire_at: fakeNow + 7200_000 },                      // valid (ms)
+        ],
+      },
+    }),
+  });
+  setFetchImpl(async (url, init) => {
+    resetCalls++;
+    lastResetReq = { url: String(url), method: init?.method, headers: init?.headers };
+    return resetHandler();
+  });
+
+  const rs1 = await fetchResetStatus();
+  ok(
+    resetCalls === 1 &&
+    lastResetReq?.url === 'https://zcode.z.ai/api/v1/coding-plan/reset/status' &&
+    lastResetReq?.method === 'GET' &&
+    lastResetReq?.headers?.Authorization === 'Bearer jwt-r1' &&
+    lastResetReq?.headers?.['X-Bigmodel-Authorization'] === 'Bearer key-r1' &&
+    lastResetReq?.headers?.['Bigmodel-Target-Type'] === 'PERSONAL',
+    'fetchResetStatus uses read-only GET with PERSONAL MCP headers',
+    lastResetReq,
+  );
+  ok(
+    rs1 && rs1.fiveHour === 1 && rs1.weekly === 2 && rs1.total === 3 &&
+    rs1.nearestExpireAt === fakeNow + 1800_000 &&
+    rs1.fiveHourNearestExpireAt === fakeNow + 3600_000 &&
+    rs1.weeklyNearestExpireAt === fakeNow + 1800_000,
+    'filters expired cards, handles sec/ms timestamps, computes overall & per-period nearestExpireAt',
+    rs1,
+  );
+
+  // Within 2min TTL -> zero network calls, cache hit increments
+  fakeNow += 60_000;
+  const rsCached = await fetchResetStatus();
+  ok(resetCalls === 1 && rsCached?.total === 3 && getDataPlaneStats().resetCacheHits === 1,
+    'serves cached reset status within 2-min TTL', { resetCalls, rsCached, stats: getDataPlaneStats() });
+
+  // After 2min TTL -> refetches; empty arrays -> total=0
+  fakeNow += 61_000;
+  resetHandler = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ code: 0, data: { available_five_hour_resets: [], available_week_resets: [] } }),
+  });
+  const rsEmpty = await fetchResetStatus();
+  ok(resetCalls === 2 && rsEmpty && rsEmpty.total === 0 && rsEmpty.nearestExpireAt === null,
+    'refetches after 2-min TTL and returns total=0 for empty card lists', { resetCalls, rsEmpty });
+
+  // Missing JWT -> fail-closed null with zero network calls
+  writeCreds('key-r1', null, 12);
+  const rsNoJwt = await fetchResetStatus();
+  ok(rsNoJwt === null && resetCalls === 2, 'missing JWT fails closed (null) with zero requests', { resetCalls, rsNoJwt });
+
+  // 401 -> fail-closed null + fingerprint freeze until creds change
+  writeCreds('key-r1', 'jwt-r2', 14);
+  resetHandler = async () => ({ ok: false, status: 401 });
+  const rs401a = await fetchResetStatus();
+  fakeNow += 600_000; // even past backoff, 401 freeze holds
+  const rs401b = await fetchResetStatus();
+  ok(rs401a === null && rs401b === null && resetCalls === 3 && getDataPlaneStats().frozenSources.includes('reset'),
+    'HTTP 401 fails closed and freezes reset source until credentials rotate', { resetCalls, stats: getDataPlaneStats() });
+
+  // Rotate JWT -> unfreezes; malformed payloads & team plan all fail closed
+  const badPayloads = [
+    { label: 'non-zero code', body: { code: 40001, data: { available_five_hour_resets: [], available_week_resets: [] } } },
+    { label: 'team target_type', body: { code: 0, data: { target_type: 'TEAM', available_five_hour_resets: [], available_week_resets: [] } } },
+    { label: 'missing arrays', body: { code: 0, data: {} } },
+    { label: 'non-array field', body: { code: 0, data: { available_week_resets: 'bad' } } },
+    { label: 'non-object card item', body: { code: 0, data: { available_week_resets: ['oops'] } } },
+    { label: 'invalid expire_at', body: { code: 0, data: { available_week_resets: [{ expire_at: -5 }] } } },
+  ];
+  let credBump = 16;
+  for (const bp of badPayloads) {
+    credBump += 2;
+    writeCreds('key-r1', `jwt-bad-${credBump}`, credBump);
+    resetHandler = async () => ({ ok: true, status: 200, json: async () => bp.body });
+    const resBad = await fetchResetStatus();
+    ok(resBad === null, `malformed/non-personal payload fails closed: ${bp.label}`, resBad);
+  }
+  // Failure backoff prevents immediate retry storm on same credentials
+  const callsBeforeBackoff = resetCalls;
+  const rsDuringBackoff = await fetchResetStatus();
+  ok(rsDuringBackoff === null && resetCalls === callsBeforeBackoff,
+    'transient/malformed failure activates backoff without hammering endpoint',
+    { callsBeforeBackoff, resetCalls });
+
+  /* ---- 9. Pure local peak/off-peak model multiplier ---------------------- */
+  console.log('9. Peak / off-peak model multiplier boundaries & overrides:');
+  // 2026-12-01 is Tuesday (weekday); Asia/Shanghai is UTC+8
+  const shTs = (isoWithOffset) => new Date(isoWithOffset).getTime();
+  const tTue1359 = shTs('2026-12-01T13:59:00+08:00');
+  const tTue1400 = shTs('2026-12-01T14:00:00+08:00');
+  const tTue1759 = shTs('2026-12-01T17:59:00+08:00');
+  const tTue1800 = shTs('2026-12-01T18:00:00+08:00');
+  const tSat1500 = shTs('2026-12-05T15:00:00+08:00');
+  const tSun1630 = shTs('2026-12-06T16:30:00+08:00');
+
+  ok(isPeakTime(tTue1359).isPeak === false, 'weekday 13:59 Asia/Shanghai is off-peak');
+  ok(isPeakTime(tTue1400).isPeak === true, 'weekday 14:00 Asia/Shanghai is peak');
+  ok(isPeakTime(tTue1759).isPeak === true, 'weekday 17:59 Asia/Shanghai is peak');
+  ok(isPeakTime(tTue1800).isPeak === false, 'weekday 18:00 Asia/Shanghai is off-peak');
+  ok(isPeakTime(tSat1500).isPeak === false && isPeakTime(tSun1630).isPeak === false, 'weekend afternoons are off-peak');
+
+  const m54Off = resolvePeakMultiplier('GLM-5.4', tTue1359);
+  const m54Peak = resolvePeakMultiplier('GLM-5.4', tTue1400);
+  const mFlashOff = resolvePeakMultiplier('glm-5.3-flash', tTue1800);
+  const mFlashPeak = resolvePeakMultiplier('GLM-5.3-Flash', tTue1759);
+  const m53Peak = resolvePeakMultiplier('GLM-5.3', tTue1400);
+  const mNonGlm = resolvePeakMultiplier('claude-sonnet-4', tTue1400);
+
+  ok(m54Off?.label === '0.67×' && m54Off?.isPeak === false, 'GLM-5.4 off-peak = 0.67×', m54Off);
+  ok(m54Peak?.label === '2.00×' && m54Peak?.isPeak === true, 'GLM-5.4 peak = 2.00×', m54Peak);
+  ok(mFlashOff?.modelPrefix === 'GLM-5.3-Flash' && mFlashOff?.label === '0.20×' && mFlashPeak?.label === '0.60×',
+    'longest-prefix + case-insensitive match picks GLM-5.3-Flash over GLM-5.3/GLM-5',
+    { mFlashOff, mFlashPeak });
+  ok(m53Peak?.label === '3.00×' && mNonGlm === null, 'GLM-5.3 peak = 3.00× and non-GLM models return null', { m53Peak, mNonGlm });
+
+  // Custom override: flat model rates + structured schedule + null removal
+  const mCustomFlat = resolvePeakMultiplier('GLM-5.4', tTue1400, { 'GLM-5.4': { peak: 1.5, offPeak: 0.5 } });
+  ok(mCustomFlat?.label === '1.50×', 'flat config override updates model multiplier', mCustomFlat);
+  const mCustomSched = resolvePeakMultiplier('GLM-5.4', tSat1500, {
+    schedule: { timeZone: 'Asia/Shanghai', weekdays: [6], startHour: 14, endHour: 16 },
+    models: { 'GLM-5.4': { peak: 2.5, offPeak: 0.8 }, 'GLM-5.3-Flash': null },
+  });
+  const mRemoved = resolvePeakMultiplier('GLM-5.3-Flash', tSat1500, {
+    models: { 'GLM-5.3-Flash': null },
+  });
+  ok(mCustomSched?.isPeak === true && mCustomSched?.label === '2.50×' && mRemoved?.modelPrefix === 'GLM-5.3',
+    'structured schedule/models override & null-removal behave deterministically',
+    { mCustomSched, mRemoved });
 
   setFetchImpl(null);
   setNowFn(null);

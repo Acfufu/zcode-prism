@@ -1,7 +1,7 @@
 # 外部参考评估与分期吸收计划：ByteRax/zcode-token-usage-statusbar
 
 - **日期**：2026-12-01
-- **状态**：In Progress（Phase 1 `v0.10.0` 已交付）
+- **状态**：In Progress（Phase 1 `v0.10.0`、Phase 2 `v0.10.1` 已交付；Phase 3 `v0.10.2` 为本计划闭环终点；Phase 4 延后为备忘预案）
 - **评估对象**：[`ByteRax/zcode-token-usage-statusbar`](https://github.com/ByteRax/zcode-token-usage-statusbar)（静态审查基线：`v1.5.29` / `2fcc6d0`）
 - **本仓基线**：`zcode-prism` `v0.9.3`（`app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`、`.github/workflows/ci.yml`）
 - **法务边界**：严格遵循净室独立实现纪律——仅借鉴公开协议、统计口径、SQLite 优化思路与静态治理模式，**零代码拷贝**。
@@ -112,12 +112,13 @@
   - **硬红线**：只做只读状态查询，绝不调用任何核销、领取或写接口。
   - 白名单解析 `available_five_hour_resets` / `available_week_resets` 并过滤已过期卡；独立 2min TTL + 失败退避；缺失 JWT、401/403、团队套餐或字段异常一律 fail-closed 返回 `null`。
 - **UI 落点**（`app/payload/boot.js`）：
-  - 当可用重置卡总数 `> 0` 时，在 HUD 配额区显示一枚主题自适应胶囊徽标（如 `↺ 2`），hover/title 显示最近到期时间；无卡或失败时零渲染。
+  - 按周期分挂两枚主题自适应胶囊徽标：`fiveHour > 0` 挂于 `5H` 配额行标题右侧（`#zp-reset-5h`，如 `↺ 1`），`weekly > 0` 挂于 `WEEK` 配额行标题右侧（`#zp-reset-week`，如 `↺ 2`），各自 hover/title 显示对应类型的张数与最近到期时间；
+  - 若某周期配额行未拉取到但存在对应可用卡，回退渲染至单独 `RESET` 行；无卡、缺失 JWT 或失败时零渲染。
 
 #### 2.2 模型选择器峰谷时段倍率徽标（纯本地计算）
-- **前置核查**：复用并扩展 `app/tools/probe-model-menu2.mjs` 对当前活体 ZCode 4.x 做一次只读 DOM 复核，确认 `composer-model-panel` 内 GLM 模型条目的稳定 selector 与属性，并核对当前官方公开峰谷时段与倍率表。
+- **前置核查**：复用并扩展 `app/tools/probe-model-menu2.mjs` 对当前活体 ZCode 4.x 做只读 DOM 复核，确认 `composer-model-panel` 内 GLM 模型条目的稳定 selector（`[role="option"][data-testid^="chat-model-select-item-"]`）与属性。
 - **配置与计算**：
-  - 在 `app/config.default.json` 中新增可选配置 `peakBadge`（默认 `"on"`，支持 `"off"` 关闭）与可选覆盖规则表（默认内置 GLM Coding Plan 工作日 14:00–18:00 `Asia/Shanghai` 高峰 vs 非高峰双档倍率，避免硬编码永久写死）。
+  - 在 `app/config.default.json` 中新增可选配置 `peakBadge`（默认 `"on"`，支持 `"off"` 关闭）与可选覆盖规则表 `peakBadgeRules`（默认内置 GLM Coding Plan 工作日 14:00–18:00 `Asia/Shanghai` 高峰 vs 非高峰双档参考倍率：`GLM-5.4` `2.00×/0.67×`、`GLM-5.3-Flash` `0.60×/0.20×`、`GLM-5.3` `3.00×/1.00×`、`GLM-5` `3.00×/2.00×`，按最长前缀大小写不敏感匹配，未收录模型静默不显示）。
   - 纯本地时间计算，零外部请求。
 - **UI 落点**（`app/payload/boot.js`）：
   - 在模型选择器打开时，为匹配前缀的 GLM 模型行右侧注入轻量倍率胶囊（如 `0.67×` / `2.00×`），颜色严格使用 `--color-*` 语义变量适配暗/亮三套主题；tooltip 明示「参考倍率（高峰/非高峰时段）」。
@@ -137,19 +138,18 @@
 1. **UNMOUNT 闭合守卫**：静态提取 `boot.js` / `sandbox.js` 挂载的 DOM ID、`<style>` ID、`data-zprism-*` 属性，核对是否全部被 `daemon.mjs` `UNMOUNT_SNIPPET` 与 `boot.js` `zpSweepStale()` 覆盖。
 2. **document-start 顶层纯声明守卫**：检查 `boot.js` / `sandbox.js` 在 `DOMContentLoaded` 回调之外无直接 DOM 读写（锁死 v0.9.3 根治的 document-start 挂载死锁）。
 3. **脚本边界与版本守卫**：锁死 `daemon.mjs` 中 `UNMOUNT_SNIPPET` 与 `PORT_FILE` 的结构边界（防止破坏测试正则提取）；校验 `PRISM_VERSION` 合法性。
-4. **样式/色值棘轮**：扫描 `boot.js` / `sandbox.js` / `omni-workbench.mjs` 中脱离 `--color-*` 语义变量的散落硬编码色值，配合 `app/tools/ratchet-baseline.json`（按文件 × 规则记录当前计数，**只许减少不许新增**）。
+4. **样式/色值棘轮（精准计分 + 软收紧提示）**：扫描 `boot.js` / `sandbox.js` / `omni-workbench.mjs` 中脱离 `--color-*` 语义变量的散落硬编码色值，**豁免主题调色板定义块（`THEMES` / `:root` token 表）与 `var(--*, fallback)` 兜底参数**，配合 `app/tools/ratchet-baseline.json`（当前 `boot.js` 散落基线 28、`sandbox.js` 锁死 0）。计数高于基线即 FAIL（硬门禁）；低于基线仍 PASS 但输出 `can tighten baseline` 提示，并提供 `--update-baseline` 显式收紧。
 
-#### 3.2 补全 `.github/workflows/ci.yml`
-当前 CI 仅运行了 `omni-gateway-test`、`thought-gateway-test`、`sandbox-test`。统一补齐以下纯 Node 离线套件，每次 push / PR 自动执行：
-- `app/tools/relaunch-guard-test.mjs`
-- `app/tools/window-filter-test.mjs`
-- `app/tools/persist-orphan-test.mjs`
-- `app/tools/data-plane-test.mjs`（Phase 1）
-- `app/tools/static-ratchet-test.mjs`（Phase 3）
+#### 3.2 补全 `.github/workflows/ci.yml`（双 Job 拆分）
+当前 CI 仅在 `ubuntu-latest` 运行了 `omni-gateway-test`、`thought-gateway-test`、`sandbox-test`，且 3 个带 Headless Chrome 的套件硬编码了 macOS Chrome 路径导致 Linux 下静默跳过；`relaunch-guard-test` 依赖 macOS `lsof`/`ps -o lstart=`/`osascript` 无法在 Linux 运行。改为双 Job 拆分，每次 push / PR 自动执行：
+- **`ubuntu-latest` 快路径 Job**：语法检查 + `omni-gateway-test` + `thought-gateway-test` + `data-plane-test`（Phase 1/2）+ `static-ratchet-test`（Phase 3），并补齐跨平台 Chrome 路径探测后全量运行 `sandbox-test`、`window-filter-test`、`persist-orphan-test`（不再静默跳过 Headless Chrome 场景）。
+- **`macos-latest` 原生守护 Job**：运行 macOS 专属的 `app/tools/relaunch-guard-test.mjs`。
 
 ---
 
-### Phase 4（可选 · 独立技术预研 Spike）：ZCode 4.0 原生扩展壳评估
+### Phase 4（备忘预案 · 延后至触发事件另立项）：ZCode 4.0 原生扩展壳评估
+
+> **决策状态**：不排入本轮迭代（本计划在 Phase 3 `v0.10.2` 闭环归档）；仅当官方释放封堵 `--remote-debugging-port=0` 信号或明确需要零 CDP 降级版时再另行立项 Spike。
 
 **目标**：在不触碰 `app/` 生产代码、不增加发布维护税的前提下，用独立最小 PoC 验证战略退路——若未来官方封堵 `--remote-debugging-port=0`，ZCode 4.0 原生扩展 API 能否承担只读型能力的降级入口。
 
@@ -165,17 +165,21 @@
 | 期次 | 目标版本 | 核心改动文件 | 新增/扩展测试 | 配置兼容 |
 |---|---|---|---|---|
 | Phase 1 | `v0.10.0` | `app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js` | `app/tools/data-plane-test.mjs`、`app/tools/uitest-v10.mjs` | 零破坏，全自动生效 |
-| Phase 2 | `v0.10.1` | `app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`、`app/config.default.json` | 扩展 `data-plane-test.mjs`、`uitest-v10.mjs` | 新增可选 `peakBadge`（默认 `"on"`） |
-| Phase 3 | `v0.10.2` | `.github/workflows/ci.yml` | `app/tools/static-ratchet-test.mjs`、`app/tools/ratchet-baseline.json` | 无运行期变更 |
-| Phase 4 | Spike | 隔离实验目录/分支（不动 `app/` 主干） | 无 | 无 |
+| Phase 2 | `v0.10.1` | `app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`、`app/config.default.json` | 扩展 `data-plane-test.mjs`、`uitest-v10.mjs` | 新增可选 `peakBadge`（默认 `"on"`）与 `peakBadgeRules` |
+| Phase 3 | `v0.10.2` | `.github/workflows/ci.yml`、Chrome 路径跨平台探测（`sandbox-test`/`window-filter-test`/`persist-orphan-test`） | `app/tools/static-ratchet-test.mjs`、`app/tools/ratchet-baseline.json` | 无运行期变更 |
+| Phase 4 | 备忘预案 | 延后至触发事件另立项（不动本轮主干） | 无 | 无 |
 
 ---
 
-## 5. 待拍板决策项
+## 5. 已拍板决策记录（2026-12-01）
 
-实施前需确认以下 4 点：
+所有前置与分期设计项均已确认：
 
-- [ ] **分期范围**：按 Phase 1 → Phase 2 → Phase 3 顺序推进；Phase 4（ZCode 4.0 原生扩展 Spike）是否同期排入或延后？
-- [ ] **速率/TTFT UI 落点**：仅放入 **HUD 紧凑行 + 试管 Popover 拆解**（推荐，零侵入消息流），还是同时在每轮助手回复末尾追加速率小字？
-- [ ] **峰谷倍率数据策略**：内置当前 GLM Coding Plan 公开规则 + `config.json` 可覆盖表，并在悬停标注「参考倍率」？
-- [ ] **配额凭据边界**：确认维持只读 `v2/config.json` 同源凭据（BigModel / Z.ai + 重置卡），不引入 Keychain 解密或多厂商扩展？
+- [x] **分期终点与 Phase 4 去留**：本计划按 Phase 1 (`v0.10.0`) → Phase 2 (`v0.10.1`) → Phase 3 (`v0.10.2`) 拆分独立交付并在 Phase 3 闭环归档；Phase 4（ZCode 4.0 原生扩展 Spike）降为备忘预案，延后至触发事件再另立项。
+- [x] **速率/TTFT UI 落点**：锁定仅放入 **HUD 紧凑行（`#zp-speed`）+ 试管 Popover 拆解**，彻底关闭「每轮助手回复末尾追加速率小字」，不侵入虚拟消息流。
+- [x] **配额凭据边界**：维持只读 `v2/config.json` 同源凭据（BigModel / Z.ai + 只读重置卡 `reset/status`），不解密 Keychain / `credentials.json`，不扩展多厂商。
+- [x] **Phase 2.1 重置卡胶囊形态**：按 `5H` / `WEEK` 周期分挂两枚胶囊（`#zp-reset-5h` / `#zp-reset-week`，无对应行时回退 `RESET` 行，无卡/失败零渲染）。
+- [x] **Phase 2.2 峰谷倍率数据策略**：`peakBadge` 默认 `"on"` + 内置静态参考表 + `config.json` `peakBadgeRules` 覆盖 + tooltip 明示「参考倍率」；未收录模型静默不显示。
+- [x] **Phase 3.1 色值棘轮口径**：精准计分（豁免 `THEMES` / `:root` 调色板定义块与 `var(--*, fallback)` 兜底，仅统计散落硬编码色值：`boot.js` 基线 28、`sandbox.js` 锁 0）+ 软收紧提示（超基线 FAIL，低于基线 PASS 并提示 `--update-baseline`）。
+- [x] **Phase 3.2 CI 平台矩阵**：`ci.yml` 双 Job 拆分——`ubuntu-latest` 跑跨平台套件并补齐 Linux Chrome 路径探测；`macos-latest` 跑 macOS 专属 `relaunch-guard-test.mjs`。
+- [x] **交付节奏**：Phase 2（`v0.10.1`）与 Phase 3（`v0.10.2`）拆两笔独立验收、热升级与收口。

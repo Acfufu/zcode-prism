@@ -52,6 +52,7 @@ const _stats = {
   usageCacheHits: 0,
   speedCacheHits: 0,
   credReloads: 0,
+  resetCacheHits: 0,
 };
 export function getDataPlaneStats() {
   return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()] };
@@ -60,6 +61,7 @@ export function resetDataPlaneForTest() {
   closeUsageDb();
   _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
   _authFrozen.clear();
+  _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
   _usageCache = null;
   _speedCache = null;
   _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
@@ -67,6 +69,7 @@ export function resetDataPlaneForTest() {
   _stats.usageCacheHits = 0;
   _stats.speedCacheHits = 0;
   _stats.credReloads = 0;
+  _stats.resetCacheHits = 0;
 }
 
 /* ---- credentials (mtime hot-reload + 401/403 fingerprint freeze) ----- */
@@ -192,6 +195,279 @@ export async function fetchQuota() {
   else errors.mcp = String(settled[1].reason?.message || settled[1].reason);
   if (Object.keys(errors).length) out.errors = errors;
   return out;
+}
+
+/* ---- quota: coding-plan reset cards (read-only, fail-closed) --------- */
+
+// Hard boundary: ONLY the read-only status endpoint is ever called. Never call
+// redeem/claim/write endpoints. Independent 2-min TTL + exponential backoff on
+// transient errors + credential-fingerprint freeze on 401/403.
+const RESET_STATUS_URL = 'https://zcode.z.ai/api/v1/coding-plan/reset/status';
+const RESET_TTL_MS = 120_000;
+const RESET_BACKOFF_BASE_MS = 60_000;
+const RESET_BACKOFF_MAX_MS = 10 * 60_000;
+
+let _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
+
+function parseResetCards(arr) {
+  if (arr === undefined) return { ok: true, items: [] };
+  if (!Array.isArray(arr)) return { ok: false, items: [] };
+  const items = [];
+  for (const item of arr) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, items: [] };
+    }
+    if (item.expire_at === undefined || item.expire_at === null) {
+      items.push({ expireAt: null });
+      continue;
+    }
+    const raw = Number(item.expire_at);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return { ok: false, items: [] };
+    }
+    const expireAt = raw < 1e12 ? raw * 1000 : raw;
+    items.push({ expireAt });
+  }
+  return { ok: true, items };
+}
+
+function summarizeResetCards(items5h, itemsWeek, now) {
+  const fh = items5h.filter((c) => c.expireAt == null || c.expireAt > now);
+  const wk = itemsWeek.filter((c) => c.expireAt == null || c.expireAt > now);
+  let fiveHourNearestExpireAt = null;
+  let weeklyNearestExpireAt = null;
+  for (const c of fh) {
+    if (c.expireAt != null && (fiveHourNearestExpireAt == null || c.expireAt < fiveHourNearestExpireAt)) {
+      fiveHourNearestExpireAt = c.expireAt;
+    }
+  }
+  for (const c of wk) {
+    if (c.expireAt != null && (weeklyNearestExpireAt == null || c.expireAt < weeklyNearestExpireAt)) {
+      weeklyNearestExpireAt = c.expireAt;
+    }
+  }
+  let nearestExpireAt = null;
+  if (fiveHourNearestExpireAt != null && weeklyNearestExpireAt != null) {
+    nearestExpireAt = Math.min(fiveHourNearestExpireAt, weeklyNearestExpireAt);
+  } else {
+    nearestExpireAt = fiveHourNearestExpireAt ?? weeklyNearestExpireAt;
+  }
+  return {
+    fiveHour: fh.length,
+    weekly: wk.length,
+    total: fh.length + wk.length,
+    nearestExpireAt,
+    fiveHourNearestExpireAt,
+    weeklyNearestExpireAt,
+  };
+}
+
+function noteResetFailure(fp, now) {
+  const nextCount = _resetCache.fp === fp ? _resetCache.failCount + 1 : 1;
+  const backoff = Math.min(RESET_BACKOFF_MAX_MS, RESET_BACKOFF_BASE_MS * (2 ** (nextCount - 1)));
+  _resetCache = { fp, items5h: null, itemsWeek: null, at: 0, failCount: nextCount, retryAt: now + backoff };
+}
+
+export async function fetchResetStatus() {
+  let creds;
+  try {
+    creds = credentials();
+  } catch {
+    return null;
+  }
+  const { apiKey, jwt } = creds;
+  if (!apiKey || !jwt) return null;
+
+  const now = nowMs();
+  const fp = fingerprintOf(`${apiKey}\0${jwt}`);
+  if (_resetCache.fp !== fp) {
+    _resetCache = { fp, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
+  }
+
+  try {
+    checkAuthFreeze('reset', fp);
+  } catch {
+    return null;
+  }
+
+  if (_resetCache.at > 0 && _resetCache.failCount === 0 && now - _resetCache.at < RESET_TTL_MS) {
+    _stats.resetCacheHits++;
+    return summarizeResetCards(_resetCache.items5h, _resetCache.itemsWeek, now);
+  }
+  if (_resetCache.retryAt > now) {
+    return null;
+  }
+
+  try {
+    const res = await doFetch(RESET_STATUS_URL, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        'X-Bigmodel-Authorization': `Bearer ${apiKey}`,
+        'Bigmodel-Target-Type': 'PERSONAL',
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      recordAuthStatus('reset', fp, res.status);
+      noteResetFailure(fp, now);
+      return null;
+    }
+    _authFrozen.delete('reset');
+    const body = await res.json();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    if (body.code !== undefined && body.code !== 0) {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    const d = body.data;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    if (typeof d.target_type === 'string' && d.target_type.toUpperCase() !== 'PERSONAL') {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    if (d.available_five_hour_resets === undefined && d.available_week_resets === undefined) {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    const p5 = parseResetCards(d.available_five_hour_resets);
+    const pw = parseResetCards(d.available_week_resets);
+    if (!p5.ok || !pw.ok) {
+      noteResetFailure(fp, now);
+      return null;
+    }
+    _resetCache = { fp, items5h: p5.items, itemsWeek: pw.items, at: now, failCount: 0, retryAt: 0 };
+    return summarizeResetCards(p5.items, pw.items, now);
+  } catch {
+    noteResetFailure(fp, now);
+    return null;
+  }
+}
+
+/* ---- peak / off-peak model multiplier (pure local calculation) ------- */
+
+// Built-in reference table for GLM Coding Plan (weekdays 14:00-18:00 Asia/Shanghai).
+// Overridable via config.json `peakBadgeRules` so policy revisions never require code edits.
+export const DEFAULT_PEAK_RULES = {
+  schedule: {
+    timeZone: 'Asia/Shanghai',
+    weekdays: [1, 2, 3, 4, 5],
+    startHour: 14,
+    endHour: 18,
+  },
+  models: {
+    'GLM-5.4': { peak: 2.0, offPeak: 0.67 },
+    'GLM-5.3-Flash': { peak: 0.6, offPeak: 0.2 },
+    'GLM-5.3': { peak: 3.0, offPeak: 1.0 },
+    'GLM-5': { peak: 3.0, offPeak: 2.0 },
+  },
+};
+
+const WEEKDAY_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+export function normalizePeakRules(override) {
+  const schedule = {
+    timeZone: DEFAULT_PEAK_RULES.schedule.timeZone,
+    weekdays: [...DEFAULT_PEAK_RULES.schedule.weekdays],
+    startHour: DEFAULT_PEAK_RULES.schedule.startHour,
+    endHour: DEFAULT_PEAK_RULES.schedule.endHour,
+  };
+  const models = { ...DEFAULT_PEAK_RULES.models };
+  if (override && typeof override === 'object' && !Array.isArray(override)) {
+    const hasStructured = Boolean(override.schedule || override.models);
+    if (override.schedule && typeof override.schedule === 'object') {
+      const s = override.schedule;
+      if (typeof s.timeZone === 'string' && s.timeZone.trim()) schedule.timeZone = s.timeZone.trim();
+      if (Array.isArray(s.weekdays)) {
+        const wds = s.weekdays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+        if (wds.length) schedule.weekdays = wds;
+      }
+      if (Number.isInteger(s.startHour) && s.startHour >= 0 && s.startHour <= 24) schedule.startHour = s.startHour;
+      if (Number.isInteger(s.endHour) && s.endHour >= 0 && s.endHour <= 24) schedule.endHour = s.endHour;
+    }
+    const modelSource = hasStructured ? override.models : override;
+    if (modelSource && typeof modelSource === 'object' && !Array.isArray(modelSource)) {
+      for (const [prefix, val] of Object.entries(modelSource)) {
+        if (val === null) {
+          delete models[prefix];
+          continue;
+        }
+        if (val && typeof val === 'object') {
+          const pk = Number(val.peak);
+          const op = Number(val.offPeak);
+          if (Number.isFinite(pk) && pk > 0 && Number.isFinite(op) && op > 0) {
+            models[prefix] = { peak: pk, offPeak: op };
+          }
+        }
+      }
+    }
+  }
+  return { schedule, models };
+}
+
+export function isPeakTime(tsMs = nowMs(), scheduleOverride = null) {
+  const { schedule } = normalizePeakRules(scheduleOverride ? { schedule: scheduleOverride } : null);
+  let tz = schedule.timeZone;
+  let fmt;
+  try {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+  } catch {
+    tz = DEFAULT_PEAK_RULES.schedule.timeZone;
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+  }
+  const parts = {};
+  for (const p of fmt.formatToParts(new Date(tsMs))) parts[p.type] = p.value;
+  const weekday = WEEKDAY_MAP[parts.weekday] ?? 0;
+  const hour = Number(parts.hour) % 24;
+  const minute = Number(parts.minute) || 0;
+  const inDay = schedule.weekdays.includes(weekday);
+  const inWindow = schedule.startHour < schedule.endHour
+    ? (hour >= schedule.startHour && hour < schedule.endHour)
+    : (hour >= schedule.startHour || hour < schedule.endHour);
+  return { isPeak: inDay && inWindow, weekday, hour, minute, timeZone: tz };
+}
+
+export function resolvePeakMultiplier(modelId, tsMs = nowMs(), rulesOverride = null) {
+  const raw = String(modelId || '').trim();
+  if (!raw) return null;
+  const { schedule, models } = normalizePeakRules(rulesOverride);
+  const lower = raw.toLowerCase();
+  const entries = Object.entries(models).sort((a, b) => b[0].length - a[0].length);
+  for (const [prefix, rates] of entries) {
+    if (lower.startsWith(prefix.toLowerCase())) {
+      const time = isPeakTime(tsMs, schedule);
+      const multiplier = time.isPeak ? rates.peak : rates.offPeak;
+      return {
+        modelPrefix: prefix,
+        multiplier,
+        label: `${multiplier.toFixed(2)}×`,
+        isPeak: time.isPeak,
+        periodLabel: time.isPeak ? '高峰' : '非高峰',
+        timeZone: time.timeZone,
+        startHour: schedule.startHour,
+        endHour: schedule.endHour,
+      };
+    }
+  }
+  return null;
 }
 
 /* ---- sqlite read-only handle (idle-release + WAL stamp) -------------- */

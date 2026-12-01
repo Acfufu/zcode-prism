@@ -40,7 +40,7 @@ const SCAN = `(() => {
   const qa = (s) => [...document.querySelectorAll(s)];
   const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; };
   const brief = (el, n = 110) => String(el?.className || '').slice(0, n);
-  const items = qa('[data-testid^="chat-model-select"]').map((el) => ({
+  const items = qa('[data-testid^="chat-model-select"], [data-testid="composer-model-panel"] [role="option"]').map((el) => ({
     testid: el.getAttribute('data-testid'), tag: el.tagName, role: el.getAttribute('role'),
     aria: el.getAttribute('aria-label'), checked: el.getAttribute('aria-checked') || el.getAttribute('data-state'),
     text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 90), rect: rect(el), cls: brief(el),
@@ -62,8 +62,8 @@ for (const p of scan.value.portals || []) console.log(JSON.stringify(p));
 // already be on disk when that happens.
 writeFileSync(join(rootDir, 'probe-model-menu2.json'), JSON.stringify({ scan: scan.value }, null, 2));
 
-// close menu, then inventory the composer effort surface
-await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })); document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return 1; })()`);
+// close menu via outside pointerdown (NEVER synthetic Escape — ESC interrupts the CLI in this renderer)
+await ev(`(() => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true })); return 1; })()`);
 await sleep(300);
 
 const COMPOSER = `(() => {

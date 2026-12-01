@@ -2,6 +2,21 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.10.1] - 2026-12-01
+
+### 新增 — Phase 2：编码套餐重置卡状态（只读）+ 模型选择器峰谷倍率徽标
+- **只读重置卡状态查询（`fetchResetStatus()`）**（[app/data.mjs](app/data.mjs)）：仅调用只读接口 `GET https://zcode.z.ai/api/v1/coding-plan/reset/status`，完全复用 `v2/config.json` 同源 `jwt`/`apiKey` 与 `Bigmodel-Target-Type: PERSONAL` 请求头（绝不触碰核销/领取/写接口）；白名单解析 `available_five_hour_resets` / `available_week_resets` 并过滤过期卡、兼容秒/毫秒时间戳；独立 2min TTL + 瞬时错误指数退避 + 401/403 按凭据指纹冻结；缺 JWT、非个人套餐或畸形载荷一律 fail-closed 返回 `null`。
+- **纯本地峰谷倍率计算**（[app/data.mjs](app/data.mjs)、[app/config.default.json](app/config.default.json)）：新增 `DEFAULT_PEAK_RULES`、`normalizePeakRules()`、`isPeakTime()`、`resolvePeakMultiplier()`，默认内置 GLM Coding Plan 工作日 14:00–18:00 `Asia/Shanghai` 高峰/非高峰参考倍率（`GLM-5.4` `2.00×/0.67×`、`GLM-5.3-Flash` `0.60×/0.20×`、`GLM-5.3` `3.00×/1.00×`、`GLM-5` `3.00×/2.00×`），按最长前缀大小写不敏感匹配，未收录模型静默忽略；新增可选配置 `peakBadge`（默认 `"on"`）与 `peakBadgeRules` 覆盖表，零外部请求。
+- **Daemon 数据下发与卸载清扫**（[app/daemon.mjs](app/daemon.mjs)）：`dataPayload()` 纳入 `reset`，`pushData()` 与 `quotaLoop()` 独立拉取 `fetchResetStatus()`；`attachToPages()` 首次/升级挂载时推送 `peak.configure(...)`；`UNMOUNT_SNIPPET` 同步清理 `#zprism-peak-style` 与 `[data-zprism-peak]`。
+- **HUD 分周期重置卡胶囊与模型面板倍率徽标**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.10.1`）：
+  - HUD 按周期在 `5H` / `WEEK` 配额行标题右侧分别渲染主题自适应胶囊 `#zp-reset-5h` / `#zp-reset-week`（如 `↺ 3`，hover 显示对应张数与最近到期时间；缺失对应配额行时回退单独 `RESET` 行；无卡或失败零渲染）；暴露 `window.__zprism.getReset()` / `setReset()`。
+  - 模型选择器（`[data-testid="composer-model-panel"]`）打开时，为匹配 GLM 模型行注入 `[data-zprism-peak]` 胶囊，使用 `--color-brand` / `--color-warning` 语义变量随主题与高峰/非高峰状态切换，tooltip 明示「参考倍率」；暴露 `window.__zprism.peak.{configure,state,scan,resolve}`；`zpSweepStale()` 同步清理 `#zprism-peak-style` 与 `[data-zprism-peak]`。
+- **探针修正**（[app/tools/probe-model-menu2.mjs](app/tools/probe-model-menu2.mjs)）：扩展扫描 `[data-testid="composer-model-panel"] [role="option"]`，改用外部 `pointerdown` 关闭菜单（避免合成 `Escape` 误中断 CLI）。
+- **测试与验证**：
+  - 语法检查与 8 套离线测试全过：[data-plane-test.mjs](app/tools/data-plane-test.mjs) **52/52**、[omni-gateway-test.mjs](app/tools/omni-gateway-test.mjs) **71/71**、[thought-gateway-test.mjs](app/tools/thought-gateway-test.mjs) **65/65**、[sandbox-test.mjs](app/tools/sandbox-test.mjs) **29/29**、[persist-orphan-test.mjs](app/tools/persist-orphan-test.mjs) **39/39**、[window-filter-test.mjs](app/tools/window-filter-test.mjs) **20/20**、[relaunch-guard-test.mjs](app/tools/relaunch-guard-test.mjs) **12/12**、[omni-viewer-test.mjs](app/tools/omni-viewer-test.mjs) **21/21**（首次并发跑有 1 处音频波形点击竞态，独立复跑 21/21 通过）。
+  - 活体套件（生产 daemon 活跃态，ZCode `<zcode_pid>` 零重启）：[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿（含目视复核 HUD 分周期重置卡胶囊与高峰/非高峰模型面板截图）；全套活体回归 `v02` **16/16**、`v03` **24/24**、`v04` **19/19**、`v043` **27/27**、`v044` **15/15**、`v05` **24/24**、`v06` **25/25**、`v07` **15/15**、`v08` **13/13** 全绿（`v09` 因当前无打开的 MCP App 沙箱 target 跳过）。
+  - 热重载：`0.10.0 → 0.10.1` 及 `launchctl kickstart` 零重启重载实测通过（`claimed persist-script v0.10.1`，真实接口返回 `reset=3` 并精确挂于 `WEEK` 行）。
+
 ## [0.10.0] - 2026-12-01
 
 ### 新增与加固 — Phase 1：数据面工程加固 + 真实速率 / TTFT / 子代理遥测
