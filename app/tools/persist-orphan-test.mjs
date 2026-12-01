@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// persist-orphan-test.mjs — tech-debt #6 closure: orphan persist-script
+// neutralization + fresh-generation persist-script claim contracts.
+//
+// After a daemon kickstart the previous process's Page.addScriptToEvaluateOnNewDocument
+// registrations are unreachable (CDP has no enumeration), so every new document
+// used to first mount the ORPHAN's stale payload and stay on it until the
+// daemon's next poll healed the live document. Two changes close this:
+//   1. daemon.mjs claims its own persist-script even when the live mount already
+//      matches the current version (fresh process over a mounted target);
+//   2. boot.js entry guard: same version → touch (unchanged); stale version →
+//      zpSweepStale() + fresh boot, so orphans neutralize at document-load time.
+//
+// Sections 1-2 are static contract checks (no browser). Section 3 runs a real
+// headless Chrome: a fake stale-generation orphan persist-script + the current
+// boot.js are registered in order, navigation replays the orphan scenario, and
+// the same-version double-registration idempotency is asserted. Zero touch on
+// production ZCode. Usage: node tools/persist-orphan-test.mjs
+import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
+
+const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+const BOOT_VER = (BOOT_SRC.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
+const DAEMON_SRC = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+
+let pass = 0;
+let fail = 0;
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log(`  PASS ${label}`); }
+  else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
+}
+
+async function until(fn, { ms = 15_000, every = 120, label = '' } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await new Promise((r) => setTimeout(r, every));
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}`);
+}
+
+/* ---- 1. Static contracts: daemon claim branches -------------------------- */
+console.log('1. daemon claim-branch contracts:');
+{
+  ok(DAEMON_SRC.includes('} else if (isNewTarget) {') &&
+     DAEMON_SRC.includes('claimed persist-script'),
+    'attachToPages claims a persist-script for fresh processes over current mounts');
+  ok(DAEMON_SRC.includes('} else if (!prev) {') &&
+     DAEMON_SRC.includes('claimed sandbox persist-script'),
+    'attachToSandboxes claims a persist-script for fresh processes over current mounts');
+  // the claim must register the same source the live inject uses
+  ok(/else if \(isNewTarget\) \{\s*\n[\s\S]*?addScriptOnNewDocument\(BOOT_SOURCE\)/.test(DAEMON_SRC),
+    'pages claim registers BOOT_SOURCE itself');
+  ok(/else if \(!prev\) \{\s*\n[\s\S]*?addScriptOnNewDocument\(SANDBOX_SOURCE\)/.test(DAEMON_SRC),
+    'sandbox claim registers SANDBOX_SOURCE itself');
+}
+
+/* ---- 2. Static contracts: boot.js stale-entry guard ---------------------- */
+console.log('2. boot.js stale-entry guard contracts:');
+{
+  const guardIdx = BOOT_SRC.indexOf('if (window.__zprism) {');
+  const verIdx = BOOT_SRC.indexOf("var PRISM_VERSION = '" + BOOT_VER + "'");
+  ok(guardIdx >= 0 && verIdx >= 0 && verIdx < guardIdx,
+    'PRISM_VERSION declared before the entry guard (guard compares versions)');
+  ok(/version === PRISM_VERSION\) \{ window\.__zprism\.touch\(\); return; \}/.test(BOOT_SRC),
+    'same version still short-circuits via touch()');
+  ok(BOOT_SRC.includes('zpSweepStale()') && BOOT_SRC.includes('function zpSweepStale()'),
+    'stale branch sweeps and falls through to a fresh boot');
+  for (const marker of ['zprism-hud', 'zprism-vial', 'zprism-wb-trigger', 'zprism-omni-style',
+    'zprism-thought-style', 'data-zprism-owned', 'zp-omni-url', 'zp-wfold', '--zprism-sync',
+    'data-zprism-theme', 'data-zprism-folded']) {
+    ok(BOOT_SRC.includes(marker), `sweep covers ${marker}`);
+  }
+  ok(/var zpBootMain = function \(\) \{[\s\S]*\n\};[\s\S]*?if \(document\.readyState === 'loading'\) \{\s*\n\s*document\.addEventListener\('DOMContentLoaded', zpBootMain\);/.test(BOOT_SRC),
+    'whole payload deferred to DOMContentLoaded on loading documents');
+  // the payload top level must be DOM-free except the deferral itself
+  const bodyStart = BOOT_SRC.indexOf('var zpBootMain = function () {');
+  const bodyEnd = BOOT_SRC.indexOf('if (document.readyState');
+  const topLevelProbe = BOOT_SRC.slice(0, bodyStart);
+  ok(!/(document\.body|document\.head|querySelector|createElement|appendChild|getElementById|new MutationObserver)/.test(topLevelProbe.replace(/^\/\*[\s\S]*?\*\//, '')),
+    'wrapper top level (before the deferred body) touches no DOM');
+}
+
+/* ---- 3. Headless Chrome: orphan replay + double-registration idempotency -- */
+console.log('3. headless Chrome orphan scenarios:');
+const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+if (!existsSync(chromePath)) {
+  console.log('SKIP headless Chrome scenarios (Chrome binary not found)');
+} else {
+  // tiny static page to navigate/reload against
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><html><body><p>persist-orphan fixture</p></body></html>');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', () => r()));
+  const httpPort = server.address().port;
+  const fixtureUrl = `http://127.0.0.1:${httpPort}/`;
+
+  // A stand-in for a stale-generation persist-script that mounts like the
+  // current boot.js does (deferred to DOMContentLoaded — the fixed generation
+  // shape; pre-0.9.3 orphans died at document start and never mounted at all).
+  const ORPHAN_SRC = `(function () {
+  var orphanMain = function () {
+    var PRISM_VERSION = '0.8.0';
+    if (window.__zprism && window.__zprism.version === PRISM_VERSION) { window.__zprism.touch(); return; }
+    window.__zpGen = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
+    window.__zpOrphanRuns = (window.__zpOrphanRuns || 0) + 1;
+    window.__zprism = { version: PRISM_VERSION, touch: function () { window.__zpOrphanTouches = (window.__zpOrphanTouches || 0) + 1; } };
+    var st = document.createElement('style');
+    st.id = 'zprism-theme-style';
+    st.setAttribute('data-zprism-owned', '1');
+    st.setAttribute('data-zp-orphan', '1');
+    document.documentElement.appendChild(st);
+    var hud = document.createElement('div');
+    hud.id = 'zprism-hud';
+    hud.setAttribute('data-zprism-owned', '1');
+    hud.setAttribute('data-zp-orphan', '1');
+    document.documentElement.appendChild(hud);
+    document.documentElement.setAttribute('data-zprism-theme', 'orphan-stale');
+    document.documentElement.setAttribute('data-zprism-folded', '1');
+    document.documentElement.style.setProperty('--zprism-sync', '1');
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', orphanMain);
+  } else {
+    orphanMain();
+  }
+})()`;
+
+  const profile = mkdtempSync(join(tmpdir(), 'zprism-orphan-chrome-'));
+  const chrome = spawn(chromePath, [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check',
+    fixtureUrl,
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const chromeExited = new Promise((r) => chrome.once('exit', r));
+  let stderrAll = '';
+  chrome.stderr.on('data', (c) => { stderrAll += c; });
+
+  try {
+    const port = await until(() => {
+      const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
+      return m ? Number(m[1]) : null;
+    }, { label: 'headless chrome port' });
+    const bwsUrl = await getBrowserWsUrl(port);
+    const browserClient = new CdpClient(bwsUrl);
+    await browserClient.connect();
+
+    const pageTargets = async (urlPart) => {
+      const t = await listTargets(port);
+      return t.filter((x) => x.type === 'page' && (x.url || '').includes(urlPart));
+    };
+
+    // -- scenario A: orphan (old generation) + current boot, replayed on reload
+    const pageA = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`))[0], { label: 'page A target' });
+    const cA = new CdpClient(pageA.webSocketDebuggerUrl);
+    await cA.connect();
+    const idOrphan = await cA.addScriptOnNewDocument(ORPHAN_SRC);
+    const idBoot = await cA.addScriptOnNewDocument(BOOT_SRC);
+    ok(Boolean(idOrphan) && Boolean(idBoot) && idOrphan !== idBoot,
+      'A: orphan + current boot registered as persist-scripts (in this order)');
+
+    await cA.evalJson('location.reload()');
+    await until(async () => {
+      const r = await cA.evalJson('window.__zprism && window.__zprism.version');
+      return r.value === BOOT_VER;
+    }, { label: 'fresh boot after reload' });
+
+    const a = (await cA.evalJson(`(function () {
+      return {
+        version: window.__zprism && window.__zprism.version,
+        gen: window.__zpGen,
+        orphanRuns: window.__zpOrphanRuns || 0,
+        orphanTouches: window.__zpOrphanTouches || 0,
+        orphanDom: document.querySelectorAll('[data-zp-orphan]').length,
+        huds: document.querySelectorAll('#zprism-hud').length,
+        themeStyles: document.querySelectorAll('#zprism-theme-style').length,
+        staleThemeAttr: document.documentElement.getAttribute('data-zprism-theme') === 'orphan-stale',
+        foldedAttr: document.documentElement.hasAttribute('data-zprism-folded')
+      };
+    })()`)).value;
+    ok(a.version === BOOT_VER, `A: current payload lives after reload (${BOOT_VER})`, a);
+    ok(a.gen === 2, 'A: stale mount was swept and fully re-booted (gen 1 → 2, not touch)', a);
+    ok(a.orphanRuns === 1, 'A: orphan ran once on this document', a);
+    ok(a.orphanTouches === 0, 'A: stale API was replaced before any touch could hit it', a);
+    ok(a.orphanDom === 0, 'A: orphan DOM swept', a);
+    ok(a.huds === 1 && a.themeStyles === 1, 'A: single mount, no double HUD/theme-style', a);
+    ok(!a.staleThemeAttr && !a.foldedAttr, 'A: stale documentElement state swept', a);
+
+    // -- scenario B: same-version double registration stays idempotent
+    const opened = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidB = opened?.result?.targetId;
+    ok(Boolean(tidB), 'B: second target created');
+    const pageB = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidB), { label: 'page B target' });
+    const cB = new CdpClient(pageB.webSocketDebuggerUrl);
+    await cB.connect();
+    await cB.addScriptOnNewDocument(BOOT_SRC);
+    await cB.addScriptOnNewDocument(BOOT_SRC); // simulates kickstart-without-upgrade: two generations, same source
+    await cB.evalJson('location.reload()');
+    await until(async () => {
+      const r = await cB.evalJson('window.__zprism && window.__zprism.version');
+      return r.value === BOOT_VER;
+    }, { label: 'boot on page B' });
+    const b = (await cB.evalJson(`(function () {
+      return { gen: window.__zpGen, huds: document.querySelectorAll('#zprism-hud').length };
+    })()`)).value;
+    ok(b.gen === 1, 'B: second same-source script only touches (gen stays 1)', b);
+    ok(b.huds === 1, 'B: single mount across two same-version persist-scripts', b);
+
+    // -- scenario C: live-eval of current boot over a stale live mount
+    // (upgrade-path robustness: daemon unmounts first, but a direct BOOT eval
+    // over a stale mount must now also heal thanks to the sweep)
+    await cA.evalJson(`(function () {
+      window.__zprism = { version: '0.7.0', touch: function () {} };
+      var el = document.createElement('div');
+      el.id = 'zprism-hud';
+      el.setAttribute('data-zprism-owned', '1');
+      el.setAttribute('data-zp-orphan', '1');
+      document.documentElement.appendChild(el);
+      document.documentElement.setAttribute('data-zprism-folded', '1');
+    })()`);
+    const cRes = await cA.evalJson(BOOT_SRC);
+    ok(!cRes.error, 'C: boot.js evals cleanly over a stale live mount', cRes.error);
+    const c = (await cA.evalJson(`(function () {
+      return {
+        version: window.__zprism && window.__zprism.version,
+        gen: window.__zpGen,
+        orphanDom: document.querySelectorAll('[data-zp-orphan]').length,
+        huds: document.querySelectorAll('#zprism-hud').length,
+        foldedAttr: document.documentElement.hasAttribute('data-zprism-folded')
+      };
+    })()`)).value;
+    ok(c.version === BOOT_VER && c.orphanDom === 0 && c.huds === 1 && !c.foldedAttr,
+      'C: stale live mount swept + fresh boot in one eval', c);
+    ok(c.gen === (a.gen ?? 2) + 1, 'C: generation advanced past the swept mount', c);
+
+    // -- scenario D: same-version live re-eval still short-circuits (touch)
+    const dGen = (await cA.evalJson('window.__zpGen')).value;
+    const dRes = await cA.evalJson(BOOT_SRC);
+    ok(!dRes.error, 'D: boot.js evals cleanly over a current live mount', dRes.error);
+    const dGenAfter = (await cA.evalJson('window.__zpGen')).value;
+    ok(dGen === dGenAfter, 'D: same-version eval stays a touch (no re-boot, gen unchanged)', { dGen, dGenAfter });
+    const dHuds = (await cA.evalJson("document.querySelectorAll('#zprism-hud').length")).value;
+    ok(dHuds === 1, 'D: no double HUD after same-version re-eval', dHuds);
+
+    // -- scenario E: document-start zero-error regression (the root bug behind
+    // tech-debt #6's stale window: the payload's own persist-script used to die
+    // on its first top-level observe — documentElement/body don't exist at
+    // document start — and only the daemon's poll live-eval ever mounted it)
+    const openedE = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidE = openedE?.result?.targetId;
+    const pageE = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidE), { label: 'page E target' });
+    const cE = new CdpClient(pageE.webSocketDebuggerUrl);
+    await cE.connect();
+    await cE.addScriptOnNewDocument(`(function () {
+      window.addEventListener('error', function (e) { window.__zpErrs = (window.__zpErrs || []); window.__zpErrs.push(String(e.message || e.error)); }, true);
+    })()`);
+    await cE.addScriptOnNewDocument(BOOT_SRC);
+    await cE.evalJson('location.reload()');
+    await until(async () => {
+      const r = await cE.evalJson('window.__zprism && window.__zprism.version');
+      return r.value === BOOT_VER;
+    }, { label: 'boot on page E' });
+    const e = (await cE.evalJson(`(function () {
+      return {
+        errs: window.__zpErrs || [],
+        gen: window.__zpGen,
+        huds: document.querySelectorAll('#zprism-hud').length
+      };
+    })()`)).value;
+    ok(e.errs.length === 0, 'E: zero uncaught errors from the document-start persist-script', e);
+    ok(e.gen === 1 && e.huds === 1, 'E: payload mounts itself from the persist-script (gen 1, single HUD)', e);
+  } finally {
+    try { chrome.kill('SIGKILL'); } catch {}
+    await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    try { server.close(); } catch {}
+  }
+}
+
+console.log(`\npersist-orphan-test: ${pass} pass, ${fail} fail`);
+process.exit(fail ? 1 : 0);

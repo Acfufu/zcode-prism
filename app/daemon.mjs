@@ -606,6 +606,13 @@ async function attachToSandboxes(sandboxes, themeSnap) {
         if (bootRes?.error) log(`sandbox eval FAILED on ${tid}:`, bootRes.error);
         touched++;
         log(`injected sandbox v${SANDBOX_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
+      } else if (!prev) {
+        // tech-debt #6 (sandbox side): fresh process over an already-current
+        // sandbox mount — claim our own identifier so the next upgrade can remove
+        // this generation's script (sandbox.js already self-neutralizes
+        // stale-version orphans at document load, but identifiers must not lapse).
+        identifier = await c.addScriptOnNewDocument(SANDBOX_SOURCE).catch(() => null);
+        log(`claimed sandbox persist-script v${SANDBOX_VERSION || '?'} on target ${tid} (no prior identifier)`);
       }
       let sig = prev?.lastSig || '';
       if (themeSnap) {
@@ -698,6 +705,15 @@ async function attachToPages(pages, port) {
         if (bootRes?.error) log(`boot eval FAILED on ${tid}:`, bootRes.error); // mount threw mid-way — never treat as injected
         touched++;
         log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
+      } else if (isNewTarget) {
+        // tech-debt #6: fresh process over a same-version live mount — the prior
+        // process's persist-script identifier is gone (CDP has no enumeration), so
+        // claim our own or this generation could never remove its script at the
+        // next upgrade. isNewTarget ⇒ prev is unset, nothing to remove/re-boot:
+        // the live document already runs the current version. boot.js sweeps
+        // stale-version orphans itself on future documents (zpSweepStale).
+        identifier = await c.addScriptOnNewDocument(BOOT_SOURCE);
+        log(`claimed persist-script v${BOOT_VERSION || '?'} on target ${tid} (no prior identifier; live mount already current)`);
       }
       if (config.theme && (needPush || probe.value?.theme?.theme !== config.theme)) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);

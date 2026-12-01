@@ -38,6 +38,12 @@ const UNMOUNT =
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
 
+// environment-adaptive baseline: the profile may carry any persisted theme
+// (e.g. forest/forest from HUD use) — scope assertions compare against what
+// was actually live before the suite, and section 14 restores exactly that.
+const pre = (await ev('JSON.stringify(window.__zprism.getScopes())')).value;
+const preObj = JSON.parse(pre);
+
 // 1. version
 {
   const r = await ev('window.__zprism && window.__zprism.version');
@@ -47,7 +53,7 @@ const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
 // 2. scopes API present (migrated from the v0.2 legacy key on this profile)
 {
   const r = await ev('JSON.stringify(window.__zprism.getScopes())');
-  check('scopes API returns dark+light', r.value === '{"dark":"prism","light":"prism"}', String(r.value ?? r.error));
+  check('scopes API returns dark+light', r.value === pre && /"dark":"[a-z]+","light":"[a-z]+"/.test(pre), String(r.value ?? r.error));
 }
 
 // 3. unmount → fresh boot survives, state preserved (hot re-inject path)
@@ -56,7 +62,7 @@ const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
   await ev(BOOT);
   const r = await ev('window.__zprism.version + " " + JSON.stringify(window.__zprism.getScopes())');
   check('fresh boot after unmount: version + scopes preserved',
-    r.value === `${BOOT_VERSION} {"dark":"prism","light":"prism"}`, String(r.value ?? r.error));
+    r.value === `${BOOT_VERSION} ${pre}`, String(r.value ?? r.error));
   const vialless = await ev('!!document.getElementById("zprism-vial")');
   check('no vial before any context data', vialless.value === false, String(vialless.value ?? vialless.error));
 }
@@ -195,11 +201,13 @@ const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
   check('null context hides vial', hidden.value === 'none', String(hidden.value ?? hidden.error));
 }
 
-// 14. restore production state: prism/prism scopes, LS synced
+// 14. restore production state: pre-suite scopes, legacy key synced
 {
-  await ev("window.__zprism.setTheme('prism')");
+  await ev(`window.__zprism.setScopeTheme('dark', ${JSON.stringify(preObj.dark)})`);
+  await ev(`window.__zprism.setScopeTheme('light', ${JSON.stringify(preObj.light)})`);
   const r = await ev('JSON.stringify(window.__zprism.getScopes()) + "|" + localStorage.getItem("__zprism-theme")');
-  check('restored prism/prism + legacy key synced', r.value === '{"dark":"prism","light":"prism"}|prism', String(r.value ?? r.error));
+  const mirror = preObj.dark === preObj.light ? preObj.dark : null; // v0.3+: legacy key mirrors only when both scopes agree
+  check('restored pre-suite scopes + legacy key synced', r.value === `${pre}|${mirror}`, String(r.value ?? r.error));
 }
 
 await shot('hud-v03-final');

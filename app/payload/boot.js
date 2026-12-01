@@ -15,7 +15,15 @@
  * the gateway's POST /api/translate), and the window.__zprism control API.
  * No external deps.
  */
+;/* deferred-boot wrapper: persist-scripts evaluate at document start, where
+ * documentElement (let alone body) doesn't exist yet — the top-level theme
+ * observer used to die on first observe and the whole payload silently never
+ * mounted from its own persist-script registration (the daemon's 3s poll
+ * live-eval masked it for years; tech-debt #6 replay). Defer the entire
+ * payload to DOMContentLoaded on loading documents; live evals (daemon
+ * upgrades, tests) land on a ready document and run immediately. */
 ;(function () {
+var zpBootMain = function () {
   var zpWinKind = '';
   try {
     zpWinKind = (new URLSearchParams((window.location && window.location.search) || '').get('windowKind') || '').trim().toLowerCase();
@@ -24,17 +32,46 @@
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  if (window.__zprism) { window.__zprism.touch(); return; }
-
-  var PRISM_VERSION = '0.9.2';
+  var PRISM_VERSION = '0.9.3';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
-   * manual/test boot) would otherwise BOTH stay live and double-act. */
-  var ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
-  window.__zpGen = ZP_GEN;
+   * manual/test boot) would otherwise BOTH stay live and double-act. ZP_GEN
+   * is assigned in zpStart (mount time), not at eval time: same-document
+   * persist-scripts of two generations both finish their top level before
+   * either mounts, and a top-level bump would mute the first one's mount. */
+  var ZP_GEN = null;
   function zpStale() {
     return window.__zpGen !== ZP_GEN;
+  }
+  /* Remove the DOM/state left by a stale mount on this document. Keep in sync
+   * with UNMOUNT_SNIPPET in daemon.mjs (that copy additionally serves live
+   * documents where no API exists to call — this one runs only when an older
+   * generation's API was up, so the old closures just go inert via zpStale). */
+  function zpSweepStale() {
+    ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
+     'zprism-vial', 'zprism-vial-pop', 'zprism-wb-style', 'zprism-wb-trigger',
+     'zprism-wb-outline'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function (el) { el.remove(); });
+    try {
+      if (window.CSS && CSS.highlights) { CSS.highlights.delete('zp-omni-url'); CSS.highlights.delete('zp-omni-path'); }
+    } catch (e) {}
+    document.querySelectorAll('[data-zprism-owned]').forEach(function (el) { el.remove(); });
+    document.querySelectorAll('diffs-container').forEach(function (h) {
+      var sr = h.shadowRoot;
+      if (!sr) return;
+      sr.querySelectorAll('[data-zprism-owned]').forEach(function (el) { el.remove(); });
+      sr.querySelectorAll('pre.zp-wfold').forEach(function (p) { p.classList.remove('zp-wfold'); });
+      try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(function (s) { return !s.__zprism; }); } catch (e) {}
+    });
+    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover'].forEach(function (a) {
+      document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
+    });
+    document.documentElement.style.removeProperty('--zprism-sync');
+    document.documentElement.removeAttribute('data-zprism-theme');
   }
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
@@ -3189,15 +3226,47 @@
       try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
     }
   };
-  window.__zprism = __zpApi;
-
   /* ---- mount --------------------------------------------------------- */
-  buildHud();
-  buildWorkbench();
-  omniBuild();
-  thoughtBuild();
-  loadScopes();
-  if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
-  else applyTheme(null, { noSave: true });
-  document.documentElement.setAttribute('data-zprism', 'on');
+  /* One boot = guard → gen bump → API → DOM mount. Persist-scripts evaluate
+   * at document start, before <body> exists — the wb/omni init observe
+   * (document.body) and a mount there died silently (no payload until the
+   * daemon's next poll live-evaled the source; orphan persist-scripts of
+   * older generations could never mount either, which kept tech-debt #6's
+   * stale-version window alive). Defer the mount to DOMContentLoaded on
+   * loading documents; live evals (daemon upgrades, tests) land on a ready
+   * document and mount immediately. Same-document scripts keep registration
+   * order inside DOMContentLoaded, so a newer generation's zpStart still
+   * sweeps an older generation's fresh mount before booting over it. */
+  function zpStart() {
+    if (window.__zprism) {
+      if (window.__zprism.version === PRISM_VERSION) { window.__zprism.touch(); return; }
+      /* stale mount (orphan persist-script of a previous daemon generation):
+       * booting over it would double every element, so sweep the old DOM/state
+       * and fall through to a fresh boot instead of leaving the stale version
+       * live until the daemon's next poll heals it (tech-debt #6). */
+      try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
+      zpSweepStale();
+    }
+    ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
+    window.__zpGen = ZP_GEN;
+    window.__zprism = __zpApi;
+    buildHud();
+    buildWorkbench();
+    omniBuild();
+    thoughtBuild();
+    loadScopes();
+    if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
+    else applyTheme(null, { noSave: true });
+    document.documentElement.setAttribute('data-zprism', 'on');
+  }
+  zpStart();
+};
+/* defer the whole payload on loading documents (see header note). Same-document
+ * scripts keep registration order inside DOMContentLoaded, so a newer
+ * generation's zpStart still sweeps an older generation's fresh mount. */
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', zpBootMain);
+} else {
+  zpBootMain();
+}
 })();
