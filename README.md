@@ -11,7 +11,7 @@
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**问题反馈 (Issues)**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.11.0-0f172a?style=flat-square" alt="Version 0.11.0" />
+  <img src="https://img.shields.io/badge/Version-0.13.0-0f172a?style=flat-square" alt="Version 0.13.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -38,13 +38,13 @@
 ## 亮点
 
 - **三套主题，亮暗双作用域**：`prism` 冷青、`forest` 松绿、`ember` 暖纸三套预设，深色与浅色各自独立选择，宿主亮暗翻转自动跟随；主题 = 247 个宿主语义 CSS 变量的作用域覆盖，零 DOM 篡改。
-- **看得见的配额**：左下角可拖拽 HUD 实时显示 5 小时 / 周度 / MCP 日池三窗口配额与今日 Token 消耗（含缓存命中率），点击配额行直达官方用量控制台。
-- **1M 光学上下文试管**：输入框旁的小试管实时显示当前会话上下文填充（input + output 口径；output 已含 reasoning，不重复叠加），WebGL2 光学渲染——玻璃壳折射丝、品牌色液柱、弯月面刀锋、缓升气泡，液色随 60% / 85% 阈值滑向琥珀 / 红；点开可见逐项拆解，点击试管本身还会戳出涟漪；水面静止即泊车 rAF（零空转），无 WebGL2 / 减弱动态 / GPU 上下文丢失自动落回纯 CSS 液柱；容量按模型前缀可配置。
+- **看得见的配额**：左下角可拖拽 HUD 实时显示 5 小时 / 周度 / MCP 日池三窗口配额与今日 Token 消耗（含缓存命中率），已用 / 剩余计数模式可切；EN/中文 双语界面，隐藏后缩成 ◆ 珠子一键还原，常驻浮件可选置顶或让位于宿主弹窗；配额与重置卡纯展示，重置走宿主原生面板，官方用量控制台链接按账号家族自动配对。
+- **1M 光学上下文试管**：输入框旁的小试管实时显示当前查看会话的上下文填充（input + output 口径；output 已含 reasoning，不重复叠加），切换会话水位即时随动、空会话 / 草稿自动休眠；WebGL2 光学渲染——玻璃壳折射丝、品牌色液柱、弯月面刀锋、缓升气泡，液色随 60% / 85% 阈值滑向琥珀 / 红；点开可见逐项拆解，点击试管本身还会戳出涟漪；水面静止即泊车 rAF（零空转），无 WebGL2 / 减弱动态 / GPU 上下文丢失自动落回纯 CSS 液柱；容量按模型前缀可配置。
 - **EFFORT 档位条**：桥接宿主原生「思考强度」滑块——HUD 一行显示当前档位，点击即循环 低→高→最高，并提供 `__zprism.effort` 编程 API。
-- **更顺手的工作台**：会话大纲浮层 + 关键词过滤、`Alt+↑` / `Alt+↓` 轮次跳转、长代码块手动折叠（吸顶条 + 折叠签名记忆，重启与流式重渲染后自动恢复）、折叠阈值可调。
+- **更顺手的工作台**：会话大纲浮层 + 关键词过滤（会话身份直读宿主 `data-session-id`，跨会话不串台）、`Alt+↑` / `Alt+↓` 轮次跳转、长代码块手动折叠（吸顶条 + 折叠签名记忆，重启与流式重渲染后自动恢复）、折叠阈值可调。
 - **Omni 检视台**：会话里的文件路径 / URL 自动高亮可点，右键直达「在检视台打开 / 复制路径 / 作为 @引用插入」；本地流式网关加持，CSV/TSV/JSONL 冻结表头表格、视频/音频/图片/PDF 原生检视，应用内浮层面板与系统浏览器双通道。
 - **思考字幕（沉浸 / 双语）**：AI 思考过程的实时翻译字幕——宿主思考内容只在流式期间存在，prism 差分捕获滚动 ticker、句界分块送本地网关翻译，在思考行下方锚定字幕（双语原文+译文 / 沉浸只译文）；默认免费 MT 引擎零配置零配额，可切 GLM 引擎（key 留在 daemon 侧，页面只见译文），中文思考自动跳过。
-- **版本化热升级**：改 payload 不用重启 app——daemon 按版本号自动卸载旧脚本、清挂载、重注入。自 v0.2.0 起三十度实战升级，全程零重启。
+- **版本化热升级**：改 payload 不用重启 app——daemon 按版本号自动卸载旧脚本、清挂载、重注入。自 v0.2.0 起三十八度实战升级，全程零重启。
 - **轻、快、守规矩**：零 npm 依赖，纯 Node + Chrome DevTools Protocol；本地网关只监听 `127.0.0.1` 随机端口；激活需显式确认弹窗一次，随时 `prismctl pause` / 一键卸载还原。
 
 ---
@@ -78,15 +78,15 @@
 <details>
 <summary><strong>技术细节：架构、安全边界与测试覆盖（点击展开）</strong></summary>
 
-**zcode-prism (`v0.11.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
+**zcode-prism (`v0.13.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
 
 - **三通道架构**：`daemon.mjs`（launchd 状态机：watch → 确认 → 温和重启带 `--remote-debugging-port=0` → 端口发现 → attach → 注入 → WAL 变动 2–3s 局部推送 + 60s 全量周期）+ `payload/boot.js`（幂等注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块）+ `omni.mjs`（本地流式网关：`127.0.0.1` 随机端口 + 32 字节令牌 + `Range 206` 流式 + 检视台单页）。
 - **主题引擎**：宿主渲染层自带 247 个 shadcn 风格语义 CSS 变量（`--color-*`），主题 = `html.dark[data-zprism-theme="x"]` 作用域变量覆盖，注入 `<style>` 靠后天然赢 cascade；dark / light 各自独立记忆预设，`prefers-color-scheme` 翻转经 `MutationObserver` 自动跟随。
 - **配额遥测**：双接口聚合——监控池（5 小时 + 周度窗口）与 MCP 日池；今日 Token 从本机 `db.sqlite`（WAL 只读）取数；上下文口径经 300 行实测校准：**上下文填充 = input + output**（output 已含 reasoning，不再叠加；`cache_read` 是 input 的子集而非加项）；GLM-5.x 系默认容量 1M（配置键 `contextCapacity` 可按模型前缀覆盖）。
 - **Omni 流式网关**：仅监听 `127.0.0.1`，URL 令牌鉴权（32B hex，constant-time 校验）；`Host` 钉死 + 敏感路径拦截（`.ssh` / `.aws` / `.gnupg` / `.kube` / 密钥类扩展）+ UNC 拒绝 + `realpath` 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪；`/stream` 支持 `Range: bytes=` 四形态与 `416`，检视台页带严格 CSP（裸 HTML/SVG `default-src 'none'; sandbox`）。链接激活走 CSS Custom Highlight API——零 DOM 篡改。
 - **纵深安全边界**：CDP 仅 loopback、随机端口；激活需 osascript 显式确认弹窗一次，拒绝进 30 分钟冷却；daemon paused 启动，`prismctl resume` 才触碰 app；relaunch 只会 TERM「打开文件落在管辖目录」的实例且 TERM 前 pid 复检（TOCTOU 防护），永不 force-kill（25 秒温和退出窗口）；relaunch 失败退避 2min/5min，3 连败自动挂起 + macOS 通知——官方若收紧调试端口，最多 3 次尝试后自动停手。
-- **版本化注入与热升级**：daemon 记录每个 target 的 persist-script identifier，payload 版本不符 → remove 旧脚本 + UNMOUNT 快照清挂载 + 重注入；文档级代际计数器 `window.__zpGen` 让同版本旧闭包自动变哑，防升级期双绑定。自 0.2.0 起三十度实战热升级零重启。
-- **测试覆盖**：离线套件 10 套合计 **399/399**（数据面 65 / 网关 86 / 思考网关 65 / 会话跟随 18 / 静态棘轮 44 / sandbox 29 / 窗口过滤 20 / persist 孤儿 39 / 检视台 21 / 重启守卫 12）；生产活实例 UI 回归（uitest 系列）按版本存证。
+- **版本化注入与热升级**：daemon 记录每个 target 的 persist-script identifier，payload 版本不符 → remove 旧脚本 + UNMOUNT 快照清挂载 + 重注入；文档级代际计数器 `window.__zpGen` 让同版本旧闭包自动变哑，防升级期双绑定。自 0.2.0 起三十八度实战热升级零重启。
+- **测试覆盖**：离线套件 12 套合计 **457/457**（数据面 79 / 网关 86 / 思考网关 65 / 会话跟随 26 / 静态棘轮 44 / sandbox 29 / 窗口过滤 20 / persist 孤儿 39 / 检视台 21 / HUD 双语+配额 20 / HUD 层级 16 / 重启守卫 12）；生产活实例 UI 回归（uitest 系列）按版本存证。
 - **已知限制**：timeline 虚拟化导致未滚到的轮次不入大纲注册表；流式吐字期间程序化滚动被宿主吸底覆盖，跳转在 turn 结束后执行；EFFORT 档位枚举硬编码当前宿主三档（官方加档需对齐 `EFF_LEVELS`）。
 
 </details>
@@ -145,7 +145,7 @@ zcode-prism/
 │   ├── payload/boot.js             # 注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块
 │   ├── prismctl                    # status|pause|resume|suspend|logs|config
 │   ├── install.sh / uninstall.sh   # launchd 生命周期
-│   ├── tools/                      # 探针与回归测试（网关 46 项 + 各版本活实例 UI 回归）
+│   ├── tools/                      # 探针与回归测试（数据面/网关/思考/会话跟随/HUD 等离线套件 + 各版本活实例 UI 回归）
 │   └── evidence/                   # 测试存证（仅本地不入库；v05-demo.csv 为演示 fixture）
 ├── poc/                            # 注入原理 PoC（30 秒复现）
 ├── assets/                         # Logo、social preview 与合成演示截图
@@ -155,7 +155,7 @@ zcode-prism/
 
 #### 常用开发与验证命令
 ```bash
-node app/tools/omni-gateway-test.mjs   # Omni 网关独立测试（纯 Node，46 项，无需打开 app）
+node app/tools/omni-gateway-test.mjs   # Omni 网关独立测试（纯 Node，86 项，无需打开 app）
 node app/tools/probe.mjs               # 对活实例只读探针（变量 / 选择器 / 截图；--emulate-light 抓亮色）
 node app/tools/uitest-v05.mjs          # v0.5 活实例回归 24 项（需生产 daemon paused + 测试网关）
 ```
@@ -176,7 +176,7 @@ node app/tools/uitest-v05.mjs          # v0.5 活实例回归 24 项（需生产
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.11.0},
+  version      = {0.13.0},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

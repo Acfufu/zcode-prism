@@ -67,6 +67,16 @@
   3. i18n 行 title 去掉「打开官方用量控制台」承诺（en/zh 同步），`openUsageTitle` 键随用点消亡移除；试管浮层的「官方用量控制台 ↗」显式链接与 `__zprism.openUsage()` API 保留（无歧义的显式入口）。
 - **套件**：[uitest-v03.mjs](app/tools/uitest-v03.mjs) 第 8 节反转为无跳转断言（行无链接可供性、行点击零 `window.open`、API 仍返 URL），总项数 24 不变；第 11 节弹层断言修掉 v0.12.3 双语化遗留的英文字面量（`indexOf("CONTEXT")` → 结构断言 `.zp-v-head` + `/CONTEXT|上下文/`）——活体 ZH 模式下旧断言必 FAIL，非本期回归。
 
+## [0.12.3] - 2026-12-02
+
+### 新增 — HUD/试管双语 i18n + 配额计数模式 + 隐藏态改 ◆ 宝石珠子
+
+- **HUD + 上下文试管 UI 语言切换**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.12.3`）：EN/中文 切换，LS 持久化；HUD chrome、body 行、试管浮层/tooltip 活体重渲染；mutation-observer 守卫压制升级前旧代英文定时器写入（保持 ZH 不被回写英文）。
+- **配额计数模式**：已用 count-up / 剩余 count-down 两种显示（% + left/limit）；超限钳 0%，零上限避免假 %。
+- **隐藏可供性重设计**：`hide()` 改挂 `zp-hidden` class——HUD 缩成 ◆ 宝石珠子（带 sync 小点，静置透明度 .55，每次挂 class 播提示动画自报存在），不再 `display:none`，隐藏后始终留可见回归入口；干净点击还原，拖拽照常移位；LS `__zprism-hud-hidden` 语义不变，升级前已持久化的隐藏态 boot 时迁移为珠子而非继续隐身。
+- **套件**：新 [hud-i18n-quota-test.mjs](app/tools/hud-i18n-quota-test.mjs) **20 断言**（双语渲染契约 / 配额模式与边界 / 别名归一 / LS 跨 reload 持久化 / 珠子契约：形态、点击还原、boot 还原、透明度下限 ≥0.5）；[uitest-v10.mjs](app/tools/uitest-v10.mjs) 快照/还原扩 lang + quotaMode，隐藏 flag 改读 `zp-hidden` class 并经 `__zprism.hide()` 还原；新 [probe-hud-pebble.mjs](app/tools/probe-hud-pebble.mjs) 只读活体探针——首跑即抓到静置 0.32 透明度的珠子实际不可见，促成透明度下限与提示动画；CI `linux-fast` 注册 `hud-i18n-quota-test`（9 套）。
+- **测试与验证**：离线 10 套全绿（2026-12-02，合计 **406/406**：`static-ratchet` 44、`data-plane` 65、`omni-gateway` 86、`thought-gateway` 65、`sandbox` 29、`window-filter` 20、`persist-orphan` 39、`session-follow` 26、`hud-i18n-quota` 20、`relaunch-guard` 12）；活体热升级 `0.12.1 → 0.12.2 → 0.12.3` 经 daemon kickstart 零重启完成，probe 实测珠子在 viewport 内透明度 0.55；用户验收通过。
+
 ## [0.11.1] - 2026-12-02
 
 ### 修复 — 工作台 OUTLINE 会话串台（outline 加入会话跟随）

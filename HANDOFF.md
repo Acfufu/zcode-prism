@@ -1,6 +1,8 @@
 # HANDOFF — zcode-prism
 
 > 2026-11-25 · 接手目标:把「给 ZCode 桌面版做一个 obsidian-prism 同类插件」从可行性已证推进到可用交付。
+> **v0.13.0 已交付且数据面已刷新上线**(2026-12-02,daemon 侧 kickstart,payload 版本保持 0.12.6 无重注入):**账号家族(region)贯穿**——`data.mjs` 新增 `REGION_FAMILIES` 导出(bigmodel `open.bigmodel.cn` 活体验证 / zai `https://z.ai` 按 host 模式,**待首个 entitled zai 账号实证**,错了由既有 401/403 冻结 fail-closed);`credentials()` 家族化(provider id 从家族表取,返回带 `region`,**缓存键掺 region**——region 翻转而 v2 config mtime 未动时立即换家族不供旧 key,专门回归用例钉死);`MONITOR_URL` 改 `familyFor(region).monitorOrigin + MONITOR_PATH`;`ZPRISM_REGION=zai|bigmodel` 3 行强制覆盖钩子;对 bigmodel-only 用户零行为变化。data-plane §12 八断言(79/79);测试教训:夹具 mtime 同毫秒 + 同 size 撞车使 `path+mtime+size` 热载键误判「文件没变」,改单调序列号定值 bump。
+> **v0.11.1–v0.12.6 已交付且生产已热升级**(2026-12-02,五度 kickstart 零重启;热升级累计三十八度):**v0.11.1** OUTLINE 会话串台修复(根因:宿主 `v4-session-title` 节点存在但渲染为空 → 全会话 key 同 `''` → `wbTurns` 永不清空,而 `data-row-id` 每会话独立复用被注册表拦下;`wbSessionKey()` 改读 pane 原生 `data-session-id` 与 v0.11 试管同源,title 文本仅作无 sid 回退,`zpOnSessionCheck` 顺带调度 wb 收割,开层切换强制重渲染;session-follow 增 5 断言至 26/26,判别回退恰 2 FAIL);**v0.12.3** HUD/试管双语 i18n(EN/中文 LS 持久化活体重渲染,mutation-observer 守卫压旧代英文回写)+ 配额计数模式(count-up/down,% + left/limit,超限钳 0%)+ 隐藏态改 ◆ 宝石珠子(`zp-hidden` class 替代 display:none,静置透明度 .55 + 挂 class 提示动画,点击还原/拖拽移位/LS 语义不变,boot 迁移已持久化隐藏态;probe-hud-pebble 首跑抓到 0.32 静置不可见促成下限;新 hud-i18n-quota-test 20/20);**v0.12.4** 裁撤 HUD 配额/重置行浏览器跳转(宿主原生重置面板是唯一重置入口;配额区纯展示;试管浮层显式「官方用量控制台」链接与 `__zprism.openUsage()` 保留;uitest-v03 §8 反转为无跳转断言);**v0.12.5** 常驻浮层层级开关(`documentElement[data-zp-layer="normal"]` 一颗属性翻转常驻三件,普通档 HUD/珠子/水位计/入口钮 42/41/40 保持相对次序,召唤件永远顶格;活体定值 probe-layer-z:宿主内容层 10/20 → prism 普通档 → radix 弹层 50 → 宿主浮层 9999;新 hud-layer-test 16/16);**v0.12.6** 官方用量控制台链接区域感知(`resolveRegion()`/`usageConsoleUrl()` 读宿主权益缓存 `entryStatus`(mtime 热载):仅 zai coding plan entitled → z.ai,其余一律 bigmodel 兜底永不抛错;daemon `dataPayloadFor` 附 `usageUrl` 随既有推送下发,payload 仅收 https 前缀;uitest-v03 24→26)。
 > **v0.11.0 已交付且生产已热升级**(2026-12-02,0.10.2→0.11.0 kickstart 零重启;0.2.0 起累计三十一度):**上下文试管会话跟随**——`data-session-id` 直读(探针实测主 pane 唯一活节点、切换即翻、URL 不携带;同步支持未发送新建草稿哨兵 `draft` 零请求本地休眠);[app/data.mjs](app/data.mjs) `fetchContext/fetchSpeed/fetchWorkspaceRoot` 增 per-session 严格查询 + `empty`/`compacted` 无读数快照 + fill-source 过滤推广到全局路径 + 复合水位(修原地 completion UPDATE 冻结缓存);[app/daemon.mjs](app/daemon.mjs) 3s probe 读 `getSessionId()` per-target 记忆(主屏 sticky 冻结)+ `(session, dbStamp)` LRU memo + 切换单 tick 即时重推(兜底 ≤3s)+ 内建默认 `paused:true` fail-safe;[app/payload/boot.js](app/payload/boot.js) 暴露 `getSessionId()` + attribute observer + 网关 `GET /session` 快路径(seq + 落地 askSid 双守卫)+ stale-ctx guard(变量与渲染双路)+ 空会话/草稿休眠试管;`OMNI_GATEWAY_VERSION` 升 0.9.0。新增 `session-follow-test.mjs` **21/21**;离线 10 套 **402/402** 全绿;活体 `probe-v093-accept` **10/10** + `uitest-v10` **17/17**(夹具对齐 `getSessionId()`)全绿;CI `linux-fast` 8 套 + `concurrency` 取消组。同轮全面审计修复:omni-workbench `%%INIT%%` 函数型 replace(`$'`/`` $` `` 文件名打穿内联脚本)、网关 `FALLBACK_PAGE` 转义、boot.js 三处 `wbEsc`、共享 `rmRf` 清理(修 window-filter-test 全绿后收尾 ENOTEMPTY 崩溃)、install.sh node 探测在 `set -e` 下可达、设计文档/CHANGELOG/HANDOFF 口径对齐(详见 CHANGELOG `0.11.0`)。
 > **v0.10.0–v0.10.2 已交付闭环且生产已热升级**(2026-12-01/02,0.9.3→0.10.0→0.10.1→0.10.2 kickstart 零重启三度;0.2.0 起累计三十度):**外部参考吸收计划三期全部验收归档**(详见 [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md);Phase 4 原生扩展壳 Spike 拍板延后为备忘预案)——**Phase 1 `v0.10.0`**(`c97630e`):`data.mjs` SQLite 60s 空闲关闭 / WAL `mtime` 2–3s 局部推送 / `max(rowid)` 水位缓存 / v2 凭据热重载与 401/403 指纹冻结 + `fetchSpeed()`(OLS 斜率判定 + 加权均速 + `parent_id` 子代理聚合)落点 HUD `#zp-speed` 与试管 Popover;**Phase 2 `v0.10.1`**(`2efab69`):同源只读重置卡 `fetchResetStatus()`(HUD `5H`/`WEEK` 胶囊 `#zp-reset-5h`/`#zp-reset-week`) + 纯本地模型选择器峰谷倍率徽标(`[data-zprism-peak]`);**Phase 3 `v0.10.2`**(`ae34d71`):纯 Node 静态一致性棘轮 `static-ratchet-test.mjs`(44/44,UNMOUNT 闭合对称 + document-start 纯声明 + 脚本边界/版本 + 色值精准基线) + `data-zprism` 卸载补齐与 `ps -eo` POSIX 兼容 + `find-chrome.mjs` 跨平台探测 + `.github/workflows/ci.yml` 双 Job(`linux-fast` + `macos-guard`)。离线 9 套 `CI=true` 零 SKIP 合计 **353/353** 全绿。
 > **v0.9.3 已交付且生产已热升级**(2026-12-01,0.9.2→0.9.3 kickstart 零重启;第二十七度):**技术债 6 收口 + document-start 挂载死锁根治**——`boot.js` 全量 defer 至 `DOMContentLoaded` + 异版本孤儿挂载期清扫,`daemon.mjs` fresh 进程无条件 claim persist-script;新增 `persist-orphan-test.mjs` 39/39,v04/v043 夹具泄漏事故后加固(预清扫段,基线 19/19、27/27)。
@@ -11,7 +13,7 @@
 
 ## 一句话现状
 
-**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额 + 分周期只读重置卡胶囊(`5H`/`WEEK`,v0.10.1) + 单行速率/TTFT 遥测(WAL 变动 2–3s 局部刷新,v0.10.0) + EFFORT 档位条(原生滑块桥接) + 模型选择器峰谷倍率徽标(v0.10.1) + 光学试管(WebGL2 玻璃/液柱/弯月面/气泡 + 浅水波微物理,真实上下文 + 速率/子代理拆解;v0.11 会话跟随:水位随当前查看会话即时随动、空会话/compacted 无读数不串台) + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调) + Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板 + v0.8 深化:视频逐帧/A-B/抓帧、音频波形/scrub/打点、字体样张、HTML 沙盒预览、workspace 相对路径解析) + 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切) + MCP 沙盒 iframe 主题同步(v0.9:独立 `zcode-sandbox://plugin-*` target 发现与即时同步),payload 版本化热升级(0.2.0→…→0.11.0 三十一度实战全零重启)。** 外部参考吸收计划([docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md))三期闭环归档(Phase 1 `v0.10.0` `c97630e`、Phase 2 `v0.10.1` `2efab69`、Phase 3 `v0.10.2` `ae34d71`,Phase 4 原生扩展壳 Spike 延后为备忘预案);工程防线由纯 Node 静态一致性棘轮 `static-ratchet-test.mjs`(44/44)与双 Job CI(`.github/workflows/ci.yml`:`linux-fast` + `macos-guard`)机械锁死,10 套离线套件合计 **402/402** 全绿(2026-12-02 实跑:`session-follow-test` 21/21、`data-plane-test` 65/65、`omni-gateway-test` 86/86、`thought-gateway-test` 65/65、`static-ratchet-test` 44/44、`sandbox-test` 29/29、`window-filter-test` 20/20、`persist-orphan-test` 39/39、`omni-viewer-test` 21/21、`relaunch-guard-test` 12/12;`omni-viewer` 因 MediaRecorder 专有编解码依赖仅本地 macOS,其余 9 套 `CI=true` 零 SKIP),活体 `uitest-v10` 17/17 + `probe-v093-accept` 10/10 全绿(v0.11.0 实测)。
+**生产环境激活运行:daemon watch → 用户点「启用」→ 温和重启带 CDP → 登录态真实 UI 注入,HUD 真实配额(v0.12.3 EN/中文 双语 + 已用/剩余计数模式 + 隐藏缩 ◆ 珠子;v0.12.5 常驻浮件层级置顶/普通可切)+ 分周期只读重置卡胶囊(`5H`/`WEEK`,v0.10.1;v0.12.4 起纯展示不跳转,宿主原生重置面板是重置入口) + 单行速率/TTFT 遥测(WAL 变动 2–3s 局部刷新,v0.10.0) + EFFORT 档位条(原生滑块桥接) + 模型选择器峰谷倍率徽标(v0.10.1) + 光学试管(WebGL2 玻璃/液柱/弯月面/气泡 + 浅水波微物理,真实上下文 + 速率/子代理拆解;v0.11 会话跟随:水位随当前查看会话即时随动、空会话/草稿/compacted 无读数不串台) + 工作台(大纲/跳转/代码折叠+签名记忆/阈值可调;v0.11.1 大纲会话身份直读 `data-session-id` 防串台) + Omni 检视台(路径高亮点击/右键菜单/本地流式网关/浮层面板 + v0.8 深化:视频逐帧/A-B/抓帧、音频波形/scrub/打点、字体样张、HTML 沙盒预览、workspace 相对路径解析) + 思考字幕(滚动 ticker 差分捕获/句界分块/双引擎翻译/双语沉浸可切) + 区域感知数据面(v0.12.6/0.13.0:官方用量控制台链接 + REGION_FAMILIES credentials/monitor origin 按账号家族 bigmodel/zai 自动配对,zai 腿待实证)+ MCP 沙盒 iframe 主题同步(v0.9:独立 `zcode-sandbox://plugin-*` target 发现与即时同步),payload 版本化热升级(0.2.0→…→0.12.6 三十八度实战全零重启;v0.13.0 为 daemon 侧数据面刷新,payload 保持 0.12.6)。** 外部参考吸收计划([docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md))三期闭环归档(Phase 1 `v0.10.0` `c97630e`、Phase 2 `v0.10.1` `2efab69`、Phase 3 `v0.10.2` `ae34d71`,Phase 4 原生扩展壳 Spike 延后为备忘预案);工程防线由纯 Node 静态一致性棘轮 `static-ratchet-test.mjs`(44/44)与双 Job CI(`.github/workflows/ci.yml`:`linux-fast` 10 套 + `macos-guard`)机械锁死,12 套离线套件合计 **457/457** 全绿(2026-12-02 清点轮实跑,读各套件汇总行:`static-ratchet-test` 44/44、`data-plane-test` 79/79、`omni-gateway-test` 86/86、`thought-gateway-test` 65/65、`sandbox-test` 29/29、`window-filter-test` 20/20、`persist-orphan-test` 39/39、`session-follow-test` 26/26、`hud-i18n-quota-test` 20/20、`hud-layer-test` 16/16、`omni-viewer-test` 21/21、`relaunch-guard-test` 12/12;`omni-viewer` 因 MediaRecorder 专有编解码依赖仅本地 macOS,其余 11 套本地 `CI=true` 零 SKIP,`relaunch-guard` 在 CI 由 `macos-guard` Job 承担),活体 `uitest-v10` 17/17 + `probe-v093-accept` 10/10 全绿(v0.13.0 清点轮实测)。
 
 ## 快速上手
 
@@ -35,6 +37,8 @@ app/
 │                       # v0.9: 沙盒 iframe 注入生命周期(attachToSandboxes + Browser-WS Target.setDiscoverTargets + 800ms 活体主题轮询)
 │                       # v0.9.1–0.9.3: relaunch 防误杀三重门 + 辅助弹窗排除 + fresh 进程无条件 persist-script claim
 │                       # v0.10.0–0.10.2: 3s tick WAL dbStamp() 局部推送(零远程 HTTP)+ reset/peak 下发 + UNMOUNT 补齐 data-zprism + ps -eo POSIX 兼容
+│                       # v0.11.0: 会话跟随(attach probe 读 __zprism.getSessionId() per-target 记忆,主屏 sticky)+ (session,dbStamp) LRU memo + 切换单 tick 即时重推 + 默认 paused:true fail-safe
+│                       # v0.12.6: dataPayloadFor 附带区域感知 usageUrl(随既有数据推送,零新增出站;v0.13.0 数据面家族化在 data.mjs,payload 不动)
 ├── cdp.mjs             # 最小 CDP 客户端(/json/list、/json/version、WS 事件订阅、evaluate、persist script、screenshot)
 │                       # v0.5: evalJson 透出 exception.description(.text 恒为 "Uncaught",真因在 description)
 │                       # v0.9: sandboxIframeTargets(仅 zcode-sandbox://plugin-*) + getBrowserWsUrl + addScriptOnNewDocument 前置 Page.enable
@@ -44,11 +48,14 @@ app/
 │                       #   (v0.10.0)SQLite 只读句柄 60s 空闲关闭(closeUsageDb) + WAL dbStamp() + (dbPath,max(rowid)) 水位缓存
 │                       #     + v2 config mtime 热重载 & 401/403 凭据指纹冻结 + fetchSpeed()(OLS 斜率判定/加权均速/parent_id 子代理聚合)
 │                       #   (v0.10.1)只读 fetchResetStatus()(PERSONAL 同源头/过期过滤/fail-closed) + 纯本地峰谷倍率计算(DEFAULT_PEAK_RULES/isPeakTime)
+│                       #   (v0.11.0)fetchContext/fetchSpeed/fetchWorkspaceRoot 可选 sessionId 严格查询 + empty/compacted 无读数快照 + 复合水位 (rowid,COUNT,MAX(completed_at))(修原地 UPDATE 冻结缓存)
+│                       #   (v0.12.6–0.13.0)resolveRegion()/usageConsoleUrl()(权益缓存 entryStatus mtime 热载,bigmodel 兜底永不抛错) + REGION_FAMILIES 家族化 credentials()/monitor origin(缓存键掺 region 防 stale-creds)+ ZPRISM_REGION 强制覆盖
 ├── omni.mjs            # (v0.5)Omni 检视台本地流式网关:127.0.0.1 随机端口 + 32B 令牌(constant-time)+ Host 钉死
 │                       #   /health /meta(JSON 切片)/stream(Range 206 + CSP)+ /viewer(检视台单页)
 │                       #   (v0.6)+ POST /api/translate(思考字幕翻译;GET 405;关闭态 403;并发 ≤2;413 体量守卫)
 │                       #   (v0.8)+ /sandbox/<id>/<tok>/<rel>(目录 jail:路径令牌自鉴权、realpath 包容性、
 │                       #     每文件敏感拦截、LRU ≤12;html 挂 runnable-CSP,stream 保持 inert)+ font kind
+│                       #   (v0.11)+ GET /session?sessionId=(token 鉴权 401 先于路由/sess_ 白名单 400 前置/provider 关闭 403/抛错 500 不倒监听/{ctx,speed,wsRoot} 缺失归并 null)
 ├── translate.mjs       # (v0.6)思考字幕翻译引擎:mt(gtx 免费 MT,默认)/ glm(coding-plan 补全,thinking disabled)/ mock(测试)
 │                       #   CJK 占比跳过 + gtx 响应解析 + 句界切分 + 引擎端 LRU 缓存;fetch 可注入(离线测试零外网)
 │                       #   敏感路径拦截(.ssh/.aws/密钥类)+ UNC 拒绝 + realpath 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪
@@ -59,12 +66,17 @@ app/
 │                       #     (FontFace + 12–56px 瀑布 + 连字开关 + 字符格栅)/HTML 沙盒预览(预览·分屏·源码三态,
 │                       #     桌面·768·390 视口,iframe sandbox 无 same-origin)/mount 流媒体 kind 误判修复
 │                       #   iframe→parent hello(postMessage targetOrigin '*')接主题同步
+│                       #   (v0.11.0 审计)%%INIT%% 改函数型 replacement(字符串型会把文件名里的 $' / $` / $& 当 replace token 打穿内联脚本)
 ├── payload/boot.js     # 注入载荷(幂等,v0.9.3 起外层 zpBootMain defer 至 DOMContentLoaded + zpSweepStale 孤儿清扫):
 │                       #   主题引擎(三预设 × 亮暗双作用域各选预设,宿主亮暗翻转自动切换)
-│                       #   + HUD(可拖拽/设置面板/配额行点击跳官方用量页/sync 年龄行/EFFORT 档位条/v0.10.0 #zp-speed 速率行/v0.10.1 #zp-reset-5h&week 重置卡胶囊)
-│                       #   + 上下文试管(WebGL2 光学玻璃 + 浅水波;composer 旁停靠;点击拆解含 v0.10.0 速率/子代理)
+│                       #   + HUD(可拖拽/设置面板/sync 年龄行/EFFORT 档位条/v0.10.0 #zp-speed 速率行/v0.10.1 #zp-reset-5h&week 重置卡胶囊
+│                       #     v0.12.3 EN/中文双语 + 配额计数模式(count-up/down)+ 隐藏态 ◆ 宝石珠子(zp-hidden class,静置 .55,点击还原/拖拽移位/LS 语义不变)
+│                       #     v0.12.4 配额/重置行纯展示(浏览器跳转裁撤,宿主原生重置面板为入口;试管浮层显式控制台链接与 __zprism.openUsage() 保留)
+│                       #     v0.12.5 层级开关 data-zp-layer 置顶/普通(普通档常驻三件 42/41/40,召唤件永远顶格)/v0.12.6 setData 收推送 usageUrl(仅 https))
+│                       #   + 上下文试管(WebGL2 光学玻璃 + 浅水波;composer 旁停靠;点击拆解含 v0.10.0 速率/子代理
+│                       #     v0.11.0 会话跟随:data-session-id 直读(含 draft 草稿哨兵)/空会话·草稿·compacted 休眠试管/GET /session 快路径 + stale-ctx guard)
 │                       #   + 模型选择器峰谷倍率徽标(v0.10.1:[data-zprism-peak],--color-* 语义变量自适应,__zprism.peak API)
-│                       #   + 工作台(v0.4):会话大纲浮层+Alt+↑↓(自建 turn 注册表,容忍 timeline 虚拟化)
+│                       #   + 工作台(v0.4):会话大纲浮层+Alt+↑↓(自建 turn 注册表,容忍 timeline 虚拟化;v0.11.1 会话身份改读 data-session-id 防跨会话串台,切换清空注册表/开层重渲染)
 │                       #   + 围栏代码块折叠吸顶条(穿透 diffs-container open shadow,adoptedStyleSheets)
 │                       #   + Omni 模块(v0.5):路径/URL 高亮(CSS Custom Highlight)+ 点击/右键菜单 + 浮层面板
 │                       #     (拖拽/watchdog 4.5s 降级 external)+ __zprism.omni API + 代际计数器 __zpGen(zpStale 哑化旧闭包)
@@ -79,8 +91,8 @@ app/
 ├── tools/static-ratchet-test.mjs  # (v0.10.2)纯 Node 静态一致性棘轮 44 项(脚本边界/版本、UNMOUNT 闭合对称、document-start 静态+VM、色值精准棘轮)
 ├── tools/ratchet-baseline.json    # (v0.10.2)色值棘轮基线(boot.js 28 / sandbox.js 0 / omni-workbench.mjs 133,--update-baseline 收紧)
 ├── tools/find-chrome.mjs          # (v0.10.2)跨平台 Headless Chrome/Chromium 探测 + Linux 容器安全参数(CI=true 禁静默 SKIP)+ 共享 rmRf 清理(SIGKILL 后 profile ENOTEMPTY 竞态,v0.11 五套件接入)
-├── tools/data-plane-test.mjs      # (v0.10.0–v0.11.0)纯 Node + node:sqlite 数据面单测 65 项(空闲关闭/WAL stamp/水位缓存/速率斜率与子代理/凭据热重载与 401 冻结/重置卡/峰谷时段/per-session pick 与 compacted/复合水位 UPDATE 击穿)
-├── tools/session-follow-test.mjs  # (v0.11.0)会话跟随离线套件 18 项(headless Chrome 真 boot.js:guard/SPEED 行/快路径 GET /session/空会话休眠试管/de-focused pull;mock CDP + fixture sqlite:probe 兜底/切会话单 tick 重推/切会话日志)
+├── tools/data-plane-test.mjs      # (v0.10.0–v0.13.0)纯 Node + node:sqlite 数据面单测 79 项(空闲关闭/WAL stamp/水位缓存/速率斜率与子代理/凭据热重载与 401 冻结/重置卡/峰谷时段/per-session pick 与 compacted/复合水位 UPDATE 击穿/v0.12.6 §11 usageUrl 区域跟随/v0.13.0 §12 REGION_FAMILIES 家族翻转防 stale-creds 与冻结自解、ZPRISM_REGION 双向、缺键 fail-closed;夹具 mtime 撞车教训 → 序列号 bump)
+├── tools/session-follow-test.mjs  # (v0.11.0–0.11.1)会话跟随离线套件 26 项(headless Chrome 真 boot.js:guard/SPEED 行/快路径 GET /session/空会话·draft 休眠试管/de-focused pull;mock CDP + fixture sqlite:probe 兜底/切会话单 tick 重推;v0.11.1 +5 outline 跟随:注册表 prime/切换清空与同 row id 新文案/开层重渲染/jump 脉冲落当前会话)
 ├── tools/uitest-v10.mjs           # (v0.10.0–0.10.1)活体回归 17 项(速率 HUD+Popover/子代理/重置卡分周期胶囊与回退/模型面板峰谷徽标与主题跟随/unmount 零残留)
 ├── tools/persist-orphan-test.mjs  # (v0.9.3)persist-script 孤儿中和离线套件 39 项(静态契约 + Headless Chrome 5 场景)
 ├── tools/relaunch-guard-test.mjs  # (v0.9.1)macOS 防误杀三重门隔离回归 12 项(S1 拖慢不误杀 / S2 真 unflagged 温和重启)
@@ -100,7 +112,12 @@ app/
 ├── tools/probe-v093-accept.mjs    # (v0.9.3)活页全模块验收探针 10 项(版本/模块/GL 试管/wb 停靠/omni meta 含 wsRoot 不透 token)
 ├── tools/probe-wb43-cleanup.mjs   # (v0.9.3)幂等夹具残留清理探针(v043 崩溃夹具残留自愈)
 ├── tools/uitest-v02.mjs           # v0.2 时代 16 项 UI 回归(v0.8.1 已现代化:双键真源 + 结构不变式)
-├── tools/uitest-v03.mjs           # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/配额行纯展示(0.12.4 跳转已裁撤)/试管停靠与浮层/阈值色/环境自适应)
+├── tools/uitest-v03.mjs           # 对活实例跑 26 项 UI 回归(双作用域跟随/迁移/配额行纯展示(0.12.4 跳转裁撤)+ usageUrl 推送跟随(0.12.6)/试管停靠与浮层/阈值色/环境自适应)
+├── tools/hud-i18n-quota-test.mjs  # (v0.12.3)HUD 双语+配额计数+珠子离线套件 20 项(渲染契约/模式边界/别名归一/LS 跨 reload/珠子契约与透明度下限)
+├── tools/hud-layer-test.mjs       # (v0.12.5)浮层层级开关离线套件 16 项(常驻三件降档次序/召唤件顶格/合成遮罩 elementFromPoint 双向/别名与持久化)
+├── tools/uitest-v07.mjs           # (v0.7.2)光学试管活体 15 项(GL 玻璃壳/阈值液色/戳水涟漪/settle 泊车/停靠宽度感知)
+├── tools/probe-hud-pebble.mjs     # (v0.12.3)HUD 隐藏态只读探针(mount/class/几何/透明度/LS;首跑抓到 0.32 不可见促成 .55 下限)
+├── tools/probe-layer-z.mjs        # (v0.12.5)活体 z 全景只读探针(宿主内容/装饰层 vs prism 普通档 vs radix 弹层 vs 宿主浮层级;测量后恢复置顶)
 ├── tools/uitest-v04.mjs           # 对活实例跑 19 项工作台回归(预清扫/注册表/大纲/跳转/pulse/composer 守卫/折叠条/unmount shadow 清扫/重挂重建)
 ├── tools/uitest-v043.mjs          # 对活实例跑 27 项加固回归(预清扫/签名记忆/折叠抗 harvest/阈值 API+步进器/aria 融合)
 ├── tools/uitest-v044.mjs          # 对活实例跑 15 项 EFFORT 回归(aria↔get 契约/原型 setter 落档/别名/click 循环/无档位隐藏与恢复/还原)
@@ -114,7 +131,7 @@ app/
 ```
 
 仓根关键治理文件:
-- `.github/workflows/ci.yml`:双 Job CI(`linux-fast` 跑语法 + 8 套纯 Node / Headless Chrome 套件;`macos-guard` 跑 macOS 专属 `relaunch-guard-test`)+ `concurrency` 取消组。
+- `.github/workflows/ci.yml`:双 Job CI(`linux-fast` 跑语法 + 10 套纯 Node / Headless Chrome 套件;`macos-guard` 跑 macOS 专属 `relaunch-guard-test`)+ `concurrency` 取消组。
 - [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md):外部参考(`ByteRax/zcode-token-usage-statusbar`)静态评估、吸收红线、Phase 1–3(`v0.10.0`–`v0.10.2`)完整落地方案与 Phase 4(ZCode 4.0 原生扩展壳 Spike)备忘预案真源。
 
 ## 已验证事实(全部实测,含 11-25 二次会话新增)
@@ -331,6 +348,15 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
   - 新增 `app/tools/find-chrome.mjs`(跨平台探测 + Linux `--no-sandbox`/`--disable-dev-shm-usage`/`--disable-gpu` + `CI=true` 禁止静默 SKIP),接入 `sandbox-test`/`window-filter-test`/`persist-orphan-test`/`omni-viewer-test`;`.github/workflows/ci.yml` 拆为 `linux-fast`(`ubuntu-latest` 语法 + 7 套)与 `macos-guard`(`macos-latest` `relaunch-guard-test`)。
   - 验证:语法检查通过;9 套离线套件 `CI=true` 零 SKIP 实跑全绿(合计 **353/353**:`static-ratchet` 44、`data-plane` 52、`omni-gateway` 71、`thought-gateway` 65、`sandbox` 29、`window-filter` 20、`persist-orphan` 39、`relaunch-guard` 12、`omni-viewer` 21);生产热升级 `0.10.1 → 0.10.2`(第三十度零重启,活体 ZCode `<zcode_pid>` 零重启)与 `probe-v093-accept` 10/10、`uitest-v10` 17/17 全绿(见 CHANGELOG `0.10.2`)。
 
+## 验证记录(v0.11.1–v0.13.0 追补 + 2026-12-02 清点轮)
+
+- **v0.11.1**(2026-12-02):活体 CDP 探针实锤 outline 串台根因(`v4-session-title` 节点存在但渲染为空 → 全会话 key 同 `''` → `wbTurns` 跨会话永不清空,`data-row-id` 每会话独立复用小整数被 `wbTurns.has(id)` 拦下);修复后 `session-follow` **26/26**(新增 5 条 outline 跟随断言,判别回退验证:还原旧 title-text identity 恰 2 FAIL);离线 10 套 407/407;活体热升级 0.11.0→0.11.1(第三十二度)。
+- **v0.12.1–0.12.3**(2026-12-02):HUD 双语/配额计数/珠子交付;离线 10 套 406/406;活体热升级三连 kickstart(第三十三/三十四/三十五度),probe 实测珠子 viewport 内透明度 0.55;probe-hud-pebble 首跑抓到静置 0.32 不可见 → 透明度下限 + 提示动画;用户验收通过。
+- **v0.12.4**(2026-12-02):配额行跳转裁撤;活体 `uitest-v03` 24/24(§8 无跳转反转断言)+ `probe-v093-accept` 10/10;热升级第三十六度。
+- **v0.12.5**(2026-12-02):活体 z 全景定值(probe-layer-z:宿主内容/装饰层 `z=10/20` → prism 普通档 40-42 → radix 弹层 `z=50` → 宿主浮层级 `z=9999`);离线 12 套 443/443;热升级第三十七度(daemon `<daemon_pid>`,宿主 `<zcode_pid>` 不变);`probe-v093-accept` 10/10 + `uitest-v10` 17/17。
+- **v0.12.6**(2026-12-02):data-plane §11 六断言(71/71)+ `uitest-v03` 24→26(推送跟随 + 非 https 忽略);热升级第三十八度(daemon 05:23 kickstart,日志 `claimed persist-script v0.12.6`)。
+- **v0.13.0 + 清点轮**(2026-12-02,本会话):离线 12 套实跑 **457/457** 全绿(明细见「一句话现状」;验证口径 = 12/12 exit 0 + 逐一读到套件汇总行 N pass 0 fail);v0.13.0 数据面 daemon 侧 kickstart 刷新上线(payload 版本不变 0.12.6 无重注入,日志 `usage fetched in 22ms` + `pushData: quota=true reset=4 usage=true ctx[…=50K] targets=1`);`probe-v093-accept` **10/10**(版本 0.12.6/DOM 挂载/gen=99/GL 试管/wb 停靠/omni+thought 样式/主题响应/meta baseUrl/token 不漏/wsRoot)。文档追补:CHANGELOG 补记 0.12.3 条目(提交体素材回填),README 双语 + CITATION 版本口径对齐 0.13.0,本节与头部/现状/交付物树同步。
+
 ## 下一步(按优先级)
 
 0. ~~遗产套件断言现代化~~已于 v0.8.1 清账(技术债 1);~~v06 stub 网关污染路径~~已清账(技术债 2,2026-12-01);~~技术债 6(daemon 启动重注册 persist-script)~~已清账(v0.9.3,2026-12-01,并顺带根治 document-start 挂载死锁);~~外部参考吸收计划主线三期(Phase 1–3)~~已于 `v0.10.0`–`v0.10.2`(2026-12-01/02)全部闭环归档(含静态一致性棘轮 44/44 与双 Job CI,详见 [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md))。当前无阻断项;后续小修优先级建议:技术债 3(v05 clipboard 偶发抖动,若再复现改轮询重试)或技术债 4(真实浅色环境眼验光学试管 DAY 配色)。
@@ -341,6 +367,7 @@ v0.5.0 注入「成功」但 Omni UI 全无:挂载段调用了 `buildOmni()` 而
 5. **战略备忘预案(Phase 4:ZCode 4.0 原生扩展壳 Spike)**:已拍板延后([docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) §Phase 4),仅当官方释放封堵 `--remote-debugging-port=0` 信号或明确需要零 CDP 只读降级入口时再另立项,评估 `.zcode-plugin/plugin.json`(`nav.primary` / `sidePane.launcher` + `ui://` 沙箱页)承载 Omni 入口与配额/速率面板的 Go/No-Go。
 6. 上游对齐观察:官方更新若动 `DevToolsActivePort`/renderer 路径/`v4-composer` testid/`diffs-container` 结构/`composer-model-panel` 结构,probe 一轮即知;优雅降级与静态棘轮已兜底。
 7. 观察窗:优雅降级 fail 路径(3 连败挂起)上线后未活体触发过,日志出现 `backing off`/`suspending` 即为生效(11-26 复查仍零触发)。
+8. **zai 腿实证**(v0.13.0 遗留,待外部条件):REGION_FAMILIES 的 zai 家族(monitor origin `https://z.ai`、header 同形性)系按 host app.asar `ZAI_*` 业务域常量模式实现 + 桩断言,待首个 entitled zai 账号活体回验;`ZPRISM_REGION=zai` 可单腿强制实测(拿到账号后 `prismctl pause && resume` 前设 env 即可),错了由既有 401/403 指纹冻结 fail-closed,不影响 bigmodel 腿。
 
 ## 技术债(2026-11-27 随 v0.7.2 交付立账;v0.8.0/v0.8.1 增补)
 
