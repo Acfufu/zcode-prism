@@ -20,7 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -183,7 +183,7 @@ function sessionSnapshotProvider(sessionId) {
 
 function dataPayloadFor(sid) {
   const snap = sessionSnapshot(sid);
-  return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: snap.ctx, speed: snap.speed, ts: Date.now() });
+  return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: snap.ctx, speed: snap.speed, usageUrl: usageConsoleUrl(), ts: Date.now() });
 }
 
 function peakPushExpr() {

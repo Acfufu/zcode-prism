@@ -37,7 +37,6 @@ const UNMOUNT =
   '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
-const USAGE_URL = 'https://z.ai/manage-apikey/subscription';
 
 // environment-adaptive baseline: the profile may carry any persisted theme
 // (e.g. forest/forest from HUD use) — scope assertions compare against what
@@ -135,8 +134,19 @@ const preObj = JSON.parse(pre);
   })()`);
   await ev('window.open = window.__zpRealOpen; delete window.__zpRealOpen;');
   check('row click does not open any browser URL', stub.value === 0, String(stub.value ?? stub.error));
+  await ev('(function(){ window.__zpRealOpen2 = window.open; window.open = function() { return null; }; })()');
   const api = await ev('window.__zprism.openUsage()');
-  check('openUsage API returns the console URL', api.value === USAGE_URL, String(api.value ?? api.error));
+  // live pages already carry a daemon-pushed usageUrl (bigmodel here), so the
+  // z.ai constant only holds pre-push; assert shape, pushed-follow does the rest
+  check('openUsage API returns an https console URL', /^https:\/\/\S+$/.test(String(api.value)), String(api.value ?? api.error));
+  // v0.12.6: region-aware console link — daemon-pushed usageUrl wins, non-https ignored
+  await ev(`window.__zprism.setData({ usageUrl: 'https://bigmodel.cn/coding-plan/team/plans', ts: ${Date.now()} })`);
+  const apiBm = await ev('window.__zprism.openUsage()');
+  check('openUsage follows daemon-pushed region URL', apiBm.value === 'https://bigmodel.cn/coding-plan/team/plans', String(apiBm.value ?? apiBm.error));
+  await ev(`window.__zprism.setData({ usageUrl: 'javascript:alert(1)', ts: ${Date.now()} })`);
+  const apiBad = await ev('window.__zprism.openUsage()');
+  check('non-https usageUrl push is ignored', apiBad.value === 'https://bigmodel.cn/coding-plan/team/plans', String(apiBad.value ?? apiBad.error));
+  await ev('window.open = window.__zpRealOpen2; delete window.__zpRealOpen2;');
 }
 
 // 9. context vial: mount + fill + composer dock

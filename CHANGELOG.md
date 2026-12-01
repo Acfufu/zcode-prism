@@ -14,6 +14,19 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.12.6] - 2026-12-02
+
+### 修复 — 官方用量控制台链接区域适配（bigmodel / zai）
+
+- **背景**：v0.12.4 砍掉 HUD 水位条跳转后，全 UI 唯一用户可见的控制台入口是试管浮层的「官方用量控制台」链接，但它写死 `https://z.ai/manage-apikey/subscription`（zai 国际控制台）——bigmodel（智谱国区）账号点开是错的台，UI 里实际没有任何一个指向正确控制台的入口。
+- **host 依据**（app.asar 逆向，2026-12-02）：host 注册表按账号家族分 manage 链接——zai 用注册表字面量 `https://z.ai/manage-apikey/subscription`；bigmodel 经 `buildBigModelCodingPlanTeamManageUrl` → `resolveBigModelApiOrigin`（production 源 `https://bigmodel.cn`）拼路径 `/coding-plan/team/plans`，即 **`https://bigmodel.cn/coding-plan/team/plans`**（无 individual 变体，host 对 bigmodel 全系用这一条）。
+- **实现**：
+  1. [data.mjs](app/data.mjs)：新增 `resolveRegion()` / `usageConsoleUrl()` / `USAGE_CONSOLE_URLS`——区域读宿主权益缓存 `~/.zcode/v2/coding-plan-cache.json` 的 `entryStatus`（mtime 热载，同 credentials 范式）：仅 zai coding plan entitled → `zai`，其余（bigmodel entitled / 双 entitled / 缓存缺失 / 损坏）一律 `bigmodel` 兜底，与 credentials/MONITOR_URL 的 bigmodel 锚定同极，保证链接永远配对 HUD 额度数据的来源；永不抛错。
+  2. [daemon.mjs](app/daemon.mjs)：`dataPayloadFor` 附带 `usageUrl`，随既有数据推送通道下发，无新增出站请求。
+  3. [boot.js](app/payload/boot.js)（`PRISM_VERSION` 升至 `0.12.6`）：`USAGE_URL` 降级为兜底常量，`setData` 接收推送的 `usageUrl`（仅接受 `https://` 前缀，非法值忽略），`openUsage()` 改走可变 `usageUrl`。
+- **边界**：本版只修控制台链接跟随；monitor 域名与 credentials 的 bigmodel 写死仍按原样（zai-only 账号的额度面适配另立）。
+- **套件**：[data-plane-test.mjs](app/tools/data-plane-test.mjs) 新增 §11 六断言（缺缓存兜底 / bigmodel / 双 entitled 锚定 / zai-only 翻转 / mtime 热载回翻 / 损坏兜底），合计 71/71；[uitest-v03.mjs](app/tools/uitest-v03.mjs) §8 增至 5 断言、套件 24 → 26（推送跟随 + 非 https 忽略；openUsage 形状断言改为环境无关——活体页面已带 daemon 真推的 usageUrl,z.ai 兜底常量只在推前成立；openUsage 期间 stub `window.open` 不再真开标签页）。
+
 ## [0.12.5] - 2026-12-02
 
 ### 新增 — 常驻浮层层级开关（置顶 / 普通）

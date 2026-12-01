@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const DEFAULT_V2_CONFIG = join(homedir(), '.zcode', 'v2', 'config.json');
+const DEFAULT_CODING_PLAN_CACHE = join(homedir(), '.zcode', 'v2', 'coding-plan-cache.json');
 const DEFAULT_USAGE_DB = join(homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
 const DB_IDLE_DEFAULT_MS = 60_000;
 const SPEED_MIN_GEN_MS = 200;
@@ -24,6 +25,9 @@ const SUBAGENT_RUNNING_MAX_MS = 300_000;
 
 function v2ConfigPath() {
   return process.env.ZPRISM_V2_CONFIG || DEFAULT_V2_CONFIG;
+}
+function codingPlanCachePath() {
+  return process.env.ZPRISM_CODING_PLAN_CACHE || DEFAULT_CODING_PLAN_CACHE;
 }
 function usageDbPath() {
   return process.env.ZPRISM_USAGE_DB || DEFAULT_USAGE_DB;
@@ -66,6 +70,7 @@ export function resetDataPlaneForTest() {
   _speedCache = null;
   _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
+  _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _stats.usageCacheHits = 0;
   _stats.speedCacheHits = 0;
@@ -349,6 +354,53 @@ export async function fetchResetStatus() {
     noteResetFailure(fp, now);
     return null;
   }
+}
+
+/* ---- usage console link (region follows coding-plan entitlement) ----- */
+
+/* The HUD's "official usage console" link must open the console of the
+ * account family the quota data actually belongs to. Region resolution reads
+ * the host's entitlement cache (~/.zcode/v2/coding-plan-cache.json
+ * entryStatus, mtime hot-reload like credentials()): bigmodel wins unless
+ * ONLY the zai coding plan is entitled — mirroring credentials()/MONITOR_URL
+ * anchoring, so the link always pairs with where the HUD's quota comes from.
+ * Unresolvable (missing/garbled cache) → bigmodel = current data-plane
+ * behavior, never throws. URLs are the host's own manage links (reverse-
+ * engineered from app.asar 2026-12-02): bigmodel via
+ * buildBigModelCodingPlanTeamManageUrl → https://bigmodel.cn/coding-plan/
+ * team/plans; zai registry literal teamCodingPlanManageUrl. */
+export const USAGE_CONSOLE_URLS = {
+  bigmodel: 'https://bigmodel.cn/coding-plan/team/plans',
+  zai: 'https://z.ai/manage-apikey/subscription',
+};
+
+let _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
+
+export function resolveRegion() {
+  const p = codingPlanCachePath();
+  let st;
+  try {
+    st = statSync(p);
+  } catch {
+    return 'bigmodel';
+  }
+  if (_regionCache.path === p && _regionCache.mtimeMs === st.mtimeMs && _regionCache.size === st.size) {
+    return _regionCache.region;
+  }
+  let region = 'bigmodel';
+  try {
+    const items = JSON.parse(readFileSync(p, 'utf8'))?.entryStatus?.items;
+    const status = (id) => (items && items[id] && items[id].status) || null;
+    if (status('builtin:zai-coding-plan') === 'available' && status('builtin:bigmodel-coding-plan') !== 'available') {
+      region = 'zai';
+    }
+  } catch { /* garbled cache → default */ }
+  _regionCache = { path: p, mtimeMs: st.mtimeMs, size: st.size, region };
+  return region;
+}
+
+export function usageConsoleUrl() {
+  return USAGE_CONSOLE_URLS[resolveRegion()] || USAGE_CONSOLE_URLS.bigmodel;
 }
 
 /* ---- peak / off-peak model multiplier (pure local calculation) ------- */

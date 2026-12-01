@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.12.5';
+  var PRISM_VERSION = '0.12.6';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -90,7 +90,12 @@ var zpBootMain = function () {
    * mirrors the top tier: HUD > vial > wb trigger. Summoned surfaces (vial
    * pop, wb outline, omni panel/menu/toast, thought subs) always stay top. */
   var ZP_LAYER_NORMAL_Z = 40;
-  var USAGE_URL = 'https://z.ai/manage-apikey/subscription'; // host's own "manage plan" link
+  /* v0.12.6: region-aware console link. Fallback below is the zai registry
+   * link; the daemon pushes the real one per dataPayloadFor (usageConsoleUrl,
+   * region resolved from the host's coding-plan entitlement cache — bigmodel
+   * accounts get https://bigmodel.cn/coding-plan/team/plans). */
+  var USAGE_URL = 'https://z.ai/manage-apikey/subscription';
+  var usageUrl = USAGE_URL;
 
   /* ---- theme presets ------------------------------------------------ */
   /* Values override the app's own semantic token layer (--color-* custom
@@ -3963,6 +3968,7 @@ var zpBootMain = function () {
     setData: function (d) {
       this.data = d;
       this.dataAt = Date.now();
+      if (d && typeof d.usageUrl === 'string' && d.usageUrl.indexOf('https://') === 0) usageUrl = d.usageUrl;
       // session-following guard (v0.11): drop ctx/speed computed for a
       // session other than the focused one (mid-switch push race)
       var spFresh = !d || !('speed' in d) || zpSessionFresh(d.speed);
@@ -4169,8 +4175,8 @@ var zpBootMain = function () {
       scan: function () { thoughtTick(); return this.get(); }
     },
     openUsage: function () {
-      try { window.open(USAGE_URL, '_blank'); } catch (e) {}
-      return USAGE_URL;
+      try { window.open(usageUrl, '_blank'); } catch (e) {}
+      return usageUrl;
     },
     /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
      * an invisible state needs a visible way back — the pebble IS the affordance */

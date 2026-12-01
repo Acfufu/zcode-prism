@@ -41,6 +41,8 @@ const {
   setNowFn,
   getDataPlaneStats,
   resetDataPlaneForTest,
+  resolveRegion,
+  usageConsoleUrl,
 } = data;
 
 let pass = 0;
@@ -734,6 +736,49 @@ try {
   const spdPost = fetchSpeed('sess_aaaa-1111');
   ok(spdPost.sampleCount === 2,
     'in-place completion UPDATE invalidates the speed cache (composite watermark)', spdPost);
+
+  /* ---- 11. Usage console link region resolution (v0.12.6) ---------------- */
+  console.log('11. Usage console link region resolution:');
+  const cachePath = join(workDir, 'coding-plan-cache.json');
+  process.env.ZPRISM_CODING_PLAN_CACHE = cachePath;
+  const writeCache = (obj) => {
+    writeFileSync(cachePath, JSON.stringify(obj));
+    const t = Date.now() / 1000 + 100;
+    utimesSync(cachePath, t, t);
+  };
+  rmSync(cachePath, { force: true });
+  resetDataPlaneForTest();
+  ok(resolveRegion() === 'bigmodel' && usageConsoleUrl() === 'https://bigmodel.cn/coding-plan/team/plans',
+    'missing entitlement cache defaults to bigmodel console', usageConsoleUrl());
+  writeCache({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'available' },
+    'builtin:zai-coding-plan': { status: 'unavailable', reason: 'coding_plan_not_entitled' },
+  } } });
+  ok(resolveRegion() === 'bigmodel', 'bigmodel entitlement resolves bigmodel region');
+  writeCache({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'available' },
+    'builtin:zai-coding-plan': { status: 'available' },
+  } } });
+  ok(resolveRegion() === 'bigmodel' && usageConsoleUrl() === 'https://bigmodel.cn/coding-plan/team/plans',
+    'both entitled stays bigmodel (quota-plane anchor)');
+  writeCache({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'unavailable', reason: 'coding_plan_not_entitled' },
+    'builtin:zai-coding-plan': { status: 'available' },
+  } } });
+  ok(resolveRegion() === 'zai' && usageConsoleUrl() === 'https://z.ai/manage-apikey/subscription',
+    'zai-only entitlement flips to zai console', usageConsoleUrl());
+  writeCache({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'available' },
+  } } });
+  ok(usageConsoleUrl() === 'https://bigmodel.cn/coding-plan/team/plans',
+    'mtime hot-reload flips region back without remount');
+  writeFileSync(cachePath, 'not json');
+  const tGarbled = Date.now() / 1000 + 200;
+  utimesSync(cachePath, tGarbled, tGarbled);
+  ok(resolveRegion() === 'bigmodel' && usageConsoleUrl() === 'https://bigmodel.cn/coding-plan/team/plans',
+    'garbled cache fails closed to bigmodel');
+  delete process.env.ZPRISM_CODING_PLAN_CACHE;
+  resetDataPlaneForTest();
 
   resetDataPlaneForTest();
   setFetchImpl(null);
