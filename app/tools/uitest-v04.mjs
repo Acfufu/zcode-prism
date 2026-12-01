@@ -51,6 +51,14 @@ const UNMOUNT =
   check(`payload mounted with version ${BOOT_VERSION}`, r.value === BOOT_VERSION, String(r.value ?? r.error));
 }
 
+// 1.5 pre-flight residue sweep: a previously crashed run (mid-suite throw
+// skips the section-10 cleanup) must not poison this run or the live page.
+// Idempotent, zero-op on a clean page.
+{
+  const swept = await ev('(function(){ var r = { removed: false, restoredNavs: 0 }; var h = document.getElementById("zp-wb-testblock"); if (h) { h.remove(); r.removed = true; } var n = document.getElementById("zp-wb-testnav"); if (n) n.remove(); var saved = window.__zpSavedNav || []; for (var k = 0; k < saved.length; k++) { if (saved[k].el && saved[k].el.isConnected) { saved[k].el.setAttribute("data-testid", "v4-turn-navigator"); saved[k].el.removeAttribute("data-zp-saved-nav"); r.restoredNavs++; } } window.__zpSavedNav = []; document.querySelectorAll("[data-zp-saved-nav]").forEach(function (el) { el.setAttribute("data-testid", "v4-turn-navigator"); el.removeAttribute("data-zp-saved-nav"); r.restoredNavs++; }); return { done: true, residue: !document.getElementById("zp-wb-testblock") && !document.getElementById("zp-wb-testnav") && document.querySelectorAll("[data-zp-saved-nav]").length === 0 }; })()');
+  check('pre-flight fixture sweep clean', swept.value && swept.value.done && swept.value.residue, JSON.stringify(swept.value ?? swept.error));
+}
+
 // 2. wb API surface
 {
   const r = await ev('(function(){ var wb = window.__zprism && window.__zprism.wb; return wb && typeof wb.turns === "function" && typeof wb.jump === "function" && typeof wb.jumpTo === "function" && typeof wb.sync === "function" && typeof wb.outline === "function" && wb.stats ? "ok" : "missing"; })()');

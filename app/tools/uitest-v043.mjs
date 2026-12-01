@@ -84,6 +84,62 @@ const blockState =
   check(`payload mounted with version ${BOOT_VERSION}`, r.value === BOOT_VERSION, String(r.value ?? r.error));
 }
 
+// 1.5 pre-flight residue sweep: a previously crashed run (mid-suite throw
+// skips the section-10 cleanup) must not poison assertions or the live page.
+// Same invariants as the section-10 cleanup + the standalone cleanup probe:
+// fixtures off, parked navigator testids restored, synthetic fold-memo
+// signature pruned. Idempotent, zero-op on a clean page.
+{
+  const swept = await ev(`(function () {
+    var r = { removedBlock: false, removedNav: false, restoredNavs: 0, memoPruned: 0 };
+    function djb2(t) {
+      var s = t.slice(0, 8192) + (t.length > 8192 ? t.slice(-1024) : '');
+      var h = 5381;
+      for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+      return h + ':' + t.length;
+    }
+    var host = document.getElementById('zp-wb-testblock');
+    var pre = host && host.shadowRoot ? host.shadowRoot.querySelector('pre[data-file=""]') : null;
+    var t;
+    if (pre) t = String(pre.textContent || '');
+    else {
+      var lines = [];
+      for (var i = 0; i < 80; i++) lines.push('const x' + i + ' = ' + (i * 42) + '; // uitest-v043 pad');
+      t = lines.join('\\n');
+    }
+    try {
+      var arr = JSON.parse(localStorage.getItem('__zprism-wb-foldmemo') || '[]');
+      var before = arr.length;
+      arr = arr.filter(function (s) { return s !== djb2(t); });
+      localStorage.setItem('__zprism-wb-foldmemo', JSON.stringify(arr));
+      r.memoPruned = before - arr.length;
+    } catch (e) {}
+    var saved = window.__zpSavedNav || [];
+    for (var k = 0; k < saved.length; k++) {
+      if (saved[k].el && saved[k].el.isConnected) {
+        saved[k].el.setAttribute('data-testid', 'v4-turn-navigator');
+        saved[k].el.removeAttribute('data-zp-saved-nav');
+        r.restoredNavs++;
+      }
+    }
+    window.__zpSavedNav = [];
+    document.querySelectorAll('[data-zp-saved-nav]').forEach(function (el) {
+      el.setAttribute('data-testid', 'v4-turn-navigator');
+      el.removeAttribute('data-zp-saved-nav');
+      r.restoredNavs++;
+    });
+    var nav = document.getElementById('zp-wb-testnav');
+    if (nav) { nav.remove(); r.removedNav = true; }
+    if (host) { host.remove(); r.removedBlock = true; }
+    return {
+      done: true,
+      residue: !document.getElementById('zp-wb-testblock') && !document.getElementById('zp-wb-testnav') &&
+        document.querySelectorAll('[data-zp-saved-nav]').length === 0
+    };
+  })()`);
+  check('pre-flight fixture sweep clean', swept.value && swept.value.done && swept.value.residue, JSON.stringify(swept.value ?? swept.error));
+}
+
 // 2. fold memory API surface + stats extension
 {
   const r = await ev('(function(){ var wb = window.__zprism && window.__zprism.wb; return wb && typeof wb.foldMin === "function" && typeof wb.setFoldMin === "function" && typeof wb.stats.restores === "number" ? "ok" : "missing"; })()');
@@ -183,7 +239,10 @@ const blockState =
 // first-match regardless of DOM order; restored in section 10)
 {
   const syncN = await ev('window.__zprism.wb.sync()');
-  const plantNav = await ev('(function(){ var saved = window.__zpSavedNav || []; for (var k = 0; k < saved.length; k++) { saved[k].el.setAttribute("data-testid", "v4-turn-navigator"); saved[k].el.removeAttribute("data-zp-saved-nav"); } window.__zpSavedNav = []; var old = document.getElementById("zp-wb-testnav"); if (old) old.remove(); var reals = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); for (var i = 0; i < reals.length; i++) { window.__zpSavedNav.push({ el: reals[i] }); reals[i].setAttribute("data-zp-saved-nav", "1"); reals[i].removeAttribute("data-testid"); } var n = window.__zprism.wb.turns(); if (!n.length) return "no-turns"; var nav = document.createElement("div"); nav.id = "zp-wb-testnav"; nav.setAttribute("data-testid", "v4-turn-navigator"); for (var j = 0; j < n.length; j++) { var b = document.createElement("button"); b.setAttribute("aria-label", "aria-fallback-copy-for-turn-" + n[j].id + "-" + "Z".repeat(110)); nav.appendChild(b); } document.body.appendChild(nav); return "planted:" + n.length; })()');
+  // turns check comes FIRST — parking real navigators and then bailing on a
+  // turnless page leaked the parked state (data-zp-saved-nav, no testid) until
+  // a later cleanup ran (2026-12-01 fixture-leak incident)
+  const plantNav = await ev('(function(){ var n = window.__zprism.wb.turns(); if (!n.length) return "no-turns"; var saved = window.__zpSavedNav || []; for (var k = 0; k < saved.length; k++) { saved[k].el.setAttribute("data-testid", "v4-turn-navigator"); saved[k].el.removeAttribute("data-zp-saved-nav"); } window.__zpSavedNav = []; var old = document.getElementById("zp-wb-testnav"); if (old) old.remove(); var reals = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); for (var i = 0; i < reals.length; i++) { window.__zpSavedNav.push({ el: reals[i] }); reals[i].setAttribute("data-zp-saved-nav", "1"); reals[i].removeAttribute("data-testid"); } var nav = document.createElement("div"); nav.id = "zp-wb-testnav"; nav.setAttribute("data-testid", "v4-turn-navigator"); for (var j = 0; j < n.length; j++) { var b = document.createElement("button"); b.setAttribute("aria-label", "aria-fallback-copy-for-turn-" + n[j].id + "-" + "Z".repeat(110)); nav.appendChild(b); } document.body.appendChild(nav); return "planted:" + n.length; })()');
   check('synthetic navigator planted with matching label count', String(plantNav.value).startsWith('planted:') && plantNav.value === 'planted:' + syncN.value, `${plantNav.value} vs turns=${syncN.value}`);
   await ev('window.__zprism.wb.sync()');
   const merged = await ev('(function(){ var t = window.__zprism.wb.turns(); return { withNav: t.filter(function(x){ return x.nav; }).length, sample: t[0] && t[0].nav }; })()');
@@ -198,13 +257,15 @@ const blockState =
 }
 
 // 9. count mismatch → nav copy dropped (stale labels must not leak)
+// both evals are null-safe: an unplanted fixture (turnless page) must not
+// throw mid-suite and skip the section-10 cleanup (2026-12-01 crash)
 {
-  const extra = await ev('(function(){ var nav = document.getElementById("zp-wb-testnav"); var b = document.createElement("button"); b.setAttribute("aria-label", "extra"); nav.appendChild(b); window.__zprism.wb.sync(); return window.__zprism.wb.turns().filter(function(x){ return x.nav; }).length; })()');
+  const extra = await ev('(function(){ var nav = document.getElementById("zp-wb-testnav"); if (!nav) return window.__zprism.wb.turns().filter(function(x){ return x.nav; }).length; var b = document.createElement("button"); b.setAttribute("aria-label", "extra"); nav.appendChild(b); window.__zprism.wb.sync(); return window.__zprism.wb.turns().filter(function(x){ return x.nav; }).length; })()');
   check('label-count mismatch clears nav copy', extra.value === 0, String(extra.value ?? extra.error));
   // after the fixture is removed a REAL navigator (2+ turns render labeled
   // dots) legally repopulates nav copy — assert "fixture copy gone", not "0"
-  const navGone = await ev('(function(){ document.getElementById("zp-wb-testnav").remove(); window.__zprism.wb.sync(); var t = window.__zprism.wb.turns().filter(function(x){ return x.nav; }); var navs = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); var real = 0; for (var i = 0; i < navs.length; i++) { if (navs[i].id === "zp-wb-testnav") continue; if (navs[i].querySelectorAll("[aria-label]").length) { real = Math.min(navs[i].querySelectorAll("[aria-label]").length, t.length); break; } } return { n: t.length, real: real, sample: t[0] && t[0].nav }; })()');
-  check('navigator removed → nav copy only from real source', navGone.value.n === navGone.value.real && (!navGone.value.sample || !/aria-fallback-copy-for-turn-/.test(navGone.value.sample)), JSON.stringify(navGone.value));
+  const navGone = await ev('(function(){ var nav = document.getElementById("zp-wb-testnav"); if (nav) nav.remove(); window.__zprism.wb.sync(); var t = window.__zprism.wb.turns().filter(function(x){ return x.nav; }); var navs = document.querySelectorAll(\'[data-testid="v4-turn-navigator"]\'); var real = 0; for (var i = 0; i < navs.length; i++) { if (navs[i].id === "zp-wb-testnav") continue; if (navs[i].querySelectorAll("[aria-label]").length) { real = Math.min(navs[i].querySelectorAll("[aria-label]").length, t.length); break; } } return { n: t.length, real: real, sample: t[0] && t[0].nav }; })()');
+  check('navigator removed → nav copy only from real source', navGone.value && navGone.value.n === navGone.value.real && (!navGone.value.sample || !/aria-fallback-copy-for-turn-/.test(navGone.value.sample)), JSON.stringify(navGone.value ?? navGone.error));
 }
 
 // 10. cleanup: fixtures off the page + host navigator testid restored
