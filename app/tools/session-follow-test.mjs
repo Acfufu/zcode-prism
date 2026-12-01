@@ -1,11 +1,17 @@
 #!/usr/bin/env node
-// session-follow-test.mjs — v0.11.0 session-following verification (offline).
+// session-follow-test.mjs — v0.11.0 session-following + v0.11.1 outline
+// re-scoping verification (offline).
 // Zero touch on production ZCode / live db. Two layers:
 //   1. Payload behavior in Headless Chrome: boot.js reads the synthetic
 //      pane's data-session-id, the stale-ctx guard drops cross-session
 //      pushes, a DOM switch triggers the omni-gateway fast-path pull
 //      (ctx/speed/wsRoot re-target), and an empty session renders the
-//      dormant vial instead of another session's fill.
+//      dormant vial instead of another session's fill. v0.11.1: the
+//      workbench outline follows the same session identity — the turn
+//      registry clears on switch (a new session reusing the same row ids
+//      must not shadow entries with the previous session's texts), an open
+//      outline re-renders instead of keeping the stale list on screen, and
+//      click-jump lands on the focused session's row.
 //   2. Daemon fallback channel over a mock-CDP server: the 3s probe picks up
 //      getSessionId(), a UI session switch logs "session switch detected"
 //      and per-session setData payloads land within one tick — including
@@ -48,6 +54,7 @@ async function waitFor(fn, timeoutMs = 15_000, stepMs = 100) {
 
 const SID_A = 'sess_aaaaaaaa-1111-2222-3333-444444444444';
 const SID_B = 'sess_bbbbbbbb-1111-2222-3333-444444444444';
+const SID_C = 'sess_cccccccc-1111-2222-3333-444444444444';
 const SID_E = 'sess_emptyaaa-1111-2222-3333-444444444444';
 
 const ctxFor = (sid, tokens) => ({
@@ -87,6 +94,9 @@ if (chromePath) {
     <div data-testid="v4-session-pane-workspace-main" data-session-id="${SID_A}" data-session-lifecycle="ready">
       <div data-testid="v4-timeline"></div>
       <div data-testid="v4-composer"></div>
+      <!-- live host build renders the title testid EMPTY — the outline must
+           not lean on it for session identity (v0.11.1 regression anchor) -->
+      <div data-testid="v4-session-title"></div>
     </div>
   </section>
 </div>
@@ -226,6 +236,86 @@ if (chromePath) {
     const stillDraft = await c.evalJson(`window.__zprism.getContext()`);
     ok(stillDraft.value?.sessionId === 'draft' && stillDraft.value?.empty === true,
       'foreign-session push is dropped while focused on draft', stillDraft.value);
+
+    // v0.11.1: the workbench outline follows the focused session. Live-app
+    // regression (2026-12-02): identity keyed on the title testid's TEXT,
+    // which the host renders empty → every session keyed '' → wbTurns never
+    // cleared across switches; data-row-id is per-conversation, so the new
+    // session reusing ids 1..n was silently shadowed by the previous
+    // session's registered texts (mixed outline, jumps landing on foreign
+    // rows). Rehearse exactly that: same row ids, different bubble texts.
+    await c.evalJson(`document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_A)})`);
+    await waitFor(async () => (await c.evalJson(`window.__zprism.getSessionId()`)).value === SID_A, 8_000);
+    await c.evalJson(`(function(){
+      var pane = document.querySelector('[data-session-id]');
+      var conv = document.createElement('div');
+      conv.setAttribute('data-testid', 'conversation');
+      conv.id = 'zp-sft-conv';
+      ['甲会话第一问', '甲会话第二问'].forEach(function (txt, i) {
+        var row = document.createElement('div');
+        row.setAttribute('data-testid', 'v4-row-' + (i + 1));
+        row.setAttribute('data-row-id', String(i + 1));
+        var bubble = document.createElement('div');
+        bubble.setAttribute('data-v4-user-input-bubble', '');
+        bubble.textContent = txt;
+        row.appendChild(bubble);
+        conv.appendChild(row);
+      });
+      pane.appendChild(conv);
+      return true;
+    })()`);
+    const primedA = await waitFor(async () => {
+      const s = await c.evalJson(`({ n: window.__zprism.wb.sync(), turns: window.__zprism.wb.turns() })`);
+      return s.value?.n === 2 && s.value.turns[0]?.text === '甲会话第一问' ? s.value : false;
+    }, 8_000);
+    ok(Boolean(primedA), 'outline registry primes the focused session turns', primedA);
+    await c.evalJson(`window.__zprism.wb.outline(true)`); // stays open across the switch
+    const listedA = await c.evalJson(`(function(){
+      var items = document.querySelectorAll('#zprism-wb-outline .zp-w-item');
+      return { n: items.length, texts: Array.prototype.map.call(items, function (el) { return el.querySelector('.zp-w-t').textContent; }) };
+    })()`);
+    ok(listedA.value?.n === 2 && listedA.value.texts.join('|') === '甲会话第一问|甲会话第二问',
+      'open outline lists the focused session turns', listedA.value);
+
+    await c.evalJson(`(function(){
+      document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_C)});
+      var rows = document.querySelectorAll('#zp-sft-conv [data-row-id]');
+      var texts = ['丙会话第一问', '丙会话第二问'];
+      for (var i = 0; i < rows.length; i++) rows[i].querySelector('[data-v4-user-input-bubble]').textContent = texts[i];
+      return true;
+    })()`);
+    const rescope = await waitFor(async () => {
+      const s = await c.evalJson(`({ sid: window.__zprism.getSessionId(), turns: window.__zprism.wb.turns() })`);
+      const t = s.value?.turns;
+      return s.value?.sid === SID_C && t && t.length === 2 &&
+        t[0].id === 1 && t[1].id === 2 &&
+        t[0].text === '丙会话第一问' && t[1].text === '丙会话第二问' ? s.value : false;
+    }, 8_000);
+    ok(Boolean(rescope), 'switch clears the registry: reused row ids pick up the NEW session texts', rescope);
+    const rerender = await waitFor(async () => {
+      const s = await c.evalJson(`(function(){
+        var pop = document.getElementById('zprism-wb-outline');
+        if (!pop || pop.style.display !== 'block') return null;
+        var items = pop.querySelectorAll('.zp-w-item');
+        return { n: items.length, texts: Array.prototype.map.call(items, function (el) { return el.querySelector('.zp-w-t').textContent; }),
+          count: document.getElementById('zp-w-count').textContent };
+      })()`);
+      return s.value && s.value.n === 2 && s.value.texts.join('|') === '丙会话第一问|丙会话第二问' ? s.value : false;
+    }, 8_000);
+    ok(Boolean(rerender), 'open outline re-renders on switch (stale list never stays on screen)', rerender);
+    const jumped = await c.evalJson(`(function(){
+      var hit = window.__zprism.wb.jumpTo(2);
+      var bubble = document.querySelector('#zp-sft-conv [data-row-id="2"] [data-v4-user-input-bubble]');
+      return { hit: hit, text: bubble ? bubble.textContent : null, pulsed: !!(bubble && bubble.hasAttribute('data-zprism-pulse')) };
+    })()`);
+    ok(jumped.value?.hit === true && jumped.value?.text === '丙会话第二问' && jumped.value?.pulsed === true,
+      'click-jump lands on the focused session row matching the entry', jumped.value);
+    await c.evalJson(`(function(){
+      window.__zprism.wb.outline(false);
+      var conv = document.getElementById('zp-sft-conv'); if (conv) conv.remove();
+      document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_B)});
+      return true;
+    })()`);
 
     // home screen: attribute gone → getSessionId null
     await c.evalJson(`document.querySelector('[data-testid="v4-session-pane-workspace-main"]').removeAttribute('data-session-id')`);

@@ -244,7 +244,18 @@ try {
   ok(markProbe && !markProbe.err && markProbe.chips === 1 && /^#1 00:00\.5/.test(markProbe.label)
     && Math.abs(markProbe.t - 0.5) < 0.05, 'marker chip added + seeks', markProbe);
 
-  // scrub: pointerdown at 50% of the canvas
+  // scrub: pointerdown at 50% of the canvas. The <audio> element's duration
+  // stays null until its metadata parses — the offline peaks decode paints
+  // the canvas earlier, so under machine load the old immediate probe raced
+  // metadata (intermittent dur:null FAIL); gate on metadata first, exactly
+  // like the video stage below.
+  await until(async () => {
+    const p = await ev(`(function(){
+      var au = document.querySelector('audio.wb-audio-ctl');
+      return au ? { dur: au.duration, rs: au.readyState } : null;
+    })()`, 'audio meta');
+    return p && isFinite(p.dur) && p.dur > 1 ? p : null;
+  }, { label: 'audio metadata loaded' });
   const scrubProbe = await ev(`(function(){
     var cv = document.querySelector('.wb-wave-canvas');
     var au = document.querySelector('audio.wb-audio-ctl');

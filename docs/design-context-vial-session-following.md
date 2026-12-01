@@ -56,6 +56,7 @@
 
 ### 2.3 顺带发现(备用信号,不采用)
 
+- **`[data-testid="v4-session-title"]` 不能当会话身份**(v0.11.1 修复 outline 串台时发现):该节点在当前宿主构建中**存在但文本渲染为空**,任何会话读到的都是 `''`——工作台 outline 曾以 title 文本作会话 key,导致 `wbTurns` 跨切换不清空、`data-row-id`(每会话独立小整数)复用时新会话文案被上一会话条目遮蔽。会话身份唯一可信锚点是 `data-session-id`;
 - React Fiber 树有 `activeSessionId` / `activeTaskId` / `sessionKey` 等属性(step≈83 的 workspace 级组件),可作为 DOM 属性失效时的备选,但脆弱性高于原生 DOM 属性,不作主路径;
 - `localStorage` 有按 workspace 的 `zcode-v4-last-session:v1:<path>` 键,但它是「该 workspace 上次会话」而非「当前正在查看」,口径不符;
 - `session_runtime_presence` 每行含 `process_id`,未来多窗口归属判定可用(见 §5.4)。

@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.11.0';
+  var PRISM_VERSION = '0.11.1';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -1767,6 +1767,11 @@ var zpBootMain = function () {
     if (sid === zpSessionId) return;
     zpSessionId = sid;
     zpSessionPull(); // fast path; daemon per-target push is the fallback
+    // the workbench outline re-scopes on the same signal: its own observer
+    // watches childList only, so an attribute-only switch (rows swapped in
+    // the same React commit as the flip, or an empty session with no rows to
+    // mount) would otherwise leave the previous session's turns registered
+    wbScheduleHarvest();
   }
   function zpOnSessionAttr() {
     if (zpStale()) return; // stale generation: its observer never disconnects, so just go inert
@@ -1870,8 +1875,19 @@ var zpBootMain = function () {
   function wbConv() { return document.querySelector('[data-testid="conversation"]'); }
   function wbTimeline() { return document.querySelector('[data-testid="v4-timeline"]'); }
   function wbSessionKey() {
+    /* Session identity = the pane's data-session-id (v0.11.1: same anchor the
+     * vial follows; probe-verified 2026-12-02 — exactly one live node, flips
+     * on switch). The title testid is NOT an identity: the current host build
+     * renders it empty, so every session keyed '' and wbTurns never cleared
+     * across switches — the outline mixed sessions and jumps landed on
+     * foreign turns whose data-row-id collided (row ids are per-conversation,
+     * so the stale entry even shadowed the new session's turn). Title text
+     * stays a fallback for hosts without the pane attribute. */
+    var el = document.querySelector('[data-session-id]');
+    var sid = el ? el.getAttribute('data-session-id') : null;
+    if (sid) return 'sid:' + sid;
     var t = document.querySelector('[data-testid="v4-session-title"]');
-    return t ? String(t.textContent || '') : '';
+    return t ? 'title:' + String(t.textContent || '') : '';
   }
 
   /* One shared CSSStyleSheet adopted into every diffs-container shadow
@@ -1981,7 +1997,11 @@ var zpBootMain = function () {
     var conv = wbConv();
     if (!conv) return;
     var key = wbSessionKey();
-    if (key !== wbConvKey) { wbConvKey = key; wbTurns.clear(); wbLastJumpId = null; }
+    var switched = false;
+    if (key !== wbConvKey) {
+      switched = wbConvKey !== null; // the very first harvest only primes the key
+      wbConvKey = key; wbTurns.clear(); wbLastJumpId = null;
+    }
     var rows = conv.querySelectorAll('[data-testid^="v4-row-"][data-row-id]');
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -2004,6 +2024,13 @@ var zpBootMain = function () {
     wbSyncCodeBlocks(conv);
     var trig = document.getElementById('zprism-wb-trigger');
     if (trig) trig.style.display = wbTurns.size ? '' : 'none';
+    if (switched) {
+      // a switch mid-viewing must not leave the previous session's list on
+      // screen: the popup only re-renders on open/filter otherwise, and a
+      // stale item's click would land on a foreign row (or nowhere)
+      var popOpen = document.getElementById('zprism-wb-outline');
+      if (popOpen && popOpen.style.display === 'block') wbRenderList();
+    }
   }
   function wbScheduleHarvest() {
     if (zpStale()) return; // a same-version older closure must never harvest

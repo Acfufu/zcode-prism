@@ -14,6 +14,19 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.11.1] - 2026-12-02
+
+### 修复 — 工作台 OUTLINE 会话串台（outline 加入会话跟随）
+
+- **症状**：左侧 OUTLINE 把不同会话的用户轮次混在一起（如 zcode-prism 会话与 其他项目会话的提问交错同列），点击条目跳不到正确位置——要么落在当前会话的另一条消息上，要么四处滚跳找不到行。
+- **根因**（2026-12-02 活体 CDP 探针）：outline 的会话身份取自 `[data-testid="v4-session-title"]` 的**文本**，而当前宿主构建该节点存在但渲染为空 → 所有会话 key 同为 `''` → `wbHarvest` 的 `key !== wbConvKey` 永不成立，`wbTurns` 跨会话切换**永不清空**；而 `data-row-id` 是**每会话独立**的小整数，新会话复用 id 1..n 的行被 `wbTurns.has(id)` 拦下，注册表里挂的仍是上一会话的文案（试管 v0.11.0 已改用 `data-session-id`，outline 未跟上——两条同源信号只改了一条）。
+- **修复**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.11.1`）：
+  1. `wbSessionKey()` 改读 pane 原生 `data-session-id`（与 v0.11 试管同源锚点：页面内恰一个活节点、切换即翻转），title 文本仅作无 sid 宿主的回退，key 加 `sid:` / `title:` 前缀防两类来源混同；
+  2. `zpOnSessionCheck()`（属性翻转去抖回调）顺带调度 wb 收割——wb 自身观察器只盯 childList，纯属性翻转（空会话切换、行替换与翻转入同一 React commit）也要触发重收割；
+  3. 检测到会话切换时若 outline 弹层开着，收割末尾强制重渲染列表——上一会话的串台列表不再停留在屏上（旧列表条目点击只会空跳：id 已不在注册表）。
+- **套件加固**（[app/tools/omni-viewer-test.mjs](app/tools/omni-viewer-test.mjs)）：波形 scrub 断言先等 `<audio>` metadata（`duration` 就绪）再发——离线 peaks 解码先于 media metadata 解析完成画布即已着色，机器负载下旧立即探针间歇 `dur:null` FAIL；补 metadata 门后 3 连跑 21/21 确认消除。
+- **测试与验证**：[session-follow-test.mjs](app/tools/session-follow-test.mjs) **26/26**（新增 5 条 outline 跟随断言：注册表按当前会话 prime、弹层列出当前会话轮次、**切换清空注册表且新会话复用同 row id 时取新会话文案**（复刻活体故障：同 id、换文案）、开着弹层切换强制重渲染、click-jump 脉冲落在当前会话对应行；判别性回退验证：还原旧 title-text identity 恰 2 FAIL）；离线 10 套全绿（2026-12-02，合计 **407/407**）：`session-follow` **26**、`data-plane` **65**、`omni-gateway` **86**、`thought-gateway` **65**、`static-ratchet` **44**、`sandbox` **29**、`window-filter` **20**、`persist-orphan` **39**、`omni-viewer` **21**、`relaunch-guard` **12**
+
 ## [0.11.0] - 2026-12-02
 
 ### 新增 — 上下文试管会话跟随（`data-session-id` 直读 + 空会话预填充语义）
