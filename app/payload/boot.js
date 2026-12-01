@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.12.3';
+  var PRISM_VERSION = '0.12.4';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -559,9 +559,8 @@ var zpBootMain = function () {
       expandTitle: 'expand',
       waitData: 'waiting for data…',
       noData: 'no data',
-      openUsageTitle: 'open official usage console',
-      quotaRowUsedTitle: 'used quota · open official usage console',
-      quotaRowRemTitle: 'remaining quota · open official usage console',
+      quotaRowUsedTitle: 'used quota',
+      quotaRowRemTitle: 'remaining quota',
       row5h: '5H',
       rowWeek: 'WEEK',
       rowMcp: 'MCP DAY',
@@ -639,9 +638,8 @@ var zpBootMain = function () {
       expandTitle: '展开',
       waitData: '等待数据…',
       noData: '暂无数据',
-      openUsageTitle: '打开官方用量控制台',
-      quotaRowUsedTitle: '正计（已用额度）· 打开官方用量控制台',
-      quotaRowRemTitle: '倒计（剩余额度）· 打开官方用量控制台',
+      quotaRowUsedTitle: '正计（已用额度）',
+      quotaRowRemTitle: '倒计（剩余额度）',
       row5h: '5小时',
       rowWeek: '每周',
       rowMcp: 'MCP 今日',
@@ -797,7 +795,7 @@ var zpBootMain = function () {
       : (fmt(st.used) + '/' + fmt(st.limit));
     var title = isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle');
     var sub = resetAt ? '<div class="zp-sub">' + fmtReset(resetAt) + '</div>' : '';
-    return '<div class="zp-row zp-link" data-zp-quota-kind="' + kind + '" data-zp-quota-mode="' + quotaMode + '" title="' + title + '">' +
+    return '<div class="zp-row" data-zp-quota-kind="' + kind + '" data-zp-quota-mode="' + quotaMode + '" title="' + title + '">' +
       '<div class="zp-lab"><span>' + labelHtml + '</span><span class="zp-val">' + valText + '</span></div>' +
       '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>' +
       sub + '</div>';
@@ -991,8 +989,6 @@ var zpBootMain = function () {
       '#zprism-hud .zp-eff:hover .zp-eff-val{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}' +
       '#zprism-hud .zp-eff-val{font-weight:700}' +
-      '#zprism-hud .zp-link{cursor:pointer}' +
-      '#zprism-hud .zp-link:hover .zp-lab span:first-child{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;width:max-content;padding:6px 8px;' +
       'display:grid;gap:4px;border-radius:8px;font-weight:400;letter-spacing:normal;' +
       'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
@@ -1061,10 +1057,10 @@ var zpBootMain = function () {
       }
     });
 
-    /* quota rows open the official usage console in the system browser
-     * (renderer window.open → host's window-open handler → openExternal) */
+    /* v0.12.4: quota/reset rows are display-only — the browser jump is cut to
+     * avoid a second reset entry beside the host's native quota panel; the
+     * vial popover link + openUsage API remain the explicit console entries */
     hud.querySelector('#zp-body').addEventListener('click', function (e) {
-      if (e.target.closest('.zp-link')) window.__zprism.openUsage();
       if (e.target.closest('#zp-eff')) {
         var api = window.__zprism;
         if (api && api.effort) api.effort.cycle();
@@ -1139,7 +1135,7 @@ var zpBootMain = function () {
     var body = document.getElementById('zp-body');
     if (!body) return;
     var html = [];
-    var rowOpen = '<div class="zp-row zp-link" title="' + uiT('openUsageTitle') + '">';
+    var rowOpen = '<div class="zp-row">';
     var q = d.quota || {};
     var rst = (d && 'reset' in d) ? d.reset : resetData;
     var pill5h = (rst && rst.fiveHour > 0)

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // uitest-v03.mjs — drive the injected prism payload over CDP and verify the
 // v0.3 features: per-scope theme presets (follow-system switch between
-// presets), quota-row → official usage console link, context vial (mount,
+// presets), quota-row display-only (v0.12.4 cut the browser jump; openUsage
+// API remains for the vial link), context vial (mount,
 // composer dock / HUD fallback dock, popover, threshold colors), legacy
 // theme migration, and unmount→fresh-boot survivability. Screenshots into
 // $ZPRISM_TEST_ROOT/logs/. Payload-state only; restores everything it
@@ -118,22 +119,22 @@ const preObj = JSON.parse(pre);
   check('unknown preset falls back to prism', r.value === '{"dark":"prism","light":"prism"}', String(r.value ?? r.error));
 }
 
-// 8. quota rows open the official usage console
+// 8. quota rows are display-only (v0.12.4 cut the browser jump — reset/usage
+//    live in the host's native quota panel); openUsage API remains
 {
   await ev(`window.__zprism.setData({ quota: { fiveHour: { used: 12, limit: 100, resetAt: ${Date.now() + 3600_000} } }, ts: ${Date.now()} })`);
   await sleep(100);
   const n = await ev('document.querySelectorAll("#zp-body .zp-link").length');
-  check('quota row rendered as link', n.value === 1, String(n.value ?? n.error));
+  check('quota row rendered without link affordance', n.value === 0, String(n.value ?? n.error));
   const stub = await ev(`(function(){
     window.__zpOpenCalls = [];
     window.__zpRealOpen = window.open;
     window.open = function(u, t) { window.__zpOpenCalls.push(String(u) + "|" + String(t)); return null; };
-    document.querySelector("#zp-body .zp-link").click();
-    return window.__zpOpenCalls[0] || "none";
+    document.querySelector("#zp-body .zp-row").click();
+    return window.__zpOpenCalls.length;
   })()`);
   await ev('window.open = window.__zpRealOpen; delete window.__zpRealOpen;');
-  check('row click → official usage console (blank target)',
-    stub.value === `${USAGE_URL}|_blank`, String(stub.value ?? stub.error));
+  check('row click does not open any browser URL', stub.value === 0, String(stub.value ?? stub.error));
   const api = await ev('window.__zprism.openUsage()');
   check('openUsage API returns the console URL', api.value === USAGE_URL, String(api.value ?? api.error));
 }
@@ -174,7 +175,9 @@ const preObj = JSON.parse(pre);
 {
   await ev('document.getElementById("zprism-vial").click()');
   await sleep(150);
-  const open = await ev('(function(){ var p = document.getElementById("zprism-vial-pop"); return p && p.style.display === "block" ? { hasCtx: p.textContent.indexOf("CONTEXT") >= 0, hasLink: !!p.querySelector("#zp-v-usage") } : null; })()');
+  // v0.12.3 bilingual i18n: popover head is 'CONTEXT' (en) or '上下文' (zh) —
+  // assert the gem head structurally and accept either locale's text
+  const open = await ev('(function(){ var p = document.getElementById("zprism-vial-pop"); return p && p.style.display === "block" ? { hasCtx: !!p.querySelector(".zp-v-head") && /CONTEXT|上下文/.test(p.textContent), hasLink: !!p.querySelector("#zp-v-usage") } : null; })()');
   check('vial click opens breakdown popover', open.value && open.value.hasCtx && open.value.hasLink, JSON.stringify(open.value ?? open.error));
   await shot('vial-popover');
   await ev('document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}))');

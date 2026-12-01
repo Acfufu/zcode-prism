@@ -100,7 +100,7 @@ app/
 ├── tools/probe-v093-accept.mjs    # (v0.9.3)活页全模块验收探针 10 项(版本/模块/GL 试管/wb 停靠/omni meta 含 wsRoot 不透 token)
 ├── tools/probe-wb43-cleanup.mjs   # (v0.9.3)幂等夹具残留清理探针(v043 崩溃夹具残留自愈)
 ├── tools/uitest-v02.mjs           # v0.2 时代 16 项 UI 回归(v0.8.1 已现代化:双键真源 + 结构不变式)
-├── tools/uitest-v03.mjs           # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/官方跳转/试管停靠与浮层/阈值色/环境自适应)
+├── tools/uitest-v03.mjs           # 对活实例跑 24 项 UI 回归(双作用域跟随/迁移/配额行纯展示(0.12.4 跳转已裁撤)/试管停靠与浮层/阈值色/环境自适应)
 ├── tools/uitest-v04.mjs           # 对活实例跑 19 项工作台回归(预清扫/注册表/大纲/跳转/pulse/composer 守卫/折叠条/unmount shadow 清扫/重挂重建)
 ├── tools/uitest-v043.mjs          # 对活实例跑 27 项加固回归(预清扫/签名记忆/折叠抗 harvest/阈值 API+步进器/aria 融合)
 ├── tools/uitest-v044.mjs          # 对活实例跑 15 项 EFFORT 回归(aria↔get 契约/原型 setter 落档/别名/click 循环/无档位隐藏与恢复/还原)

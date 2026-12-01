@@ -14,6 +14,17 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.12.4] - 2026-12-02
+
+### 移除 — HUD 配额/重置行的浏览器跳转（避免与宿主原生重置入口歧义）
+
+- **背景**：PRISM HUD 的 5H/WEEK/MCP/重置卡区域整行可点，点击经 `window.open` → 宿主 openExternal 打开 `https://z.ai/manage-apikey/subscription`——但宿主 ZCode 自带原生额度面板（含重置卡原位消费），浏览器跳转构成第二个语义含混的重置入口（胶囊 `↺ n` 看似重置按钮，实际只是开网页）。2026-12-02 已逆向确认原生直连 API 契约（`POST /api/v1/coding-plan/reset/use` 等，双凭据与 PRISM 现有 `/reset/status` 同构），直连重置作为后续候选，本期先裁撤跳转。
+- **移除**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.12.4`）：
+  1. 配额行 / RESET 回退行去掉 `zp-link` 类与 `cursor:pointer`/hover 高亮 CSS——HUD 配额区改为纯展示，重置卡胶囊仍展示张数与到期（只读口径不变）；
+  2. `#zp-body` 点击委托删去 `.zp-link → openUsage()` 分支（`#zp-eff` 精力档轮换保留）；
+  3. i18n 行 title 去掉「打开官方用量控制台」承诺（en/zh 同步），`openUsageTitle` 键随用点消亡移除；试管浮层的「官方用量控制台 ↗」显式链接与 `__zprism.openUsage()` API 保留（无歧义的显式入口）。
+- **套件**：[uitest-v03.mjs](app/tools/uitest-v03.mjs) 第 8 节反转为无跳转断言（行无链接可供性、行点击零 `window.open`、API 仍返 URL），总项数 24 不变；第 11 节弹层断言修掉 v0.12.3 双语化遗留的英文字面量（`indexOf("CONTEXT")` → 结构断言 `.zp-v-head` + `/CONTEXT|上下文/`）——活体 ZH 模式下旧断言必 FAIL，非本期回归。
+
 ## [0.11.1] - 2026-12-02
 
 ### 修复 — 工作台 OUTLINE 会话串台（outline 加入会话跟随）
