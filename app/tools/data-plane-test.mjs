@@ -741,9 +741,14 @@ try {
   console.log('11. Usage console link region resolution:');
   const cachePath = join(workDir, 'coding-plan-cache.json');
   process.env.ZPRISM_CODING_PLAN_CACHE = cachePath;
+  // monotonic mtime bumps: two writes can land in the same wallclock
+  // millisecond (and symmetric payloads share size), which would defeat the
+  // path+mtime+size hot-reload key with a false "unchanged"
+  let cacheSeq = 0;
   const writeCache = (obj) => {
     writeFileSync(cachePath, JSON.stringify(obj));
-    const t = Date.now() / 1000 + 100;
+    cacheSeq += 1000;
+    const t = Date.now() / 1000 + cacheSeq;
     utimesSync(cachePath, t, t);
   };
   rmSync(cachePath, { force: true });
@@ -779,6 +784,106 @@ try {
     'garbled cache fails closed to bigmodel');
   delete process.env.ZPRISM_CODING_PLAN_CACHE;
   resetDataPlaneForTest();
+
+  /* ---- 12. Region-family credentials & monitor origin (v0.13.0) ---------- */
+  console.log('12. Region-family credentials & monitor origin:');
+  const cachePath12 = join(workDir, 'coding-plan-cache-12.json');
+  process.env.ZPRISM_CODING_PLAN_CACHE = cachePath12;
+  let cacheSeq12 = 60_000; // offset from §11's bumps; monotonic per write
+  const writeCache12 = (obj) => {
+    writeFileSync(cachePath12, JSON.stringify(obj));
+    cacheSeq12 += 1000;
+    const t = Date.now() / 1000 + cacheSeq12;
+    utimesSync(cachePath12, t, t);
+  };
+  const bmCache = () => ({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'available' },
+    'builtin:zai-coding-plan': { status: 'unavailable', reason: 'coding_plan_not_entitled' },
+  } } });
+  const zaiCache = () => ({ version: 1, entryStatus: { items: {
+    'builtin:bigmodel-coding-plan': { status: 'unavailable', reason: 'coding_plan_not_entitled' },
+    'builtin:zai-coding-plan': { status: 'available' },
+  } } });
+  const writeCredsBoth = (bmKey, bmJwt, zaiKey, zaiJwt) => {
+    writeFileSync(cfgPath, JSON.stringify({ provider: {
+      'builtin:bigmodel-coding-plan': { options: { apiKey: bmKey } },
+      'builtin:bigmodel-start-plan': { options: { apiKey: bmJwt } },
+      'builtin:zai-coding-plan': { options: { apiKey: zaiKey } },
+      'builtin:zai-start-plan': { options: { apiKey: zaiJwt } },
+    } }));
+    const t = Date.now() / 1000 + 400;
+    utimesSync(cfgPath, t, t);
+  };
+  const monitorBody = () => ({ ok: true, status: 200, json: async () => ({
+    data: { limits: [{ unit: 3, number: 5, currentValue: 10, usage: 100, nextResetTime: BASE_NOW + 3600_000 }] },
+  }) });
+  const mcpBody = () => ({ ok: true, status: 200, json: async () => ({
+    data: { total_usage: { used: 3, limit: 50 }, next_refresh_at: Math.floor(BASE_NOW / 1000) + 3600 },
+  }) });
+  let monReq = null;
+  let monStatus = 200;
+  setFetchImpl(async (url, init) => {
+    const u = String(url);
+    if (u.includes('/api/v1/mcp/usage')) return mcpBody(); // separate lane; monReq tracks monitor only
+    monReq = { url: u, auth: init?.headers?.Authorization || null };
+    return monStatus === 200 ? monitorBody() : { ok: false, status: monStatus };
+  });
+
+  // (a) bigmodel entitlement -> bigmodel keys & origin
+  writeCredsBoth('key-bm-1', 'jwt-bm-1', 'key-zai-1', 'jwt-zai-1');
+  writeCache12(bmCache());
+  resetDataPlaneForTest();
+  const mp1 = await fetchMonitorPool();
+  ok(resolveRegion() === 'bigmodel' && mp1.fiveHour?.used === 10 &&
+     monReq.url === 'https://open.bigmodel.cn/api/monitor/usage/quota/limit' && monReq.auth === 'key-bm-1',
+    'bigmodel family: bigmodel keys hit open.bigmodel.cn monitor', monReq);
+
+  // (b) region flip with UNCHANGED config file (stale-cache regression):
+  // entitlement cache bump alone must swap key family immediately
+  writeCache12(zaiCache());
+  const mp2 = await fetchMonitorPool();
+  const creds2 = credentials();
+  ok(creds2.region === 'zai' && creds2.apiKey === 'key-zai-1' &&
+     monReq.url === 'https://z.ai/api/monitor/usage/quota/limit' && monReq.auth === 'key-zai-1',
+    'region flip with untouched config swaps family immediately (no stale creds)', { monReq, region: creds2.region, apiKey: creds2.apiKey });
+
+  // (c) 401 freeze on bigmodel auto-unfreezes after region flip (fingerprint change)
+  resetDataPlaneForTest();
+  writeCache12(bmCache());
+  monStatus = 401;
+  const qF12 = await fetchQuota();
+  ok(/monitor HTTP 401/.test(qF12.errors?.monitor || ''), 'bigmodel monitor 401 surfaces raw error on first call', qF12.errors);
+  const qF12b = await fetchQuota();
+  ok(/paused after HTTP 401/.test(qF12b.errors?.monitor || ''), 'second call reports the frozen-source pause', qF12b.errors);
+  monStatus = 200;
+  writeCache12(zaiCache());
+  const qU12 = await fetchQuota();
+  ok(qU12.fiveHour?.used === 10 && !qU12.errors?.monitor &&
+     monReq.url === 'https://z.ai/api/monitor/usage/quota/limit',
+    'region flip auto-unfreezes monitor (new fingerprint) and hits zai origin', { errors: qU12.errors, monReq });
+
+  // (d) ZPRISM_REGION force-override beats entitlement cache
+  process.env.ZPRISM_REGION = 'bigmodel';
+  resetDataPlaneForTest();
+  const mpBig = await fetchMonitorPool();
+  ok(monReq.url === 'https://open.bigmodel.cn/api/monitor/usage/quota/limit' && monReq.auth === 'key-bm-1',
+    'ZPRISM_REGION=bigmodel forces bigmodel family despite zai-only cache', monReq);
+  process.env.ZPRISM_REGION = 'zai';
+  resetDataPlaneForTest();
+  const mpZai = await fetchMonitorPool();
+  ok(monReq.url === 'https://z.ai/api/monitor/usage/quota/limit' && monReq.auth === 'key-zai-1',
+    'ZPRISM_REGION=zai forces zai family despite bigmodel cache', monReq);
+
+  // (e) missing family keys -> family-aware fail-closed error
+  writeCreds('key-bm-only', 'jwt-bm-only', 500);
+  resetDataPlaneForTest();
+  const qMiss = await fetchQuota();
+  ok(/builtin:zai-coding-plan/.test(qMiss.errors?.monitor || '') && /builtin:zai-coding-plan/.test(qMiss.errors?.mcp || ''),
+    'zai family without zai keys fails closed with family-aware error', qMiss.errors);
+  delete process.env.ZPRISM_REGION;
+  delete process.env.ZPRISM_CODING_PLAN_CACHE;
+  resetDataPlaneForTest();
+  setFetchImpl(null);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

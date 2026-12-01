@@ -63,7 +63,7 @@ export function getDataPlaneStats() {
 }
 export function resetDataPlaneForTest() {
   closeUsageDb();
-  _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
+  _credsCache = { path: null, mtimeMs: -1, size: -1, region: null, value: null };
   _authFrozen.clear();
   _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
   _usageCache = null;
@@ -80,7 +80,7 @@ export function resetDataPlaneForTest() {
 
 /* ---- credentials (mtime hot-reload + 401/403 fingerprint freeze) ----- */
 
-let _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
+let _credsCache = { path: null, mtimeMs: -1, size: -1, region: null, value: null };
 const _authFrozen = new Map(); // source -> { fingerprint, status, at }
 
 function fingerprintOf(str) {
@@ -90,28 +90,34 @@ function fingerprintOf(str) {
 export function credentials() {
   const cfgPath = v2ConfigPath();
   const st = statSync(cfgPath);
+  const region = resolveRegion();
+  // region rides in the validity key: a flip with an unchanged config file
+  // (mtime untouched) must still swap the key family, not serve the stale one
   if (
     _credsCache.value &&
     _credsCache.path === cfgPath &&
+    _credsCache.region === region &&
     _credsCache.mtimeMs === st.mtimeMs &&
     _credsCache.size === st.size
   ) {
     return _credsCache.value;
   }
+  const fam = familyFor(region);
   const raw = JSON.parse(readFileSync(cfgPath, 'utf8'));
   const prov = raw?.provider || {};
-  const apiKey = prov['builtin:bigmodel-coding-plan']?.options?.apiKey;
-  const jwt = prov['builtin:bigmodel-start-plan']?.options?.apiKey;
+  const apiKey = prov[fam.codingPlan]?.options?.apiKey;
+  const jwt = prov[fam.startPlan]?.options?.apiKey;
   if (!apiKey) {
-    _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
-    throw new Error('coding-plan apiKey not found in v2 config');
+    _credsCache = { path: null, mtimeMs: -1, size: -1, region, value: null };
+    throw new Error(`coding-plan apiKey not found in v2 config (${fam.codingPlan})`);
   }
   const value = {
     apiKey,
     jwt,
+    region,
     fingerprint: fingerprintOf(`${apiKey}\0${jwt || ''}`),
   };
-  _credsCache = { path: cfgPath, mtimeMs: st.mtimeMs, size: st.size, value };
+  _credsCache = { path: cfgPath, mtimeMs: st.mtimeMs, size: st.size, region, value };
   _stats.credReloads++;
   return value;
 }
@@ -134,13 +140,15 @@ function recordAuthStatus(source, fp, status) {
 
 /* ---- quota: monitor pool (5h + weekly) ------------------------------- */
 
-const MONITOR_URL = 'https://open.bigmodel.cn/api/monitor/usage/quota/limit';
+// Same path both families (host: resolveAccountProviderQuotaUrl dispatches
+// per-family origins onto this one path); origin comes from REGION_FAMILIES.
+const MONITOR_PATH = '/api/monitor/usage/quota/limit';
 
 export async function fetchMonitorPool() {
-  const { apiKey } = credentials();
+  const { apiKey, region } = credentials();
   const fp = fingerprintOf(apiKey);
   checkAuthFreeze('monitor', fp);
-  const res = await doFetch(MONITOR_URL, {
+  const res = await doFetch(familyFor(region).monitorOrigin + MONITOR_PATH, {
     headers: { Authorization: apiKey }, // plain key, no Bearer
     signal: AbortSignal.timeout(10_000),
   });
@@ -168,8 +176,8 @@ export async function fetchMonitorPool() {
 const MCP_USAGE_URL = 'https://zcode.z.ai/api/v1/mcp/usage';
 
 export async function fetchMcpPool() {
-  const { apiKey, jwt } = credentials();
-  if (!jwt) throw new Error('start-plan JWT not found in v2 config');
+  const { apiKey, jwt, region } = credentials();
+  if (!jwt) throw new Error(`start-plan JWT not found in v2 config (${familyFor(region).startPlan})`);
   const fp = fingerprintOf(`${apiKey}\0${jwt}`);
   checkAuthFreeze('mcp', fp);
   const res = await doFetch(MCP_USAGE_URL, {
@@ -356,17 +364,41 @@ export async function fetchResetStatus() {
   }
 }
 
-/* ---- usage console link (region follows coding-plan entitlement) ----- */
+/* ---- region / account-family resolution ------------------------------ */
+
+/* Everything region-scoped hangs off one anchor: the account FAMILY the
+ * coding-plan entitlement belongs to. Region reads the host's entitlement
+ * cache (~/.zcode/v2/coding-plan-cache.json entryStatus, mtime hot-reload):
+ * bigmodel wins unless ONLY the zai coding plan is entitled, so link, keys
+ * and monitor origin always pair with where the HUD's quota comes from.
+ * Unresolvable (missing/garbled cache) → bigmodel, never throws.
+ * ZPRISM_REGION=zai|bigmodel force-overrides (single-leg live testing when a
+ * zai account becomes available). Mirrors the host's own dispatch
+ * (app.asar resolveAccountProviderQuotaUrl: Di(e) ? buildZaiQuotaUrl :
+ * buildBigModelQuotaUrl, same /api/monitor path, per-family origins). */
+export const REGION_FAMILIES = {
+  bigmodel: {
+    codingPlan: 'builtin:bigmodel-coding-plan',
+    startPlan: 'builtin:bigmodel-start-plan',
+    monitorOrigin: 'https://open.bigmodel.cn',
+  },
+  zai: {
+    codingPlan: 'builtin:zai-coding-plan',
+    startPlan: 'builtin:zai-start-plan',
+    // host resolves the zai quota origin from ZAI_* business-URL constants;
+    // unverified live until an entitled zai account exists (fail-closed via
+    // the 401/403 freeze if wrong)
+    monitorOrigin: 'https://z.ai',
+  },
+};
+
+function familyFor(region) {
+  return REGION_FAMILIES[region] || REGION_FAMILIES.bigmodel;
+}
 
 /* The HUD's "official usage console" link must open the console of the
- * account family the quota data actually belongs to. Region resolution reads
- * the host's entitlement cache (~/.zcode/v2/coding-plan-cache.json
- * entryStatus, mtime hot-reload like credentials()): bigmodel wins unless
- * ONLY the zai coding plan is entitled — mirroring credentials()/MONITOR_URL
- * anchoring, so the link always pairs with where the HUD's quota comes from.
- * Unresolvable (missing/garbled cache) → bigmodel = current data-plane
- * behavior, never throws. URLs are the host's own manage links (reverse-
- * engineered from app.asar 2026-12-02): bigmodel via
+ * account family the quota data actually belongs to. URLs are the host's own
+ * manage links (reverse-engineered from app.asar 2026-12-02): bigmodel via
  * buildBigModelCodingPlanTeamManageUrl → https://bigmodel.cn/coding-plan/
  * team/plans; zai registry literal teamCodingPlanManageUrl. */
 export const USAGE_CONSOLE_URLS = {
@@ -377,6 +409,8 @@ export const USAGE_CONSOLE_URLS = {
 let _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
 
 export function resolveRegion() {
+  const forced = String(process.env.ZPRISM_REGION || '').trim().toLowerCase();
+  if (forced === 'zai' || forced === 'bigmodel') return forced;
   const p = codingPlanCachePath();
   let st;
   try {

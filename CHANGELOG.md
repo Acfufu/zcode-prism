@@ -14,6 +14,22 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.13.0] - 2026-12-02
+
+### 新增 — 账号家族（region）贯穿：credentials 键家族 + monitor 域名区域适配
+
+- **背景**：v0.12.6 只修了控制台链接跟随；`credentials()` 仍写死读 `builtin:bigmodel-*` 两把 key、`MONITOR_URL` 仍写死 `open.bigmodel.cn`——zai-only 账号（`builtin:zai-coding-plan` entitled）的额度面完全不可用。两处本质是同一概念「账号家族」，与 host 自身的分发同构（app.asar `resolveAccountProviderQuotaUrl: Di(e) ? buildZaiQuotaUrl : buildBigModelQuotaUrl`，同路径 `/api/monitor/usage/quota/limit`、按家族 origin）。
+- **实现**（[data.mjs](app/data.mjs)，daemon 侧；payload 不动，`PRISM_VERSION` 保持 `0.12.6`）：
+  1. **家族表** `REGION_FAMILIES`（新增导出）：每家族一组 `{codingPlan, startPlan, monitorOrigin}`——bigmodel `open.bigmodel.cn`（活体验证过）；zai `https://z.ai`（按 host `ZAI_*` 业务域常量模式，**待首个 entitled zai 账号实证**，错了由既有 401/403 冻结 fail-closed）。
+  2. **credentials() 家族化**：provider id 从家族表取，返回值带 `region`；错误消息家族化（`coding-plan apiKey not found in v2 config (builtin:zai-coding-plan)`）。**缓存键掺入 region**：region 翻转而 v2 config 未动（mtime 不变）时必须立即换家族，不供旧 key——本条是本设计最容易漏的坑，立了专门回归用例。
+  3. **monitor 动态化**：`MONITOR_URL` 常量改为 `familyFor(region).monitorOrigin + MONITOR_PATH`；header 形态不变（plain key，无 Bearer）。
+  4. **冻结免费搭车**：region 翻转 → key 换 → fingerprint 变 → 既有 401/403 冻结自解，零新机制（§12 (c) 双向验证）。
+  5. **`ZPRISM_REGION=zai|bigmodel` 强制覆盖**（3 行，同 `ZPRISM_V2_CONFIG` 钩子范式）：拿到 zai 账号后可单腿实测。
+- **不变式**：双 entitled 维持 bigmodel（额度面锚定，与 v0.12.6 一条规则管三件事）；对现 bigmodel-only 用户零行为变化（同 key 同 URL）；`fetchResetStatus`/MCP 的三件套 header 不动（`zcode.z.ai` 统一网关按 JWT 分流）。
+- **测试教训**：§12 首跑三红，根因是**夹具 mtime 撞车**——两次 `writeCache` 落同一毫秒且对称 payload size 相同（均 180B），`path+mtime+size` 热载键误判「文件没变」（§11 之前能过纯属跨毫秒运气的潜在不稳定）；修法为夹具改单调递增序列号定值 bump。另 §12 (c) 断言修正：首次 401 是裸错误（`monitor HTTP 401`），冻结暂停消息（`paused after HTTP 401`）在第二次调用。
+- **套件**：[data-plane-test.mjs](app/tools/data-plane-test.mjs) 新增 §12 八断言（bigmodel 家族 / 未动 config 翻转防 stale-creds / 首次 401 裸错误 + 二次冻结消息 / 翻转自动解冻打 zai origin / env 双向强制 / 缺键家族化 fail-closed），合计 **79/79**。
+- **验证边界**：bigmodel 腿活体可全验证；zai monitor 腿（origin、header 同形性）无 entitled 账号不可实证，按 host 模式实现 + 桩断言，标注待回验。
+
 ## [0.12.6] - 2026-12-02
 
 ### 修复 — 官方用量控制台链接区域适配（bigmodel / zai）
