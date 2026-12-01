@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets, getBrowserWsUrl, sandboxIframeTargets, mainRendererPages, auxiliaryRendererPages } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
@@ -310,7 +310,7 @@ try {
   await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
   sHost.close();
   sChild.close();
-  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  await rmRf(profile); // try/catch rmSync would silently leak on ENOTEMPTY
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);

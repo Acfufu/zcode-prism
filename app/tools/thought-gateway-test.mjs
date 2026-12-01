@@ -212,7 +212,9 @@ function ok(cond, label, extra) {
   ok(boot.includes('__zp-th-cache') === false, 'no stray placeholder keys');
   const omni = readFileSync(join(APP_DIR, 'omni.mjs'), 'utf8');
   ok(omni.includes('/api/translate'), 'gateway exposes translate route');
-  ok(/OMNI_GATEWAY_VERSION = '0\.8\.0'/.test(omni), 'gateway version bumped');
+  // pinned to the release that last touched the gateway surface (0.9.0 added
+  // GET /session); bump both sides together on the next gateway change
+  ok(/OMNI_GATEWAY_VERSION = '0\.9\.0'/.test(omni), 'gateway version bumped');
 }
 
 console.log(`\n${pass} pass, ${fail} fail`);

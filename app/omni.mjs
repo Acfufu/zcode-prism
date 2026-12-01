@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { translateText, MAX_INFLIGHT } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const OMNI_GATEWAY_VERSION = '0.8.0';
+export const OMNI_GATEWAY_VERSION = '0.9.0';
 
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
@@ -269,18 +269,30 @@ function registerSandboxMount(map, rootReal) {
 }
 
 const FALLBACK_PAGE = (title, msg) =>
-  `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
+  `<!doctype html><meta charset="utf-8"><title>${fbEsc(title)}</title>` +
   `<body style="font:14px/1.6 ui-monospace,monospace;background:#101713;color:#d7e2dc;padding:40px">` +
-  `<h1 style="font-size:16px">zcode-prism omni</h1><p>${msg}</p></body>`;
+  `<h1 style="font-size:16px">zcode-prism omni</h1><p>${fbEsc(msg)}</p></body>`;
+
+/* escape for the fallback page only (renderWorkbenchHtml does its own);
+ * title/msg carry raw basenames/paths — APFS filenames may hold <>"' and
+ * this page is what gets served when the workbench renderer is unavailable */
+function fbEsc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, translate } = {}) {
+  constructor({ workbenchRenderer, translate, sessionProvider } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     this.srv = null;
     this.port = 0;
     this.baseUrl = '';
     this.sockets = new Set();
     this.renderWorkbench = workbenchRenderer || null;
+    /* per-session telemetry for the payload's fast path on session switches
+     * (v0.11): async (sessionId) => { ctx, speed, wsRoot } | null, injected
+     * daemon-side (fetchContext/fetchSpeed/fetchWorkspaceRoot with an
+     * explicit session id). null → GET /session answers 403 (feature off). */
+    this.sessionProvider = sessionProvider || null;
     /* thought-subtitle translation (v0.6): { glmApiKey, glmModel, allowMock,
      * fetchImpl? } — fetchImpl is a test seam (offline suites stub the
      * engines); production omits it and the engines use globalThis.fetch.
@@ -348,6 +360,10 @@ export class OmniGateway {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
+      // the payload fetches from the file:// renderer with a token header —
+      // CORS-gated by browsers; auth is the token (no ambient credentials),
+      // mirroring _serveFile's ACAO:* precedent
+      'Access-Control-Allow-Origin': '*',
       ...extra,
     });
     res.end(body);
@@ -360,6 +376,19 @@ export class OmniGateway {
       const host = String(req.headers.host || '').trim().toLowerCase();
       if (host !== `127.0.0.1:${this.port}` && host !== '127.0.0.1') {
         return this._json(res, 403, { ok: false, error: 'Bad host' });
+      }
+      // CORS preflight for the payload's token-headered fetches: browsers
+      // send OPTIONS without the custom header, so this sits before the
+      // auth gate; the actual request still carries the token
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, HEAD, POST',
+          'Access-Control-Allow-Headers': 'X-ZPrism-Token, Content-Type',
+          'Access-Control-Max-Age': '600',
+        });
+        res.end();
+        return;
       }
       const url = new URL(req.url, this.baseUrl || 'http://127.0.0.1');
       // sandbox mounts self-authorize via their path-carried mount token —
@@ -390,6 +419,9 @@ export class OmniGateway {
         return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION });
       }
 
+      if (route === '/session') {
+        return await this._session(req, res, url);
+      }
       if (route === '/meta') {
         return await this._meta(req, res, url);
       }
@@ -460,6 +492,30 @@ export class OmniGateway {
     } finally {
       this.thoughtInflight--;
     }
+  }
+
+  /* GET /session?sessionId=sess_… — per-session telemetry snapshot for the
+   * payload's fast path on session switches (v0.11). The provider runs
+   * daemon-side; the page only ever sees its own session's aggregates
+   * (ctx/speed/wsRoot), never db paths or ids beyond the requested one.
+   * Session ids are format-checked (sess_<uuid-ish>) — anything else is a
+   * flat 400 before the provider is touched. */
+  async _session(req, res, url) {
+    if (!this.sessionProvider) {
+      return this._json(res, 403, { ok: false, error: 'Session telemetry disabled' });
+    }
+    const sid = String(url.searchParams.get('sessionId') || '').trim();
+    if (!/^sess_[A-Za-z0-9-]{6,80}$/.test(sid)) {
+      return this._json(res, 400, { ok: false, error: 'Bad sessionId' });
+    }
+    let snap;
+    try {
+      snap = await this.sessionProvider(sid);
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Snapshot failed' });
+    }
+    if (!snap) return this._json(res, 404, { ok: false, error: 'No snapshot' });
+    return this._json(res, 200, { ok: true, ctx: snap.ctx || null, speed: snap.speed || null, wsRoot: snap.wsRoot || null });
   }
 
   async _meta(req, res, url) {

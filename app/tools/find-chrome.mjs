@@ -1,7 +1,7 @@
 // find-chrome.mjs — cross-platform Headless Chrome / Chromium binary discovery
 // and launch-argument helper for offline CDP test suites (macOS + Linux CI).
 // Pure Node standard library; zero subprocess spawning.
-import { accessSync, constants, existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, rmSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 function isExecutable(p) {
@@ -82,4 +82,17 @@ export function chromeHeadlessArgs(profileDir, extraArgs = []) {
 /** True when running inside CI where silently skipping Headless Chrome is forbidden. */
 export function isCiEnvironment() {
   return process.env.CI === 'true' || process.env.CI === '1' || process.env.GITHUB_ACTIONS === 'true';
+}
+
+/**
+ * rmSync with patience: a SIGKILL'd Chrome keeps writing its profile for a
+ * beat, so an immediate rmSync races into ENOTEMPTY and either aborts the
+ * whole run (bare call, seen live 2026-12-02) or leaks the temp dir (try/
+ * catch call). All suite cleanups of Chrome profiles go through this.
+ */
+export async function rmRf(p) {
+  for (let i = 0; i < 6; i++) {
+    try { rmSync(p, { recursive: true, force: true }); return; } catch { await new Promise((r) => setTimeout(r, 300)); }
+  }
+  console.warn(`rmRf: gave up removing ${p} after 6 retries (~1.8s) — temp dir left behind`);
 }

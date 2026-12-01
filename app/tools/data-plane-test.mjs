@@ -32,6 +32,7 @@ const {
   fetchUsage,
   fetchContext,
   fetchSpeed,
+  fetchWorkspaceRoot,
   dbStamp,
   closeUsageDb,
   isUsageDbOpen,
@@ -637,6 +638,104 @@ try {
     'structured schedule/models override & null-removal behave deterministically',
     { mCustomSched, mRemoved });
 
+  /* ---- 10. Session following (v0.11): explicit-session picks ------------- */
+  console.log('10. session following (explicit sessionId):');
+  resetDataPlaneForTest();
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('DELETE FROM model_usage').run();
+  writer.prepare('DELETE FROM session').run();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_aaaa-1111', null, '/tmp/ws-a', BASE_NOW);
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_bbbb-2222', null, '/tmp/ws-b', BASE_NOW - 1000);
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_empty-3333', null, '/tmp/ws-empty', BASE_NOW - 2000);
+  const insertRow = (r) => insertUsage({
+    session_id: r.sid,
+    query_source: r.src || 'main_turn',
+    started_at: BASE_NOW + r.t,
+    first_token_at: BASE_NOW + r.t + 100,
+    completed_at: BASE_NOW + r.t + 600,
+    time_to_first_token_ms: 100,
+    input_tokens: r.in,
+    output_tokens: r.out || 50,
+    model_id: r.model || 'GLM-5.3-Flash',
+  });
+  // sess_aaaa: an old big turn, then a NEWER ~235-token session_title row —
+  // the title call must never read as fill (v0.10.2 regression guard)
+  insertRow({ sid: 'sess_aaaa-1111', t: -10_000, in: 400_000, out: 4_000 });
+  insertRow({ sid: 'sess_aaaa-1111', t: -5_000, in: 235, out: 16, src: 'session_title' });
+  // sess_bbbb: a turn, then a NEWER completed compact row — compacted state
+  insertRow({ sid: 'sess_bbbb-2222', t: -20_000, in: 100_000, out: 1_000 });
+  insertRow({ sid: 'sess_bbbb-2222', t: -2_000, in: 237_000, out: 5_000, src: 'compact' });
+
+  const ctxA = fetchContext('sess_aaaa-1111');
+  ok(ctxA && !ctxA.empty && ctxA.tokens === 404_000 && ctxA.sessionId === 'sess_aaaa-1111',
+    'fetchContext(sid) picks that session latest main_turn (title row excluded)', ctxA);
+  ok(ctxA.compacted === false, 'fetchContext(sid) not compacted when main_turn is newest', ctxA);
+
+  const ctxB = fetchContext('sess_bbbb-2222');
+  ok(ctxB && ctxB.empty === true && ctxB.compacted === true && ctxB.tokens === 0
+     && ctxB.capacity > 0 && ctxB.model === 'GLM-5.3-Flash',
+    'fetchContext(sid) returns compacted empty snapshot when compact row is newest', ctxB);
+
+  const ctxEmpty = fetchContext('sess_empty-3333');
+  ok(ctxEmpty && ctxEmpty.empty === true && ctxEmpty.compacted === false && ctxEmpty.tokens === 0
+     && ctxEmpty.capacity === 0 && ctxEmpty.sessionId === 'sess_empty-3333',
+    'fetchContext(sid) returns empty snapshot for a brand-new session', ctxEmpty);
+
+  // a compact-only session (no main_turn at all) reads as compacted
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_cccc-4444', null, '/tmp/ws-c', BASE_NOW - 3000);
+  insertRow({ sid: 'sess_cccc-4444', t: -1_000, in: 50_000, out: 800, src: 'compact' });
+  const ctxC = fetchContext('sess_cccc-4444');
+  ok(ctxC && ctxC.empty === true && ctxC.compacted === true,
+    'fetchContext(sid) compact-only session reads as compacted', ctxC);
+
+  // explicit sid beats presence: no live rows at all, per-session still resolves
+  const spdA = fetchSpeed('sess_aaaa-1111');
+  ok(spdA.sessionId === 'sess_aaaa-1111' && spdA.sampleCount === 1,
+    'fetchSpeed(sid) scopes samples to the explicit session', spdA);
+  const spdEmpty = fetchSpeed('sess_empty-3333');
+  ok(spdEmpty.sessionId === 'sess_empty-3333' && spdEmpty.sampleCount === 0 && spdEmpty.sessionAvgTps === null,
+    'fetchSpeed(sid) returns zero-sample snapshot for empty session', spdEmpty);
+
+  // wsRoot per session; the single-slot cache is sid-guarded (A → B → A
+  // inside TTL must never serve B's root for A — cross-session pollution is
+  // the failure mode this pins, not TTL hit-rate)
+  const wsA1 = fetchWorkspaceRoot('sess_aaaa-1111');
+  const wsB1 = fetchWorkspaceRoot('sess_bbbb-2222');
+  const wsA2 = fetchWorkspaceRoot('sess_aaaa-1111');
+  ok(wsA1 === '/tmp/ws-a', 'fetchWorkspaceRoot(sid) resolves the session own directory', wsA1);
+  ok(wsB1 === '/tmp/ws-b', 'fetchWorkspaceRoot(sid) resolves a different session directory', wsB1);
+  ok(wsA2 === '/tmp/ws-a', 'fetchWorkspaceRoot(sid) cache does not cross sessions', wsA2);
+
+  // legacy global fallback still works (presence empty → global latest row)
+  const ctxGlobal = fetchContext();
+  ok(ctxGlobal && ctxGlobal.sessionId === 'sess_aaaa-1111' && ctxGlobal.tokens === 404_000,
+    'fetchContext() without sid keeps the global fallback pick', ctxGlobal);
+
+  // watermark must see an in-place completion UPDATE: rows INSERT as
+  // status='running' (zeroed tokens) and complete via UPDATE — rowid and
+  // COUNT never move then, so a bare-rowid watermark would freeze the
+  // caches on a session's last turn (live pattern, design doc §4.2)
+  insertRow({ sid: 'sess_aaaa-1111', t: -500, in: 10_000, out: 0 });
+  writer.prepare(`UPDATE model_usage SET status = 'running', completed_at = NULL,
+                     input_tokens = 0, output_tokens = 0 WHERE session_id = 'sess_aaaa-1111'
+                     AND id = (SELECT id FROM model_usage WHERE session_id = 'sess_aaaa-1111'
+                                ORDER BY started_at DESC LIMIT 1)`).run();
+  const spdPre = fetchSpeed('sess_aaaa-1111');
+  ok(spdPre.sampleCount === 1, 'running rows are not speed samples', spdPre);
+  writer.prepare(`UPDATE model_usage SET status = 'completed', completed_at = ?,
+                     input_tokens = 60_000, output_tokens = 1_000
+                   WHERE session_id = 'sess_aaaa-1111'
+                     AND id = (SELECT id FROM model_usage WHERE session_id = 'sess_aaaa-1111'
+                                ORDER BY started_at DESC LIMIT 1)`).run(BASE_NOW + 100); // 600ms gen, above the 200ms sample floor
+  const spdPost = fetchSpeed('sess_aaaa-1111');
+  ok(spdPost.sampleCount === 2,
+    'in-place completion UPDATE invalidates the speed cache (composite watermark)', spdPost);
+
+  resetDataPlaneForTest();
   setFetchImpl(null);
   setNowFn(null);
   closeUsageDb();

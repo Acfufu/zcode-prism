@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.10.2';
+  var PRISM_VERSION = '0.11.0';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -827,7 +827,7 @@ var zpBootMain = function () {
         '<div class="zp-sub">cache ' + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + ' req</div></div>');
       if (u.models && u.models.length) {
         var tops = u.models.slice(0, 3).map(function (m) {
-          return m.model.replace(/^.*\//, '') + ' ×' + m.count;
+          return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
         }).join(' · ');
         html.push('<div class="zp-sub">' + tops + '</div>');
       }
@@ -1476,6 +1476,7 @@ var zpBootMain = function () {
       'background:rgba(127,127,127,.18);border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent);' +
       'overflow:hidden;transition:height .15s ease}' +
       '#zprism-vial:hover{border-color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-vial.zp-vial-empty{opacity:.55}' +
       '#zprism-vial .zp-vfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
       'background:var(--color-brand,#2dd4bf);border-radius:0 0 4px 4px;transition:height .3s ease}' +
       '#zprism-vial canvas{display:none}' +
@@ -1553,14 +1554,23 @@ var zpBootMain = function () {
     var pct = ctxPct(ctxData);
     var fill = v.querySelector('.zp-vfill');
     var col = ctxColor(pct);
-    fill.style.height = Math.max(1.5, pct) + '%';
-    fill.style.background = col || 'var(--color-brand,#2dd4bf)';
-    v.title = 'context ' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
+    if (ctxData.empty) {
+      // brand-new (or just-compacted) session: no completed turn to measure —
+      // show a dormant vial instead of another session's fill
+      v.classList.add('zp-vial-empty');
+      fill.style.height = '0%';
+      v.title = ctxData.compacted ? 'context compacted · next turn refreshes' : 'no completed turn yet in this session';
+    } else {
+      v.classList.remove('zp-vial-empty');
+      fill.style.height = Math.max(1.5, pct) + '%';
+      fill.style.background = col || 'var(--color-brand,#2dd4bf)';
+      v.title = 'context ' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
+    }
     var p = VP;
     if (p) {
       p.tint = vialTintNow(pct);
       p.crit = pct > 80 ? 1 : 0;
-      var target = Math.max(0.001, Math.min(1, pct / 100));
+      var target = ctxData.empty ? 0 : Math.max(0.001, Math.min(1, pct / 100));
       if (target !== p.target) {
         p.target = target;
         p.settled = false;
@@ -1574,6 +1584,20 @@ var zpBootMain = function () {
   function renderVialPop() {
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || !ctxData) return;
+    if (ctxData.empty) {
+      pop.innerHTML =
+        '<div class="zp-v-head"><span class="zp-gem">◆</span> CONTEXT</div>' +
+        '<div class="zp-v-big" style="opacity:.45">—</div>' +
+        '<div class="zp-v-row"><span>session</span><span class="zp-val">' + (ctxData.sessionId === 'draft' ? 'draft' : (ctxData.sessionId ? wbEsc(ctxData.sessionId.slice(0, 13)) + '…' : '–')) + '</span></div>' +
+        '<div class="zp-v-sub">' + (ctxData.compacted ? 'compacted · next turn refreshes the fill' : 'no completed turn yet in this session') + '</div>' +
+        '<div class="zp-v-sub">following current session · capacity configurable</div>' +
+        '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
+      pop.querySelector('#zp-v-usage').addEventListener('click', function () {
+        window.__zprism.openUsage();
+        pop.style.display = 'none';
+      });
+      return;
+    }
     var pct = ctxPct(ctxData);
     var col = ctxColor(pct);
     var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
@@ -1603,8 +1627,8 @@ var zpBootMain = function () {
       '<div class="zp-v-row"><span>output</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
       '<div class="zp-v-row"><span>cache r/w</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
       spHtml +
-      '<div class="zp-v-sub">' + String(ctxData.model || '–').replace(/^.*\//, '') + ' · last turn ' + when + '</div>' +
-      '<div class="zp-v-sub">last request estimate · capacity configurable</div>' +
+      '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + ' · last turn ' + when + '</div>' +
+      '<div class="zp-v-sub">current session · last request estimate</div>' +
       '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
     pop.querySelector('#zp-v-usage').addEventListener('click', function () {
       window.__zprism.openUsage();
@@ -1650,6 +1674,107 @@ var zpBootMain = function () {
     if (y < 4) y = vr.bottom + 10;
     pop.style.left = x + 'px';
     pop.style.top = y + 'px';
+  }
+
+  /* ---- session following (v0.11) ---------------------------------------
+   * The host's main pane carries data-session-id (probe-verified 2026-12-02:
+   * exactly one live node, wraps composer+timeline, flips on switch; the URL
+   * never carries the id). Read it, expose getSessionId() for the daemon's
+   * 3s probe (fallback channel), and watch switches to pull the fresh
+   * snapshot straight from the omni gateway's GET /session (fast path; the
+   * daemon's per-target push covers omni-off). Incoming ctx/speed whose
+   * sessionId mismatches the focused one are dropped — a push computed for
+   * the previous session mid-switch must never repaint the vial. */
+  var zpSessionId = null;
+  var zpSessionTimer = 0;
+  var SESS_ID_RE = /^sess_[A-Za-z0-9-]{6,80}$/;
+  function zpReadSessionId() {
+    var el = document.querySelector('[data-session-id]');
+    var sid = el ? el.getAttribute('data-session-id') : null;
+    if (sid === 'draft') return 'draft';
+    return sid && SESS_ID_RE.test(sid) ? sid : null;
+  }
+  /* stale-ctx guard: apply remote ctx/speed only when it belongs to the
+   * focused session (or either side is unknown — fixtures, home screen) */
+  function zpSessionFresh(obj) {
+    var sid = zpReadSessionId();
+    if (!sid || !obj || typeof obj.sessionId !== 'string') return true;
+    return obj.sessionId === sid;
+  }
+  function zpSessionPull() {
+    if (!zpSessionId) return;
+    var seq = (zpSessionPull._seq = (zpSessionPull._seq || 0) + 1);
+    if (zpSessionId === 'draft') {
+      // unsent brand-new session (data-session-id="draft", verified live
+      // 2026-12-02): no db.sqlite row exists yet — render the dormant empty
+      // vial immediately without hitting the gateway (which stays sess_-only)
+      ctxData = {
+        sessionId: 'draft', model: null, input: 0, output: 0,
+        cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, at: null,
+        compacted: false, empty: true,
+      };
+      speedData = null;
+      renderVial();
+      var apiD = window.__zprism;
+      if (apiD && apiD.data) {
+        apiD.data = Object.assign({}, apiD.data, { speed: null });
+        renderBody(apiD.data);
+      } else renderBody({ speed: null });
+      var popD = document.getElementById('zprism-vial-pop');
+      if (popD && popD.style.display === 'block') renderVialPop();
+      return;
+    }
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) return; // omni off → daemon fallback only
+    var mySeq = seq;
+    var askSid = zpSessionId;
+    try {
+      fetch(m.baseUrl + '/session?sessionId=' + encodeURIComponent(askSid), {
+        headers: { 'X-ZPrism-Token': m.token },
+        // don't let a wedged gateway hold the switch forever; the seq guard
+        // below already makes a late arrival inert, this just frees it
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(3000) : undefined,
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        if (!j || !j.ok || zpStale() || mySeq !== zpSessionPull._seq) return;
+        // the focused pane may have flipped again mid-flight (second switch,
+        // home screen, remounted pane) — seq can't see that, so re-check the
+        // live DOM: a snapshot for a session that is no longer focused must
+        // never repaint
+        if (zpReadSessionId() !== askSid) return;
+        if (j.ctx) { ctxData = j.ctx; renderVial(); }
+        speedData = j.speed || null;
+        if (omniMeta) {
+          // mirror omniSetMeta's validation; a null/invalid root clears the
+          // previous session's root instead of letting relative links
+          // resolve against the wrong workspace until the next meta push
+          if (typeof j.wsRoot === 'string' && j.wsRoot.charAt(0) === '/') omniMeta.wsRoot = j.wsRoot;
+          else delete omniMeta.wsRoot;
+        }
+        var api = window.__zprism;
+        if (api && api.data) {
+          // write back so __zprism.data agrees with the guarded module vars
+          api.data = Object.assign({}, api.data, { speed: speedData });
+          renderBody(api.data);
+        } else renderBody({ speed: speedData });
+        var pop = document.getElementById('zprism-vial-pop');
+        if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function zpOnSessionCheck() {
+    if (zpStale()) return;
+    var sid = zpReadSessionId();
+    if (sid === zpSessionId) return;
+    zpSessionId = sid;
+    zpSessionPull(); // fast path; daemon per-target push is the fallback
+  }
+  function zpOnSessionAttr() {
+    if (zpStale()) return; // stale generation: its observer never disconnects, so just go inert
+    if (zpSessionTimer) return;
+    zpSessionTimer = setTimeout(function () {
+      zpSessionTimer = 0;
+      zpOnSessionCheck();
+    }, 120);
   }
 
   /* ---- workbench: turn registry + code fold/sticky + outline + jumps ---
@@ -3399,10 +3524,16 @@ var zpBootMain = function () {
     setData: function (d) {
       this.data = d;
       this.dataAt = Date.now();
-      if (d && 'speed' in d) speedData = d.speed || null;
+      // session-following guard (v0.11): drop ctx/speed computed for a
+      // session other than the focused one (mid-switch push race)
+      var spFresh = !d || !('speed' in d) || zpSessionFresh(d.speed);
+      if (d && 'speed' in d && spFresh) speedData = d.speed || null;
       if (d && 'reset' in d) resetData = d.reset || null;
-      renderBody(d);
-      if (d && d.ctx) this.setContext(d.ctx);
+      // the guard must hold on the render path too: renderBody paints
+      // d.speed directly, so a stale push would still repaint the previous
+      // session's SPEED row even with the module var protected
+      renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
       var pop = document.getElementById('zprism-vial-pop');
       if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
       var dot = document.getElementById('zp-dot');
@@ -3430,6 +3561,10 @@ var zpBootMain = function () {
       }
     },
     getContext: function () { return ctxData; },
+    /* live DOM read (not the cached zpSessionId): the daemon's 3s probe uses
+     * this as its fallback session-following channel, so it must reflect the
+     * pane even if the attribute observer missed a flip */
+    getSessionId: function () { return zpReadSessionId(); },
     setSpeed: function (sp) {
       speedData = sp || null;
       if (this.data) {
@@ -3632,6 +3767,16 @@ var zpBootMain = function () {
     omniBuild();
     thoughtBuild();
     peakBuild();
+    // session following (v0.11): seed the focused session, then watch the
+    // pane's data-session-id. Attribute-filtered subtree observer — only
+    // writes to that attribute wake it; the debounce folds render bursts.
+    zpSessionId = zpReadSessionId();
+    if (zpSessionId) zpSessionPull();
+    try {
+      new MutationObserver(zpOnSessionAttr).observe(document.body, {
+        attributes: true, attributeFilter: ['data-session-id'], subtree: true,
+      });
+    } catch (e) {}
     loadScopes();
     if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
     else applyTheme(null, { noSave: true });

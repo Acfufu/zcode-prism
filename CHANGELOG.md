@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [Unreleased]
+
+### 变更
+- README 演示截图全部换为合成 mock（假项目 / 假账号 / 假用量），不再包含真实会话画面
+- 测试存证（`app/evidence`、`poc/evidence` 下的截图与日志）改为仅留本地不入库；`v05-demo.csv` 演示 fixture 保留
+
+### 移除
+- 全部历史中的真实截图与含机器元数据的存证日志 / JSON（历史已重写，提交 SHA 变更）
+
+### 计划中
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
+
+## [0.11.0] - 2026-12-02
+
+### 新增 — 上下文试管会话跟随（`data-session-id` 直读 + 空会话预填充语义）
+- **数据层 per-session 取数**（[app/data.mjs](app/data.mjs)）：`fetchContext` / `fetchSpeed` / `fetchWorkspaceRoot` 增加可选 `sessionId` 参数——传入即 `WHERE session_id = ?` 严格查询：无任何完成行返回 `{ empty: true }` 无读数快照；最新完成行为 `compact`（新于最近 main_turn）返回 `{ compacted: true, empty: true }`；未传维持 presence → 全局最新口径，且 fill-source 过滤（`session_title` / `compact` 行不当水位）同步应用到全局路径——v0.10.2 的无过滤全局 pick 可能把 ~235 token 的标题行读成近零水位，属顺带修复（非字节级兼容）
+- **缓存水位升级**：`readWatermark` 由裸 `MAX(rowid)` 改为 `(rowid, COUNT(*), MAX(completed_at))` 复合——用量行以 `running` 零值 INSERT、原地 UPDATE 补全完成（rowid/计数均不动），旧水位会把会话最后一轮的 speed/fill 缓存冻到下一行 INSERT 才解冻；`fetchContext` / `fetchSpeed` / `fetchUsage` 对齐模块头「失败以返回值表达、绝不 throw」契约（DB 缺失/损坏返回 null / 空形状，不再外抛）；`resetDataPlaneForTest` 补 `capacityOverride` 重置
+- **daemon 会话跟随**（[app/daemon.mjs](app/daemon.mjs)）：attach probe 顺带读 `window.__zprism.getSessionId()`，per-target 记忆（主屏冻结在最后聚焦会话的 sticky 语义）；`(session, dbStamp)` 双键快照 memo（LRU 32，热键保活）；UI 切换在一个 tick 内即时重推（兜底通道，≤3s），且切换分支补 `refreshLocalMetrics` 防 usage 滞后；omni 载荷按会话携带 `wsRoot`；内建默认 `paused` 改 `true`（config.json 缺失/损坏时 fail-safe，与 config.default.json、SECURITY 口径一致）
+- **前端**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.11.0`）：挂载后读 pane 的 `[data-session-id]`（支持真实 `sess_` 格式校验及未发送新建草稿哨兵 `draft`）并暴露 `__zprism.getSessionId()`；attribute-filtered `MutationObserver` + 120ms 去抖盯切换，旧代闭包 `zpStale` 短路；切换至真实 `sess_*` 瞬间经网关 `GET /session` 即时拉取快路径（seq + 落地时 live-DOM askSid 双重防乱序/防跨会话重绘，fetch 带 3s 超时）；切换至新建草稿 `draft` 时零网关请求、前端直接切休眠试管并清空 HUD SPEED；stale-ctx guard 同时保护模块变量与渲染路径（外来推送不重绘试管亦不重绘 HUD SPEED 行）；快路径写 `wsRoot` 镜像 `setMeta` 校验、无效值清空防上一会话残留；空会话/草稿/已压缩渲染休眠试管（`opacity:.55`、无读数、文案区分 `no completed turn yet` / `compacted`），沿 openchamber「无读数而非 0」口径
+- **网关**（[app/omni.mjs](app/omni.mjs)，`OMNI_GATEWAY_VERSION` 升至 `0.9.0`）：新增只读 `GET /session?sessionId=…`——与既有端点同源 token 鉴权（401 先于路由）、`sess_` 格式白名单 400 前置（provider 零触碰）、provider 关闭 403、provider 抛错 500 不倒监听、只回 `{ctx, speed, wsRoot}` 聚合（缺失字段归并 null）；`OPTIONS` 预检 + `ACAO:*` 服务 file:// 渲染器的 token-header fetch（无 token 读不到任何数据，与 `_serveFile` 先例一致）
+- **审计加固**：[omni-workbench.mjs](app/omni-workbench.mjs) `%%INIT%%` 改函数型 replacement（字符串型会把文件名里的 `$'` / `` $` `` / `$&` 当 replace token 打穿整页内联脚本）；网关 `FALLBACK_PAGE` 补 HTML 转义（渲染器失效兜底页不再吃未转义 basename/path）；boot.js 三处 daemon 来源字符串（session 前缀 / model 名 / HUD models 行）入 innerHTML 前过 `wbEsc`；[install.sh](app/install.sh) node 探测加 `|| true`（`set -e` 下友好报错可达）；[uitest-v10.mjs](app/tools/uitest-v10.mjs) 夹具 `sessionId` 改为对齐活页 `getSessionId()` 以适配 `zpSessionFresh` 守卫
+- **测试与验证**：新套件 [session-follow-test.mjs](app/tools/session-follow-test.mjs)（headless Chrome 真页面 + 真 OmniGateway 快路径 + mock CDP + fixture sqlite 兜底通道）**21/21**——含 boot.js 挂载竞态门（about:blank 的 readyState 也报 complete，等真实 pane 标记再注入）、两条守卫判别断言（回退验证：撤销修复恰 2 FAIL）及 `data-session-id="draft"` 空白草稿零请求休眠/拦截外推 3 条断言；SIGKILL 后 Chrome profile 清理竞态（ENOTEMPTY 崩溃/临时目录泄漏）以共享 `rmRf` helper（find-chrome.mjs 导出）接入五套件，window-filter-test 全绿断言后的收尾崩溃修复；离线 10 套全绿（2026-12-02，合计 **402/402**，CI 9 套 `CI=true` 零 SKIP + 本地 `omni-viewer`）：`session-follow` **21**、`data-plane` **65**、`omni-gateway` **86**、`thought-gateway` **65**、`static-ratchet` **44**、`sandbox` **29**、`window-filter` **20**、`persist-orphan` **39**、`omni-viewer` **21**、`relaunch-guard` **12**；CI `linux-fast` 增至 8 套 + `concurrency` 取消组；`omni-viewer-test` 因 MediaRecorder 专有编解码依赖维持本地 macOS 运行（ci.yml 已注明）；数据层回归补「原地 completion UPDATE 击穿 speed 缓存」判别断言；活体热升级与回归：`0.10.2 → 0.11.0` 经 `launchctl kickstart` 零重启完成（ZCode `<zcode_pid>` 零重启，daemon 重载），实会话上 [probe-v093-accept.mjs](app/tools/probe-v093-accept.mjs) **10/10**、[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿；设计文档 [docs/design-context-vial-session-following.md](docs/design-context-vial-session-following.md)
+
 ## [0.10.2] - 2026-12-02
 
 ### 新增与加固 — Phase 3：静态一致性棘轮 + 双 Job CI 门禁补全（吸收计划闭环）
@@ -112,18 +135,6 @@
 - **API**：`__zprism.vial` = `{ mode() / poke() / state() }`（引擎模式、手动涟漪、物理+渲染状态快照，供测试与调试）
 - **回归**：新套件 `uitest-v07.mjs` 15/15（引擎挂载/22×54 舞台、契约层、戳水→激发→泊车生命周期、阈值 tint/crit、暗色作用域翻转重取色、context-lost 降级与合成恢复不可用时的安全停靠、reduced-motion、fresh boot 重挂载）；遗产套件 v0.6.3 基线 A/B 全量对齐
 - **热升级途中修（0.7.1/0.7.2）**：GLSL ES 保留字 `half` 作形参名致 shader 编译必挂（引擎静默降级 CSS）；GL 缺失/丢失时 `vialRenderGl` 未清 dirty 致 rAF 循环永不泊车；波能黏滞阻尼 1.4/s 过弱致 settle 轮询超时（提至 3.6/s）；GL 类容器 `border:none` 消除宿主 `border-box` 下的 2px 内容盒偏差；停靠断言升级为宽度无关（左缘 = composer 右缘 +10，旧式隐含 8px 宽度）
-
-## [Unreleased]
-
-### 变更
-- README 演示截图全部换为合成 mock（假项目 / 假账号 / 假用量），不再包含真实会话画面
-- 测试存证（`app/evidence`、`poc/evidence` 下的截图与日志）改为仅留本地不入库；`v05-demo.csv` 演示 fixture 保留
-
-### 移除
-- 全部历史中的真实截图与含机器元数据的存证日志 / JSON（历史已重写，提交 SHA 变更）
-
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
 ## [0.6.3] - 2026-11-26
 

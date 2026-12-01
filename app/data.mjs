@@ -3,8 +3,8 @@
 //        JWT + apikey headers), credentials read from ZCode's own v2 config
 //        with mtime hot-reload and per-source 401/403 fingerprint freeze.
 // usage / context / speed: read-only sqlite queries over db.sqlite with idle
-//        handle release (60s), WAL mtime stamp detection, and max(rowid)
-//        watermark caching.
+//        handle release (60s), WAL mtime stamp detection, and a composite
+//        (rowid, count, completed_at) watermark caching.
 // All functions return plain snapshots; failures are returned, never thrown.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
@@ -65,7 +65,8 @@ export function resetDataPlaneForTest() {
   _usageCache = null;
   _speedCache = null;
   _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
-  _wsCache = { at: 0, root: null };
+  _wsCache = { at: 0, sid: null, root: null };
+  capacityOverride = null;
   _stats.usageCacheHits = 0;
   _stats.speedCacheHits = 0;
   _stats.credReloads = 0;
@@ -532,8 +533,15 @@ export function dbStamp() {
 }
 
 function readWatermark(db) {
-  const row = db.prepare('SELECT COALESCE(MAX(rowid), 0) AS w FROM model_usage').get();
-  return Number(row?.w || 0);
+  // composite, not bare MAX(rowid): rows are INSERTed as status='running'
+  // with zeroed tokens and completed via in-place UPDATE — rowid survives an
+  // UPDATE, so a bare-rowid watermark would freeze the speed/fill caches for
+  // a session's LAST turn until some future row INSERTs. COUNT(*) and
+  // MAX(completed_at) both move on the completion UPDATE.
+  const row = db.prepare(
+    'SELECT COALESCE(MAX(rowid), 0) AS w, COUNT(*) AS c, COALESCE(MAX(completed_at), 0) AS m FROM model_usage',
+  ).get();
+  return `${Number(row?.w || 0)}:${Number(row?.c || 0)}:${Number(row?.m || 0)}`;
 }
 
 function readLiveSessionIds(db) {
@@ -562,25 +570,92 @@ function capacityFor(model) {
   return CAPACITY_DEFAULT;
 }
 
-/* Best available approximation of the current conversation's context fill:
+/* Best available approximation of a conversation's context fill:
  * the latest completed request's input + output. Here input_tokens is the
  * TOTAL prompt (cache_read_input_tokens & cache_creation_input_tokens are
  * breakdown subsets, not additive) and output_tokens already includes
  * reasoning_tokens (verified live 2026-12-01 against 2,141 reasoning rows:
  * computed_total_tokens === input_tokens + output_tokens on 100% of rows).
- * Session scoped to `session_runtime_presence` rows when present; falls back
- * to the global latest row (app closed / stale presence). */
-export function fetchContext() {
+ *
+ * v0.11.0 session following: pass the UI-focused session id (probe-verified
+ * `data-session-id` on the host pane) for a strict per-session pick. Without
+ * one, scopes to `session_runtime_presence` rows when present, else the
+ * global latest row (app closed / stale presence). The fill-source filter
+ * below applies to BOTH paths — v0.10.2's unfiltered global pick could read
+ * a ~235-token session_title row as near-zero fill; skipping those rows is a
+ * deliberate fix, so the no-sid path is NOT byte-identical to v0.10.2.
+ *
+ * Fill-source filter mirrors fetchSpeed: auxiliary calls are never
+ * conversation fill. Verified live 2026-12-02 the only query_sources are
+ * main_turn / session_title / compact / target_completion_verification —
+ * a fresh session's ~235-token title-generation row must not read as fill.
+ * A completed `compact` row NEWER than the latest main_turn row means the
+ * transcript was just compacted: the pre-compaction fill is stale and the
+ * real new fill only re-appears with the next turn → compacted snapshot. */
+export function fetchContext(sessionId = null) {
+  try {
+    return fetchContextQuery(sessionId);
+  } catch {
+    return null; // module contract: failures are returned, never thrown
+  }
+}
+
+function fetchContextQuery(sessionId) {
   const db = usageDb();
+  const SRC = `AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')`;
+  if (sessionId) {
+    // single scan: latest completed fill-source row, compact included as a
+    // candidate so "compacted with no turn since" is one query, not two
+    const row = db.prepare(
+      `SELECT session_id AS sessionId, model_id AS model,
+              query_source AS src,
+              input_tokens AS input, output_tokens AS output,
+              cache_creation_input_tokens AS cacheWrite,
+              cache_read_input_tokens AS cacheRead,
+              completed_at AS at
+         FROM model_usage
+        WHERE status = 'completed' AND session_id = ?
+          AND (query_source IN ('main_turn', 'compact') OR query_source IS NULL OR query_source = '')
+        ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+    ).get(sessionId);
+    if (!row) {
+      return {
+        sessionId, model: null, input: 0, output: 0,
+        cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, at: null,
+        compacted: false, empty: true,
+      };
+    }
+    if (row.src === 'compact') {
+      return {
+        sessionId, model: row.model, input: 0, output: 0,
+        cacheRead: 0, cacheWrite: 0, tokens: 0,
+        capacity: capacityFor(row.model || ''),
+        at: row.at, compacted: true, empty: true,
+      };
+    }
+    const input = Number(row.input || 0);
+    const output = Number(row.output || 0);
+    return {
+      sessionId: row.sessionId,
+      model: row.model,
+      input,
+      output,
+      cacheRead: Number(row.cacheRead || 0),
+      cacheWrite: Number(row.cacheWrite || 0),
+      tokens: input + output,
+      capacity: capacityFor(row.model || ''),
+      at: row.at,
+      compacted: false,
+    };
+  }
   const pick = (live) => db.prepare(
     `SELECT session_id AS sessionId, model_id AS model,
             input_tokens AS input, output_tokens AS output,
-            reasoning_tokens AS reasoning,
             cache_creation_input_tokens AS cacheWrite,
             cache_read_input_tokens AS cacheRead,
             completed_at AS at
        FROM model_usage
-      WHERE status = 'completed'${live ? ` AND session_id IN (${live.map(() => '?').join(',')})` : ''}
+      WHERE status = 'completed'${SRC}${live ? ` AND session_id IN (${live.map(() => '?').join(',')})` : ''}
       ORDER BY started_at DESC, rowid DESC LIMIT 1`,
   ).get(...(live || []));
   const live = readLiveSessionIds(db);
@@ -599,6 +674,7 @@ export function fetchContext() {
     tokens,
     capacity: capacityFor(row.model || ''),
     at: row.at,
+    compacted: false,
   };
 }
 
@@ -607,34 +683,47 @@ export function fetchContext() {
 /* The chat surface's relative path links (`src/foo.ts`, `../x/y`) need a base.
  * The truth already sits in the usage DB the daemon reads anyway:
  * `session.directory` is the workspace absolute path (v0.18 schema, probed
- * live 2026-11-27). Same live-session preference as fetchContext: rows in
- * `session_runtime_presence` win, else the globally latest session. Returns
- * an absolute directory string or null — never throws. */
-let _wsCache = { at: 0, root: null };
-export function fetchWorkspaceRoot() {
-  if (nowMs() - _wsCache.at < 30_000) return _wsCache.root;
+ * live 2026-11-27). v0.11.0 session following: pass the UI-focused session id
+ * for its own directory (works for brand-new sessions — the row exists at
+ * creation, before any usage). Without one, same live-session preference as
+ * fetchContext: rows in `session_runtime_presence` win, else the globally
+ * latest session. Returns an absolute directory string or null — never
+ * throws. Cache is keyed per session id so a switch re-resolves instantly. */
+let _wsCache = { at: 0, sid: null, root: null };
+export function fetchWorkspaceRoot(sessionId = null) {
+  const sidKey = sessionId || '__global__';
+  if (nowMs() - _wsCache.at < 30_000 && _wsCache.sid === sidKey) return _wsCache.root;
   let root = null;
   try {
     const db = usageDb();
-    const live = readLiveSessionIds(db);
-    const row = (() => {
-      if (live?.length) {
-        const marks = live.map(() => '?').join(',');
-        const r1 = db.prepare(
-          `SELECT directory FROM session WHERE id IN (${marks}) AND directory IS NOT NULL
-            ORDER BY time_updated DESC LIMIT 1`,
-        ).get(...live);
-        if (r1?.directory) return r1;
+    if (sessionId) {
+      const r = db.prepare(
+        'SELECT directory FROM session WHERE id = ? AND directory IS NOT NULL',
+      ).get(sessionId);
+      if (r?.directory && typeof r.directory === 'string' && r.directory.startsWith('/')) {
+        root = r.directory;
       }
-      return db.prepare(
-        'SELECT directory FROM session WHERE directory IS NOT NULL ORDER BY time_updated DESC LIMIT 1',
-      ).get();
-    })();
-    if (row?.directory && typeof row.directory === 'string' && row.directory.startsWith('/')) {
-      root = row.directory;
+    } else {
+      const live = readLiveSessionIds(db);
+      const row = (() => {
+        if (live?.length) {
+          const marks = live.map(() => '?').join(',');
+          const r1 = db.prepare(
+            `SELECT directory FROM session WHERE id IN (${marks}) AND directory IS NOT NULL
+              ORDER BY time_updated DESC LIMIT 1`,
+          ).get(...live);
+          if (r1?.directory) return r1;
+        }
+        return db.prepare(
+          'SELECT directory FROM session WHERE directory IS NOT NULL ORDER BY time_updated DESC LIMIT 1',
+        ).get();
+      })();
+      if (row?.directory && typeof row.directory === 'string' && row.directory.startsWith('/')) {
+        root = row.directory;
+      }
     }
   } catch { /* db unavailable / schema drift — resolution just stays off */ }
-  _wsCache = { at: nowMs(), root };
+  _wsCache = { at: nowMs(), sid: sidKey, root };
   return root;
 }
 
@@ -643,6 +732,14 @@ export function fetchWorkspaceRoot() {
 let _usageCache = null; // { dbPath, since, watermark, value }
 
 export function fetchUsage() {
+  try {
+    return fetchUsageQuery();
+  } catch {
+    return null; // module contract: failures are returned, never thrown
+  }
+}
+
+function fetchUsageQuery() {
   const dayStart = new Date(nowMs());
   dayStart.setHours(0, 0, 0, 0);
   const since = dayStart.getTime(); // started_at is epoch millis
@@ -756,13 +853,32 @@ function computeSubagentActive(lastSubagentAt, runningCount, now) {
   return false;
 }
 
-export function fetchSpeed() {
+export function fetchSpeed(sessionId = null) {
+  try {
+    return fetchSpeedQuery(sessionId);
+  } catch {
+    // module contract: failures are returned, never thrown — same shape the
+    // no-session path below returns
+    return {
+      sessionId: sessionId || null,
+      sessionAvgTps: null,
+      lastTps: null,
+      lastTtftMs: null,
+      sampleCount: 0,
+      subagentTokens: 0,
+      subagentActive: false,
+    };
+  }
+}
+
+function fetchSpeedQuery(sessionId) {
   const db = usageDb();
   const dbPath = _dbPath;
   const now = nowMs();
   const watermark = readWatermark(db);
-  const sessionId = resolveActiveSessionId(db);
-  if (!sessionId) {
+  // explicit session id (UI-focused pane) wins; else legacy presence/global pick
+  const sid = sessionId || resolveActiveSessionId(db);
+  if (!sid) {
     return {
       sessionId: null,
       sessionAvgTps: null,
@@ -776,7 +892,7 @@ export function fetchSpeed() {
   if (
     _speedCache &&
     _speedCache.dbPath === dbPath &&
-    _speedCache.sessionId === sessionId &&
+    _speedCache.sessionId === sid &&
     _speedCache.watermark === watermark
   ) {
     _stats.speedCacheHits++;
@@ -797,7 +913,7 @@ export function fetchSpeed() {
         AND status = 'completed'
         AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')
       ORDER BY started_at ASC, rowid ASC`,
-  ).all(sessionId);
+  ).all(sid);
 
   let totalOut = 0;
   let totalGenMs = 0;
@@ -852,7 +968,7 @@ export function fetchSpeed() {
                        THEN 1 ELSE 0 END) AS runningCount
          FROM kids k
          JOIN model_usage m ON m.session_id = k.id`,
-    ).get(sessionId);
+    ).get(sid);
     if (sub) {
       subagentTokens = Number(sub.totalTokens || 0);
       lastSubagentAt = sub.lastAt != null ? Number(sub.lastAt) : null;
@@ -862,7 +978,7 @@ export function fetchSpeed() {
 
   const subagentActive = computeSubagentActive(lastSubagentAt, runningCount, now);
   const value = {
-    sessionId,
+    sessionId: sid,
     sessionAvgTps: sampleCount > 0 ? round1(totalOut / (totalGenMs / 1000)) : null,
     lastTps: lastSample ? round1(lastSample.out / (lastSample.genMs / 1000)) : null,
     lastTtftMs: lastSample ? lastSample.ttftMs : null,
@@ -870,6 +986,6 @@ export function fetchSpeed() {
     subagentTokens,
     subagentActive,
   };
-  _speedCache = { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount };
+  _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt, runningCount };
   return { ...value };
 }

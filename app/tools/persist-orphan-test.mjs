@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -286,7 +286,7 @@ if (!chromePath) {
   } finally {
     try { chrome.kill('SIGKILL'); } catch {}
     await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
-    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    await rmRf(profile); // try/catch rmSync would silently leak on ENOTEMPTY
     try { server.close(); } catch {}
   }
 }

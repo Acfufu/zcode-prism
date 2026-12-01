@@ -1366,7 +1366,10 @@ export function renderWorkbenchHtml(ctx = {}) {
     lineStart: ctx.lineStart || null,
     lineEnd: ctx.lineEnd || null,
   };
-  const js = embedConstants(WORKBENCH_JS.replace('%%INIT%%', embedJson(init)));
+  // function-form replacement: a string replacement would interpret $' / $`
+  // / $& / $$ patterns inside a raw basename/path (e.g. 发票$'.md) as replace
+  // tokens and corrupt the whole inline script
+  const js = embedConstants(WORKBENCH_JS.replace('%%INIT%%', () => embedJson(init)));
   const badge = esc(KIND_LABELS[init.kind] || kind.toUpperCase());
   return `<!DOCTYPE html>
 <html lang="zh-CN" data-wb-theme="${esc(init.theme)}">

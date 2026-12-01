@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# a new push on the same ref supersedes the in-flight run (no burn on stale SHAs)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux-fast:
     name: Linux Fast Path (Node 24 + Headless Chrome)
@@ -49,6 +54,14 @@ jobs:
 
       - name: Persist-script orphan neutralization suite (Headless Chrome)
         run: node app/tools/persist-orphan-test.mjs
+
+      - name: Session-following context vial suite (Headless Chrome + mock CDP)
+        run: node app/tools/session-follow-test.mjs
+
+      # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
+      # proprietary codecs (absent from runner Chromium); run locally on macOS.
+      # uitest-v0x / probe-* are live-app suites by design (login-state ZCode
+      # instance required) and can never run headless in CI.
 
   macos-guard:
     name: macOS Native Relaunch Guard

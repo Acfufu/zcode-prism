@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -319,7 +319,7 @@ console.log('3. headless Chrome boot.js windowKind guard:');
   } finally {
     try { process.kill(chrome.pid, 'SIGKILL'); } catch {}
     srv.close();
-    rmSync(profile, { recursive: true, force: true });
+    await rmRf(profile);
   }
 }
 

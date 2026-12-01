@@ -69,8 +69,13 @@ try {
   // Ensure HUD is visible & expanded for layout assertions
   await ev('(function(){ var h = document.getElementById("zprism-hud"); if (h) { h.style.display = ""; h.classList.remove("zp-collapsed"); } })()');
 
+  // v0.11 session-following guard drops setData({ ctx/speed }) whose sessionId
+  // disagrees with the live pane's data-session-id — scope synthetic fixtures
+  // to the focused pane's session id when present
+  const TEST_SID = (await ev('window.__zprism && window.__zprism.getSessionId ? window.__zprism.getSessionId() : null')).value || 'sess-v10';
+
   const BASE_CTX = {
-    sessionId: 'sess-v10',
+    sessionId: TEST_SID,
     model: 'GLM-5.3-Flash',
     input: 120000,
     output: 12000,
@@ -95,7 +100,7 @@ try {
     },
     ctx: BASE_CTX,
     speed: {
-      sessionId: 'sess-v10',
+      sessionId: TEST_SID,
       sessionAvgTps: null,
       lastTps: null,
       lastTtftMs: null,
@@ -118,7 +123,7 @@ try {
 
   // 3. Valid speed telemetry -> HUD compact line renders `68.4 t/s · TTFT 1.2s`
   const SAMPLE_SPEED = {
-    sessionId: 'sess-v10',
+    sessionId: TEST_SID,
     sessionAvgTps: 68.4,
     lastTps: 72.1,
     lastTtftMs: 1200,

@@ -7,7 +7,7 @@
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs } from './find-chrome.mjs';
+import { findChrome, chromeHeadlessArgs, rmRf } from './find-chrome.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -397,7 +397,7 @@ try {
   const exited = await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
   if (exited === undefined) chrome.kill('SIGKILL');
   await gw.stop();
-  if (!keep) rmSync(root, { recursive: true, force: true });
-  rmSync(profile, { recursive: true, force: true });
+  if (!keep) await rmRf(root);
+  await rmRf(profile);
 }
 process.exit(fail ? 1 : 0);

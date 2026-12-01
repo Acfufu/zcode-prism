@@ -55,7 +55,10 @@ const CFG = {
   maxConfirmedPids: 64,
 };
 
-let config = { paused: false, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on' };
+// paused defaults to true (fail-safe, mirrors config.default.json): a missing
+// or corrupt config.json must not bring the daemon up live touching the app;
+// normal installs seed config.json and resume via prismctl
+let config = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on' };
 try {
   const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
@@ -124,8 +127,6 @@ let lastQuota = null;
 let lastQuotaAt = 0;
 let lastReset = null;
 let lastUsage = null;
-let lastCtx = null;
-let lastSpeed = null;
 let lastDbStamp = 0;
 let lastLocalPush = 0;
 let lastLocalSig = '';
@@ -140,8 +141,48 @@ let ticking = false; // serial-tick lock
 let appCache = { pid: null, at: 0 };
 let auxSweptForPort = null; // port already swept once for stale auxiliary-window mounts
 
-function dataPayload() {
-  return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: lastCtx, speed: lastSpeed, ts: Date.now() });
+/* ---- per-session data plane (v0.11 session following) ---------------- */
+
+/* per-session snapshot memo keyed by (sessionId, dbStamp): a switch storm or
+ * a multi-window mix reuses one computation per (session, db generation).
+ * sid '' = legacy global fallback pick (no UI-focused session known). */
+const sessionSnapCache = new Map(); // sid ('' = global) -> { stamp, value }
+function sessionSnapshot(sid) {
+  const key = sid || '';
+  const stamp = dbStamp();
+  const hit = sessionSnapCache.get(key);
+  if (hit && hit.stamp === stamp) return hit.value;
+  const safe = (fn) => { try { return fn(); } catch { return null; } };
+  const value = {
+    ctx: safe(() => fetchContext(sid || null)),
+    speed: safe(() => fetchSpeed(sid || null)),
+    wsRoot: safe(() => fetchWorkspaceRoot(sid || null)),
+  };
+  if (hit) sessionSnapCache.delete(key); // re-set refreshes insertion order → true LRU
+  if (sessionSnapCache.size >= 32) {
+    // evict least-recently-used instead of clearing wholesale: a long-lived
+    // daemon cycling through many sessions keeps its hot keys warm
+    sessionSnapCache.delete(sessionSnapCache.keys().next().value);
+  }
+  sessionSnapCache.set(key, { stamp, value });
+  return value;
+}
+/* distinct focused sessions across attached main pages ('' when a target has
+ * no readable session id — home screen, pre-mount) */
+function collectTargetSids() {
+  const sids = new Set();
+  for (const v of injected.values()) sids.add(v.sessionId || '');
+  return [...sids];
+}
+/* OmniGateway fast-path provider (GET /session): same data plane, no extra
+ * surface — the page pulls its own session's aggregates on switch. */
+function sessionSnapshotProvider(sessionId) {
+  return sessionSnapshot(sessionId);
+}
+
+function dataPayloadFor(sid) {
+  const snap = sessionSnapshot(sid);
+  return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: snap.ctx, speed: snap.speed, ts: Date.now() });
 }
 
 function peakPushExpr() {
@@ -168,26 +209,27 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({ translate: translateOpts() });
+const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider });
 
-function omniPayload() {
+function omniPayload(sid) {
   if (!omniGateway || !omniGateway.running) return 'null';
   const i = omniGateway.info();
-  // wsRoot = live session's workspace dir (db.sqlite `session.directory`);
-  // the payload resolves relative chat-path links against it. Not secret —
-  // it only ever reaches the payload's own resolution logic.
-  const wsRoot = fetchWorkspaceRoot();
   const meta = { baseUrl: i.baseUrl, token: i.token };
+  // wsRoot = focused session's workspace dir (db.sqlite `session.directory`,
+  // v0.11 per-session; global fallback pick when no sid is known). The
+  // payload resolves relative chat-path links against it. Not secret —
+  // it only ever reaches the payload's own resolution logic.
+  const wsRoot = sid ? sessionSnapshot(sid).wsRoot : fetchWorkspaceRoot();
   if (wsRoot) meta.wsRoot = wsRoot;
   return JSON.stringify(meta);
 }
 
-function omniPushExpr() {
+function omniPushExpr(sid) {
   const cfg = JSON.stringify({
     enabled: Boolean(omniGateway),
     linkTarget: config.linkTarget === 'external' ? 'external' : 'panel',
   });
-  return `window.__zprism.omni.setMeta(${omniPayload()}),window.__zprism.omni.configure(${cfg})`;
+  return `window.__zprism.omni.setMeta(${omniPayload(sid)}),window.__zprism.omni.configure(${cfg})`;
 }
 
 function loadState() {
@@ -697,12 +739,13 @@ async function attachToPages(pages, port) {
   if (attachedPort !== port) { resetAttachedState(); attachedPort = port; }
   lastMainPageWsUrl = pages[0]?.webSocketDebuggerUrl || lastMainPageWsUrl;
   let touched = 0;
+  let sidChanged = false;
   for (const page of pages) {
     const tid = page.id;
     const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
       const probe = await c.evalJson(
-        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
+        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
       );
       if (probe.value?.lease) return { leased: true };
       const liveVer = probe.value?.version || null;
@@ -736,23 +779,36 @@ async function attachToPages(pages, port) {
       if (needPush) {
         await c.evalJson(`window.__zprism&&(${peakPushExpr()})`);
       }
-      if ((lastQuota || lastReset || lastUsage || lastCtx || lastSpeed) && needPush) {
-        await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
+      if ((lastQuota || lastReset || lastUsage) && needPush) {
+        // pre-mount probe can't read the sid yet — push for the sticky sid
+        // recorded on this target's last attach when we have one (a re-mount
+        // would otherwise land the global fallback, which the payload guard
+        // drops, leaving the vial blank until the next 60s cycle / WAL move
+        // on the omni-off path); fresh targets get the global fallback and
+        // the next tick re-targets per session (≤3s)
+        await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayloadFor(injected.get(tid)?.sessionId || null)})`);
       }
       if (omniGateway && omniGateway.running && (needPush || probe.value?.hasOmniMeta === false)) {
-        await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr()})`); // omni works before the first data push
+        await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr(probe.value?.sid || null)})`); // omni works before the first data push
       }
       let theme = probe.value?.theme || null;
       if (!mounted || config.theme || !theme) {
         const th = await c.evalJson('window.__zprism&&window.__zprism.sandboxTheme?window.__zprism.sandboxTheme():null');
         if (th?.value) theme = th.value;
       }
-      return { mounted, identifier, theme };
+      return { mounted, identifier, theme, sid: probe.value?.sid };
     });
     if (res && !res.error) {
       if (res.leased) continue;
       const prev = injected.get(tid);
-      injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null });
+      // sticky sid: probe null (home screen / pre-mount pane) keeps the last
+      // known session instead of falling back to the global pick — the pane
+      // keeps showing the session the user left, and the payload-side guard
+      // accepts pushes while its own DOM sid is unreadable. Documented
+      // v0.11 trade-off (design doc §5.4), not an accident.
+      const nextSid = typeof res.sid === 'string' && res.sid ? res.sid : (prev?.sessionId ?? null);
+      if ((prev?.sessionId ?? null) !== nextSid) sidChanged = true;
+      injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null, sessionId: nextSid });
       if (res.theme) lastThemeSnapshot = res.theme;
     }
     if (res?.error) log(`attach ${tid}:`, res.error);
@@ -760,11 +816,16 @@ async function attachToPages(pages, port) {
   // forget dead targets
   const live = new Set(pages.map((p) => p.id));
   for (const tid of [...injected.keys()]) if (!live.has(tid)) injected.delete(tid);
-  return touched;
+  return { touched, sidChanged };
 }
 
 function localDataSig() {
-  return JSON.stringify({ usage: lastUsage, ctx: lastCtx, speed: lastSpeed });
+  const sessions = {};
+  for (const sid of collectTargetSids()) {
+    const s = sessionSnapshot(sid);
+    sessions[sid || ''] = { ctx: s.ctx, speed: s.speed, wsRoot: s.wsRoot };
+  }
+  return JSON.stringify({ usage: lastUsage, sessions });
 }
 
 function refreshLocalMetrics(verbose = false) {
@@ -775,12 +836,7 @@ function refreshLocalMetrics(verbose = false) {
   } catch (e) {
     log('usage query failed:', e.message);
   }
-  try { lastCtx = fetchContext(); } catch (e) {
-    log('context fetch failed:', e.message);
-  }
-  try { lastSpeed = fetchSpeed(); } catch (e) {
-    log('speed fetch failed:', e.message);
-  }
+  // per-session ctx/speed flow through sessionSnapshot() at deliver time
   lastDbStamp = dbStamp();
 }
 
@@ -788,9 +844,10 @@ async function deliverDataToPages(prelistedPages = null) {
   const pages = prelistedPages || mainRendererPages(await listTargets(attachedPort));
   for (const page of pages) {
     if (!injected.has(page.id)) continue;
+    const sid = injected.get(page.id)?.sessionId || null;
     const res = await withPage(page.webSocketDebuggerUrl, (c) => {
-      const parts = [`window.__zprism.setData(${dataPayload()})`];
-      if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr()})`);
+      const parts = [`window.__zprism.setData(${dataPayloadFor(sid)})`];
+      if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr(sid)})`);
       return c.evalJson(`!${TEST_LEASE_EXPR}&&window.__zprism&&(${parts.join(',')})`);
     });
     if (res?.error) log(`data push ${page.id}:`, res.error);
@@ -813,9 +870,14 @@ async function pushData(pages) {
   refreshLocalMetrics(true);
   lastLocalSig = localDataSig();
   lastLocalPush = Date.now();
-  const spd = lastSpeed?.sessionAvgTps != null ? `${lastSpeed.sessionAvgTps}t/s` : 'none';
   const rst = lastReset && lastReset.total > 0 ? String(lastReset.total) : '0';
-  log(`pushData: quota=${!!lastQuota} reset=${rst} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
+  const ctxSummary = collectTargetSids().map((sid) => {
+    const c = sessionSnapshot(sid).ctx;
+    const tag = !sid ? 'global' : sid === 'draft' ? 'draft' : sid.slice(5, 13);
+    const val = c?.compacted ? 'cmp' : c && !c.empty ? Math.round(c.tokens / 1000) + 'K' : 'empty';
+    return `${tag}=${val}`;
+  }).join(',');
+  log(`pushData: quota=${!!lastQuota} reset=${rst} usage=${!!lastUsage} ctx[${ctxSummary}] targets=${injected.size}`);
   await deliverDataToPages();
 }
 
@@ -826,8 +888,7 @@ async function pushLocalData(pages) {
   if (sig === lastLocalSig) return; // WAL moved from streaming chat rows; model_usage unchanged
   lastLocalSig = sig;
   lastLocalPush = Date.now();
-  const spd = lastSpeed?.sessionAvgTps != null ? `${lastSpeed.sessionAvgTps}t/s` : 'none';
-  log(`pushLocalData (db changed): usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
+  log(`pushLocalData (db changed): usage=${!!lastUsage} targets=${injected.size}`);
   await deliverDataToPages(pages);
 }
 
@@ -888,7 +949,7 @@ async function tick() {
   await cleanupAuxiliaryPages(targets, port);
   const pages = mainRendererPages(targets);
   if (!pages.length) return;
-  await attachToPages(pages, port);
+  const attach = await attachToPages(pages, port);
   if (config.mcpIframe !== 'off') {
     await syncSandboxesNow(targets);
     ensureTargetWatcher(port).catch(() => {});
@@ -898,6 +959,16 @@ async function tick() {
   if (now - lastDataPush >= CFG.dataPushMs) {
     lastDataPush = now;
     await pushData(pages);
+  } else if (attach.sidChanged && injected.size) {
+    // a UI session switch must re-target immediately, not wait for the WAL
+    // gate or the 60s cycle (v0.11 session following, fallback channel)
+    lastLocalPush = now;
+    log('session switch detected; re-targeting data push');
+    // usage rides the same payload but is only refreshed by pushData paths;
+    // a switch landing inside the WAL min-interval would otherwise re-deliver
+    // a stale lastUsage (fetchUsage is watermark-cached, so this is cheap)
+    refreshLocalMetrics(false);
+    await deliverDataToPages(pages);
   } else if (injected.size && now - lastLocalPush >= CFG.localPushMinMs) {
     const stamp = dbStamp();
     if (stamp > 0 && stamp !== lastDbStamp) {

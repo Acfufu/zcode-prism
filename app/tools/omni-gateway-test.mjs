@@ -277,6 +277,77 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   rmSync(outside, { recursive: true, force: true });
 }
 
+/* ---- /session endpoint (v0.11 session following fast path) ---------------------- */
+{
+  console.log('/session endpoint:');
+  // main gw has no sessionProvider → feature-off 403, even when authed
+  const r403 = await hit(g('/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444'));
+  ok(r403.res.status === 403, 'provider absent → 403 feature-off', r403.res.status);
+
+  // unauthed against a provider-equipped gateway still 401 (gate precedes route)
+  const gwSess = new OmniGateway({
+    sessionProvider: async (sid) => {
+      if (sid === 'sess_boom-0000') throw new Error('db gone');
+      if (sid === 'sess_none-0000') return null;
+      return {
+        ctx: { sessionId: sid, tokens: 123_456, capacity: 1_048_576, input: 123_000, output: 456, cacheRead: 0, cacheWrite: 0, model: 'GLM-5.3-Flash', at: 1, compacted: false },
+        speed: { sessionId: sid, sessionAvgTps: 42.0, lastTps: 40.0, lastTtftMs: 300, sampleCount: 3, subagentTokens: 0, subagentActive: false },
+        wsRoot: '/tmp/ws-x',
+      };
+    },
+  });
+  const sessInfo = await gwSess.start();
+  const sg = (p) => `${sessInfo.baseUrl}${p}${p.includes('?') ? '&' : '?'}token=${sessInfo.token}`;
+  try {
+    const rNoAuth = await fetch(`${sessInfo.baseUrl}/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444`);
+    ok(rNoAuth.status === 401, 'unauthed /session → 401', rNoAuth.status);
+
+    const rBad = await hit(sg('/session?sessionId=../etc/passwd'));
+    ok(rBad.res.status === 400, 'non sess_ sessionId → 400 before provider', rBad.res.status);
+    const rEmpty = await hit(sg('/session'));
+    ok(rEmpty.res.status === 400, 'missing sessionId → 400', rEmpty.res.status);
+    const rLong = await hit(sg(`/session?sessionId=sess_${'a'.repeat(81)}`));
+    ok(rLong.res.status === 400, 'sessionId over the 80-char cap → 400', rLong.res.status);
+
+    let providerTouches = 0;
+    const gwProbe = new OmniGateway({ sessionProvider: async () => { providerTouches++; return null; } });
+    const probeInfo = await gwProbe.start();
+    const r404 = await fetch(`${probeInfo.baseUrl}/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444&token=${probeInfo.token}`);
+    ok(r404.status === 404, 'provider null → 404 no snapshot', r404.status);
+    ok(providerTouches === 1, 'null provider actually consulted (shape sanity)', providerTouches);
+    const rBadProbe = await fetch(`${probeInfo.baseUrl}/session?sessionId=../etc/passwd&token=${probeInfo.token}`);
+    ok(rBadProbe.status === 400 && providerTouches === 1,
+      '400 fires before the provider is touched', providerTouches);
+    await gwProbe.stop();
+
+    const rNone = await hit(sg('/session?sessionId=sess_none-0000'));
+    ok(rNone.res.status === 404, 'provider null (main gw) → 404', rNone.res.status);
+
+    const rPart = new OmniGateway({ sessionProvider: async () => ({ ctx: { sessionId: 'x', tokens: 1 } }) });
+    const partInfo = await rPart.start();
+    const rPartial = await fetch(`${partInfo.baseUrl}/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444&token=${partInfo.token}`);
+    const partBody = JSON.parse(await rPartial.text());
+    ok(rPartial.status === 200 && partBody.ctx && partBody.speed === null && partBody.wsRoot === null,
+      'partial snapshot → missing fields normalized to null', partBody);
+    await rPart.stop();
+
+    const rOk = await hit(sg('/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444'));
+    const okBody = JSON.parse(rOk.body.toString('utf8'));
+    ok(rOk.res.status === 200 && okBody.ok === true, 'authed /session → 200 snapshot', rOk.res.status);
+    ok(okBody.ctx && okBody.ctx.sessionId === 'sess_aaaaaaaa-1111-2222-3333-444444444444' && okBody.ctx.tokens === 123_456,
+      '/session echoes ctx scoped to the requested session', okBody.ctx);
+    ok(okBody.speed && okBody.speed.sampleCount === 3 && okBody.wsRoot === '/tmp/ws-x',
+      '/session carries speed + wsRoot', okBody);
+
+    const rErr = await hit(sg('/session?sessionId=sess_boom-0000'));
+    ok(rErr.res.status === 500, 'provider throw → 500 (never crashes the listener)', rErr.res.status);
+    const rAfter = await hit(sg('/session?sessionId=sess_aaaaaaaa-1111-2222-3333-444444444444'));
+    ok(rAfter.res.status === 200, 'listener survives provider throw', rAfter.res.status);
+  } finally {
+    await gwSess.stop();
+  }
+}
+
 /* ---- lifecycle ------------------------------------------------------------------ */
 {
   console.log('lifecycle:');
