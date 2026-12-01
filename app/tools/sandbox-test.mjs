@@ -12,6 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets, getBrowserWsUrl, sandboxIframeTargets, mainRendererPages, auxiliaryRendererPages } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
@@ -144,8 +145,13 @@ console.log('2. sandbox.js unit checks (sanitization & idempotency):');
 }
 
 /* ---- 3. Headless Chrome cross-origin OOPIF + boot.js end-to-end ---------- */
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-if (!existsSync(chromePath)) {
+const chromePath = findChrome();
+if (!chromePath) {
+  if (isCiEnvironment()) {
+    ok(false, 'headless Chrome binary must exist in CI (silent skip forbidden)');
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+  }
   console.log('SKIP headless Chrome OOPIF checks (Chrome binary not found)');
   process.exit(fail ? 1 : 0);
 }
@@ -176,13 +182,9 @@ await new Promise((r) => sChild.listen(0, '127.0.0.1', () => { pChild = sChild.a
 await new Promise((r) => sHost.listen(0, '127.0.0.1', () => { pHost = sHost.address().port; r(); }));
 
 const profile = mkdtempSync(join(tmpdir(), 'zprism-sandbox-chrome-'));
-const chrome = spawn(chromePath, [
-  '--headless=new',
-  '--remote-debugging-port=0',
-  `--user-data-dir=${profile}`,
-  '--no-first-run', '--no-default-browser-check',
+const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
   `http://127.0.0.1:${pHost}/`,
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+]), { stdio: ['ignore', 'ignore', 'pipe'] });
 const chromeExited = new Promise((r) => chrome.once('exit', r));
 let stderrAll = '';
 chrome.stderr.on('data', (c) => { stderrAll += c; });

@@ -79,7 +79,8 @@ const UNMOUNT_SNIPPET =
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
   '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
-  'document.documentElement.removeAttribute("data-zprism-theme"); })()';
+  'document.documentElement.removeAttribute("data-zprism-theme");' +
+  'document.documentElement.removeAttribute("data-zprism"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
@@ -264,7 +265,7 @@ function clearRelaunchFails() {
 async function detectApp() {
   let rows;
   try {
-    rows = (await pexec('ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })).stdout;
+    rows = (await pexec('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })).stdout;
   } catch (e) {
     log('ps failed:', e.message);
     return null;

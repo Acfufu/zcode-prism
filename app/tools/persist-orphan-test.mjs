@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -93,9 +94,13 @@ console.log('2. boot.js stale-entry guard contracts:');
 
 /* ---- 3. Headless Chrome: orphan replay + double-registration idempotency -- */
 console.log('3. headless Chrome orphan scenarios:');
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-if (!existsSync(chromePath)) {
-  console.log('SKIP headless Chrome scenarios (Chrome binary not found)');
+const chromePath = findChrome();
+if (!chromePath) {
+  if (isCiEnvironment()) {
+    ok(false, 'headless Chrome binary must exist in CI (silent skip forbidden)');
+  } else {
+    console.log('SKIP headless Chrome scenarios (Chrome binary not found)');
+  }
 } else {
   // tiny static page to navigate/reload against
   const server = createServer((_req, res) => {
@@ -138,13 +143,9 @@ if (!existsSync(chromePath)) {
 })()`;
 
   const profile = mkdtempSync(join(tmpdir(), 'zprism-orphan-chrome-'));
-  const chrome = spawn(chromePath, [
-    '--headless=new',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check',
+  const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
     fixtureUrl,
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ]), { stdio: ['ignore', 'ignore', 'pipe'] });
   const chromeExited = new Promise((r) => chrome.once('exit', r));
   let stderrAll = '';
   chrome.stderr.on('data', (c) => { stderrAll += c; });

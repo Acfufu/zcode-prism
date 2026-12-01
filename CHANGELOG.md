@@ -2,6 +2,23 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.10.2] - 2026-12-02
+
+### 新增与加固 — Phase 3：静态一致性棘轮 + 双 Job CI 门禁补全（吸收计划闭环）
+- **纯 Node 静态一致性棘轮**（[app/tools/static-ratchet-test.mjs](app/tools/static-ratchet-test.mjs)、[app/tools/ratchet-baseline.json](app/tools/ratchet-baseline.json)，**44/44**）：
+  1. **脚本边界与版本守卫**：锁死 [app/daemon.mjs](app/daemon.mjs) 中 `UNMOUNT_SNIPPET..PORT_FILE` 提取边界（供 `uitest-v06` / `uitest-v10` 正则提取）与 `SANDBOX_UNMOUNT_SNIPPET` 语法合法性；校验 `PRISM_VERSION` / `SANDBOX_VERSION` SemVer 合法性、声明位置先于入口守卫以及 `daemon.mjs` 版本提取一致性。
+  2. **UNMOUNT 闭合与对称守卫**：静态提取 [app/payload/boot.js](app/payload/boot.js) 与 [app/payload/sandbox.js](app/payload/sandbox.js) 全部顶层 DOM/style ID（12 项）、`[data-zprism-owned]` 浮层（4 项）、宿主 `data-zprism*`/`data-zp-*` 属性（6 项）、CSS Custom Highlights（2 项）、`--zprism-sync` 与 Shadow DOM 清理项，校验 `daemon.mjs` `UNMOUNT_SNIPPET` 与 `boot.js` `zpSweepStale()` 100% 覆盖且严格对称。
+  3. **document-start 顶层纯声明守卫**：正则字面量感知大括号配平静态检查 + `node:vm` `documentElement=null` 运行时仿真，锁死 `boot.js`（仅登记 `DOMContentLoaded` 回调）与 `sandbox.js` 顶层零 DOM 读写。
+  4. **色值精准棘轮**：括号深度配平剥离 `var(--*, fallback)`（含嵌套 `rgba(...)` / `var(...)`），豁免 `THEMES` 调色板与 `:root` token 定义块；锁定基线 `boot.js` **28**、`sandbox.js` **0**、`omni-workbench.mjs` **133**；高于基线硬门禁 FAIL，低于基线 PASS 并输出 `HINT can tighten baseline`，支持 `--update-baseline` / `--baseline` / `--verbose`。
+- **卸载缺口闭合与 POSIX 跨平台兼容**（[app/daemon.mjs](app/daemon.mjs)、[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.10.2`）：`UNMOUNT_SNIPPET` 与 `zpSweepStale()` 同步补齐 `document.documentElement.removeAttribute('data-zprism')`；`daemon.mjs` `detectApp()` 由 BSD `ps -axo` 改为 POSIX 标准 `ps -eo` 以兼容 Linux CI。
+- **跨平台 Chrome 探测与双 Job CI**（[app/tools/find-chrome.mjs](app/tools/find-chrome.mjs)、[.github/workflows/ci.yml](.github/workflows/ci.yml)）：
+  - 新增纯 Node 跨平台 Chrome/Chromium 探测与启动参数 helper（支持环境变量、`darwin`/`linux` 路径与 PATH 扫描、Linux 自动附带 `--no-sandbox`/`--disable-dev-shm-usage`/`--disable-gpu`，且 `CI=true` 缺浏览器直接 FAIL 杜绝静默跳过），接入 [sandbox-test.mjs](app/tools/sandbox-test.mjs)、[window-filter-test.mjs](app/tools/window-filter-test.mjs)、[persist-orphan-test.mjs](app/tools/persist-orphan-test.mjs)、[omni-viewer-test.mjs](app/tools/omni-viewer-test.mjs)（同步补充 Linux TTF 字体候选）。
+  - `.github/workflows/ci.yml` 拆分为 `linux-fast`（`ubuntu-latest`：语法检查 + `static-ratchet-test` + `data-plane-test` + `omni-gateway-test` + `thought-gateway-test` + Headless Chrome `sandbox-test` / `window-filter-test` / `persist-orphan-test`）与 `macos-guard`（`macos-latest`：`relaunch-guard-test`）。
+- **测试与验证**：
+  - 语法检查、`ci.yml` YAML 解析、棘轮三态自测（超基线 exit 1 / 低于基线 exit 0 + tighten HINT / `--update-baseline` 自动收紧）全部通过。
+  - 9 套离线套件在 `CI=true` 零 SKIP 下全绿（合计 **353/353**）：`static-ratchet-test` **44/44**、`data-plane-test` **52/52**、`omni-gateway-test` **71/71**、`thought-gateway-test` **65/65**、`sandbox-test` **29/29**、`window-filter-test` **20/20**、`persist-orphan-test` **39/39**、`relaunch-guard-test` **12/12**、`omni-viewer-test` **21/21**。
+  - 活体热升级与回归：`0.10.1 → 0.10.2` 经 `launchctl kickstart` 零重启完成（活体 ZCode `<zcode_pid>` 零重启，daemon 重载 通过 `ps -eo` 准确识别并注入）；[probe-v093-accept.mjs](app/tools/probe-v093-accept.mjs) **10/10**、[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿。
+
 ## [0.10.1] - 2026-12-01
 
 ### 新增 — Phase 2：编码套餐重置卡状态（只读）+ 模型选择器峰谷倍率徽标

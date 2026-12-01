@@ -1,0 +1,645 @@
+#!/usr/bin/env node
+// static-ratchet-test.mjs — Phase 3 (v0.10.2) static architecture & consistency ratchet.
+// Pure Node standard library; zero browser / ZCode process dependency.
+//
+// Guards:
+//   1. UNMOUNT closure: mounted DOM/style IDs, host data-zprism* attrs, CSS
+//      highlights, root custom props & shadow DOM artifacts in boot.js/sandbox.js
+//      must all be covered symmetrically by daemon.mjs UNMOUNT_SNIPPET +
+//      boot.js zpSweepStale() (and sandbox.js unmount + SANDBOX_UNMOUNT_SNIPPET).
+//   2. document-start pure-declaration: boot.js and sandbox.js must not touch
+//      document.documentElement/body/head or run DOM queries at top level
+//      outside DOMContentLoaded / exported methods (locks v0.9.3 deadlock fix).
+//   3. Script boundaries & versions: locks daemon.mjs UNMOUNT_SNIPPET..PORT_FILE
+//      extraction boundary and validates SemVer PRISM_VERSION / SANDBOX_VERSION.
+//   4. Style/color ratchet: counts hardcoded color literals outside --color-*
+//      semantic variables in boot.js / sandbox.js / omni-workbench.mjs,
+//      exempting THEMES / :root token blocks and var(--*, fallback).
+//      actual > baseline => FAIL; actual < baseline => PASS + tighten hint.
+//
+// Usage:
+//   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
+const APP_DIR = dirname(TOOLS_DIR);
+const REPO_ROOT = dirname(APP_DIR);
+const blIdx = process.argv.indexOf('--baseline');
+const BASELINE_PATH = blIdx >= 0 && process.argv[blIdx + 1]
+  ? resolve(process.argv[blIdx + 1])
+  : join(TOOLS_DIR, 'ratchet-baseline.json');
+
+const UPDATE_BASELINE = process.argv.includes('--update-baseline');
+const VERBOSE = process.argv.includes('--verbose');
+
+const DAEMON_SRC = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
+
+let pass = 0;
+let fail = 0;
+function ok(cond, label, extra) {
+  if (cond) {
+    pass++;
+    console.log(`  PASS ${label}`);
+  } else {
+    fail++;
+    console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : ''}`);
+  }
+}
+
+/* ---- helpers ------------------------------------------------------------- */
+
+function stripBlockComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+function stripLineComments(line) {
+  // Keep URL schemes like http:// or https:// intact.
+  return line.replace(/(^|[^:\\])\/\/.*$/, '$1');
+}
+
+function extractBraceBlock(src, openBraceIdx) {
+  if (openBraceIdx < 0 || src[openBraceIdx] !== '{') return null;
+  let depth = 0;
+  let inStr = null;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let inRegex = false;
+  let inRegexClass = false;
+  let lastSig = '{';
+  const REGEX_PREV = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '~', '^', '<', '>']);
+  for (let i = openBraceIdx; i < src.length; i++) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
+    if (inStr) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === inStr) {
+        inStr = null;
+        lastSig = '"';
+      }
+      continue;
+    }
+    if (inRegex) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === '[') {
+        inRegexClass = true;
+        continue;
+      }
+      if (ch === ']') {
+        inRegexClass = false;
+        continue;
+      }
+      if (ch === '/' && !inRegexClass) {
+        inRegex = false;
+        lastSig = ')';
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
+      continue;
+    }
+    if (ch === '/' && (REGEX_PREV.has(lastSig) || /\b(?:return|typeof|void|throw|case|in|of|new|delete)$/.test(src.slice(Math.max(0, i - 12), i).trimEnd()))) {
+      inRegex = true;
+      inRegexClass = false;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '{') {
+      depth++;
+      lastSig = '{';
+    } else if (ch === '}') {
+      depth--;
+      lastSig = '}';
+      if (depth === 0) return { start: openBraceIdx, end: i, body: src.slice(openBraceIdx, i + 1) };
+    } else if (!/\s/.test(ch)) {
+      lastSig = ch;
+    }
+  }
+  return null;
+}
+
+function extractFunctionBody(src, fnName) {
+  const re = new RegExp(`function\\s+${fnName}\\s*\\([^)]*\\)\\s*\\{`);
+  const m = re.exec(src);
+  if (!m) return null;
+  const openIdx = m.index + m[0].length - 1;
+  return extractBraceBlock(src, openIdx);
+}
+
+function extractCleanedIds(code) {
+  const ids = new Set();
+  for (const m of code.matchAll(/['"](zprism-[a-z0-9-]+)['"]/g)) ids.add(m[1]);
+  for (const m of code.matchAll(/#(zprism-[a-z0-9-]+)/g)) ids.add(m[1]);
+  return ids;
+}
+
+function extractRemovedAttrs(code) {
+  const attrs = new Set();
+  for (const m of code.matchAll(/removeAttribute\(\s*['"]([^'"]+)['"]\s*\)/g)) attrs.add(m[1]);
+  // Array-driven loop: ['data-zprism-folded', ...].forEach(... removeAttribute(a) ...)
+  for (const arr of code.matchAll(/\[([^\]]*data-(?:zprism|zp)-[a-z0-9-]+[^\]]*)\]\.forEach\([\s\S]*?removeAttribute/g)) {
+    for (const m of arr[1].matchAll(/['"](data-(?:zprism|zp)-[a-z0-9-]+)['"]/g)) attrs.add(m[1]);
+  }
+  return attrs;
+}
+
+function extractRemovedElAttrSelectors(code) {
+  const attrs = new Set();
+  for (const m of code.matchAll(/\[(data-(?:zprism|zp)-[a-z0-9-]+)\]/g)) attrs.add(m[1]);
+  return attrs;
+}
+
+function setEq(a, b) {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+/* ---- color ratchet scanner (exported for self-check) --------------------- */
+
+const COLOR_LITERAL_RE = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b|\brgba?\([^)]*\)|\bhsla?\([^)]*\)|\boklch\([^)]*\)/g;
+
+/**
+ * Strip balanced `var(--custom-prop, <fallback>)` calls (supporting nested
+ * parentheses such as `rgba(...)`, `color-mix(...)`, or nested `var(...)`).
+ */
+function stripVarFallbacks(str) {
+  let out = '';
+  let i = 0;
+  while (i < str.length) {
+    if (str.startsWith('var(', i)) {
+      const m = /^var\(\s*--[a-zA-Z0-9_-]+\s*,/.exec(str.slice(i));
+      if (m) {
+        let depth = 0;
+        let j = i + 3; // at '('
+        for (; j < str.length; j++) {
+          if (str[j] === '(') depth++;
+          else if (str[j] === ')') {
+            depth--;
+            if (depth === 0) break;
+          }
+        }
+        if (depth === 0 && j < str.length) {
+          out += 'var(--X)';
+          i = j + 1;
+          continue;
+        }
+      }
+    }
+    out += str[i++];
+  }
+  return out;
+}
+
+/**
+ * Scan a source file for hardcoded color literals outside --color-* tokens.
+ * Exemptions:
+ *   1. `var THEMES = { ... }` palette definition block (boot.js).
+ *   2. CSS `:root` / `:root[...]` custom property (`--foo: ...`) token definitions.
+ *   3. `var(--token, fallback)` fallback arguments (including nested var()).
+ *   4. Single-line and block comments.
+ */
+function scanHardcodedColors(src, relPath = '') {
+  const lines = src.split('\n');
+
+  // Locate `var THEMES = { ... }` line range when present.
+  let themesStart = -1;
+  let themesEnd = -1;
+  const themesMatch = /^\s*var THEMES = \{/m.exec(src);
+  if (themesMatch) {
+    const openIdx = themesMatch.index + themesMatch[0].length - 1;
+    const block = extractBraceBlock(src, openIdx);
+    if (block) {
+      themesStart = src.slice(0, block.start).split('\n').length - 1;
+      themesEnd = src.slice(0, block.end).split('\n').length - 1;
+    }
+  }
+
+  // Track CSS `:root { ... }` token definition blocks.
+  let inRootBlock = false;
+  let rootBraceDepth = 0;
+  let inBlockComment = false;
+  const hits = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    if (themesStart >= 0 && i >= themesStart && i <= themesEnd) continue;
+
+    let raw = lines[i];
+
+    // Strip multi-line block comments while tracking state across lines.
+    let line = '';
+    for (let j = 0; j < raw.length; j++) {
+      if (inBlockComment) {
+        if (raw[j] === '*' && raw[j + 1] === '/') {
+          inBlockComment = false;
+          j++;
+        }
+        continue;
+      }
+      if (raw[j] === '/' && raw[j + 1] === '*') {
+        inBlockComment = true;
+        j++;
+        continue;
+      }
+      line += raw[j];
+    }
+
+    line = stripLineComments(line);
+
+    // Detect `:root` / `:root[...]` CSS token definition blocks.
+    const rootHeader = /:root(?:\[[^\]]*\])?\s*\{/.test(line);
+    if (rootHeader) {
+      inRootBlock = true;
+      rootBraceDepth = 0;
+    }
+
+    let checkLine = line;
+    if (inRootBlock) {
+      // Exempt CSS custom-property definitions (`--name: value;`) inside :root blocks.
+      checkLine = checkLine.replace(/--[a-zA-Z0-9_-]+\s*:\s*[^;}]+/g, '--TOKEN:0');
+      for (const ch of line) {
+        if (ch === '{') rootBraceDepth++;
+        else if (ch === '}') rootBraceDepth--;
+      }
+      if (rootBraceDepth <= 0) {
+        inRootBlock = false;
+        rootBraceDepth = 0;
+      }
+    }
+
+    // Strip balanced `var(--custom-prop, fallback)` expressions (including nested parens).
+    const stripped = stripVarFallbacks(checkLine);
+
+    COLOR_LITERAL_RE.lastIndex = 0;
+    let m;
+    while ((m = COLOR_LITERAL_RE.exec(stripped)) !== null) {
+      hits.push({ file: relPath, line: i + 1, match: m[0], text: raw.trim() });
+    }
+  }
+
+  return hits;
+}
+
+/* ==== 1. Script boundaries & version guard ================================ */
+console.log('1. script boundaries & version guard:');
+let unmountSnippetStr = '';
+let sandboxUnmountStr = '';
+{
+  const umMatch = /const UNMOUNT_SNIPPET =([\s\S]*?);\s*const PORT_FILE/.exec(DAEMON_SRC);
+  ok(Boolean(umMatch), 'daemon.mjs UNMOUNT_SNIPPET..PORT_FILE boundary matches test extraction regex');
+  if (umMatch) {
+    try {
+      unmountSnippetStr = vm.runInNewContext(umMatch[1]);
+      ok(typeof unmountSnippetStr === 'string' && unmountSnippetStr.length > 50, 'UNMOUNT_SNIPPET evaluates to non-empty JS string');
+      new Function(unmountSnippetStr);
+      ok(true, 'UNMOUNT_SNIPPET parses as valid JavaScript');
+    } catch (e) {
+      ok(false, 'UNMOUNT_SNIPPET evaluates & parses cleanly', e.message);
+    }
+  }
+
+  const sUmMatch = /const SANDBOX_UNMOUNT_SNIPPET =([\s\S]*?);\s*\n/.exec(DAEMON_SRC);
+  ok(Boolean(sUmMatch), 'daemon.mjs SANDBOX_UNMOUNT_SNIPPET boundary extractable');
+  if (sUmMatch) {
+    try {
+      sandboxUnmountStr = vm.runInNewContext(sUmMatch[1]);
+      new Function(sandboxUnmountStr);
+      ok(typeof sandboxUnmountStr === 'string' && sandboxUnmountStr.length > 30, 'SANDBOX_UNMOUNT_SNIPPET evaluates & parses cleanly');
+    } catch (e) {
+      ok(false, 'SANDBOX_UNMOUNT_SNIPPET evaluates & parses cleanly', e.message);
+    }
+  }
+
+  const semverRe = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+  const bootVer = (BOOT_SRC.match(/var PRISM_VERSION = '([^']+)'/) || [])[1] || null;
+  const daemonBootVer = (BOOT_SRC.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
+  const sbVer = (SANDBOX_SRC.match(/var SANDBOX_VERSION = '([^']+)'/) || [])[1] || null;
+
+  ok(Boolean(bootVer && semverRe.test(bootVer)), `boot.js PRISM_VERSION is valid SemVer (${bootVer})`);
+  ok(Boolean(sbVer && semverRe.test(sbVer)), `sandbox.js SANDBOX_VERSION is valid SemVer (${sbVer})`);
+  ok(
+    DAEMON_SRC.includes("BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/)") && daemonBootVer === bootVer,
+    'daemon.mjs BOOT_VERSION regex extracts exact boot.js PRISM_VERSION',
+  );
+  ok(
+    DAEMON_SRC.includes("SANDBOX_SOURCE.match(/SANDBOX_VERSION = '([^']+)'/)"),
+    'daemon.mjs SANDBOX_VERSION regex matches sandbox.js declaration',
+  );
+
+  const verIdx = BOOT_SRC.indexOf(`var PRISM_VERSION = '${bootVer}'`);
+  const guardIdx = BOOT_SRC.indexOf('if (window.__zprism)');
+  ok(verIdx >= 0 && guardIdx > verIdx, 'boot.js declares PRISM_VERSION before window.__zprism entry guard');
+}
+
+/* ==== 2. UNMOUNT closure guard ============================================ */
+console.log('2. UNMOUNT closure guard:');
+{
+  const sweepBlock = extractFunctionBody(BOOT_SRC, 'zpSweepStale');
+  ok(Boolean(sweepBlock), 'boot.js defines zpSweepStale()');
+  const sweepBody = sweepBlock ? sweepBlock.body : '';
+
+  const bootLines = BOOT_SRC.split('\n');
+  const topLevelIds = new Set();
+  const ownedIds = new Set();
+  const hudChildIds = new Set();
+
+  for (let i = 0; i < bootLines.length; i++) {
+    const line = stripLineComments(bootLines[i]);
+    const idRe = /(?:\.id\s*=\s*|setAttribute\(\s*['"]id['"]\s*,\s*)['"]([^'"]+)['"]/g;
+    let m;
+    while ((m = idRe.exec(line)) !== null) {
+      const id = m[1];
+      const windowCtx = bootLines.slice(Math.max(0, i - 4), Math.min(bootLines.length, i + 8)).join('\n');
+      if (windowCtx.includes("setAttribute('data-zprism-owned'") || windowCtx.includes('setAttribute("data-zprism-owned"')) {
+        ownedIds.add(id);
+      } else if (id === 'zp-eff' && windowCtx.includes('body.appendChild(row)')) {
+        // Mounted inside #zprism-hud -> #zp-body, removed with #zprism-hud.
+        hudChildIds.add(id);
+      } else {
+        topLevelIds.add(id);
+      }
+    }
+  }
+
+  const umIds = extractCleanedIds(unmountSnippetStr);
+  const sweepIds = extractCleanedIds(sweepBody);
+
+  const missingInUm = [...topLevelIds].filter((id) => !umIds.has(id));
+  const missingInSweep = [...topLevelIds].filter((id) => !sweepIds.has(id));
+  ok(missingInUm.length === 0, `daemon UNMOUNT_SNIPPET removes all ${topLevelIds.size} top-level DOM/style IDs`, missingInUm);
+  ok(missingInSweep.length === 0, `boot.js zpSweepStale() removes all ${topLevelIds.size} top-level DOM/style IDs`, missingInSweep);
+  ok(
+    setEq(umIds, sweepIds),
+    `UNMOUNT_SNIPPET and zpSweepStale() ID sets are strictly symmetric (${umIds.size} IDs)`,
+    { onlyDaemon: [...umIds].filter((x) => !sweepIds.has(x)), onlyBoot: [...sweepIds].filter((x) => !umIds.has(x)) },
+  );
+
+  // Owned element selector coverage
+  const umElAttrs = extractRemovedElAttrSelectors(unmountSnippetStr);
+  const sweepElAttrs = extractRemovedElAttrSelectors(sweepBody);
+  ok(
+    ownedIds.size > 0 && umElAttrs.has('data-zprism-owned') && sweepElAttrs.has('data-zprism-owned'),
+    `[data-zprism-owned] element sweep covers ${ownedIds.size} owned overlay IDs (${[...ownedIds].join(', ')})`,
+  );
+  ok(
+    hudChildIds.size === 0 || (umIds.has('zprism-hud') && sweepIds.has('zprism-hud')),
+    `HUD child IDs (${[...hudChildIds].join(', ') || 'none'}) removed via #zprism-hud parent`,
+  );
+
+  // Extract all data-zprism* / data-zp-* attributes set via setAttribute in boot.js
+  const setAttrs = new Set();
+  for (let i = 0; i < bootLines.length; i++) {
+    const line = stripLineComments(bootLines[i]);
+    for (const m of line.matchAll(/setAttribute\(\s*['"](data-(?:zprism|zp)(?:-[a-z0-9-]+)?)['"]/g)) {
+      const attr = m[1];
+      // data-zp-period is only placed on rows inside #zprism-hud
+      if (attr === 'data-zp-period') continue;
+      setAttrs.add(attr);
+    }
+  }
+
+  const umRemovedAttrs = extractRemovedAttrs(unmountSnippetStr);
+  const sweepRemovedAttrs = extractRemovedAttrs(sweepBody);
+  const missingAttrUm = [...setAttrs].filter((a) => !umRemovedAttrs.has(a) && !umElAttrs.has(a));
+  const missingAttrSweep = [...setAttrs].filter((a) => !sweepRemovedAttrs.has(a) && !sweepElAttrs.has(a));
+  ok(missingAttrUm.length === 0, `daemon UNMOUNT_SNIPPET cleans all ${setAttrs.size} data-zprism*/data-zp-* attrs`, missingAttrUm);
+  ok(missingAttrSweep.length === 0, `boot.js zpSweepStale() cleans all ${setAttrs.size} data-zprism*/data-zp-* attrs`, missingAttrSweep);
+  ok(
+    setEq(umRemovedAttrs, sweepRemovedAttrs) && setEq(umElAttrs, sweepElAttrs),
+    'UNMOUNT_SNIPPET and zpSweepStale() attribute & element-marker cleanup sets are strictly symmetric',
+    {
+      umAttrs: [...umRemovedAttrs],
+      sweepAttrs: [...sweepRemovedAttrs],
+      umElAttrs: [...umElAttrs],
+      sweepElAttrs: [...sweepElAttrs],
+    },
+  );
+
+  // CSS Custom Highlights coverage
+  const highlights = new Set([...BOOT_SRC.matchAll(/CSS\.highlights\.set\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
+  const missHlUm = [...highlights].filter((h) => !unmountSnippetStr.includes(`CSS.highlights.delete("${h}")`) && !unmountSnippetStr.includes(`CSS.highlights.delete('${h}')`));
+  const missHlSweep = [...highlights].filter((h) => !sweepBody.includes(`CSS.highlights.delete('${h}')`) && !sweepBody.includes(`CSS.highlights.delete("${h}")`));
+  ok(highlights.size > 0 && missHlUm.length === 0 && missHlSweep.length === 0, `CSS.highlights cleanup covers all ${highlights.size} highlights (${[...highlights].join(', ')})`);
+
+  // documentElement custom properties (--zprism-sync)
+  const rootProps = new Set([...BOOT_SRC.matchAll(/documentElement\.style\.setProperty\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
+  const missPropUm = [...rootProps].filter((p) => !unmountSnippetStr.includes(`removeProperty("${p}")`) && !unmountSnippetStr.includes(`removeProperty('${p}')`));
+  const missPropSweep = [...rootProps].filter((p) => !sweepBody.includes(`removeProperty('${p}')`) && !sweepBody.includes(`removeProperty("${p}")`));
+  ok(rootProps.size > 0 && missPropUm.length === 0 && missPropSweep.length === 0, `root style property cleanup covers ${[...rootProps].join(', ')}`);
+
+  // Shadow DOM cleanup (diffs-container, zp-wfold, adoptedStyleSheets.__zprism)
+  for (const token of ['diffs-container', 'zp-wfold', 'adoptedStyleSheets', '__zprism']) {
+    ok(unmountSnippetStr.includes(token) && sweepBody.includes(token), `shadow DOM cleanup covers ${token} in both daemon & boot`);
+  }
+
+  // sandbox.js unmount closure
+  const sbStyleId = (SANDBOX_SRC.match(/var STYLE_ID = '([^']+)'/) || [])[1];
+  const sbAttrs = new Set([...SANDBOX_SRC.matchAll(/documentElement\.setAttribute\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
+  const sbUnmountBlock = extractFunctionBody(SANDBOX_SRC, 'unmount');
+  const sbUnmountBody = sbUnmountBlock ? sbUnmountBlock.body : '';
+  ok(Boolean(sbStyleId) && sandboxUnmountStr.includes(`#${sbStyleId}`) && sbUnmountBody.includes('STYLE_ID'), `sandbox unmount covers #${sbStyleId}`);
+  const missSbAttr = [...sbAttrs].filter((a) => !sandboxUnmountStr.includes(`removeAttribute("${a}")`) || !sbUnmountBody.includes(`removeAttribute('${a}')`));
+  ok(sbAttrs.size > 0 && missSbAttr.length === 0, `sandbox unmount cleans all root attrs (${[...sbAttrs].join(', ')})`, missSbAttr);
+  ok(sandboxUnmountStr.includes('delete window.__zprismSandbox') && sbUnmountBody.includes('delete window.__zprismSandbox'), 'sandbox unmount clears window.__zprismSandbox');
+}
+
+/* ==== 3. document-start pure-declaration guard ============================ */
+console.log('3. document-start pure-declaration guard:');
+{
+  const forbiddenDomRe = /\b(document\.documentElement|document\.body|document\.head|document\.querySelector|document\.querySelectorAll|document\.getElementById|document\.createElement|appendChild|new\s+MutationObserver)\b/;
+
+  // 3a. boot.js top-level wrapper static check
+  const bootMainDecl = /var zpBootMain = function \(\) \{/.exec(BOOT_SRC);
+  ok(Boolean(bootMainDecl), 'boot.js wraps payload in deferred zpBootMain');
+  if (bootMainDecl) {
+    const openIdx = bootMainDecl.index + bootMainDecl[0].length - 1;
+    const block = extractBraceBlock(BOOT_SRC, openIdx);
+    ok(Boolean(block), 'boot.js zpBootMain block balances cleanly');
+    if (block) {
+      const before = stripBlockComments(BOOT_SRC.slice(0, bootMainDecl.index));
+      const after = stripBlockComments(BOOT_SRC.slice(block.end + 1));
+      ok(!forbiddenDomRe.test(before), 'boot.js top-level prologue before zpBootMain touches zero DOM', before.trim());
+      ok(!forbiddenDomRe.test(after), 'boot.js top-level epilogue after zpBootMain touches zero DOM', after.trim());
+      ok(
+        /if\s*\(\s*document\.readyState\s*===\s*'loading'\s*\)\s*\{\s*document\.addEventListener\(\s*'DOMContentLoaded'\s*,\s*zpBootMain\s*\)\s*;\s*\}\s*else\s*\{\s*zpBootMain\(\)\s*;\s*\}/.test(after),
+        'boot.js defers execution to DOMContentLoaded when document.readyState === "loading"',
+      );
+    }
+  }
+
+  // 3b. boot.js VM runtime simulation at document-start (documentElement === null)
+  {
+    const listeners = [];
+    const doc = {
+      readyState: 'loading',
+      documentElement: null,
+      body: null,
+      head: null,
+      addEventListener(ev, fn) { listeners.push({ ev, fn }); },
+    };
+    const ctx = { document: doc };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    let bootErr = null;
+    try {
+      vm.runInNewContext(BOOT_SRC, ctx);
+    } catch (e) {
+      bootErr = e;
+    }
+    ok(bootErr === null, 'boot.js executes cleanly at document-start (documentElement=null)', bootErr?.stack);
+    ok(
+      listeners.length === 1 && listeners[0].ev === 'DOMContentLoaded' && typeof listeners[0].fn === 'function' && !ctx.__zprism,
+      'boot.js queues exactly one DOMContentLoaded handler and does not mount early',
+      { listenerCount: listeners.length, mountedEarly: Boolean(ctx.__zprism) },
+    );
+  }
+
+  // 3c. sandbox.js top-level static check (hollow out inner function bodies)
+  {
+    const iifeOpen = SANDBOX_SRC.indexOf('(function () {');
+    const iifeBlock = iifeOpen >= 0 ? extractBraceBlock(SANDBOX_SRC, SANDBOX_SRC.indexOf('{', iifeOpen)) : null;
+    ok(Boolean(iifeBlock), 'sandbox.js outer IIFE parses cleanly');
+    if (iifeBlock) {
+      let topLevel = iifeBlock.body.slice(1, -1);
+      // Hollow out every named inner function declaration body so only top-level statements remain.
+      const fnDeclRe = /function\s+[a-zA-Z0-9_$]+\s*\([^)]*\)\s*\{/g;
+      let cursor = 0;
+      let hollowed = '';
+      let m;
+      while ((m = fnDeclRe.exec(topLevel)) !== null) {
+        if (m.index < cursor) continue;
+        hollowed += topLevel.slice(cursor, m.index + m[0].length);
+        const fnOpen = m.index + m[0].length - 1;
+        const fnBlock = extractBraceBlock(topLevel, fnOpen);
+        if (!fnBlock) break;
+        hollowed += '}';
+        cursor = fnBlock.end + 1;
+        fnDeclRe.lastIndex = cursor;
+      }
+      hollowed += topLevel.slice(cursor);
+      const cleanedTop = stripBlockComments(hollowed).split('\n').map(stripLineComments).join('\n');
+      ok(!forbiddenDomRe.test(cleanedTop), 'sandbox.js top-level IIFE (outside helper methods) touches zero DOM', cleanedTop.match(forbiddenDomRe)?.[0]);
+    }
+  }
+
+  // 3d. sandbox.js VM runtime simulation at document-start (documentElement === null)
+  {
+    const doc = { readyState: 'loading', documentElement: null, body: null, head: null };
+    const ctx = { document: doc };
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+    let sbErr = null;
+    try {
+      vm.runInNewContext(SANDBOX_SRC, ctx);
+    } catch (e) {
+      sbErr = e;
+    }
+    ok(sbErr === null && Boolean(ctx.__zprismSandbox), 'sandbox.js executes cleanly at document-start (documentElement=null) and registers API', sbErr?.stack);
+  }
+}
+
+/* ==== 4. Style / color ratchet (precise scoring + soft tighten hint) ====== */
+console.log('4. style/color ratchet (exempts THEMES / :root tokens & var(--*, fallback)):');
+{
+  // 4a. Self-test scanner precision to prevent silent regex regressions
+  const synthetic = [
+    'var THEMES = {',
+    '  t: { dark: { "--color-brand": "#112233", "--color-bg": "rgba(1,2,3,.5)" } }',
+    '};',
+    ':root { --x-a: #abcdef; --x-b: oklch(97% 0 0); }',
+    'var ok1 = "color:var(--color-brand, #2dd4bf);";',
+    'var ok2 = "background:var(--color-menu-hover, var(--color-selected, rgba(45,212,191,.12)));";',
+    '// comment #deadbeef rgba(9,9,9,.9)',
+    '/* block comment #cafe00 */',
+    'var bad1 = "color:#ff00aa; background:rgba(1,2,3,.4); border-color:oklch(50% 0.1 200);";',
+  ].join('\n');
+  const selfHits = scanHardcodedColors(synthetic, '<synthetic>');
+  ok(
+    selfHits.length === 3 &&
+      selfHits[0].match === '#ff00aa' &&
+      selfHits[1].match === 'rgba(1,2,3,.4)' &&
+      selfHits[2].match === 'oklch(50% 0.1 200)',
+    'color scanner exempts THEMES, :root tokens, comments & nested var() fallbacks while catching bare literals',
+    selfHits.map((h) => h.match),
+  );
+
+  // 4b. Load baseline and evaluate tracked files
+  const baseline = JSON.parse(readFileSync(BASELINE_PATH, 'utf8'));
+  const trackedFiles = Object.keys(baseline.files || {});
+  ok(trackedFiles.length >= 3, `ratchet-baseline.json tracks ${trackedFiles.length} files`);
+
+  const observed = {};
+  const tightened = [];
+
+  for (const relPath of trackedFiles) {
+    const absPath = resolve(REPO_ROOT, relPath);
+    const src = readFileSync(absPath, 'utf8');
+    const hits = scanHardcodedColors(src, relPath);
+    const maxAllowed = baseline.files[relPath];
+    observed[relPath] = hits.length;
+
+    if (VERBOSE && hits.length > 0) {
+      console.log(`    [verbose] ${relPath} (${hits.length} hits):`);
+      for (const h of hits) console.log(`      L${h.line}: ${h.match} | ${h.text.slice(0, 100)}`);
+    }
+
+    if (hits.length > maxAllowed) {
+      const sample = hits.slice(0, 8).map((h) => `L${h.line}:${h.match}`).join(', ');
+      ok(false, `${relPath}: ${hits.length} hardcoded colors exceeds baseline ${maxAllowed} (+${hits.length - maxAllowed})`, sample);
+    } else if (hits.length < maxAllowed) {
+      ok(true, `${relPath}: ${hits.length} <= baseline ${maxAllowed} (improved by -${maxAllowed - hits.length})`);
+      tightened.push({ relPath, from: maxAllowed, to: hits.length });
+      console.log(`  HINT can tighten baseline for ${relPath}: ${maxAllowed} -> ${hits.length} (run: node app/tools/static-ratchet-test.mjs --update-baseline)`);
+    } else {
+      ok(true, `${relPath}: ${hits.length} === baseline ${maxAllowed}`);
+    }
+  }
+
+  // Enforce sandbox.js hard-zero invariant explicitly
+  ok(observed['app/payload/sandbox.js'] === 0 && baseline.files['app/payload/sandbox.js'] === 0, 'sandbox.js color baseline locked at 0');
+
+  if (UPDATE_BASELINE) {
+    if (fail > 0) {
+      console.error('\nRefusing --update-baseline because other guards or regressions failed.');
+    } else {
+      const next = { ...baseline, files: { ...baseline.files, ...observed } };
+      writeFileSync(BASELINE_PATH, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+      console.log(`\nUpdated ${BASELINE_PATH}:`, JSON.stringify(observed));
+      if (tightened.length === 0) console.log('Baseline already at tightest observed counts.');
+    }
+  }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

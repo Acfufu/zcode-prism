@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  linux-fast:
+    name: Linux Fast Path (Node 24 + Headless Chrome)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -17,17 +18,48 @@ jobs:
         with:
           node-version: 24
 
+      - name: Verify Headless Chrome and lsof availability
+        run: |
+          command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium
+          command -v lsof >/dev/null || (sudo apt-get update && sudo apt-get install -y lsof)
+
       - name: Syntax check all sources
         run: |
           find app poc -name '*.mjs' -print0 | xargs -0 -n1 node --check
           node --check app/payload/boot.js
           node --check app/payload/sandbox.js
 
-      - name: Omni gateway test suite (71 items, pure Node)
+      - name: Static ratchet guard suite (pure Node)
+        run: node app/tools/static-ratchet-test.mjs
+
+      - name: Data plane test suite (pure Node + node:sqlite)
+        run: node app/tools/data-plane-test.mjs
+
+      - name: Omni gateway test suite (pure Node)
         run: node app/tools/omni-gateway-test.mjs
 
-      - name: Thought gateway test suite (62 items, pure Node)
+      - name: Thought gateway test suite (pure Node)
         run: node app/tools/thought-gateway-test.mjs
 
-      - name: Sandbox injection unit tests (pure Node; Chrome OOPIF auto-skips if absent)
+      - name: Sandbox injection test suite (Node + Headless Chrome OOPIF)
         run: node app/tools/sandbox-test.mjs
+
+      - name: Window filter test suite (mock CDP + Headless Chrome)
+        run: node app/tools/window-filter-test.mjs
+
+      - name: Persist-script orphan neutralization suite (Headless Chrome)
+        run: node app/tools/persist-orphan-test.mjs
+
+  macos-guard:
+    name: macOS Native Relaunch Guard
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Relaunch guard test suite (macOS lsof/ps/osascript)
+        run: node app/tools/relaunch-guard-test.mjs

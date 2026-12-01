@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "description": "Hardcoded color literal ratchet baseline (exempts THEMES / :root token definitions and var(--*, fallback)). Higher than baseline FAILS; lower PASSES with a tighten hint (--update-baseline).",
+  "files": {
+    "app/payload/boot.js": 28,
+    "app/payload/sandbox.js": 0,
+    "app/omni-workbench.mjs": 133
+  }
+}

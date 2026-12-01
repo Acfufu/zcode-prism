@@ -1,7 +1,7 @@
 # 外部参考评估与分期吸收计划：ByteRax/zcode-token-usage-statusbar
 
-- **日期**：2026-12-01
-- **状态**：In Progress（Phase 1 `v0.10.0`、Phase 2 `v0.10.1` 已交付；Phase 3 `v0.10.2` 为本计划闭环终点；Phase 4 延后为备忘预案）
+- **日期**：2026-12-01（2026-12-02 闭环归档）
+- **状态**：Completed（Phase 1 `v0.10.0`、Phase 2 `v0.10.1`、Phase 3 `v0.10.2` 已全部交付验收闭环；Phase 4 延后为备忘预案）
 - **评估对象**：[`ByteRax/zcode-token-usage-statusbar`](https://github.com/ByteRax/zcode-token-usage-statusbar)（静态审查基线：`v1.5.29` / `2fcc6d0`）
 - **本仓基线**：`zcode-prism` `v0.9.3`（`app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`、`.github/workflows/ci.yml`）
 - **法务边界**：严格遵循净室独立实现纪律——仅借鉴公开协议、统计口径、SQLite 优化思路与静态治理模式，**零代码拷贝**。
@@ -166,7 +166,7 @@
 |---|---|---|---|---|
 | Phase 1 | `v0.10.0` | `app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js` | `app/tools/data-plane-test.mjs`、`app/tools/uitest-v10.mjs` | 零破坏，全自动生效 |
 | Phase 2 | `v0.10.1` | `app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`、`app/config.default.json` | 扩展 `data-plane-test.mjs`、`uitest-v10.mjs` | 新增可选 `peakBadge`（默认 `"on"`）与 `peakBadgeRules` |
-| Phase 3 | `v0.10.2` | `.github/workflows/ci.yml`、Chrome 路径跨平台探测（`sandbox-test`/`window-filter-test`/`persist-orphan-test`） | `app/tools/static-ratchet-test.mjs`、`app/tools/ratchet-baseline.json` | 无运行期变更 |
+| Phase 3 | `v0.10.2` | `.github/workflows/ci.yml`、`app/tools/find-chrome.mjs`（接入 `sandbox-test`/`window-filter-test`/`persist-orphan-test`/`omni-viewer-test`）、`app/daemon.mjs`、`app/payload/boot.js` | `app/tools/static-ratchet-test.mjs`、`app/tools/ratchet-baseline.json` | 零破坏，卸载补齐 `data-zprism` 与 `ps -eo` POSIX 兼容 |
 | Phase 4 | 备忘预案 | 延后至触发事件另立项（不动本轮主干） | 无 | 无 |
 
 ---

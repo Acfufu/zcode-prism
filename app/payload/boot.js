@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.10.1';
+  var PRISM_VERSION = '0.10.2';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -72,6 +72,7 @@ var zpBootMain = function () {
     });
     document.documentElement.style.removeProperty('--zprism-sync');
     document.documentElement.removeAttribute('data-zprism-theme');
+    document.documentElement.removeAttribute('data-zprism');
   }
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }

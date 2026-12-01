@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -265,8 +266,13 @@ setInterval(() => {}, 60000);
 }
 
 /* ---- 3. Headless Chrome check on boot.js windowKind guard --------------- */
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-if (!existsSync(chromePath)) {
+const chromePath = findChrome();
+if (!chromePath) {
+  if (isCiEnvironment()) {
+    ok(false, 'headless Chrome binary must exist in CI (silent skip forbidden)');
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+  }
   console.log('SKIP headless Chrome boot.js guard check (Chrome not found)');
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
@@ -281,13 +287,9 @@ console.log('3. headless Chrome boot.js windowKind guard:');
     res.end('<!doctype html><html class="dark"><body><div id="root">ok</div></body></html>');
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', () => { portHttp = srv.address().port; r(); }));
-  const chrome = spawn(chromePath, [
-    '--headless=new',
-    '--remote-debugging-port=0',
-    `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check',
+  const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
     `http://127.0.0.1:${portHttp}/index.html?restoreSession=false&supportsSettings=false&windowKind=update-status&locale=zh-CN`,
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  ]), { stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   chrome.stderr.on('data', (c) => { stderr += c; });
   try {

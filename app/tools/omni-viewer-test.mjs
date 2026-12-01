@@ -7,6 +7,7 @@
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs } from './find-chrome.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,6 +76,8 @@ writeFileSync(join(site, 'beacon.txt'), Buffer.from('b'));
 const FONT_CANDIDATES = [
   '/System/Library/Fonts/Supplemental/Arial.ttf',
   '/System/Library/Fonts/SFNS.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
 ];
 const fontSrc = FONT_CANDIDATES.find((p) => existsSync(p));
 if (!fontSrc) { console.error('no system ttf found for font fixture'); process.exit(1); }
@@ -84,15 +87,13 @@ function bytes(s) { return Buffer.from(s, 'utf8'); }
 
 /* ---- chrome & gateway boot ------------------------------------------------ */
 
+const chromePath = findChrome();
+if (!chromePath) { console.error('no Chrome/Chromium binary found'); process.exit(1); }
 const profile = mkdtempSync(join(tmpdir(), 'zprism-viewer-chrome-'));
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
-  '--headless=new',
-  '--remote-debugging-port=0',
-  `--user-data-dir=${profile}`,
-  '--no-first-run', '--no-default-browser-check',
+const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
   '--autoplay-policy=no-user-gesture-required',
   'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+]), { stdio: ['ignore', 'ignore', 'pipe'] });
 let chromeExited = new Promise((r) => chrome.once('exit', r));
 let stderrAll = '';
 chrome.stderr.on('data', (chunk) => { stderrAll += chunk; });
