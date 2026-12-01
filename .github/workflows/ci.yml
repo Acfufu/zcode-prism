@@ -61,6 +61,9 @@ jobs:
       - name: HUD bilingual & quota counter mode suite (Headless Chrome)
         run: node app/tools/hud-i18n-quota-test.mjs
 
+      - name: HUD floating-layer switch suite (Headless Chrome)
+        run: node app/tools/hud-layer-test.mjs
+
       # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
       # proprietary codecs (absent from runner Chromium); run locally on macOS.
       # uitest-v0x / probe-* are live-app suites by design (login-state ZCode

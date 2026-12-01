@@ -83,6 +83,7 @@ const UNMOUNT_SNIPPET =
   '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
   'document.documentElement.removeAttribute("data-zprism-theme");' +
+  'document.documentElement.removeAttribute("data-zp-layer");' +
   'document.documentElement.removeAttribute("data-zprism"); })()';
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');

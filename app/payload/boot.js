@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.12.4';
+  var PRISM_VERSION = '0.12.5';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -72,6 +72,7 @@ var zpBootMain = function () {
     });
     document.documentElement.style.removeProperty('--zprism-sync');
     document.documentElement.removeAttribute('data-zprism-theme');
+    document.documentElement.removeAttribute('data-zp-layer');
     document.documentElement.removeAttribute('data-zprism');
   }
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
@@ -82,6 +83,13 @@ var zpBootMain = function () {
   var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
   var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)
   var LS_QUOTA_MODE_KEY = '__zprism-quota-mode'; // quota counter: 'used' | 'remaining' (v0.12.0)
+  var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
+  /* demoted z-index for ambient floats in 'normal' layer mode: must sit above
+   * host page content yet below host overlays (menus/modals/command palette —
+   * measured live against the real host). Relative order of the ambient trio
+   * mirrors the top tier: HUD > vial > wb trigger. Summoned surfaces (vial
+   * pop, wb outline, omni panel/menu/toast, thought subs) always stay top. */
+  var ZP_LAYER_NORMAL_Z = 40;
   var USAGE_URL = 'https://z.ai/manage-apikey/subscription'; // host's own "manage plan" link
 
   /* ---- theme presets ------------------------------------------------ */
@@ -595,6 +603,12 @@ var zpBootMain = function () {
       quotaRem: 'left',
       quotaUsedTitle: 'count-up: show used / limit',
       quotaRemTitle: 'count-down: show remaining % and left / limit',
+      layerLabel: 'layer',
+      layerTitle: 'floating layer: top (default, above host overlays) / normal (host overlays can cover)',
+      layerTop: 'top',
+      layerNormal: 'normal',
+      layerTopTitle: 'always on top: HUD & context vial float above host dialogs/menus',
+      layerNormalTitle: 'normal: host dialogs/menus can cover HUD & vial (summoned panels stay on top)',
       langLabel: 'lang',
       langTitle: 'UI language (HUD & context vial): EN / 中文',
       subLabel: 'subs',
@@ -674,6 +688,12 @@ var zpBootMain = function () {
       quotaRem: '倒计',
       quotaUsedTitle: '正计：显示已用 / 总额',
       quotaRemTitle: '倒计：显示剩余百分比与余量 / 总额',
+      layerLabel: '层级',
+      layerTitle: '浮层层级：置顶（默认，盖住宿主弹层）/ 普通（宿主弹层可盖住）',
+      layerTop: '置顶',
+      layerNormal: '普通',
+      layerTopTitle: '置顶：统计面板与水位计浮在宿主弹窗、菜单之上',
+      layerNormalTitle: '普通：宿主弹窗/菜单可盖住统计面板与水位计（召唤面板不受影响）',
       langLabel: '语言',
       langTitle: '界面语言（统计面板与水位胶囊）：EN / 中文',
       subLabel: '字幕',
@@ -722,6 +742,10 @@ var zpBootMain = function () {
     var savedQM = localStorage.getItem(LS_QUOTA_MODE_KEY);
     if (savedQM === 'used' || savedQM === 'remaining') quotaMode = savedQM;
   } catch (e) {}
+  var layerMode = 'top';
+  try {
+    if (localStorage.getItem(LS_LAYER_KEY) === 'normal') layerMode = 'normal';
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -738,6 +762,13 @@ var zpBootMain = function () {
     var s = v.trim().toLowerCase();
     if (s === 'used' || s === 'up' || s === 'countup' || s === '正计') return 'used';
     if (s === 'remaining' || s === 'left' || s === 'down' || s === 'countdown' || s === '倒计') return 'remaining';
+    return null;
+  };
+  var normLayerMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'top' || s === 'always' || s === 'ontop' || s === '置顶') return 'top';
+    if (s === 'normal' || s === '普通') return 'normal';
     return null;
   };
 
@@ -831,6 +862,9 @@ var zpBootMain = function () {
       '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('quotaTitle') + '">' + uiT('quotaLabel') + '</span>' +
       '<button class="zp-th' + (quotaMode === 'used' ? ' cur' : '') + '" id="zp-qm-used" data-qmode="used" title="' + uiT('quotaUsedTitle') + '">' + uiT('quotaUsed') + '</button>' +
       '<button class="zp-th' + (quotaMode === 'remaining' ? ' cur' : '') + '" id="zp-qm-rem" data-qmode="remaining" title="' + uiT('quotaRemTitle') + '">' + uiT('quotaRem') + '</button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('layerTitle') + '">' + uiT('layerLabel') + '</span>' +
+      '<button class="zp-th' + (layerMode === 'top' ? ' cur' : '') + '" id="zp-layer-top" data-layer="top" title="' + uiT('layerTopTitle') + '">' + uiT('layerTop') + '</button>' +
+      '<button class="zp-th' + (layerMode === 'normal' ? ' cur' : '') + '" id="zp-layer-normal" data-layer="normal" title="' + uiT('layerNormalTitle') + '">' + uiT('layerNormal') + '</button></div>' +
       '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('langTitle') + '">' + uiT('langLabel') + '</span>' +
       '<button class="zp-th' + (uiLang === 'en' ? ' cur' : '') + '" id="zp-lang-en" data-lang="en">EN</button>' +
       '<button class="zp-th' + (uiLang === 'zh' ? ' cur' : '') + '" id="zp-lang-zh" data-lang="zh">中文</button></div>' +
@@ -855,6 +889,11 @@ var zpBootMain = function () {
     panel.querySelectorAll('.zp-th[data-qmode]').forEach(function (b) {
       b.addEventListener('click', function () {
         setQuotaMode(b.getAttribute('data-qmode'));
+      });
+    });
+    panel.querySelectorAll('.zp-th[data-layer]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setLayerMode(b.getAttribute('data-layer'));
       });
     });
     panel.querySelectorAll('.zp-th[data-lang]').forEach(function (b) {
@@ -937,6 +976,32 @@ var zpBootMain = function () {
     return quotaMode;
   }
 
+  /* ambient floats (HUD/pebble, vial, wb trigger) follow the layer switch via
+   * a root attribute: the demote rules appended in each style block carry
+   * higher specificity than the base z-index rules, so one attr flips all
+   * three atomically. Summoned surfaces (vial pop, wb outline, omni panel/
+   * menu/toast, thought subs) are deliberate or transient and stay top-tier. */
+  function applyLayerMode() {
+    var root = document.documentElement;
+    if (layerMode === 'normal') root.setAttribute('data-zp-layer', 'normal');
+    else root.removeAttribute('data-zp-layer');
+  }
+  function setLayerMode(mode) {
+    var next = normLayerMode(mode);
+    if (!next) return layerMode;
+    layerMode = next;
+    try { localStorage.setItem(LS_LAYER_KEY, layerMode); } catch (e) {}
+    applyLayerMode();
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.style.display !== 'none') {
+      panel.querySelectorAll('.zp-th[data-layer]').forEach(function (b) {
+        if (b.getAttribute('data-layer') === layerMode) b.classList.add('cur');
+        else b.classList.remove('cur');
+      });
+    }
+    return layerMode;
+  }
+
   function buildHud() {
     var hud = document.getElementById('zprism-hud');
     if (hud) return hud;
@@ -959,6 +1024,9 @@ var zpBootMain = function () {
       'border-radius:10px;padding:7px 10px;min-width:210px;max-width:300px;' +
       'pointer-events:auto;user-select:none;-webkit-user-select:none;cursor:default;' +
       'box-shadow:0 6px 22px rgba(0,0,0,.45);backdrop-filter:blur(8px)}' +
+      /* layer switch (v0.12.5): normal mode sinks the ambient trio below host
+       * overlays; attr form outranks the base id rule on specificity */
+      '[data-zp-layer="normal"] #zprism-hud{z-index:' + (ZP_LAYER_NORMAL_Z + 2) + '}' +
       '#zprism-hud .zp-head{display:flex;align-items:center;gap:6px;letter-spacing:.09em;' +
       'font-weight:700;cursor:grab;color:var(--color-foreground,#e5e5e5)}' +
       '#zprism-hud .zp-head:active{cursor:grabbing}' +
@@ -1817,6 +1885,7 @@ var zpBootMain = function () {
       'border-radius:5px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
       'background:rgba(127,127,127,.18);border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent);' +
       'overflow:hidden;transition:height .15s ease}' +
+      '[data-zp-layer="normal"] #zprism-vial{z-index:' + (ZP_LAYER_NORMAL_Z + 1) + '}' +
       '#zprism-vial:hover{border-color:var(--color-brand,#2dd4bf)}' +
       '#zprism-vial.zp-vial-empty{opacity:.55}' +
       '#zprism-vial .zp-vfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
@@ -2536,6 +2605,7 @@ var zpBootMain = function () {
       'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 82%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 22%,transparent);' +
       'backdrop-filter:blur(6px);user-select:none;-webkit-user-select:none}' +
+      '[data-zprism][data-zp-layer="normal"] #zprism-wb-trigger{z-index:' + ZP_LAYER_NORMAL_Z + '}' +
       '[data-zprism] #zprism-wb-trigger:hover{color:var(--color-brand,#2dd4bf);' +
       'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
       '#zprism-wb-outline{position:fixed;z-index:2147483646;display:none;width:300px;max-width:70vw;' +
@@ -3916,6 +3986,8 @@ var zpBootMain = function () {
     setLang: function (lang) { return setUiLang(lang); },
     getQuotaMode: function () { return quotaMode; },
     setQuotaMode: function (mode) { return setQuotaMode(mode); },
+    getLayerMode: function () { return layerMode; },
+    setLayerMode: function (mode) { return setLayerMode(mode); },
     sandboxTheme: function () { return sandboxThemeSnapshot(); },
     cycleTheme: function () {
       var cur = scopes.dark === 'none' ? null : scopes.dark;
@@ -4146,6 +4218,7 @@ var zpBootMain = function () {
     omniBuild();
     thoughtBuild();
     peakBuild();
+    applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
     // session following (v0.11): seed the focused session, then watch the
     // pane's data-session-id. Attribute-filtered subtree observer — only
     // writes to that attribute wake it; the debounce folds render bursts.

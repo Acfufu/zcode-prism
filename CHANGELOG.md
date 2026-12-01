@@ -14,6 +14,19 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.12.5] - 2026-12-02
+
+### 新增 — 常驻浮层层级开关（置顶 / 普通）
+
+- **背景**：HUD、上下文水位计等常驻浮件以 int32 顶格 z-index 浮在一切之上——宿主开命令面板/弹窗/下拉菜单时 HUD 仍压在其上，遮罩之上再叠一层仪表读数。新增「层级」设置：**置顶**（默认，= 现状）或**普通**（沉到宿主弹层之下、页面正文之上，仍可见可拖拽可交互）。归类口径一句话：「常驻的跟开关，召唤的永远在最上」——常驻三件（HUD/隐藏珠子、水位计、工作台入口钮）跟随开关；召唤/瞬时件（试管浮层、OUTLINE、omni 面板/菜单/toast、思考字幕）不受影响永远顶格。
+- **实现**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.12.5`）：
+  1. **根属性驱动**：`documentElement[data-zp-layer="normal"]` 一颗属性原子翻转三件——降档 CSS 追加在各 style 块基础规则闭合之后，靠属性选择器特异性压过基础 id 规则；降档值 `ZP_LAYER_NORMAL_Z=40`，常驻三件取 42/41/40 保持顶格层的相对次序（HUD > 水位计 > 入口钮）；
+  2. **活体定值**：2026-12-02 热升级后对真宿主实测 z 全景——宿主内容/装饰层 `z=10/20`（均 `pointer-events-none`）→ **prism 普通档 40-42** → radix popper/下拉 `z=50` → 宿主浮层级 `z=9999`（[probe-layer-z.mjs](app/tools/probe-layer-z.mjs)，探针只读、测量后恢复置顶）——40 恰落「正文之上、宿主弹层之下」，弹窗/菜单可盖住普通档，正文与装饰层盖不住；
+  3. **设置行与持久化**：gear 面板 QUOTA 行后新增「层级」行（置顶/普通 双按钮，en/zh 双语 label+title），LS `__zprism-layer`（`'top'|'normal'`，默认 top，显式存储同 quota-mode 范式）；`normLayerMode` 接受 置顶/普通/ONTOP/ALWAYS 别名，非法值原样返回当前档；
+  4. **API 与生命周期**：`__zprism.setLayerMode()/getLayerMode()`（与 `setQuotaMode` 同范式）；`zpStart` 挂载即恢复，`zpSweepStale()` 与 [daemon.mjs](app/daemon.mjs) `UNMOUNT_SNIPPET` 同步补 `data-zp-layer` 清理（static-ratchet 卸载对称守卫覆盖）。
+- **套件**：新 [hud-layer-test.mjs](app/tools/hud-layer-test.mjs) **16 断言**——默认顶格与 LS/根属性初始态、三件降档 42/41/40 且次序不变、召唤件（试管浮层/OUTLINE/omni/toast/字幕 CSS）全程顶格、合成 `z=60` 宿主遮罩下 `elementFromPoint` 行为双向断言（置顶盖住遮罩 / 普通被遮罩盖住而召唤浮层仍盖住遮罩）、珠子随档、别名与非法值、ZH 本地化、reload 与全新 mount 持久化；CI `linux-fast` 增至 10 套。
+- **测试与验证**：离线 12 套全绿（2026-12-02，合计 **443/443**）：`static-ratchet` **44**、`data-plane` **65**、`omni-gateway` **86**、`thought-gateway` **65**、`sandbox` **29**、`window-filter` **20**、`persist-orphan` **39**、`session-follow` **26**、`hud-i18n-quota` **20**、`hud-layer` **16**、`omni-viewer` **21**（本地）、`relaunch-guard` **12**；活体热升级 `0.12.4 → 0.12.5` 经 `launchctl kickstart` 零重启完成（宿主 `<zcode_pid>` 不变，daemon 重载），实会话 [probe-v093-accept.mjs](app/tools/probe-v093-accept.mjs) **10/10**、[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿。
+
 ## [0.12.4] - 2026-12-02
 
 ### 移除 — HUD 配额/重置行的浏览器跳转（避免与宿主原生重置入口歧义）
