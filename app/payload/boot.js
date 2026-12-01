@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.9.3';
+  var PRISM_VERSION = '0.10.0';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -537,6 +537,14 @@ var zpBootMain = function () {
     if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
     return String(Math.round(n));
   };
+  var fmtTps = function (n) {
+    if (n == null || !isFinite(n) || n <= 0) return null;
+    return Number(n).toFixed(1) + ' t/s';
+  };
+  var fmtMs = function (ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return null;
+    return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms';
+  };
   var until = function (ts) {
     if (!ts) return '';
     var s = Math.max(0, Math.round((ts - Date.now()) / 1000));
@@ -605,6 +613,7 @@ var zpBootMain = function () {
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      '#zprism-hud .zp-speed{border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:3px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
       '#zprism-hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;' +
       'cursor:pointer;border-top:1px solid rgba(255,255,255,.07);padding-top:4px}' +
@@ -791,6 +800,22 @@ var zpBootMain = function () {
         html.push('<div class="zp-sub">' + tops + '</div>');
       }
     }
+    var sp = (d && 'speed' in d) ? d.speed : speedData;
+    if (sp && sp.sampleCount > 0 && sp.sessionAvgTps != null) {
+      var tpsTxt = fmtTps(sp.sessionAvgTps);
+      if (tpsTxt) {
+        var spParts = [tpsTxt];
+        var ttftTxt = fmtMs(sp.lastTtftMs);
+        if (ttftTxt) spParts.push('TTFT ' + ttftTxt);
+        var tipParts = ['session avg ' + tpsTxt];
+        if (sp.lastTps != null && fmtTps(sp.lastTps)) tipParts.push('last ' + fmtTps(sp.lastTps));
+        if (ttftTxt) tipParts.push('TTFT ' + ttftTxt);
+        tipParts.push(sp.sampleCount + ' turns');
+        if (sp.subagentTokens > 0) tipParts.push('subagents ' + fmt(sp.subagentTokens));
+        html.push('<div class="zp-row zp-speed" id="zp-speed" title="' + tipParts.join(' · ') + '">' +
+          '<div class="zp-lab"><span>SPEED</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
+      }
+    }
     html.push('<div class="zp-age" id="zp-age"></div>');
     body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">no data</div>';
     effortRowSync(); // renderBody wipes the body; re-add the effort row now
@@ -971,6 +996,7 @@ var zpBootMain = function () {
    * Without a composer (login wall, focused panels) it docks above the
    * HUD. Click opens the breakdown popover (and pokes the water). */
   var ctxData = null;
+  var speedData = null;
   var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
   var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
@@ -1434,6 +1460,8 @@ var zpBootMain = function () {
       '#zprism-vial-pop .zp-v-big{font-size:14px;font-weight:700;margin:3px 0 1px;font-variant-numeric:tabular-nums}' +
       '#zprism-vial-pop .zp-v-row{display:flex;justify-content:space-between;gap:12px;opacity:.8}' +
       '#zprism-vial-pop .zp-v-row .zp-val{font-variant-numeric:tabular-nums}' +
+      '#zprism-vial-pop .zp-v-sep{margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+      '#zprism-vial-pop .zp-v-dot{color:var(--color-brand,#2dd4bf);font-size:9px;margin-right:3px}' +
       '#zprism-vial-pop .zp-v-sub{opacity:.5;font-size:10px;margin-top:2px}' +
       '#zprism-vial-pop .zp-v-link{margin-top:5px;cursor:pointer;color:var(--color-brand,#2dd4bf);font-size:10px}' +
       '#zprism-vial-pop .zp-v-link:hover{text-decoration:underline}';
@@ -1516,6 +1544,23 @@ var zpBootMain = function () {
     var pct = ctxPct(ctxData);
     var col = ctxColor(pct);
     var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
+    var spHtml = '';
+    if (speedData && ((speedData.sampleCount > 0 && speedData.sessionAvgTps != null) || speedData.subagentTokens > 0)) {
+      var spRows = [];
+      if (speedData.sampleCount > 0 && speedData.sessionAvgTps != null) {
+        var avgT = fmtTps(speedData.sessionAvgTps);
+        if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>avg speed</span><span class="zp-val">' + avgT + '</span></div>');
+        var lastT = fmtTps(speedData.lastTps);
+        if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>last turn</span><span class="zp-val">' + lastT + '</span></div>');
+        var ttftT = fmtMs(speedData.lastTtftMs);
+        if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>TTFT</span><span class="zp-val">' + ttftT + '</span></div>');
+      }
+      if (speedData.subagentTokens > 0) {
+        var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="subagent active">●</span>' : '';
+        spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>subagents</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
+      }
+      if (spRows.length) spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + '</div>';
+    }
     pop.innerHTML =
       '<div class="zp-v-head"><span class="zp-gem">◆</span> CONTEXT</div>' +
       '<div class="zp-v-big" style="color:' + (col || 'var(--color-brand,#2dd4bf)') + '">' +
@@ -1524,6 +1569,7 @@ var zpBootMain = function () {
       '<div class="zp-v-row"><span>input</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
       '<div class="zp-v-row"><span>output</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
       '<div class="zp-v-row"><span>cache r/w</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
+      spHtml +
       '<div class="zp-v-sub">' + String(ctxData.model || '–').replace(/^.*\//, '') + ' · last turn ' + when + '</div>' +
       '<div class="zp-v-sub">last request estimate · capacity configurable</div>' +
       '<div class="zp-v-link" id="zp-v-usage">official usage console ↗</div>';
@@ -3056,8 +3102,11 @@ var zpBootMain = function () {
     setData: function (d) {
       this.data = d;
       this.dataAt = Date.now();
+      if (d && 'speed' in d) speedData = d.speed || null;
       renderBody(d);
       if (d && d.ctx) this.setContext(d.ctx);
+      var pop = document.getElementById('zprism-vial-pop');
+      if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
@@ -3083,6 +3132,19 @@ var zpBootMain = function () {
       }
     },
     getContext: function () { return ctxData; },
+    setSpeed: function (sp) {
+      speedData = sp || null;
+      if (this.data) {
+        var next = Object.assign({}, this.data, { speed: speedData });
+        this.data = next;
+        renderBody(next);
+      } else {
+        renderBody({ speed: speedData });
+      }
+      var pop = document.getElementById('zprism-vial-pop');
+      if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
+    },
+    getSpeed: function () { return speedData; },
     vial: {
       /* optical engine introspection + manual splash (uitest hooks);
        * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */

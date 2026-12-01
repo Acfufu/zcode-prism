@@ -1,28 +1,126 @@
 // data.mjs — prism data plane.
 // quota: two live endpoints (monitor pool with plain apikey; MCP day pool with
-//        JWT + apikey headers), credentials read from ZCode's own v2 config.
-// usage: read-only sqlite aggregation of today's model_usage rows.
+//        JWT + apikey headers), credentials read from ZCode's own v2 config
+//        with mtime hot-reload and per-source 401/403 fingerprint freeze.
+// usage / context / speed: read-only sqlite queries over db.sqlite with idle
+//        handle release (60s), WAL mtime stamp detection, and max(rowid)
+//        watermark caching.
 // All functions return plain snapshots; failures are returned, never thrown.
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const V2_CONFIG = process.env.ZPRISM_V2_CONFIG || join(homedir(), '.zcode', 'v2', 'config.json');
-const USAGE_DB = process.env.ZPRISM_USAGE_DB || join(homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
+const DEFAULT_V2_CONFIG = join(homedir(), '.zcode', 'v2', 'config.json');
+const DEFAULT_USAGE_DB = join(homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
+const DB_IDLE_DEFAULT_MS = 60_000;
+const SPEED_MIN_GEN_MS = 200;
+const SPEED_MAX_GEN_MS = 3_600_000;
+const REASONING_OLS_MIN_SAMPLES = 5;
+const REASONING_OLS_SLOPE_THRESHOLD = 2.0; // ms / reasoning_token
+const SUBAGENT_ACTIVE_WINDOW_MS = 30_000;
+const SUBAGENT_RUNNING_MAX_MS = 300_000;
 
-/* ---- credentials ----------------------------------------------------- */
+function v2ConfigPath() {
+  return process.env.ZPRISM_V2_CONFIG || DEFAULT_V2_CONFIG;
+}
+function usageDbPath() {
+  return process.env.ZPRISM_USAGE_DB || DEFAULT_USAGE_DB;
+}
 
-let _creds = null;
+/* ---- test hooks (no-op defaults in production) ----------------------- */
+
+let _fetchImpl = null;
+let _nowFn = () => Date.now();
+let _dbIdleMs = DB_IDLE_DEFAULT_MS;
+
+function nowMs() { return _nowFn(); }
+function doFetch(url, init) { return (_fetchImpl || globalThis.fetch)(url, init); }
+
+export function setFetchImpl(fn) {
+  _fetchImpl = typeof fn === 'function' ? fn : null;
+}
+export function setNowFn(fn) {
+  _nowFn = typeof fn === 'function' ? fn : () => Date.now();
+}
+export function setDbIdleMs(ms) {
+  _dbIdleMs = Number.isFinite(ms) && ms > 0 ? ms : DB_IDLE_DEFAULT_MS;
+}
+
+const _stats = {
+  usageCacheHits: 0,
+  speedCacheHits: 0,
+  credReloads: 0,
+};
+export function getDataPlaneStats() {
+  return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()] };
+}
+export function resetDataPlaneForTest() {
+  closeUsageDb();
+  _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
+  _authFrozen.clear();
+  _usageCache = null;
+  _speedCache = null;
+  _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
+  _wsCache = { at: 0, root: null };
+  _stats.usageCacheHits = 0;
+  _stats.speedCacheHits = 0;
+  _stats.credReloads = 0;
+}
+
+/* ---- credentials (mtime hot-reload + 401/403 fingerprint freeze) ----- */
+
+let _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
+const _authFrozen = new Map(); // source -> { fingerprint, status, at }
+
+function fingerprintOf(str) {
+  return createHash('sha256').update(String(str)).digest('hex').slice(0, 16);
+}
+
 export function credentials() {
-  if (_creds) return _creds;
-  const raw = JSON.parse(readFileSync(V2_CONFIG, 'utf8'));
+  const cfgPath = v2ConfigPath();
+  const st = statSync(cfgPath);
+  if (
+    _credsCache.value &&
+    _credsCache.path === cfgPath &&
+    _credsCache.mtimeMs === st.mtimeMs &&
+    _credsCache.size === st.size
+  ) {
+    return _credsCache.value;
+  }
+  const raw = JSON.parse(readFileSync(cfgPath, 'utf8'));
   const prov = raw?.provider || {};
   const apiKey = prov['builtin:bigmodel-coding-plan']?.options?.apiKey;
   const jwt = prov['builtin:bigmodel-start-plan']?.options?.apiKey;
-  if (!apiKey) throw new Error('coding-plan apiKey not found in v2 config');
-  _creds = { apiKey, jwt };
-  return _creds;
+  if (!apiKey) {
+    _credsCache = { path: null, mtimeMs: -1, size: -1, value: null };
+    throw new Error('coding-plan apiKey not found in v2 config');
+  }
+  const value = {
+    apiKey,
+    jwt,
+    fingerprint: fingerprintOf(`${apiKey}\0${jwt || ''}`),
+  };
+  _credsCache = { path: cfgPath, mtimeMs: st.mtimeMs, size: st.size, value };
+  _stats.credReloads++;
+  return value;
+}
+
+function checkAuthFreeze(source, fp) {
+  const entry = _authFrozen.get(source);
+  if (!entry) return;
+  if (entry.fingerprint === fp) {
+    throw new Error(`${source} paused after HTTP ${entry.status} (awaiting credential change)`);
+  }
+  // credential fingerprint changed -> auto-unfreeze
+  _authFrozen.delete(source);
+}
+
+function recordAuthStatus(source, fp, status) {
+  if (status === 401 || status === 403) {
+    _authFrozen.set(source, { fingerprint: fp, status, at: nowMs() });
+  }
 }
 
 /* ---- quota: monitor pool (5h + weekly) ------------------------------- */
@@ -31,11 +129,17 @@ const MONITOR_URL = 'https://open.bigmodel.cn/api/monitor/usage/quota/limit';
 
 export async function fetchMonitorPool() {
   const { apiKey } = credentials();
-  const res = await fetch(MONITOR_URL, {
+  const fp = fingerprintOf(apiKey);
+  checkAuthFreeze('monitor', fp);
+  const res = await doFetch(MONITOR_URL, {
     headers: { Authorization: apiKey }, // plain key, no Bearer
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`monitor HTTP ${res.status}`);
+  if (!res.ok) {
+    recordAuthStatus('monitor', fp, res.status);
+    throw new Error(`monitor HTTP ${res.status}`);
+  }
+  _authFrozen.delete('monitor');
   const body = await res.json();
   const limits = body?.data?.limits || [];
   const out = {};
@@ -57,7 +161,9 @@ const MCP_USAGE_URL = 'https://zcode.z.ai/api/v1/mcp/usage';
 export async function fetchMcpPool() {
   const { apiKey, jwt } = credentials();
   if (!jwt) throw new Error('start-plan JWT not found in v2 config');
-  const res = await fetch(MCP_USAGE_URL, {
+  const fp = fingerprintOf(`${apiKey}\0${jwt}`);
+  checkAuthFreeze('mcp', fp);
+  const res = await doFetch(MCP_USAGE_URL, {
     headers: {
       Authorization: `Bearer ${jwt}`,
       'X-Bigmodel-Authorization': `Bearer ${apiKey}`,
@@ -65,7 +171,11 @@ export async function fetchMcpPool() {
     },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`mcp pool HTTP ${res.status}`);
+  if (!res.ok) {
+    recordAuthStatus('mcp', fp, res.status);
+    throw new Error(`mcp pool HTTP ${res.status}`);
+  }
+  _authFrozen.delete('mcp');
   const body = await res.json();
   const t = body?.data?.total_usage;
   if (!t) throw new Error('mcp pool: unexpected payload');
@@ -82,6 +192,80 @@ export async function fetchQuota() {
   else errors.mcp = String(settled[1].reason?.message || settled[1].reason);
   if (Object.keys(errors).length) out.errors = errors;
   return out;
+}
+
+/* ---- sqlite read-only handle (idle-release + WAL stamp) -------------- */
+
+let _db = null;
+let _dbPath = null;
+let _dbLastUsed = 0;
+let _dbIdleTimer = null;
+
+function scheduleDbIdleClose() {
+  if (_dbIdleTimer) clearTimeout(_dbIdleTimer);
+  _dbIdleTimer = setTimeout(() => {
+    _dbIdleTimer = null;
+    if (_db && nowMs() - _dbLastUsed >= _dbIdleMs) closeUsageDb();
+  }, _dbIdleMs);
+  if (typeof _dbIdleTimer.unref === 'function') _dbIdleTimer.unref();
+}
+
+export function closeUsageDb() {
+  if (_dbIdleTimer) {
+    clearTimeout(_dbIdleTimer);
+    _dbIdleTimer = null;
+  }
+  if (_db) {
+    try { _db.close(); } catch {}
+    _db = null;
+  }
+  _dbPath = null;
+  _dbLastUsed = 0;
+}
+
+export function isUsageDbOpen() {
+  return Boolean(_db);
+}
+
+function usageDb() {
+  const dbPath = usageDbPath();
+  if (_db && (_dbPath !== dbPath || nowMs() - _dbLastUsed >= _dbIdleMs)) {
+    closeUsageDb();
+  }
+  if (!_db) {
+    _db = new DatabaseSync(dbPath, { readOnly: true });
+    _dbPath = dbPath;
+  }
+  _dbLastUsed = nowMs();
+  scheduleDbIdleClose();
+  return _db;
+}
+
+// Max mtimeMs across the main DB file and its -wal sidecar (missing-file safe).
+// Lets daemon 3s ticks spot completed writes without querying SQLite.
+export function dbStamp() {
+  const dbPath = usageDbPath();
+  let maxMtime = 0;
+  for (const p of [dbPath, `${dbPath}-wal`]) {
+    try {
+      const m = statSync(p).mtimeMs;
+      if (m > maxMtime) maxMtime = m;
+    } catch {}
+  }
+  return maxMtime;
+}
+
+function readWatermark(db) {
+  const row = db.prepare('SELECT COALESCE(MAX(rowid), 0) AS w FROM model_usage').get();
+  return Number(row?.w || 0);
+}
+
+function readLiveSessionIds(db) {
+  try {
+    return db.prepare('SELECT session_id FROM session_runtime_presence').all().map((r) => r.session_id);
+  } catch {
+    return null;
+  }
 }
 
 /* ---- context: live conversation fill (context "vial") ---------------- */
@@ -103,14 +287,13 @@ function capacityFor(model) {
 }
 
 /* Best available approximation of the current conversation's context fill:
- * the latest completed request's input + output (+ reasoning). Here
- * input_tokens is the TOTAL prompt (cache_read_input_tokens is the cached
- * subset of it, not additive — verified live 2026-11-26: cacheRead ≈ input
- * every turn with the gap shrinking 4445→331 as the conversation warms up,
- * i.e. input−cacheRead = fresh non-cached tokens). cache_creation is also a
- * breakdown field, not added on top. Session scoped to
- * `session_runtime_presence` rows when present; falls back to the global
- * latest row (app closed / stale presence). */
+ * the latest completed request's input + output. Here input_tokens is the
+ * TOTAL prompt (cache_read_input_tokens & cache_creation_input_tokens are
+ * breakdown subsets, not additive) and output_tokens already includes
+ * reasoning_tokens (verified live 2026-12-01 against 2,141 reasoning rows:
+ * computed_total_tokens === input_tokens + output_tokens on 100% of rows).
+ * Session scoped to `session_runtime_presence` rows when present; falls back
+ * to the global latest row (app closed / stale presence). */
 export function fetchContext() {
   const db = usageDb();
   const pick = (live) => db.prepare(
@@ -122,24 +305,23 @@ export function fetchContext() {
             completed_at AS at
        FROM model_usage
       WHERE status = 'completed'${live ? ` AND session_id IN (${live.map(() => '?').join(',')})` : ''}
-      ORDER BY started_at DESC LIMIT 1`,
+      ORDER BY started_at DESC, rowid DESC LIMIT 1`,
   ).get(...(live || []));
-  let live = null;
-  try {
-    live = db.prepare('SELECT session_id FROM session_runtime_presence').all().map((r) => r.session_id);
-  } catch {}
+  const live = readLiveSessionIds(db);
   const row = pick(live?.length ? live : null) || pick(null);
   if (!row) return null;
-  const tokens = row.input + row.output + row.reasoning;
+  const input = Number(row.input || 0);
+  const output = Number(row.output || 0);
+  const tokens = input + output;
   return {
     sessionId: row.sessionId,
     model: row.model,
-    input: row.input,
-    output: row.output + row.reasoning,
-    cacheRead: row.cacheRead,
-    cacheWrite: row.cacheWrite,
+    input,
+    output,
+    cacheRead: Number(row.cacheRead || 0),
+    cacheWrite: Number(row.cacheWrite || 0),
     tokens,
-    capacity: capacityFor(row.model),
+    capacity: capacityFor(row.model || ''),
     at: row.at,
   };
 }
@@ -154,12 +336,11 @@ export function fetchContext() {
  * an absolute directory string or null — never throws. */
 let _wsCache = { at: 0, root: null };
 export function fetchWorkspaceRoot() {
-  if (Date.now() - _wsCache.at < 30_000) return _wsCache.root;
+  if (nowMs() - _wsCache.at < 30_000) return _wsCache.root;
   let root = null;
   try {
     const db = usageDb();
-    const live = db.prepare('SELECT session_id FROM session_runtime_presence').all()
-      .map((r) => r.session_id);
+    const live = readLiveSessionIds(db);
     const row = (() => {
       if (live?.length) {
         const marks = live.map(() => '?').join(',');
@@ -177,24 +358,30 @@ export function fetchWorkspaceRoot() {
       root = row.directory;
     }
   } catch { /* db unavailable / schema drift — resolution just stays off */ }
-  _wsCache = { at: Date.now(), root };
+  _wsCache = { at: nowMs(), root };
   return root;
 }
 
 /* ---- usage: today's token burn from db.sqlite ------------------------ */
 
-let _db = null;
-function usageDb() {
-  if (_db) return _db;
-  _db = new DatabaseSync(USAGE_DB, { readOnly: true });
-  return _db;
-}
+let _usageCache = null; // { dbPath, since, watermark, value }
 
 export function fetchUsage() {
-  const dayStart = new Date();
+  const dayStart = new Date(nowMs());
   dayStart.setHours(0, 0, 0, 0);
   const since = dayStart.getTime(); // started_at is epoch millis
   const db = usageDb();
+  const dbPath = _dbPath;
+  const watermark = readWatermark(db);
+  if (
+    _usageCache &&
+    _usageCache.dbPath === dbPath &&
+    _usageCache.since === since &&
+    _usageCache.watermark === watermark
+  ) {
+    _stats.usageCacheHits++;
+    return { ..._usageCache.value, models: _usageCache.value.models.map((m) => ({ ...m })) };
+  }
   const totals = db.prepare(
     `SELECT COUNT(*) AS requests,
             COALESCE(SUM(input_tokens),0) AS tokensIn,
@@ -211,5 +398,202 @@ export function fetchUsage() {
       WHERE started_at >= ? AND status = 'completed'
       GROUP BY model_id ORDER BY output DESC LIMIT 5`,
   ).all(since);
-  return { ...totals, models };
+  const value = { ...totals, models };
+  _usageCache = { dbPath, since, watermark, value };
+  return { ...value, models: models.map((m) => ({ ...m })) };
+}
+
+/* ---- speed / TTFT / subagent telemetry ------------------------------- */
+
+let _speedCache = null; // { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount }
+let _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
+
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+
+/* Detect providers that emit the first chunk BEFORE reasoning finishes ("first
+ * chunk immediate"): regress time_to_first_token_ms on reasoning_tokens across
+ * historical completed main-turn reasoning samples for the provider. If n >= 5
+ * and the OLS slope < 2.0 ms/token, first_token_at marks the start of
+ * generation rather than post-reasoning output, so generation window uses
+ * (completed_at - first_token_at) instead of (completed_at - started_at). */
+function providerFirstChunkImmediate(db, providerId, dbPath, watermark) {
+  if (!providerId) return false;
+  if (_providerSlopeCache.dbPath !== dbPath || _providerSlopeCache.watermark !== watermark) {
+    _providerSlopeCache = { dbPath, watermark, map: new Map() };
+  }
+  if (_providerSlopeCache.map.has(providerId)) {
+    return _providerSlopeCache.map.get(providerId);
+  }
+  const rows = db.prepare(
+    `SELECT reasoning_tokens AS x, time_to_first_token_ms AS y
+       FROM model_usage
+      WHERE status = 'completed'
+        AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')
+        AND provider_id = ?
+        AND reasoning_tokens > 0
+        AND time_to_first_token_ms IS NOT NULL
+        AND time_to_first_token_ms >= 0
+      ORDER BY started_at DESC, rowid DESC
+      LIMIT 500`,
+  ).all(providerId);
+  let immediate = false;
+  const n = rows.length;
+  if (n >= REASONING_OLS_MIN_SAMPLES) {
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const r of rows) {
+      const x = Number(r.x);
+      const y = Number(r.y);
+      sx += x;
+      sy += y;
+      sxx += x * x;
+      sxy += x * y;
+    }
+    const denom = n * sxx - sx * sx;
+    if (denom > 0) {
+      const slope = (n * sxy - sx * sy) / denom;
+      immediate = slope < REASONING_OLS_SLOPE_THRESHOLD;
+    }
+  }
+  _providerSlopeCache.map.set(providerId, immediate);
+  return immediate;
+}
+
+function resolveActiveSessionId(db) {
+  const pick = (live) => db.prepare(
+    `SELECT session_id AS sessionId
+       FROM model_usage
+      WHERE status = 'completed'${live ? ` AND session_id IN (${live.map(() => '?').join(',')})` : ''}
+      ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+  ).get(...(live || []));
+  const live = readLiveSessionIds(db);
+  const row = pick(live?.length ? live : null) || pick(null);
+  return row?.sessionId || null;
+}
+
+function computeSubagentActive(lastSubagentAt, runningCount, now) {
+  if (lastSubagentAt == null) return false;
+  const age = now - lastSubagentAt;
+  if (age >= -5_000 && age <= SUBAGENT_ACTIVE_WINDOW_MS) return true;
+  if (runningCount > 0 && age >= -5_000 && age <= SUBAGENT_RUNNING_MAX_MS) return true;
+  return false;
+}
+
+export function fetchSpeed() {
+  const db = usageDb();
+  const dbPath = _dbPath;
+  const now = nowMs();
+  const watermark = readWatermark(db);
+  const sessionId = resolveActiveSessionId(db);
+  if (!sessionId) {
+    return {
+      sessionId: null,
+      sessionAvgTps: null,
+      lastTps: null,
+      lastTtftMs: null,
+      sampleCount: 0,
+      subagentTokens: 0,
+      subagentActive: false,
+    };
+  }
+  if (
+    _speedCache &&
+    _speedCache.dbPath === dbPath &&
+    _speedCache.sessionId === sessionId &&
+    _speedCache.watermark === watermark
+  ) {
+    _stats.speedCacheHits++;
+    const subagentActive = computeSubagentActive(_speedCache.lastSubagentAt, _speedCache.runningCount, now);
+    return { ..._speedCache.value, subagentActive };
+  }
+
+  const rows = db.prepare(
+    `SELECT provider_id AS providerId,
+            started_at AS startedAt,
+            first_token_at AS firstTokenAt,
+            completed_at AS completedAt,
+            time_to_first_token_ms AS ttftMs,
+            output_tokens AS outputTokens,
+            reasoning_tokens AS reasoningTokens
+       FROM model_usage
+      WHERE session_id = ?
+        AND status = 'completed'
+        AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')
+      ORDER BY started_at ASC, rowid ASC`,
+  ).all(sessionId);
+
+  let totalOut = 0;
+  let totalGenMs = 0;
+  let sampleCount = 0;
+  let lastSample = null;
+
+  for (const r of rows) {
+    const out = Number(r.outputTokens || 0);
+    if (out <= 0 || r.completedAt == null) continue;
+    const reasoning = Number(r.reasoningTokens || 0);
+    let genMs = null;
+    if (reasoning <= 0) {
+      if (r.firstTokenAt != null) genMs = Number(r.completedAt) - Number(r.firstTokenAt);
+    } else if (providerFirstChunkImmediate(db, r.providerId, dbPath, watermark)) {
+      if (r.firstTokenAt != null) genMs = Number(r.completedAt) - Number(r.firstTokenAt);
+    } else if (r.startedAt != null) {
+      genMs = Number(r.completedAt) - Number(r.startedAt);
+    }
+    if (genMs == null || !Number.isFinite(genMs) || genMs < SPEED_MIN_GEN_MS || genMs >= SPEED_MAX_GEN_MS) {
+      continue;
+    }
+    let ttftMs = null;
+    if (r.ttftMs != null && Number.isFinite(Number(r.ttftMs)) && Number(r.ttftMs) >= 0) {
+      ttftMs = Math.round(Number(r.ttftMs));
+    } else if (r.firstTokenAt != null && r.startedAt != null && Number(r.firstTokenAt) >= Number(r.startedAt)) {
+      ttftMs = Math.round(Number(r.firstTokenAt) - Number(r.startedAt));
+    }
+    totalOut += out;
+    totalGenMs += genMs;
+    sampleCount++;
+    lastSample = { out, genMs, ttftMs };
+  }
+
+  let subagentTokens = 0;
+  let lastSubagentAt = null;
+  let runningCount = 0;
+  try {
+    // output_tokens already includes reasoning_tokens and input_tokens already
+    // includes cache_read/cache_creation (verified live 2026-12-01), so sum
+    // input_tokens + output_tokens without double counting.
+    const sub = db.prepare(
+      `WITH RECURSIVE kids(id) AS (
+         SELECT id FROM session WHERE parent_id = ?
+         UNION ALL
+         SELECT s.id FROM session s JOIN kids k ON s.parent_id = k.id
+       )
+       SELECT COALESCE(SUM(CASE WHEN m.status = 'completed'
+                                THEN COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)
+                                ELSE 0 END), 0) AS totalTokens,
+              MAX(COALESCE(m.completed_at, m.started_at)) AS lastAt,
+              SUM(CASE WHEN m.status NOT IN ('completed', 'error', 'cancelled')
+                       THEN 1 ELSE 0 END) AS runningCount
+         FROM kids k
+         JOIN model_usage m ON m.session_id = k.id`,
+    ).get(sessionId);
+    if (sub) {
+      subagentTokens = Number(sub.totalTokens || 0);
+      lastSubagentAt = sub.lastAt != null ? Number(sub.lastAt) : null;
+      runningCount = Number(sub.runningCount || 0);
+    }
+  } catch { /* session table absent / schema drift */ }
+
+  const subagentActive = computeSubagentActive(lastSubagentAt, runningCount, now);
+  const value = {
+    sessionId,
+    sessionAvgTps: sampleCount > 0 ? round1(totalOut / (totalGenMs / 1000)) : null,
+    lastTps: lastSample ? round1(lastSample.out / (lastSample.genMs / 1000)) : null,
+    lastTtftMs: lastSample ? lastSample.ttftMs : null,
+    sampleCount,
+    subagentTokens,
+    subagentActive,
+  };
+  _speedCache = { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount };
+  return { ...value };
 }

@@ -1,0 +1,495 @@
+#!/usr/bin/env node
+// data-plane-test.mjs — offline unit tests for app/data.mjs (Phase 1 / v0.10.0).
+// Covers: SQLite read-only handle idle release & lazy reopen, WAL mtime stamp
+// detection, max(rowid) watermark caching & invalidation, three-class speed
+// windowing + OLS first-chunk-immediate provider detection, weighted session
+// avg TPS (vs arithmetic mean), subagent parent_id aggregation (no double-count
+// of reasoning/cache), 30s subagentActive window, credentials mtime hot-reload,
+// and per-source 401/403 credential-fingerprint freeze/unfreeze.
+// Pure Node (temp dir only; zero touch on live ~/.zcode).
+// Usage: node app/tools/data-plane-test.mjs
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const workDir = mkdtempSync(join(tmpdir(), 'zprism-dp-'));
+const dbPath = join(workDir, 'db.sqlite');
+const cfgPath = join(workDir, 'config.json');
+
+process.env.ZPRISM_USAGE_DB = dbPath;
+process.env.ZPRISM_V2_CONFIG = cfgPath;
+
+const data = await import('../data.mjs');
+const {
+  credentials,
+  fetchMonitorPool,
+  fetchMcpPool,
+  fetchQuota,
+  fetchUsage,
+  fetchContext,
+  fetchSpeed,
+  dbStamp,
+  closeUsageDb,
+  isUsageDbOpen,
+  setDbIdleMs,
+  setFetchImpl,
+  setNowFn,
+  getDataPlaneStats,
+  resetDataPlaneForTest,
+} = data;
+
+let pass = 0;
+let fail = 0;
+function ok(cond, label, extra) {
+  if (cond) { pass++; console.log(`  PASS ${label}`); }
+  else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Build a WAL-mode SQLite fixture matching ZCode's real schema
+const writer = new DatabaseSync(dbPath);
+writer.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE session (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT,
+    directory TEXT,
+    time_updated INTEGER
+  );
+  CREATE TABLE session_runtime_presence (
+    session_id TEXT PRIMARY KEY
+  );
+  CREATE TABLE model_usage (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    turn_id TEXT,
+    query_source TEXT,
+    provider_id TEXT,
+    model_id TEXT,
+    status TEXT,
+    started_at INTEGER,
+    first_token_at INTEGER,
+    completed_at INTEGER,
+    duration_ms INTEGER,
+    time_to_first_token_ms INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    cache_creation_input_tokens INTEGER,
+    cache_read_input_tokens INTEGER
+  );
+`);
+
+let rowSeq = 0;
+function insertUsage(r) {
+  rowSeq++;
+  const id = r.id || `u_${rowSeq}`;
+  writer.prepare(`
+    INSERT INTO model_usage (
+      id, session_id, turn_id, query_source, provider_id, model_id, status,
+      started_at, first_token_at, completed_at, duration_ms, time_to_first_token_ms,
+      input_tokens, output_tokens, reasoning_tokens,
+      cache_creation_input_tokens, cache_read_input_tokens
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    r.session_id,
+    r.turn_id || `t_${rowSeq}`,
+    r.query_source !== undefined ? r.query_source : 'main_turn',
+    r.provider_id || 'prov-plain',
+    r.model_id || 'GLM-5.3-Flash',
+    r.status || 'completed',
+    r.started_at,
+    r.first_token_at !== undefined ? r.first_token_at : null,
+    r.completed_at !== undefined ? r.completed_at : null,
+    r.duration_ms ?? (r.completed_at != null && r.started_at != null ? r.completed_at - r.started_at : null),
+    r.time_to_first_token_ms !== undefined ? r.time_to_first_token_ms : null,
+    r.input_tokens ?? 1000,
+    r.output_tokens ?? 100,
+    r.reasoning_tokens ?? 0,
+    r.cache_creation_input_tokens ?? 0,
+    r.cache_read_input_tokens ?? 0,
+  );
+}
+
+function writeCreds(apiKey, jwt, bumpSec = 0) {
+  const obj = {
+    provider: {
+      ...(apiKey ? { 'builtin:bigmodel-coding-plan': { options: { apiKey } } } : {}),
+      ...(jwt ? { 'builtin:bigmodel-start-plan': { options: { apiKey: jwt } } } : {}),
+    },
+  };
+  writeFileSync(cfgPath, JSON.stringify(obj));
+  if (bumpSec) {
+    const t = Date.now() / 1000 + bumpSec;
+    utimesSync(cfgPath, t, t);
+  }
+}
+
+try {
+  const BASE_NOW = new Date('2026-12-01T12:00:00Z').getTime();
+  let fakeNow = BASE_NOW;
+  setNowFn(() => fakeNow);
+
+  /* ---- 1. SQLite idle handle release & lazy reopen ----------------------- */
+  console.log('1. SQLite read-only handle idle release:');
+  resetDataPlaneForTest();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_main', null, '/tmp/ws', BASE_NOW);
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_main');
+  insertUsage({
+    session_id: 's_main',
+    started_at: BASE_NOW - 5000,
+    first_token_at: BASE_NOW - 4000,
+    completed_at: BASE_NOW - 3000,
+    time_to_first_token_ms: 1000,
+    input_tokens: 5000,
+    output_tokens: 100,
+  });
+
+  setDbIdleMs(50);
+  const u0 = fetchUsage();
+  ok(u0.requests === 1 && isUsageDbOpen() === true, 'fetchUsage opens read-only handle');
+  fakeNow += 80;
+  await sleep(90);
+  ok(isUsageDbOpen() === false, 'handle auto-closes after idle timeout');
+  const u1 = fetchUsage();
+  ok(u1.requests === 1 && isUsageDbOpen() === true, 'next query lazily reopens handle');
+  closeUsageDb();
+  ok(isUsageDbOpen() === false, 'closeUsageDb() releases handle immediately');
+  setDbIdleMs(60_000);
+
+  /* ---- 2. WAL mtime stamp detection -------------------------------------- */
+  console.log('2. WAL mtime dbStamp():');
+  const s1 = dbStamp();
+  ok(s1 > 0, 'dbStamp returns positive mtimeMs for existing DB/WAL', s1);
+  await sleep(15);
+  // Write a row without checkpointing (goes straight into -wal)
+  insertUsage({
+    session_id: 's_main',
+    started_at: BASE_NOW - 2000,
+    first_token_at: BASE_NOW - 1500,
+    completed_at: BASE_NOW - 500,
+    time_to_first_token_ms: 500,
+    input_tokens: 6000,
+    output_tokens: 200,
+  });
+  const s2 = dbStamp();
+  ok(s2 > s1, 'dbStamp advances on WAL write', { s1, s2 });
+  const prevEnvDb = process.env.ZPRISM_USAGE_DB;
+  process.env.ZPRISM_USAGE_DB = join(workDir, 'nonexistent.sqlite');
+  ok(dbStamp() === 0, 'dbStamp returns 0 gracefully when files are missing');
+  process.env.ZPRISM_USAGE_DB = prevEnvDb;
+
+  /* ---- 3. max(rowid) watermark caching & invalidation -------------------- */
+  console.log('3. max(rowid) watermark caching:');
+  resetDataPlaneForTest();
+  const ua = fetchUsage();
+  const ub = fetchUsage();
+  ok(ua.requests === 2 && ub.requests === 2 && getDataPlaneStats().usageCacheHits === 1,
+    'fetchUsage hits watermark cache when max(rowid) unchanged', getDataPlaneStats());
+  const sa = fetchSpeed();
+  const sb = fetchSpeed();
+  ok(sa.sampleCount === 2 && sb.sampleCount === 2 && getDataPlaneStats().speedCacheHits === 1,
+    'fetchSpeed hits watermark cache when max(rowid) and session unchanged', getDataPlaneStats());
+  // Insert a new row -> watermark advances -> both caches invalidate
+  insertUsage({
+    session_id: 's_main',
+    started_at: BASE_NOW - 100,
+    first_token_at: BASE_NOW - 50,
+    completed_at: BASE_NOW + 950,
+    time_to_first_token_ms: 50,
+    input_tokens: 7000,
+    output_tokens: 150,
+  });
+  const uc = fetchUsage();
+  const sc = fetchSpeed();
+  ok(uc.requests === 3 && getDataPlaneStats().usageCacheHits === 1,
+    'fetchUsage invalidates cache on new row', { req: uc.requests, stats: getDataPlaneStats() });
+  ok(sc.sampleCount === 3 && getDataPlaneStats().speedCacheHits === 1,
+    'fetchSpeed invalidates cache on new row', { samples: sc.sampleCount, stats: getDataPlaneStats() });
+
+  /* ---- 4. Sample filtering + weighted avg TPS ---------------------------- */
+  console.log('4. Sample filtering & weighted avg TPS:');
+  resetDataPlaneForTest();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_weight', null, '/tmp/ws', BASE_NOW);
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_weight');
+  // Valid #1: 100 out / 1000ms = 100.0 t/s
+  insertUsage({
+    session_id: 's_weight',
+    started_at: BASE_NOW + 1000,
+    first_token_at: BASE_NOW + 1800,
+    completed_at: BASE_NOW + 2800,
+    time_to_first_token_ms: 800,
+    output_tokens: 100,
+  });
+  // Valid #2: 1000 out / 50000ms = 20.0 t/s (weighted avg = 1100 / 51 = 21.6, NOT arithmetic 60.0)
+  insertUsage({
+    session_id: 's_weight',
+    started_at: BASE_NOW + 10_000,
+    first_token_at: BASE_NOW + 11_200,
+    completed_at: BASE_NOW + 61_200,
+    time_to_first_token_ms: 1200,
+    output_tokens: 1000,
+  });
+  // Filtered out: missing first_token_at
+  insertUsage({
+    session_id: 's_weight',
+    started_at: BASE_NOW + 70_000,
+    first_token_at: null,
+    completed_at: BASE_NOW + 75_000,
+    time_to_first_token_ms: null,
+    output_tokens: 500,
+  });
+  // Filtered out: gen_ms < 200ms (150ms)
+  insertUsage({
+    session_id: 's_weight',
+    started_at: BASE_NOW + 80_000,
+    first_token_at: BASE_NOW + 80_100,
+    completed_at: BASE_NOW + 80_250,
+    time_to_first_token_ms: 100,
+    output_tokens: 300,
+  });
+  // Filtered out: gen_ms >= 3_600_000ms
+  insertUsage({
+    session_id: 's_weight',
+    started_at: BASE_NOW + 90_000,
+    first_token_at: BASE_NOW + 91_000,
+    completed_at: BASE_NOW + 91_000 + 3_600_000,
+    time_to_first_token_ms: 1000,
+    output_tokens: 500,
+  });
+  // Filtered out: subagent / session_title / compact / error / cancelled
+  for (const [qs, st] of [['subagent', 'completed'], ['session_title', 'completed'], ['compact', 'completed'], ['main_turn', 'error'], ['main_turn', 'cancelled']]) {
+    insertUsage({
+      session_id: 's_weight',
+      query_source: qs,
+      status: st,
+      started_at: BASE_NOW + 100_000,
+      first_token_at: BASE_NOW + 100_500,
+      completed_at: BASE_NOW + 102_500,
+      time_to_first_token_ms: 500,
+      output_tokens: 9999,
+    });
+  }
+  const sw = fetchSpeed();
+  ok(sw.sessionId === 's_weight', 'active session resolved via runtime presence', sw);
+  ok(sw.sampleCount === 2, 'only 2 valid main_turn samples included', sw);
+  ok(sw.sessionAvgTps === 21.6, 'weighted avg TPS = 1100/51 = 21.6 (not arithmetic 60.0)', sw);
+  ok(sw.lastTps === 20 && sw.lastTtftMs === 1200, 'lastTps and lastTtftMs match latest valid turn', sw);
+
+  /* ---- 5. Three-class reasoning window & OLS slope detection ------------- */
+  console.log('5. Reasoning generation window & OLS first-chunk-immediate:');
+  // 5a. Provider with high OLS slope (5.0 ms/token >= 2.0): TTFT includes thinking
+  //     -> must use (completed_at - started_at)
+  resetDataPlaneForTest();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_slow_ttft', null, '/tmp/ws', BASE_NOW);
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_slow_ttft');
+  const slowPoints = [
+    [100, 1500], [200, 2000], [400, 3000], [600, 4000], [800, 5000], // exact slope = 5.0 ms/token
+  ];
+  for (let i = 0; i < slowPoints.length; i++) {
+    const [rt, ttft] = slowPoints[i];
+    const start = BASE_NOW + 200_000 + i * 20_000;
+    const fta = start + ttft;
+    const comp = fta + 1000; // post-fta is only 1s, total is ttft + 1s
+    insertUsage({
+      session_id: 's_slow_ttft',
+      provider_id: 'prov-think-late',
+      started_at: start,
+      first_token_at: fta,
+      completed_at: comp,
+      time_to_first_token_ms: ttft,
+      output_tokens: rt + 50,
+      reasoning_tokens: rt,
+    });
+  }
+  // Last sample: rt=800, out=850, total dur=6000ms -> 850 / 6 = 141.7 t/s (if fta used it would be 850 t/s!)
+  const sLate = fetchSpeed();
+  ok(sLate.lastTps === 141.7, 'high-slope reasoning provider uses (completed - started)', sLate);
+  // Also verify fetchContext doesn't double-count reasoning_tokens
+  const ctxLate = fetchContext();
+  ok(ctxLate.tokens === ctxLate.input + ctxLate.output && ctxLate.output === 850,
+    'fetchContext does not double-count reasoning_tokens', ctxLate);
+
+  // 5b. Provider with low OLS slope (< 2.0 ms/token): first chunk arrives BEFORE thinking
+  //     -> must use (completed_at - first_token_at)
+  resetDataPlaneForTest();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_imm_ttft', null, '/tmp/ws', BASE_NOW);
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_imm_ttft');
+  const immPoints = [
+    [100, 4000], [300, 4020], [500, 4040], [700, 4060], [1000, 4090], // slope = 0.1 ms/token < 2.0
+  ];
+  for (let i = 0; i < immPoints.length; i++) {
+    const [rt, ttft] = immPoints[i];
+    const start = BASE_NOW + 400_000 + i * 20_000;
+    const fta = start + ttft;
+    const comp = fta + 10_000; // 10s actual generation after 4s prefill
+    insertUsage({
+      session_id: 's_imm_ttft',
+      provider_id: 'prov-first-chunk',
+      started_at: start,
+      first_token_at: fta,
+      completed_at: comp,
+      time_to_first_token_ms: ttft,
+      output_tokens: rt + 200,
+      reasoning_tokens: rt,
+    });
+  }
+  // Last sample: out=1200, gen = comp - fta = 10s -> 120.0 t/s (if started used: 1200/14.09 = 85.2)
+  const sImm = fetchSpeed();
+  ok(sImm.lastTps === 120, 'low-slope first-chunk-immediate provider uses (completed - first_token)', sImm);
+
+  // 5c. Fewer than 5 reasoning samples -> conservative default (completed - started)
+  resetDataPlaneForTest();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_few', null, '/tmp/ws', BASE_NOW);
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_few');
+  for (let i = 0; i < 4; i++) {
+    const start = BASE_NOW + 600_000 + i * 20_000;
+    insertUsage({
+      session_id: 's_few',
+      provider_id: 'prov-few-samples',
+      started_at: start,
+      first_token_at: start + 5000,
+      completed_at: start + 10_000,
+      time_to_first_token_ms: 5000,
+      output_tokens: 500,
+      reasoning_tokens: (i + 1) * 100,
+    });
+  }
+  const sFew = fetchSpeed();
+  ok(sFew.lastTps === 50, '< 5 reasoning samples falls back to (completed - started)', sFew);
+
+  /* ---- 6. Subagent parent_id aggregation & 30s active window ------------- */
+  console.log('6. Subagent parent_id aggregation & 30s active window:');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 900_000;
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_parent', null, '/tmp/ws', fakeNow);
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_kid1', 's_parent', '/tmp/ws', fakeNow);
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_kid2', 's_kid1', '/tmp/ws', fakeNow);
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('s_parent');
+  insertUsage({
+    session_id: 's_parent',
+    started_at: fakeNow - 20_000,
+    first_token_at: fakeNow - 19_000,
+    completed_at: fakeNow - 15_000,
+    time_to_first_token_ms: 1000,
+    output_tokens: 400,
+  });
+  // Direct child: input=10000 (incl 9000 cacheRead), output=500 (incl 200 reasoning) -> 10500
+  insertUsage({
+    session_id: 's_kid1',
+    query_source: 'subagent',
+    started_at: fakeNow - 12_000,
+    completed_at: fakeNow - 10_000,
+    input_tokens: 10_000,
+    output_tokens: 500,
+    reasoning_tokens: 200,
+    cache_read_input_tokens: 9000,
+  });
+  // Nested grandchild: input=4000, output=300 -> 4300 (total = 14800)
+  insertUsage({
+    session_id: 's_kid2',
+    query_source: 'subagent',
+    started_at: fakeNow - 8_000,
+    completed_at: fakeNow - 5_000,
+    input_tokens: 4000,
+    output_tokens: 300,
+  });
+  // Errored subagent row should NOT add tokens
+  insertUsage({
+    session_id: 's_kid1',
+    query_source: 'subagent',
+    status: 'error',
+    started_at: fakeNow - 6_000,
+    completed_at: fakeNow - 5_500,
+    input_tokens: 99_999,
+    output_tokens: 99_999,
+  });
+  const sSub1 = fetchSpeed();
+  ok(sSub1.subagentTokens === 14_800, 'subagentTokens sums input+output without double-counting reasoning/cache', sSub1);
+  ok(sSub1.subagentActive === true, 'subagentActive=true within 30s of latest child completion', sSub1);
+  // Advance clock by 31s WITHOUT modifying DB -> cache hit still flips subagentActive to false
+  fakeNow += 31_000;
+  const sSub2 = fetchSpeed();
+  ok(sSub2.subagentTokens === 14_800 && sSub2.subagentActive === false && getDataPlaneStats().speedCacheHits === 1,
+    'subagentActive flips false after 30s even on watermark cache hit', { sSub2, stats: getDataPlaneStats() });
+
+  /* ---- 7. Credentials mtime hot-reload & 401/403 fingerprint freeze ------ */
+  console.log('7. Credentials mtime hot-reload & 401/403 freeze/unfreeze:');
+  resetDataPlaneForTest();
+  writeCreds('key-v1', 'jwt-v1', 0);
+  const c1 = credentials();
+  const c1Again = credentials();
+  ok(c1.apiKey === 'key-v1' && c1.jwt === 'jwt-v1' && c1Again === c1 && getDataPlaneStats().credReloads === 1,
+    'credentials cached when mtime/size unchanged', getDataPlaneStats());
+  writeCreds('key-v1', 'jwt-v2', 2);
+  const c2 = credentials();
+  ok(c2.jwt === 'jwt-v2' && c2.fingerprint !== c1.fingerprint && getDataPlaneStats().credReloads === 2,
+    'credentials hot-reloads when v2 config mtime changes', getDataPlaneStats());
+
+  // 401/403 freeze per source
+  let monitorCalls = 0;
+  let mcpCalls = 0;
+  let monitorStatus = 401;
+  let mcpStatus = 403;
+  setFetchImpl(async (url) => {
+    const u = String(url);
+    if (u.includes('open.bigmodel.cn')) {
+      monitorCalls++;
+      if (monitorStatus !== 200) return { ok: false, status: monitorStatus };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { limits: [{ unit: 3, number: 5, currentValue: 10, usage: 100, nextResetTime: BASE_NOW + 3600_000 }] } }),
+      };
+    }
+    mcpCalls++;
+    if (mcpStatus !== 200) return { ok: false, status: mcpStatus };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { total_usage: { used: 3, limit: 50 }, next_refresh_at: Math.floor(BASE_NOW / 1000) + 3600 } }),
+    };
+  });
+
+  const qFail1 = await fetchQuota();
+  ok(monitorCalls === 1 && mcpCalls === 1 && /401/.test(qFail1.errors?.monitor || '') && /403/.test(qFail1.errors?.mcp || ''),
+    'initial 401/403 failures recorded and surfaced', { monitorCalls, mcpCalls, errors: qFail1.errors });
+
+  // Second call with SAME credentials must make ZERO network requests
+  const qFrozen = await fetchQuota();
+  ok(monitorCalls === 1 && mcpCalls === 1 &&
+     /paused after HTTP 401/.test(qFrozen.errors?.monitor || '') &&
+     /paused after HTTP 403/.test(qFrozen.errors?.mcp || ''),
+    'frozen sources make zero network calls until credentials change', { monitorCalls, mcpCalls, errors: qFrozen.errors });
+
+  // Refresh ONLY JWT -> MCP unfreezes, Monitor stays frozen (zero network call)
+  mcpStatus = 200;
+  writeCreds('key-v1', 'jwt-v3', 4);
+  const qMcpUnfrozen = await fetchQuota();
+  ok(monitorCalls === 1 && mcpCalls === 2 && qMcpUnfrozen.mcp?.used === 3 && /paused after HTTP 401/.test(qMcpUnfrozen.errors?.monitor || ''),
+    'JWT-only rotation unfreezes MCP while keeping Monitor frozen', { monitorCalls, mcpCalls, qMcpUnfrozen });
+
+  // Refresh API key -> Monitor unfreezes and succeeds
+  monitorStatus = 200;
+  writeCreds('key-v2', 'jwt-v3', 6);
+  const qAllOk = await fetchQuota();
+  ok(monitorCalls === 2 && mcpCalls === 3 && qAllOk.fiveHour?.used === 10 && qAllOk.mcp?.used === 3 && !qAllOk.errors,
+    'API key rotation unfreezes Monitor and restores healthy quota', { monitorCalls, mcpCalls, qAllOk });
+
+  setFetchImpl(null);
+  setNowFn(null);
+  closeUsageDb();
+} finally {
+  try { writer.close(); } catch {}
+  try { rmSync(workDir, { recursive: true, force: true }); } catch {}
+}
+
+console.log(`\nSUMMARY: ${pass} PASS, ${fail} FAIL`);
+process.exit(fail > 0 ? 1 : 0);

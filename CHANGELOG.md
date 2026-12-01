@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.3.0/) 的章节风格，版本号采用语义化版本（0.x 阶段：次版本号 = 功能面扩展，修订号 = 修复与加固）。
 
+## [0.10.0] - 2026-12-01
+
+### 新增与加固 — Phase 1：数据面工程加固 + 真实速率 / TTFT / 子代理遥测
+- **SQLite 只读句柄与水位缓存**（[app/data.mjs](app/data.mjs)）：只读句柄空闲超 `60_000ms` 自动 `close()`（定时器 `.unref()`）防阻塞 WAL checkpoint，下次查询按需惰性重开，并导出 `closeUsageDb()` / `isUsageDbOpen()`；新增 `dbStamp()` 感知 `db.sqlite` 与 `-wal` 最大 `mtimeMs`；`fetchUsage()` 与 `fetchSpeed()` 均采用 `(dbPath, max(rowid))` 水位缓存（`fetchUsage` 含当日零点键，`fetchSpeed` 含活会话键并在缓存命中路径重算 30s `subagentActive` 窗口）。
+- **凭据热重载与 401/403 指纹退避**（[app/data.mjs](app/data.mjs)）：`credentials()` 追踪 `v2/config.json` 的 `mtimeMs` 与 `size` 自动热重载；`monitor` 与 `mcp` 按各自凭据 SHA-256 前 16 位指纹维护独立冻结表，遇 401/403 暂停自动轮询，凭据轮换后自动解冻。
+- **真实速率、TTFT 与子代理遥测（`fetchSpeed()`）**（[app/data.mjs](app/data.mjs)）：仅纳入 `status = 'completed'` 且主对话请求（`query_source = 'main_turn'` 或为空），排除 `subagent` / `session_title` / `compact` / `target_completion_verification`，有效生成耗时限定 `200ms <= gen_ms < 3_600_000ms`；区分普通请求（`completed_at - first_token_at`）与含思考请求（默认 `completed_at - started_at`，同 `provider_id` 历史样本 `>= 5` 且 `(reasoning_tokens, time_to_first_token_ms)` 最小二乘斜率 `< 2.0 ms/token` 时自动识别「首块即落章」改用 `completed_at - first_token_at`）；会话均速严格按加权总计 `Σoutput_tokens / (Σgen_ms / 1000)`；子代理沿 `session.parent_id`（含嵌套）聚合 `input_tokens + output_tokens`（经本机 2,141 条含 reasoning 记录 100% 实证 `computed_total_tokens === input_tokens + output_tokens`，不重复叠加，并同步修正 `fetchContext()` 的 `output` 口径）。
+- **WAL 变动局部推送**（[app/daemon.mjs](app/daemon.mjs)）：`dataPayload()` 纳入 `speed`；3s `tick()` 在 60s 全量推送间隙检测 `dbStamp()` 变动并执行 `pushLocalData()`（节流 `2500ms`，仅刷新本地 `usage/ctx/speed`，绝不触发远程 quota HTTP，附 `localDataSig()` 快照签名去重以跳过流式期无变更的冗余 CDP 下发）；`SIGTERM` / `SIGINT` 退出前调用 `closeUsageDb()`。
+- **HUD 与试管 Popover UI**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.10.0`）：HUD 面板新增单行紧凑速率读数 `#zp-speed`（如 `68.4 t/s · TTFT 1.2s`，无样本零渲染不占高度）；上下文试管 Popover 新增 `avg speed` / `last turn` / `TTFT` 及有消耗时的 `subagents`（含活跃圆点）拆解，打开状态下随新数据实时刷新；暴露 `window.__zprism.getSpeed()` / `setSpeed()`。
+- **测试与验证**：
+  - 新增离线单测 [app/tools/data-plane-test.mjs](app/tools/data-plane-test.mjs) **28/28**；修复 [app/tools/window-filter-test.mjs](app/tools/window-filter-test.mjs) Headless Chrome 导航离 `about:blank` 前 eval 的竞态（**20/20**）；其余纯 Node 套件全绿：`persist-orphan-test` **39/39**、`relaunch-guard-test` **12/12**、`omni-gateway-test` **71/71**、`thought-gateway-test` **65/65**、`sandbox-test` **29/29**。
+  - 新增活体套件 [app/tools/uitest-v10.mjs](app/tools/uitest-v10.mjs) **8/8**；活体回归 `v02` **16/16**、`v03` **24/24**、`v043` **27/27**、`v044` **15/15**、`v05` **24/24**、`v06` **25/25**、`v07` **15/15**、`v08` **13/13** 全绿（`v04` 17/19 因当前会话仅 1 轮次无法执行 `Alt+Arrow` 跨轮跳转，`v09` 因未打开 MCP App 沙箱页跳过）。
+  - 热升级：`0.9.3 → 0.10.0` 经 `launchctl kickstart` 零重启热重载（活体 ZCode `<zcode_pid>` 零重启，第二十八度），实时速率与 `pushLocalData (db changed)` 链路实测通过。
+
 ## [0.9.3] - 2026-12-01
 
 ### 修复 — 技术债 #6：persist-script 代际蒸发 + document-start 挂载死锁（双真 bug）

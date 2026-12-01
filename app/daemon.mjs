@@ -20,7 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchUsage, fetchContext, fetchWorkspaceRoot, setCapacityOverride, credentials } from './data.mjs';
+import { fetchQuota, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, credentials } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -32,6 +32,7 @@ const CFG = {
   autoApprove: process.env.ZPRISM_AUTO_APPROVE === '1',
   pollMs: 3_000,
   dataPushMs: 60_000,
+  localPushMinMs: 2_500,
   quotaMs: 5 * 60_000,
   relaunchTimeoutMs: 25_000,
   declineCooldownMs: 30 * 60_000,
@@ -122,6 +123,10 @@ let lastQuota = null;
 let lastQuotaAt = 0;
 let lastUsage = null;
 let lastCtx = null;
+let lastSpeed = null;
+let lastDbStamp = 0;
+let lastLocalPush = 0;
+let lastLocalSig = '';
 // relaunch guard bookkeeping (v0.9.1): a same-process CDP flag can only be set
 // at spawn; once an instance proves flagged, probe misses must degrade to
 // waiting — never to a TERM. `confirmedCdp` maps pid → ps lstart at
@@ -134,7 +139,7 @@ let appCache = { pid: null, at: 0 };
 let auxSweptForPort = null; // port already swept once for stale auxiliary-window mounts
 
 function dataPayload() {
-  return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, ts: Date.now() });
+  return JSON.stringify({ quota: lastQuota, usage: lastUsage, ctx: lastCtx, speed: lastSpeed, ts: Date.now() });
 }
 
 /* omni: local streaming gateway (v0.5) + thought-subtitle translation
@@ -718,7 +723,7 @@ async function attachToPages(pages, port) {
       if (config.theme && (needPush || probe.value?.theme?.theme !== config.theme)) {
         await c.evalJson(`window.__zprism&&window.__zprism.setTheme(${JSON.stringify(config.theme)})`);
       }
-      if ((lastQuota || lastUsage) && needPush) {
+      if ((lastQuota || lastUsage || lastCtx || lastSpeed) && needPush) {
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayload()})`);
       }
       if (omniGateway && omniGateway.running && (needPush || probe.value?.hasOmniMeta === false)) {
@@ -745,29 +750,30 @@ async function attachToPages(pages, port) {
   return touched;
 }
 
-async function pushData(pages) {
-  if (!injected.size) return;
-  let quota = lastQuota;
-  try {
-    quota = (await fetchQuota());
-    lastQuota = quota;
-    lastQuotaAt = Date.now();
-  } catch (e) {
-    log('quota fetch failed:', e.message);
-  }
+function localDataSig() {
+  return JSON.stringify({ usage: lastUsage, ctx: lastCtx, speed: lastSpeed });
+}
+
+function refreshLocalMetrics(verbose = false) {
   try {
     const t0 = Date.now();
     lastUsage = fetchUsage();
-    log(`usage fetched in ${Date.now() - t0}ms`);
+    if (verbose) log(`usage fetched in ${Date.now() - t0}ms`);
   } catch (e) {
     log('usage query failed:', e.message);
   }
   try { lastCtx = fetchContext(); } catch (e) {
     log('context fetch failed:', e.message);
   }
-  log(`pushData: quota=${!!lastQuota} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} targets=${injected.size}`);
-  const targets = await listTargets(attachedPort);
-  for (const page of mainRendererPages(targets)) {
+  try { lastSpeed = fetchSpeed(); } catch (e) {
+    log('speed fetch failed:', e.message);
+  }
+  lastDbStamp = dbStamp();
+}
+
+async function deliverDataToPages(prelistedPages = null) {
+  const pages = prelistedPages || mainRendererPages(await listTargets(attachedPort));
+  for (const page of pages) {
     if (!injected.has(page.id)) continue;
     const res = await withPage(page.webSocketDebuggerUrl, (c) => {
       const parts = [`window.__zprism.setData(${dataPayload()})`];
@@ -776,6 +782,34 @@ async function pushData(pages) {
     });
     if (res?.error) log(`data push ${page.id}:`, res.error);
   }
+}
+
+async function pushData(pages) {
+  if (!injected.size) return;
+  try {
+    lastQuota = await fetchQuota();
+    lastQuotaAt = Date.now();
+  } catch (e) {
+    log('quota fetch failed:', e.message);
+  }
+  refreshLocalMetrics(true);
+  lastLocalSig = localDataSig();
+  lastLocalPush = Date.now();
+  const spd = lastSpeed?.sessionAvgTps != null ? `${lastSpeed.sessionAvgTps}t/s` : 'none';
+  log(`pushData: quota=${!!lastQuota} usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
+  await deliverDataToPages();
+}
+
+async function pushLocalData(pages) {
+  if (!injected.size) return;
+  refreshLocalMetrics(false);
+  const sig = localDataSig();
+  if (sig === lastLocalSig) return; // WAL moved from streaming chat rows; model_usage unchanged
+  lastLocalSig = sig;
+  lastLocalPush = Date.now();
+  const spd = lastSpeed?.sessionAvgTps != null ? `${lastSpeed.sessionAvgTps}t/s` : 'none';
+  log(`pushLocalData (db changed): usage=${!!lastUsage} ctx=${lastCtx ? Math.round(lastCtx.tokens / 1000) + 'K' : 'none'} speed=${spd} targets=${injected.size}`);
+  await deliverDataToPages(pages);
 }
 
 /* ---- main loop ------------------------------------------------------------ */
@@ -841,9 +875,16 @@ async function tick() {
     ensureTargetWatcher(port).catch(() => {});
   }
   if (injected.size) clearRelaunchFails();
-  if (Date.now() - lastDataPush >= CFG.dataPushMs) {
-    lastDataPush = Date.now();
+  const now = Date.now();
+  if (now - lastDataPush >= CFG.dataPushMs) {
+    lastDataPush = now;
     await pushData(pages);
+  } else if (injected.size && now - lastLocalPush >= CFG.localPushMinMs) {
+    const stamp = dbStamp();
+    if (stamp > 0 && stamp !== lastDbStamp) {
+      lastLocalPush = now;
+      await pushLocalData(pages);
+    }
   }
 }
 
@@ -880,8 +921,8 @@ function main() {
   }, CFG.pollMs);
   setInterval(quotaLoop, CFG.quotaMs);
   quotaLoop();
-  process.on('SIGTERM', () => { closeTargetWatcher(); log('SIGTERM; bye'); process.exit(0); });
-  process.on('SIGINT', () => { closeTargetWatcher(); log('SIGINT; bye'); process.exit(0); });
+  process.on('SIGTERM', () => { closeTargetWatcher(); closeUsageDb(); log('SIGTERM; bye'); process.exit(0); });
+  process.on('SIGINT', () => { closeTargetWatcher(); closeUsageDb(); log('SIGINT; bye'); process.exit(0); });
 }
 
 main();

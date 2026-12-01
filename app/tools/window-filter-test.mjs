@@ -300,10 +300,11 @@ console.log('3. headless Chrome boot.js windowKind guard:');
     const t = (await listTargets(cdpPort)).find((x) => x.type === 'page');
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
+    await waitFor(async () => String((await c.evalJson('location.href')).value || '').includes('windowKind=update-status'), 5_000, 50);
     await c.evalJson(BOOT_SRC);
     const updState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
     ok(updState.value && updState.value.api === false && updState.value.hud === false && updState.value.attr === null,
-      'boot.js refuses to mount in ?windowKind=update-status page', updState.value);
+      'boot.js refuses to mount in ?windowKind=update-status page', JSON.stringify(updState.value));
 
     await c.send('Page.enable');
     await c.send('Page.navigate', { url: `http://127.0.0.1:${portHttp}/index.html?restoreSession=true&supportsSettings=true` });
