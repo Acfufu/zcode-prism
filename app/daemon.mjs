@@ -20,7 +20,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl } from './data.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -49,9 +49,10 @@ const CFG = {
   probeSlowMs: 6_000,
   // consecutive missed probes before an UNCONFIRMED app may be condemned
   cdpMissThreshold: 3,
-  // full ps+lsof instance scan at most this often; in between, the cached pid
-  // is checked with a zero-cost signal-0
-  appCacheMs: 30_000,
+  // fallback TTL for full ps+lsof scan when not healthily attached to live CDP;
+  // in steady state (pid alive + active attached port + zero misses), signal-0
+  // keeps the cached pid warm without spawning lsof (~1.2s CPU/run on macOS).
+  appCacheMs: 10 * 60_000,
   maxConfirmedPids: 64,
 };
 
@@ -125,7 +126,8 @@ let graceUntil = 0;
 let watchPortUntil = 0;
 let suspended = loadState().suspended === true;
 let lastQuota = null;
-let lastQuotaAt = 0;
+let lastQuotaFetchAt = 0;
+let quotaFetching = false;
 let lastReset = null;
 let lastUsage = null;
 let lastDbStamp = 0;
@@ -148,7 +150,7 @@ let auxSweptForPort = null; // port already swept once for stale auxiliary-windo
  * a multi-window mix reuses one computation per (session, db generation).
  * sid '' = legacy global fallback pick (no UI-focused session known). */
 const sessionSnapCache = new Map(); // sid ('' = global) -> { stamp, value }
-function sessionSnapshot(sid) {
+function sessionSnapshot(sid, watermark = null) {
   const key = sid || '';
   const stamp = dbStamp();
   const hit = sessionSnapCache.get(key);
@@ -156,7 +158,7 @@ function sessionSnapshot(sid) {
   const safe = (fn) => { try { return fn(); } catch { return null; } };
   const value = {
     ctx: safe(() => fetchContext(sid || null)),
-    speed: safe(() => fetchSpeed(sid || null)),
+    speed: safe(() => fetchSpeed(sid || null, watermark)),
     wsRoot: safe(() => fetchWorkspaceRoot(sid || null)),
   };
   if (hit) sessionSnapCache.delete(key); // re-set refreshes insertion order → true LRU
@@ -181,8 +183,8 @@ function sessionSnapshotProvider(sessionId) {
   return sessionSnapshot(sessionId);
 }
 
-function dataPayloadFor(sid) {
-  const snap = sessionSnapshot(sid);
+function dataPayloadFor(sid, watermark = null) {
+  const snap = sessionSnapshot(sid, watermark);
   return JSON.stringify({ quota: lastQuota, reset: lastReset, usage: lastUsage, ctx: snap.ctx, speed: snap.speed, usageUrl: usageConsoleUrl(), ts: Date.now() });
 }
 
@@ -335,12 +337,18 @@ function isPidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
-/* Full ps+lsof scans cost >1s of subprocess churn; cache the detected pid and
- * only rescan when it dies or the cache ages out (sync exec used to freeze the
- * event loop mid-tick and starve a concurrent probe into a false timeout). */
+/* Full ps+lsof scans cost ~1.2s of user CPU per run on macOS. While the cached
+ * pid is alive and our attached CDP port is answering cleanly, rescanning adds
+ * no new information — keep trusting signal-0. Any pid exit, port failure
+ * (cdpMissStreak > 0 / detached), or unattached TTL expiry triggers a full
+ * rescan; relaunchWithCdp() still runs an uncached detectApp() right before
+ * SIGTERM. */
 async function detectAppCached() {
-  if (appCache.pid && isPidAlive(appCache.pid) && Date.now() - appCache.at < CFG.appCacheMs) {
-    return { pid: appCache.pid };
+  if (appCache.pid && isPidAlive(appCache.pid)) {
+    const healthyAttached = Boolean(attachedPort) && cdpMissStreak === 0 && appCache.pid === lastSeenAppPid;
+    if (healthyAttached || Date.now() - appCache.at < CFG.appCacheMs) {
+      return { pid: appCache.pid };
+    }
   }
   const app = await detectApp();
   appCache = { pid: app ? app.pid : null, at: Date.now() };
@@ -820,34 +828,36 @@ async function attachToPages(pages, port) {
   return { touched, sidChanged };
 }
 
-function localDataSig() {
+function localDataSig(watermark = null) {
   const sessions = {};
   for (const sid of collectTargetSids()) {
-    const s = sessionSnapshot(sid);
+    const s = sessionSnapshot(sid, watermark);
     sessions[sid || ''] = { ctx: s.ctx, speed: s.speed, wsRoot: s.wsRoot };
   }
   return JSON.stringify({ usage: lastUsage, sessions });
 }
 
 function refreshLocalMetrics(verbose = false) {
+  const t0 = Date.now();
+  const watermark = readUsageWatermark();
   try {
-    const t0 = Date.now();
-    lastUsage = fetchUsage();
+    lastUsage = fetchUsage(watermark);
     if (verbose) log(`usage fetched in ${Date.now() - t0}ms`);
   } catch (e) {
     log('usage query failed:', e.message);
   }
   // per-session ctx/speed flow through sessionSnapshot() at deliver time
   lastDbStamp = dbStamp();
+  return watermark;
 }
 
-async function deliverDataToPages(prelistedPages = null) {
+async function deliverDataToPages(prelistedPages = null, watermark = null) {
   const pages = prelistedPages || mainRendererPages(await listTargets(attachedPort));
   for (const page of pages) {
     if (!injected.has(page.id)) continue;
     const sid = injected.get(page.id)?.sessionId || null;
     const res = await withPage(page.webSocketDebuggerUrl, (c) => {
-      const parts = [`window.__zprism.setData(${dataPayloadFor(sid)})`];
+      const parts = [`window.__zprism.setData(${dataPayloadFor(sid, watermark)})`];
       if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr(sid)})`);
       return c.evalJson(`!${TEST_LEASE_EXPR}&&window.__zprism&&(${parts.join(',')})`);
     });
@@ -855,42 +865,58 @@ async function deliverDataToPages(prelistedPages = null) {
   }
 }
 
+/* Single remote quota/reset fetcher shared by startup warmup and the 60s
+ * pushData cycle. Quotas are 5h/weekly windows, so fetching every 5 min
+ * (CFG.quotaMs) instead of both a 60s pushData pull and a parallel 5-min loop
+ * cuts outbound HTTPS from ~174/hr to ~36/hr with zero visible staleness. */
+async function refreshRemoteQuota(force = false) {
+  if (config.paused || suspended || quotaFetching) return;
+  const now = Date.now();
+  if (!force && lastQuotaFetchAt > 0 && now - lastQuotaFetchAt < CFG.quotaMs) return;
+  quotaFetching = true;
+  try {
+    try {
+      lastQuota = await fetchQuota();
+    } catch (e) {
+      log('quota fetch failed:', e.message);
+    }
+    try {
+      lastReset = await fetchResetStatus();
+    } catch (e) {
+      log('reset status fetch failed:', e.message);
+    }
+    lastQuotaFetchAt = Date.now();
+  } finally {
+    quotaFetching = false;
+  }
+}
+
 async function pushData(pages) {
   if (!injected.size) return;
-  try {
-    lastQuota = await fetchQuota();
-    lastQuotaAt = Date.now();
-  } catch (e) {
-    log('quota fetch failed:', e.message);
-  }
-  try {
-    lastReset = await fetchResetStatus();
-  } catch (e) {
-    log('reset status fetch failed:', e.message);
-  }
-  refreshLocalMetrics(true);
-  lastLocalSig = localDataSig();
+  await refreshRemoteQuota(false);
+  const wm = refreshLocalMetrics(true);
+  lastLocalSig = localDataSig(wm);
   lastLocalPush = Date.now();
   const rst = lastReset && lastReset.total > 0 ? String(lastReset.total) : '0';
   const ctxSummary = collectTargetSids().map((sid) => {
-    const c = sessionSnapshot(sid).ctx;
+    const c = sessionSnapshot(sid, wm).ctx;
     const tag = !sid ? 'global' : sid === 'draft' ? 'draft' : sid.slice(5, 13);
     const val = c?.compacted ? 'cmp' : c && !c.empty ? Math.round(c.tokens / 1000) + 'K' : 'empty';
     return `${tag}=${val}`;
   }).join(',');
   log(`pushData: quota=${!!lastQuota} reset=${rst} usage=${!!lastUsage} ctx[${ctxSummary}] targets=${injected.size}`);
-  await deliverDataToPages();
+  await deliverDataToPages(pages, wm);
 }
 
 async function pushLocalData(pages) {
   if (!injected.size) return;
-  refreshLocalMetrics(false);
-  const sig = localDataSig();
+  const wm = refreshLocalMetrics(false);
+  const sig = localDataSig(wm);
   if (sig === lastLocalSig) return; // WAL moved from streaming chat rows; model_usage unchanged
   lastLocalSig = sig;
   lastLocalPush = Date.now();
   log(`pushLocalData (db changed): usage=${!!lastUsage} targets=${injected.size}`);
-  await deliverDataToPages(pages);
+  await deliverDataToPages(pages, wm);
 }
 
 /* ---- main loop ------------------------------------------------------------ */
@@ -968,29 +994,14 @@ async function tick() {
     // usage rides the same payload but is only refreshed by pushData paths;
     // a switch landing inside the WAL min-interval would otherwise re-deliver
     // a stale lastUsage (fetchUsage is watermark-cached, so this is cheap)
-    refreshLocalMetrics(false);
-    await deliverDataToPages(pages);
+    const wm = refreshLocalMetrics(false);
+    await deliverDataToPages(pages, wm);
   } else if (injected.size && now - lastLocalPush >= CFG.localPushMinMs) {
     const stamp = dbStamp();
     if (stamp > 0 && stamp !== lastDbStamp) {
       lastLocalPush = now;
       await pushLocalData(pages);
     }
-  }
-}
-
-async function quotaLoop() {
-  if (config.paused) return;
-  try {
-    lastQuota = await fetchQuota();
-    lastQuotaAt = Date.now();
-  } catch (e) {
-    log('quota loop:', e.message);
-  }
-  try {
-    lastReset = await fetchResetStatus();
-  } catch (e) {
-    log('reset loop:', e.message);
   }
 }
 
@@ -1015,8 +1026,7 @@ function main() {
     ticking = true;
     tick().catch((e) => log('tick error:', e.message)).finally(() => { ticking = false; });
   }, CFG.pollMs);
-  setInterval(quotaLoop, CFG.quotaMs);
-  quotaLoop();
+  refreshRemoteQuota(true); // warm quota/reset once at startup; pushData refreshes every CFG.quotaMs
   process.on('SIGTERM', () => { closeTargetWatcher(); closeUsageDb(); log('SIGTERM; bye'); process.exit(0); });
   process.on('SIGINT', () => { closeTargetWatcher(); closeUsageDb(); log('SIGINT; bye'); process.exit(0); });
 }
