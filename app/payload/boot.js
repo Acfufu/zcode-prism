@@ -747,7 +747,18 @@ var zpBootMain = function () {
       vialCacheClearedBadge: 'cache 0%',
       vialCacheDroppedBadge: 'cache drop',
       vialLastTurnAt: ' · last turn ',
-      vialEstSub: 'current session · last request estimate'
+      vialEstSub: 'current session · last request estimate',
+      resetCard5h: '5H RESET CARD',
+      resetCardWeek: 'WEEKLY RESET CARD',
+      resetExpiresAt: 'expires at',
+      resetNearestAt: 'next expiry',
+      resetCountdown: 'expires in',
+      resetNearestIn: 'next in',
+      resetExpired: 'expired',
+      resetNoExpiry: 'no expiry',
+      resetAllCards: 'all cards',
+      resetMoreSuffix: ' more',
+      resetNoExpiryCountSuffix: ' no expiry'
     },
     zh: {
       settingsTitle: '设置',
@@ -848,7 +859,18 @@ var zpBootMain = function () {
       vialCacheClearedBadge: '缓存归零',
       vialCacheDroppedBadge: '缓存骤降',
       vialLastTurnAt: ' · 上轮 ',
-      vialEstSub: '当前会话 · 最近一次请求估算'
+      vialEstSub: '当前会话 · 最近一次请求估算',
+      resetCard5h: '5小时重置卡',
+      resetCardWeek: '周重置卡',
+      resetExpiresAt: '过期时间',
+      resetNearestAt: '最近过期',
+      resetCountdown: '剩余时间',
+      resetNearestIn: '最近剩余',
+      resetExpired: '已过期',
+      resetNoExpiry: '无过期时间',
+      resetAllCards: '全部重置卡',
+      resetMoreSuffix: ' 张更多',
+      resetNoExpiryCountSuffix: ' 张无期限'
     }
   };
   var uiLang = 'en';
@@ -920,13 +942,56 @@ var zpBootMain = function () {
     if (s <= 0) return 'reset now';
     return 'reset ' + (h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's'));
   };
+  var pad2 = function (x) { return x < 10 ? '0' + x : String(x); };
   var fmtExpire = function (ts) {
     if (!ts || !isFinite(ts)) return '';
     var dt = new Date(ts);
     if (isNaN(dt.getTime())) return '';
-    var pad = function (x) { return x < 10 ? '0' + x : String(x); };
-    return dt.getFullYear() + '-' + pad(dt.getMonth() + 1) + '-' + pad(dt.getDate()) +
-      ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes());
+    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
+      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+  };
+  var fmtExpireFull = function (ts) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
+      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + ':' + pad2(dt.getSeconds());
+  };
+  var fmtExpireShort = function (ts, now) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    var refY = new Date(now || Date.now()).getFullYear();
+    var md = pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+    var prefix = dt.getFullYear() === refY ? md : (dt.getFullYear() + '-' + md);
+    return prefix + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+  };
+  var fmtCountdown = function (ts, now) {
+    if (!ts || !isFinite(ts)) return '';
+    var diff = ts - (now != null ? now : Date.now());
+    if (diff <= 0) return uiT('resetExpired');
+    var s = Math.ceil(diff / 1000);
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    if (uiLang === 'zh') {
+      if (d > 0) return d + '天 ' + pad2(h) + '时' + pad2(m) + '分' + pad2(sec) + '秒';
+      if (h > 0) return h + '时' + pad2(m) + '分' + pad2(sec) + '秒';
+      if (m > 0) return m + '分' + pad2(sec) + '秒';
+      return sec + '秒';
+    }
+    if (d > 0) return d + 'd ' + pad2(h) + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
+    if (h > 0) return h + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
+    if (m > 0) return m + 'm ' + pad2(sec) + 's';
+    return sec + 's';
+  };
+  var resetUrgencyColor = function (ts, now) {
+    if (!ts || !isFinite(ts)) return 'var(--color-brand,#2dd4bf)';
+    var diff = ts - (now != null ? now : Date.now());
+    if (diff <= 3600 * 1000) return 'var(--color-destructive,#ef4444)';
+    if (diff <= 24 * 3600 * 1000) return 'var(--color-warning,#f59e0b)';
+    return 'var(--color-brand,#2dd4bf)';
   };
   var resetPillHtml = function (count, expireAt, id, kind) {
     if (!(count > 0)) return '';
@@ -941,6 +1006,213 @@ var zpBootMain = function () {
     }
     return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
   };
+
+  /* ---- reset-card hover popover (expiry timestamp + live 1s countdown) -- */
+  var resetTipEl = null;
+  var resetTipKind = null;
+  var resetTipPill = null;
+  var resetTipSavedTitle = null;
+  var resetTipTimer = null;
+
+  function resetKindInfo(kind) {
+    var d = __zpApi && __zpApi.data;
+    var rst = (d && 'reset' in d) ? d.reset : resetData;
+    if (!rst) return null;
+    var is5h = kind === '5h';
+    var count = is5h ? Number(rst.fiveHour || 0) : Number(rst.weekly || 0);
+    if (!(count > 0)) return null;
+    var rawList = is5h ? rst.fiveHourExpireAts : rst.weeklyExpireAts;
+    var expireAts = [];
+    if (Array.isArray(rawList) && rawList.length) {
+      for (var i = 0; i < rawList.length; i++) {
+        var n = Number(rawList[i]);
+        if (isFinite(n) && n > 0) expireAts.push(n);
+      }
+      expireAts.sort(function (a, b) { return a - b; });
+    }
+    var nearest = is5h
+      ? (rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt)
+      : (rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt);
+    if (nearest != null) {
+      nearest = Number(nearest);
+      if (!isFinite(nearest) || nearest <= 0) nearest = null;
+    }
+    if (!expireAts.length && nearest != null) expireAts = [nearest];
+    if (nearest == null && expireAts.length) nearest = expireAts[0];
+    return { kind: kind, count: count, nearest: nearest, expireAts: expireAts };
+  }
+
+  function ensureResetTip() {
+    if (resetTipEl && resetTipEl.isConnected) return resetTipEl;
+    var el = document.getElementById('zprism-reset-tip');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'zprism-reset-tip';
+      el.setAttribute('data-zprism-owned', '1');
+      el.setAttribute('role', 'tooltip');
+      document.documentElement.appendChild(el);
+    }
+    resetTipEl = el;
+    return el;
+  }
+
+  function restoreResetPillTitle() {
+    if (resetTipPill && resetTipSavedTitle !== null) {
+      try {
+        if (resetTipPill.isConnected) resetTipPill.setAttribute('title', resetTipSavedTitle);
+      } catch (e) {}
+    }
+    resetTipSavedTitle = null;
+  }
+
+  function suppressResetPillTitle(pill) {
+    if (!pill) return;
+    var cur = pill.getAttribute('title');
+    if (cur) {
+      resetTipSavedTitle = cur;
+      pill.setAttribute('title', '');
+    }
+  }
+
+  function hideResetTip() {
+    if (resetTipTimer) {
+      clearInterval(resetTipTimer);
+      resetTipTimer = null;
+    }
+    restoreResetPillTitle();
+    resetTipKind = null;
+    resetTipPill = null;
+    if (resetTipEl) {
+      resetTipEl.style.display = 'none';
+      resetTipEl.style.visibility = '';
+    }
+  }
+
+  function renderResetTipContent() {
+    if (!resetTipKind) return false;
+    var hud = document.getElementById('zprism-hud');
+    if (!hud || hud.classList.contains('zp-hidden') || hud.classList.contains('zp-collapsed')) {
+      hideResetTip();
+      return false;
+    }
+    if (!resetTipPill || !resetTipPill.isConnected) {
+      hideResetTip();
+      return false;
+    }
+    var info = resetKindInfo(resetTipKind);
+    if (!info) {
+      hideResetTip();
+      return false;
+    }
+    var tip = ensureResetTip();
+    var now = Date.now();
+    var titleText = info.kind === '5h' ? uiT('resetCard5h') : uiT('resetCardWeek');
+    var countText = uiLang === 'zh' ? (info.count + ' 张') : ('×' + info.count);
+    var multi = info.count > 1;
+    var html = '<div class="zp-rt-head">' +
+      '<span class="zp-rt-title"><span class="zp-rt-ic">↺</span>' + titleText + '</span>' +
+      '<span class="zp-rt-cnt">' + countText + '</span></div>';
+
+    if (info.nearest != null) {
+      var cdLabel = multi ? uiT('resetNearestIn') : uiT('resetCountdown');
+      var expLabel = multi ? uiT('resetNearestAt') : uiT('resetExpiresAt');
+      var cdCol = resetUrgencyColor(info.nearest, now);
+      html += '<div class="zp-rt-row"><span class="zp-rt-lab">' + cdLabel + '</span></div>' +
+        '<div class="zp-rt-cd" data-zp-rt="countdown" style="color:' + cdCol + '">' + fmtCountdown(info.nearest, now) + '</div>' +
+        '<div class="zp-rt-row"><span class="zp-rt-lab">' + expLabel + '</span>' +
+        '<span class="zp-rt-val" data-zp-rt="expire">' + fmtExpireFull(info.nearest) + '</span></div>';
+    } else {
+      html += '<div class="zp-rt-row"><span class="zp-rt-lab">' + uiT('resetExpiresAt') + '</span>' +
+        '<span class="zp-rt-val" data-zp-rt="expire">' + uiT('resetNoExpiry') + '</span></div>';
+    }
+
+    if (info.expireAts.length > 1) {
+      var MAX_ITEMS = 4;
+      var listHtml = ['<div class="zp-rt-list"><div class="zp-rt-sub">' + uiT('resetAllCards') + '</div>'];
+      var shown = Math.min(info.expireAts.length, MAX_ITEMS);
+      for (var i = 0; i < shown; i++) {
+        var ts = info.expireAts[i];
+        listHtml.push('<div class="zp-rt-row">' +
+          '<span class="zp-rt-lab">' + fmtExpireShort(ts, now) + '</span>' +
+          '<span class="zp-rt-val" style="color:' + resetUrgencyColor(ts, now) + '">' + fmtCountdown(ts, now) + '</span></div>');
+      }
+      if (info.expireAts.length > MAX_ITEMS) {
+        listHtml.push('<div class="zp-rt-sub">+' + (info.expireAts.length - MAX_ITEMS) + uiT('resetMoreSuffix') + '</div>');
+      }
+      var noExpCount = info.count - info.expireAts.length;
+      if (noExpCount > 0) {
+        listHtml.push('<div class="zp-rt-sub">+' + noExpCount + uiT('resetNoExpiryCountSuffix') + '</div>');
+      }
+      listHtml.push('</div>');
+      html += listHtml.join('');
+    }
+
+    tip.innerHTML = html;
+    return true;
+  }
+
+  function placeResetTip(pill) {
+    if (!resetTipEl || !pill || !pill.isConnected) return;
+    var r = pill.getBoundingClientRect();
+    if (!r.width && !r.height) return;
+    resetTipEl.style.visibility = 'hidden';
+    resetTipEl.style.display = 'block';
+    var tw = resetTipEl.offsetWidth || 210;
+    var th = resetTipEl.offsetHeight || 72;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(left, vw - tw - 8));
+    var top = r.top - th - 8;
+    if (top < 8) {
+      top = r.bottom + 8;
+    }
+    top = Math.max(8, Math.min(top, vh - th - 8));
+    resetTipEl.style.left = Math.round(left) + 'px';
+    resetTipEl.style.top = Math.round(top) + 'px';
+    resetTipEl.style.visibility = 'visible';
+  }
+
+  function showResetTip(pill) {
+    if (!pill) return;
+    var kind = pill.getAttribute('data-zp-reset');
+    if (kind !== '5h' && kind !== 'week') return;
+    if (resetTipPill && resetTipPill !== pill) {
+      restoreResetPillTitle();
+    }
+    resetTipKind = kind;
+    resetTipPill = pill;
+    suppressResetPillTitle(pill);
+    if (!renderResetTipContent()) return;
+    placeResetTip(pill);
+    if (!resetTipTimer) {
+      resetTipTimer = setInterval(function () {
+        if (zpStale()) {
+          clearInterval(resetTipTimer);
+          resetTipTimer = null;
+          return;
+        }
+        if (document.hidden) return;
+        renderResetTipContent();
+      }, 1000);
+    }
+  }
+
+  function syncResetTipAfterRender() {
+    if (!resetTipKind) return;
+    var id = resetTipKind === '5h' ? 'zp-reset-5h' : 'zp-reset-week';
+    var nextPill = document.getElementById(id);
+    if (!nextPill) {
+      hideResetTip();
+      return;
+    }
+    resetTipPill = nextPill;
+    resetTipSavedTitle = null;
+    suppressResetPillTitle(nextPill);
+    if (renderResetTipContent()) {
+      placeResetTip(nextPill);
+    }
+  }
   var quotaStats = function (used, limit) {
     var u = Math.max(0, Number(used) || 0);
     var l = Math.max(0, Number(limit) || 0);
@@ -1189,7 +1461,30 @@ var zpBootMain = function () {
       '#zprism-hud .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:0 5px;' +
       'border-radius:999px;font-size:10px;line-height:1.45;font-weight:600;color:var(--color-brand);' +
       'background:color-mix(in srgb,var(--color-brand) 16%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-brand) 34%,transparent);vertical-align:baseline}' +
+      'border:1px solid color-mix(in srgb,var(--color-brand) 34%,transparent);vertical-align:baseline;' +
+      'cursor:default;transition:background .12s ease,border-color .12s ease}' +
+      '#zprism-hud .zp-reset-pill:hover{background:color-mix(in srgb,var(--color-brand) 26%,transparent);' +
+      'border-color:color-mix(in srgb,var(--color-brand) 62%,transparent)}' +
+      '#zprism-reset-tip{position:fixed;z-index:2147483647;pointer-events:none;display:none;' +
+      'min-width:196px;max-width:264px;padding:8px 10px;border-radius:9px;' +
+      'font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+      'color:var(--color-foreground,#e5e5e5);' +
+      'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
+      'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent);' +
+      'box-shadow:var(--zp-tip-shadow,0 8px 24px rgba(0,0,0,.45));backdrop-filter:blur(8px);' +
+      'user-select:none;-webkit-user-select:none}' +
+      '#zprism-reset-tip .zp-rt-head{display:flex;align-items:center;justify-content:space-between;gap:10px;' +
+      'font-size:10px;font-weight:700;letter-spacing:.07em;margin-bottom:5px}' +
+      '#zprism-reset-tip .zp-rt-title{display:inline-flex;align-items:center;gap:4px}' +
+      '#zprism-reset-tip .zp-rt-ic{color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-reset-tip .zp-rt-cnt{opacity:.7;font-variant-numeric:tabular-nums;letter-spacing:0}' +
+      '#zprism-reset-tip .zp-rt-cd{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.35;margin:1px 0 4px}' +
+      '#zprism-reset-tip .zp-rt-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:10px}' +
+      '#zprism-reset-tip .zp-rt-lab{opacity:.58;flex:none}' +
+      '#zprism-reset-tip .zp-rt-val{font-variant-numeric:tabular-nums;white-space:nowrap}' +
+      '#zprism-reset-tip .zp-rt-list{margin-top:6px;padding-top:5px;display:grid;gap:2px;' +
+      'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+      '#zprism-reset-tip .zp-rt-sub{opacity:.52;font-size:9.5px;margin-top:2px}' +
       '#zprism-hud .zp-speed{border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:3px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
       '#zprism-hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;' +
@@ -1259,6 +1554,7 @@ var zpBootMain = function () {
       } else {
         hud.classList.toggle('zp-collapsed');
         var isCol = hud.classList.contains('zp-collapsed');
+        if (isCol) hideResetTip();
         var tog = hud.querySelector('#zp-toggle');
         tog.textContent = isCol ? '+' : '–';
         tog.title = isCol ? uiT('expandTitle') : uiT('collapseTitle');
@@ -1268,11 +1564,39 @@ var zpBootMain = function () {
     /* v0.12.4: quota/reset rows are display-only — the browser jump is cut to
      * avoid a second reset entry beside the host's native quota panel; the
      * vial popover link + openUsage API remain the explicit console entries */
-    hud.querySelector('#zp-body').addEventListener('click', function (e) {
+    var bodyEl = hud.querySelector('#zp-body');
+    bodyEl.addEventListener('click', function (e) {
       if (e.target.closest('#zp-eff')) {
         var api = window.__zprism;
         if (api && api.effort) api.effort.cycle();
       }
+    });
+    bodyEl.addEventListener('mouseover', function (e) {
+      if (zpStale()) return;
+      var pill = e.target && e.target.closest ? e.target.closest('.zp-reset-pill') : null;
+      if (pill) {
+        if (pill !== resetTipPill) showResetTip(pill);
+      } else if (resetTipPill) {
+        hideResetTip();
+      }
+    });
+    bodyEl.addEventListener('mouseout', function (e) {
+      if (zpStale() || !resetTipPill) return;
+      var fromPill = e.target && e.target.closest ? e.target.closest('.zp-reset-pill') : null;
+      if (!fromPill) return;
+      var toPill = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('.zp-reset-pill') : null;
+      if (toPill !== fromPill) {
+        if (toPill) showResetTip(toPill);
+        else hideResetTip();
+      }
+    });
+    bodyEl.addEventListener('mouseleave', function () {
+      if (!zpStale() && resetTipPill) hideResetTip();
+    });
+    zpAddListener(window, 'blur', hideResetTip);
+    zpAddListener(window, 'resize', hideResetTip);
+    zpAddListener(document, 'visibilitychange', function () {
+      if (document.hidden) hideResetTip();
     });
 
     /* settings panel: per-scope theme pickers, fold, quota mode, language, subtitles + hide */
@@ -1304,6 +1628,7 @@ var zpBootMain = function () {
     } catch (e) {}
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
+      hideResetTip();
     });
     /* "sync Ns ago" & effort-row tickers: started at mount time and cleared on cleanup */
     zpAddInterval(renderAge, 5000);
@@ -1320,6 +1645,7 @@ var zpBootMain = function () {
     hud.style.left = x + 'px';
     hud.style.top = y + 'px';
     hud.style.bottom = 'auto';
+    hideResetTip();
     if (ctxData) vialSchedulePlace();
   }
 
@@ -1406,6 +1732,7 @@ var zpBootMain = function () {
     renderAge();
     watchAgeGuard();
     effortRowSync(); // renderBody wipes the body; re-add the effort row now
+    syncResetTipAfterRender();
   }
 
   /* age ticker is registered via zpAddInterval inside buildHud() */
@@ -5695,6 +6022,7 @@ var zpBootMain = function () {
     /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
      * an invisible state needs a visible way back — the pebble IS the affordance */
     hide: function () {
+      hideResetTip();
       var hud = document.getElementById('zprism-hud');
       if (hud) hud.classList.add('zp-hidden');
       var panel = document.getElementById('zp-panel');

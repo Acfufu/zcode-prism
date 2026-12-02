@@ -537,8 +537,13 @@ try {
     rs1 && rs1.fiveHour === 1 && rs1.weekly === 2 && rs1.total === 3 &&
     rs1.nearestExpireAt === fakeNow + 1800_000 &&
     rs1.fiveHourNearestExpireAt === fakeNow + 3600_000 &&
-    rs1.weeklyNearestExpireAt === fakeNow + 1800_000,
-    'filters expired cards, handles sec/ms timestamps, computes overall & per-period nearestExpireAt',
+    rs1.weeklyNearestExpireAt === fakeNow + 1800_000 &&
+    Array.isArray(rs1.fiveHourExpireAts) && rs1.fiveHourExpireAts.length === 1 &&
+    rs1.fiveHourExpireAts[0] === fakeNow + 3600_000 &&
+    Array.isArray(rs1.weeklyExpireAts) && rs1.weeklyExpireAts.length === 2 &&
+    rs1.weeklyExpireAts[0] === fakeNow + 1800_000 &&
+    rs1.weeklyExpireAts[1] === fakeNow + 7200_000,
+    'filters expired cards, handles sec/ms timestamps, computes nearestExpireAt & sorted per-period expireAts',
     rs1,
   );
 
@@ -556,8 +561,13 @@ try {
     json: async () => ({ code: 0, data: { available_five_hour_resets: [], available_week_resets: [] } }),
   });
   const rsEmpty = await fetchResetStatus();
-  ok(resetCalls === 2 && rsEmpty && rsEmpty.total === 0 && rsEmpty.nearestExpireAt === null,
-    'refetches after 2-min TTL and returns total=0 for empty card lists', { resetCalls, rsEmpty });
+  ok(
+    resetCalls === 2 && rsEmpty && rsEmpty.total === 0 && rsEmpty.nearestExpireAt === null &&
+    Array.isArray(rsEmpty.fiveHourExpireAts) && rsEmpty.fiveHourExpireAts.length === 0 &&
+    Array.isArray(rsEmpty.weeklyExpireAts) && rsEmpty.weeklyExpireAts.length === 0,
+    'refetches after 2-min TTL and returns total=0 and empty expireAts for empty card lists',
+    { resetCalls, rsEmpty },
+  );
 
   // Missing JWT -> fail-closed null with zero network calls
   writeCreds('key-r1', null, 12);

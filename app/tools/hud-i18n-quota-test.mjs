@@ -662,6 +662,151 @@ try {
     }
   }
 
+  // 10. Reset-badge hover popover: expiry timestamp + live 1s countdown + multi-card + bilingual + resilience
+  {
+    const t0 = Date.now();
+    const exp5hSoon = t0 + 95_000; // ~1m 35s (<1h -> destructive urgency color)
+    const expWk1 = t0 + 5 * 3600_000 + 20_000; // ~5h (<24h -> warning)
+    const expWk2 = t0 + 3 * 86400_000 + 4 * 3600_000; // >3d -> brand
+    const expWk3 = t0 + 7 * 86400_000;
+    const resetFixture = {
+      fiveHour: 1,
+      weekly: 3,
+      total: 4,
+      nearestExpireAt: exp5hSoon,
+      fiveHourNearestExpireAt: exp5hSoon,
+      weeklyNearestExpireAt: expWk1,
+      fiveHourExpireAts: [exp5hSoon],
+      weeklyExpireAts: [expWk1, expWk2, expWk3],
+    };
+    await ev(`window.__zprism.setLang('en'); window.__zprism.setData(${JSON.stringify({ ...SAMPLE_DATA, reset: resetFixture })})`);
+    await sleep(60);
+
+    // 10a. Hover 5H reset pill -> popover opens with exact expiry + countdown; native title suppressed
+    const t1 = (await ev(`(function(){
+      var p5 = document.getElementById('zp-reset-5h');
+      var origTitle = p5.getAttribute('title');
+      p5.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+      var tip = document.getElementById('zprism-reset-tip');
+      var cs = tip ? getComputedStyle(tip) : null;
+      return {
+        origTitle: origTitle,
+        suppressedTitle: p5.getAttribute('title'),
+        owned: tip ? tip.getAttribute('data-zprism-owned') : null,
+        display: tip ? tip.style.display : null,
+        pe: cs ? cs.pointerEvents : null,
+        text: tip ? tip.textContent : '',
+        cd: tip ? tip.querySelector('[data-zp-rt="countdown"]')?.textContent : null,
+        exp: tip ? tip.querySelector('[data-zp-rt="expire"]')?.textContent : null
+      };
+    })()`)).value;
+    ok(
+      Boolean(t1.origTitle) && t1.suppressedTitle === '' &&
+      t1.owned === '1' && t1.display === 'block' && t1.pe === 'none' &&
+      t1.text.includes('5H RESET CARD') && t1.text.includes('×1') &&
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t1.exp || '') &&
+      /^1m \d{2}s$/.test(t1.cd || ''),
+      'hovering 5H reset pill shows owned popover with exact expiry & countdown while suppressing native title',
+      t1,
+    );
+
+    // 10b. Wait >1s -> live countdown ticks down
+    await sleep(1250);
+    const t2Cd = (await ev(`document.querySelector('#zprism-reset-tip [data-zp-rt="countdown"]')?.textContent`)).value;
+    const parseMs = (s) => {
+      const m = /^(\d+)m (\d+)s$/.exec(s || '');
+      return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+    };
+    ok(
+      t2Cd !== t1.cd && parseMs(t2Cd) >= 0 && parseMs(t2Cd) < parseMs(t1.cd),
+      'reset-card hover countdown ticks down live every second',
+      { before: t1.cd, after: t2Cd },
+    );
+
+    // 10c. Switch hover to WEEK pill -> restores 5H title, shows multi-card list
+    const wkHover = (await ev(`(function(){
+      var p5 = document.getElementById('zp-reset-5h');
+      var pw = document.getElementById('zp-reset-week');
+      p5.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true, relatedTarget: pw }));
+      pw.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, relatedTarget: p5 }));
+      var tip = document.getElementById('zprism-reset-tip');
+      return {
+        p5TitleRestored: p5.getAttribute('title'),
+        pwTitleSuppressed: pw.getAttribute('title'),
+        text: tip ? tip.textContent : '',
+        listRows: tip ? tip.querySelectorAll('.zp-rt-list .zp-rt-row').length : 0
+      };
+    })()`)).value;
+    ok(
+      /5H reset card ×1/.test(wkHover.p5TitleRestored || '') &&
+      wkHover.pwTitleSuppressed === '' &&
+      wkHover.text.includes('WEEKLY RESET CARD') && wkHover.text.includes('×3') &&
+      wkHover.text.includes('all cards') && wkHover.listRows === 3,
+      'moving hover to WEEK pill restores 5H title and renders multi-card breakdown list (3 rows)',
+      wkHover,
+    );
+
+    // 10d. Live language switch while hovered repaints popover in ZH & re-binds rebuilt pill
+    await ev(`window.__zprism.setLang('zh')`);
+    const zhTip = (await ev(`(function(){
+      var pw = document.getElementById('zp-reset-week');
+      var tip = document.getElementById('zprism-reset-tip');
+      return {
+        display: tip ? tip.style.display : null,
+        pwTitleSuppressed: pw ? pw.getAttribute('title') : null,
+        text: tip ? tip.textContent : '',
+        cd: tip ? tip.querySelector('[data-zp-rt="countdown"]')?.textContent : null
+      };
+    })()`)).value;
+    ok(
+      zhTip.display === 'block' && zhTip.pwTitleSuppressed === '' &&
+      zhTip.text.includes('周重置卡') && zhTip.text.includes('3 张') &&
+      zhTip.text.includes('最近过期') && zhTip.text.includes('全部重置卡') &&
+      /时\d{2}分\d{2}秒/.test(zhTip.cd || ''),
+      'setLang("zh") while hovered re-binds rebuilt pill and localizes popover + countdown live',
+      zhTip,
+    );
+
+    // 10e. Expired & no-expiry fallbacks + clearing reset hides popover cleanly
+    await ev(`window.__zprism.setReset(${JSON.stringify({ fiveHour: 0, weekly: 1, total: 1, nearestExpireAt: Date.now() - 2000, fiveHourNearestExpireAt: null, weeklyNearestExpireAt: Date.now() - 2000 })})`);
+    const expState = (await ev(`document.querySelector('#zprism-reset-tip [data-zp-rt="countdown"]')?.textContent`)).value;
+    await ev(`window.__zprism.setReset(${JSON.stringify({ fiveHour: 0, weekly: 1, total: 1, nearestExpireAt: null, fiveHourNearestExpireAt: null, weeklyNearestExpireAt: null })})`);
+    const noExpState = (await ev(`document.querySelector('#zprism-reset-tip [data-zp-rt="expire"]')?.textContent`)).value;
+    await ev(`window.__zprism.setReset(null)`);
+    const goneDisp = (await ev(`document.getElementById('zprism-reset-tip')?.style.display`)).value;
+    ok(
+      expState === '已过期' && noExpState === '无过期时间' && goneDisp === 'none',
+      'popover handles expired, no-expiry, and auto-hides when reset cards clear',
+      { expState, noExpState, goneDisp },
+    );
+
+    // 10f. Viewport top-edge placement flips below pill + mouseout hides and restores title
+    await ev(`window.__zprism.setReset(${JSON.stringify(resetFixture)})`);
+    const edgeRes = (await ev(`(function(){
+      var hud = document.getElementById('zprism-hud');
+      hud.style.top = '6px';
+      hud.style.bottom = 'auto';
+      var p5 = document.getElementById('zp-reset-5h');
+      p5.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }));
+      var tip = document.getElementById('zprism-reset-tip');
+      var pr = p5.getBoundingClientRect();
+      var tr = tip.getBoundingClientRect();
+      p5.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true, relatedTarget: document.body }));
+      return {
+        flippedBelow: tr.top >= pr.bottom,
+        inViewport: tr.left >= 0 && tr.right <= window.innerWidth && tr.top >= 0 && tr.bottom <= window.innerHeight,
+        hiddenAfterLeave: tip.style.display === 'none',
+        restoredTitle: p5.getAttribute('title')
+      };
+    })()`)).value;
+    ok(
+      edgeRes.flippedBelow && edgeRes.inViewport && edgeRes.hiddenAfterLeave &&
+      /5小时重置卡 1 张/.test(edgeRes.restoredTitle || ''),
+      'popover flips below pill near top viewport edge, hides on mouseout, and restores pill title',
+      edgeRes,
+    );
+  }
+
   c.close();
 } finally {
   try { chrome.kill('SIGKILL'); } catch {}
