@@ -203,6 +203,7 @@ function peakPushExpr() {
   const cfg = {
     enabled: config.peakBadge !== 'off',
     rules: normalizePeakRules(config.peakBadgeRules),
+    limitType: lastQuota?.limitType || null,
   };
   return `window.__zprism.peak&&window.__zprism.peak.configure(${JSON.stringify(cfg)})`;
 }

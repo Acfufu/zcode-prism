@@ -28,6 +28,8 @@ const {
   fetchQuota,
   fetchResetStatus,
   isPeakTime,
+  normalizePeakRules,
+  resolveBillingMode,
   resolvePeakMultiplier,
   fetchUsage,
   fetchContext,
@@ -607,9 +609,9 @@ try {
     'transient/malformed failure activates backoff without hammering endpoint',
     { callsBeforeBackoff, resetCalls });
 
-  /* ---- 9. Pure local peak/off-peak model multiplier ---------------------- */
-  console.log('9. Peak / off-peak model multiplier boundaries & overrides:');
-  // 2026-12-01 is Tuesday (weekday); Asia/Shanghai is UTC+8
+  /* ---- 9. Pure local peak/off-peak model rates (credits + legacy) -------- */
+  console.log('9. Peak / off-peak model rates (credits, legacy, promo & overrides):');
+  // 2026-12-01 is Tuesday (weekday, inside 11.24-12.24 Flash 50% promo); Asia/Shanghai is UTC+8
   const shTs = (isoWithOffset) => new Date(isoWithOffset).getTime();
   const tTue1359 = shTs('2026-12-01T13:59:00+08:00');
   const tTue1400 = shTs('2026-12-01T14:00:00+08:00');
@@ -617,6 +619,9 @@ try {
   const tTue1800 = shTs('2026-12-01T18:00:00+08:00');
   const tSat1500 = shTs('2026-12-05T15:00:00+08:00');
   const tSun1630 = shTs('2026-12-06T16:30:00+08:00');
+  const tPostPromoOff = shTs('2026-12-25T13:59:00+08:00');
+  const tPostPromoPeak = shTs('2026-12-25T14:30:00+08:00'); // Friday
+  const tPrePromoOff = shTs('2026-11-23T13:59:00+08:00');
 
   ok(isPeakTime(tTue1359).isPeak === false, 'weekday 13:59 Asia/Shanghai is off-peak');
   ok(isPeakTime(tTue1400).isPeak === true, 'weekday 14:00 Asia/Shanghai is peak');
@@ -624,33 +629,107 @@ try {
   ok(isPeakTime(tTue1800).isPeak === false, 'weekday 18:00 Asia/Shanghai is off-peak');
   ok(isPeakTime(tSat1500).isPeak === false && isPeakTime(tSun1630).isPeak === false, 'weekend afternoons are off-peak');
 
+  ok(
+    resolveBillingMode('auto', 'CREDIT_LIMIT') === 'credits' &&
+    resolveBillingMode('auto', null) === 'credits' &&
+    resolveBillingMode('auto', 'TOKENS_LIMIT') === 'legacy' &&
+    resolveBillingMode('legacy', 'CREDIT_LIMIT') === 'legacy' &&
+    resolveBillingMode('credits', 'TOKENS_LIMIT') === 'credits',
+    'resolveBillingMode maps CREDIT_LIMIT/unknown -> credits and non-credit limitType -> legacy',
+  );
+
+  // 9a. Credits plan (2026-07-30+ CREDIT_LIMIT, default): compact in/out points per 10K tokens
   const m54Off = resolvePeakMultiplier('GLM-5.4', tTue1359);
   const m54Peak = resolvePeakMultiplier('GLM-5.4', tTue1400);
+  const m54Bracket = resolvePeakMultiplier('glm-5.4[1m]', tTue1359);
+  const m53Off = resolvePeakMultiplier('GLM-5.3', tTue1359);
+  const m53Peak = resolvePeakMultiplier('GLM-5.3', tTue1400);
   const mFlashOff = resolvePeakMultiplier('glm-5.3-flash', tTue1800);
   const mFlashPeak = resolvePeakMultiplier('GLM-5.3-Flash', tTue1759);
-  const m53Peak = resolvePeakMultiplier('GLM-5.3', tTue1400);
-  const mNonGlm = resolvePeakMultiplier('claude-sonnet-4', tTue1400);
+  const mFlashPostOff = resolvePeakMultiplier('GLM-5.3-Flash', tPostPromoOff);
+  const mFlashPostPeak = resolvePeakMultiplier('GLM-5.3-Flash', tPostPromoPeak);
+  const mFlashPreOff = resolvePeakMultiplier('GLM-5.3-Flash', tPrePromoOff);
 
-  ok(m54Off?.label === '0.67×' && m54Off?.isPeak === false, 'GLM-5.4 off-peak = 0.67×', m54Off);
-  ok(m54Peak?.label === '2.00×' && m54Peak?.isPeak === true, 'GLM-5.4 peak = 2.00×', m54Peak);
-  ok(mFlashOff?.modelPrefix === 'GLM-5.3-Flash' && mFlashOff?.label === '0.20×' && mFlashPeak?.label === '0.60×',
-    'longest-prefix + case-insensitive match picks GLM-5.3-Flash over GLM-5.3/GLM-5',
-    { mFlashOff, mFlashPeak });
-  ok(m53Peak?.label === '3.00×' && mNonGlm === null, 'GLM-5.3 peak = 3.00× and non-GLM models return null', { m53Peak, mNonGlm });
+  ok(
+    m54Off?.billingMode === 'credits' && m54Off?.label === '2.3/8' &&
+    m54Off?.credits?.input === 2.3 && m54Off?.credits?.cached === 0.55 && m54Off?.credits?.output === 8 &&
+    m54Off?.isPeak === false && m54Off?.periodFactor === 0.5,
+    'GLM-5.4 credits off-peak = 2.3/8 (cached 0.55)', m54Off,
+  );
+  ok(
+    m54Peak?.label === '4.6/16' && m54Peak?.credits?.cached === 1.1 &&
+    m54Peak?.isPeak === true && m54Peak?.periodFactor === 1 && m54Bracket?.label === '2.3/8',
+    'GLM-5.4 credits peak = 4.6/16 & glm-5.4[1m] matches cleanly', { m54Peak, m54Bracket },
+  );
+  ok(
+    m53Off?.label === '3.45/12' && m53Off?.credits?.cached === 0.85 &&
+    m53Peak?.label === '6.9/24' && m53Peak?.credits?.cached === 1.7,
+    'GLM-5.3 credits off-peak = 3.45/12, peak = 6.9/24', { m53Off, m53Peak },
+  );
+  ok(
+    mFlashOff?.modelPrefix === 'GLM-5.3-Flash' && mFlashOff?.promoActive === true &&
+    mFlashOff?.label === '0.58/2' && mFlashOff?.credits?.input === 0.575 && mFlashOff?.credits?.cached === 0.14 &&
+    mFlashPeak?.label === '1.15/4' && mFlashPeak?.credits?.cached === 0.28,
+    'GLM-5.3-Flash during 11.24-12.24 promo: off-peak 0.58/2 (exact 0.575), peak 1.15/4',
+    { mFlashOff, mFlashPeak },
+  );
+  ok(
+    mFlashPostOff?.promoActive === false && mFlashPostOff?.label === '1.15/4' &&
+    mFlashPostPeak?.promoActive === false && mFlashPostPeak?.label === '2.3/8' &&
+    mFlashPreOff?.promoActive === false && mFlashPreOff?.label === '1.15/4',
+    'GLM-5.3-Flash outside 11.24-12.24 promo reverts to regular 1.15/4 (off-peak) & 2.3/8 (peak)',
+    { mFlashPostOff, mFlashPostPeak, mFlashPreOff },
+  );
 
-  // Custom override: flat model rates + structured schedule + null removal
+  // 9b. Legacy V2 plan auto-selected via non-credit limitType or explicit mode='legacy'
+  const legOpts = { limitType: 'TOKENS_LIMIT' };
+  const l54Off = resolvePeakMultiplier('GLM-5.4', tTue1359, null, legOpts);
+  const l54Peak = resolvePeakMultiplier('GLM-5.4', tTue1400, null, legOpts);
+  const l53Peak = resolvePeakMultiplier('GLM-5.3', tTue1400, null, legOpts);
+  const lFlashPromoOff = resolvePeakMultiplier('GLM-5.3-Flash', tTue1359, null, legOpts);
+  const lFlashPromoPeak = resolvePeakMultiplier('GLM-5.3-Flash', tTue1400, null, legOpts);
+  const lFlashPostOff = resolvePeakMultiplier('GLM-5.3-Flash', tPostPromoOff, null, legOpts);
+  const lFlashPostPeak = resolvePeakMultiplier('GLM-5.3-Flash', tPostPromoPeak, null, legOpts);
+  ok(
+    l54Off?.billingMode === 'legacy' && l54Off?.label === '0.67×' && l54Peak?.label === '2.00×' && l53Peak?.label === '3.00×',
+    'legacy V2 mode via limitType=TOKENS_LIMIT renders 0.67×/2.00× (5.4) & 3.00× (5.3 peak)',
+    { l54Off, l54Peak, l53Peak },
+  );
+  ok(
+    lFlashPromoOff?.label === '0.20×' && lFlashPromoPeak?.label === '0.60×' &&
+    lFlashPostOff?.label === '0.40×' && lFlashPostPeak?.label === '1.20×',
+    'legacy V2 Flash flips cleanly from 0.20×/0.60× (promo) to 0.40×/1.20× (post-12.24)',
+    { lFlashPromoOff, lFlashPromoPeak, lFlashPostOff, lFlashPostPeak },
+  );
+
+  // 9c. Strict word-boundary matching prevents false positives on adjacent models
+  const nonMatches = ['GLM-5.3-FlashX', 'GLM-5.3-FlashX-Legal', 'GLM-5.2', 'GLM-5-Turbo', 'GLM-5', 'claude-sonnet-4']
+    .map((id) => [id, resolvePeakMultiplier(id, tTue1400)]);
+  ok(
+    nonMatches.every(([, r]) => r === null),
+    'unlisted & adjacent GLM variants (FlashX, 5.2, 5-Turbo, GLM-5, non-GLM) return null',
+    nonMatches,
+  );
+
+  // 9d. Custom overrides (backward-compat multiplier + credit override + schedule + null delete + round-trip idempotency)
   const mCustomFlat = resolvePeakMultiplier('GLM-5.4', tTue1400, { 'GLM-5.4': { peak: 1.5, offPeak: 0.5 } });
-  ok(mCustomFlat?.label === '1.50×', 'flat config override updates model multiplier', mCustomFlat);
-  const mCustomSched = resolvePeakMultiplier('GLM-5.4', tSat1500, {
+  ok(mCustomFlat?.billingMode === 'legacy' && mCustomFlat?.label === '1.50×',
+    'flat {peak, offPeak} config override stays backward-compatible', mCustomFlat);
+  const mCustomCredit = resolvePeakMultiplier('GLM-5.4', tTue1359, { 'GLM-5.4': { input: 5, cached: 1.2, output: 18 } });
+  ok(mCustomCredit?.billingMode === 'credits' && mCustomCredit?.label === '2.5/9' && mCustomCredit?.credits?.cached === 0.6,
+    'flat {input, cached, output} credit override applies off-peak factor', mCustomCredit);
+  const customRules = normalizePeakRules({
     schedule: { timeZone: 'Asia/Shanghai', weekdays: [6], startHour: 14, endHour: 16 },
     models: { 'GLM-5.4': { peak: 2.5, offPeak: 0.8 }, 'GLM-5.3-Flash': null },
   });
-  const mRemoved = resolvePeakMultiplier('GLM-5.3-Flash', tSat1500, {
-    models: { 'GLM-5.3-Flash': null },
-  });
-  ok(mCustomSched?.isPeak === true && mCustomSched?.label === '2.50×' && mRemoved?.modelPrefix === 'GLM-5.3',
-    'structured schedule/models override & null-removal behave deterministically',
-    { mCustomSched, mRemoved });
+  const roundTripped = normalizePeakRules(customRules);
+  const mCustomSched = resolvePeakMultiplier('GLM-5.4', tSat1500, roundTripped);
+  const mRemoved = resolvePeakMultiplier('GLM-5.3-Flash', tSat1500, roundTripped);
+  ok(
+    mCustomSched?.isPeak === true && mCustomSched?.label === '2.50×' && mRemoved === null,
+    'structured schedule/models override & null-removal survive normalizePeakRules round-trip without fallback bleed',
+    { mCustomSched, mRemoved },
+  );
 
   /* ---- 10. Session following (v0.11): explicit-session picks ------------- */
   console.log('10. session following (explicit sessionId):');
@@ -827,7 +906,10 @@ try {
     utimesSync(cfgPath, t, t);
   };
   const monitorBody = () => ({ ok: true, status: 200, json: async () => ({
-    data: { limits: [{ unit: 3, number: 5, currentValue: 10, usage: 100, nextResetTime: BASE_NOW + 3600_000 }] },
+    data: {
+      level: 'lite',
+      limits: [{ type: 'CREDIT_LIMIT', unit: 3, number: 5, currentValue: 10, usage: 100, nextResetTime: BASE_NOW + 3600_000 }],
+    },
   }) });
   const mcpBody = () => ({ ok: true, status: 200, json: async () => ({
     data: { total_usage: { used: 3, limit: 50 }, next_refresh_at: Math.floor(BASE_NOW / 1000) + 3600 },
@@ -847,8 +929,9 @@ try {
   resetDataPlaneForTest();
   const mp1 = await fetchMonitorPool();
   ok(resolveRegion() === 'bigmodel' && mp1.fiveHour?.used === 10 &&
+     mp1.limitType === 'CREDIT_LIMIT' && mp1.level === 'lite' &&
      monReq.url === 'https://open.bigmodel.cn/api/monitor/usage/quota/limit' && monReq.auth === 'key-bm-1',
-    'bigmodel family: bigmodel keys hit open.bigmodel.cn monitor', monReq);
+    'bigmodel family: bigmodel keys hit open.bigmodel.cn monitor and forward limitType/level', { monReq, mp1 });
 
   // (b) region flip with UNCHANGED config file (stale-cache regression):
   // entitlement cache bump alone must swap key family immediately

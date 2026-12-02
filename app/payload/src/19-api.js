@@ -15,6 +15,9 @@
       var spFresh = !d || !('speed' in d) || zpSessionFresh(d.speed);
       if (d && 'speed' in d && spFresh) speedData = d.speed || null;
       if (d && 'reset' in d) resetData = d.reset || null;
+      if (d && d.quota && 'limitType' in d.quota && typeof peakSetLimitType === 'function') {
+        peakSetLimitType(d.quota.limitType);
+      }
       // the guard must hold on the render path too: renderBody paints
       // d.speed directly, so a stale push would still repaint the previous
       // session's SPEED row even with the module var protected

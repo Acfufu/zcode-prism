@@ -329,12 +329,12 @@ try {
     const tPeak = new Date('2026-12-01T14:30:00+08:00').getTime();
 
     await ev(`window.__zprism.setTheme("prism")`);
-    await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tOffPeak} })`);
+    await ev(`window.__zprism.peak.configure({ enabled: true, limitType: "CREDIT_LIMIT", nowMs: ${tOffPeak} })`);
     await openModelPanel();
     const offRes = await readBadges();
-    const has54Off = (offRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '0.67×' && b.period === 'offpeak' && /参考倍率.*非高峰/.test(b.title || ''));
-    const hasFlashOff = (offRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.20×' && b.period === 'offpeak');
-    check('model panel renders off-peak reference multipliers (0.67× / 0.20×)', !!(offRes.value?.open && has54Off && hasFlashOff), JSON.stringify(offRes.value));
+    const has54Off = (offRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '2.3/8' && b.period === 'offpeak' && /参考消耗.*非高峰.*缓存 0\.55/.test(b.title || ''));
+    const hasFlashOff = (offRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.58/2' && b.period === 'offpeak' && /限时5折/.test(b.title || ''));
+    check('model panel renders credit off-peak pills (2.3/8 / 0.58/2)', !!(offRes.value?.open && has54Off && hasFlashOff), JSON.stringify(offRes.value));
     await shot('v10-model-panel-offpeak');
 
     // Theme following: prism -> ember shifts off-peak badge color (--color-brand)
@@ -349,10 +349,19 @@ try {
     await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tPeak} })`);
     await sleep(150);
     const peakRes = await readBadges();
-    const has54Peak = (peakRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '2.00×' && b.period === 'peak' && /参考倍率.*高峰/.test(b.title || ''));
-    const hasFlashPeak = (peakRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.60×' && b.period === 'peak');
-    check('model panel flips to peak multipliers live (2.00× / 0.60×)', !!(has54Peak && hasFlashPeak), JSON.stringify(peakRes.value));
+    const has54Peak = (peakRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '4.6/16' && b.period === 'peak' && /参考消耗.*高峰.*缓存 1\.1/.test(b.title || ''));
+    const hasFlashPeak = (peakRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '1.15/4' && b.period === 'peak');
+    check('model panel flips to credit peak pills live (4.6/16 / 1.15/4)', !!(has54Peak && hasFlashPeak), JSON.stringify(peakRes.value));
     await shot('v10-model-panel-peak');
+
+    // Legacy limitType fallback switches open panel live to V2 multipliers
+    await ev(`window.__zprism.peak.configure({ limitType: "TOKENS_LIMIT", nowMs: ${tOffPeak} })`);
+    await sleep(100);
+    const legRes = await readBadges();
+    const has54Leg = (legRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '0.67×' && /历史套餐/.test(b.title || ''));
+    const hasFlashLeg = (legRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.20×');
+    check('legacy limitType switches open panel to V2 multipliers (0.67× / 0.20×)', !!(has54Leg && hasFlashLeg), JSON.stringify(legRes.value));
+    await ev(`window.__zprism.peak.configure({ limitType: "CREDIT_LIMIT" })`);
 
     // Disable peakBadge -> zero badges
     await ev(`window.__zprism.peak.configure({ enabled: false })`);
@@ -390,7 +399,7 @@ try {
         await ev(`window.__zprism && (window.__zprism.setScopeTheme("dark", ${JSON.stringify(snap.scopes.dark)}), window.__zprism.setScopeTheme("light", ${JSON.stringify(snap.scopes.light)}))`);
       }
       if (snap.peak) {
-        await ev(`window.__zprism && window.__zprism.peak && window.__zprism.peak.configure({ enabled: ${JSON.stringify(snap.peak.enabled)}, rules: ${JSON.stringify(snap.peak.rules)}, nowMs: null })`);
+        await ev(`window.__zprism && window.__zprism.peak && window.__zprism.peak.configure({ enabled: ${JSON.stringify(snap.peak.enabled)}, rules: ${JSON.stringify(snap.peak.rules)}, limitType: ${JSON.stringify(snap.peak.limitType ?? null)}, nowMs: null })`);
       }
       if (snap.lang) await ev(`window.__zprism && window.__zprism.setLang && window.__zprism.setLang(${JSON.stringify(snap.lang)})`);
       if (snap.quotaMode) await ev(`window.__zprism && window.__zprism.setQuotaMode && window.__zprism.setQuotaMode(${JSON.stringify(snap.quotaMode)})`);

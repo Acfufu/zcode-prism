@@ -180,13 +180,20 @@ export async function fetchMonitorPool() {
   const body = await res.json();
   const limits = body?.data?.limits || [];
   const out = {};
+  let limitType = null;
   for (const l of limits) {
     // unit 3 + number 5 = rolling 5h pool; unit 6 = weekly
     if (l.unit === 3 && l.number === 5) {
       out.fiveHour = { used: l.currentValue || 0, limit: l.usage || 0, resetAt: l.nextResetTime };
+      if (!limitType && typeof l.type === 'string' && l.type.trim()) limitType = l.type.trim();
     } else if (l.unit === 6) {
       out.weekly = { used: l.currentValue || 0, limit: l.usage || 0, resetAt: l.nextResetTime };
+      if (!limitType && typeof l.type === 'string' && l.type.trim()) limitType = l.type.trim();
     }
+  }
+  if (limitType) out.limitType = limitType;
+  if (typeof body?.data?.level === 'string' && body.data.level.trim()) {
+    out.level = body.data.level.trim();
   }
   return out;
 }
@@ -457,37 +464,130 @@ export function usageConsoleUrl() {
   return USAGE_CONSOLE_URLS[resolveRegion()] || USAGE_CONSOLE_URLS.bigmodel;
 }
 
-/* ---- peak / off-peak model multiplier (pure local calculation) ------- */
+/* ---- peak / off-peak model rates (pure local calculation) ------------ */
 
-// Built-in reference table for GLM Coding Plan (weekdays 14:00-18:00 Asia/Shanghai).
+// Built-in reference tables for GLM Coding Plan (weekdays 14:00-18:00 Asia/Shanghai,
+// weekends off-peak all day). Supports both:
+//   - credits (2026-07-30+ CREDIT_LIMIT plans): points per 10K tokens, peak 1× / off-peak 0.5×
+//   - legacy  (pre-2026-07-30 V1/V2 plans): quota multipliers, peak:off-peak = 3:1
 // Overridable via config.json `peakBadgeRules` so policy revisions never require code edits.
+const FLASH_PROMO_2026 = { start: '2026-11-24', end: '2026-12-24', factor: 0.5 };
+
 export const DEFAULT_PEAK_RULES = {
+  mode: 'auto', // 'auto' (CREDIT_LIMIT -> credits, other known limitType -> legacy, unknown -> credits) | 'credits' | 'legacy'
   schedule: {
     timeZone: 'Asia/Shanghai',
     weekdays: [1, 2, 3, 4, 5],
     startHour: 14,
     endHour: 18,
   },
-  models: {
+  creditsOffPeakFactor: 0.5,
+  credits: {
+    'GLM-5.4': { input: 4.6, cached: 1.1, output: 16 },
+    'GLM-5.3': { input: 6.9, cached: 1.7, output: 24 },
+    'GLM-5.3-Flash': { input: 2.3, cached: 0.56, output: 8, promo: { ...FLASH_PROMO_2026 } },
+  },
+  legacy: {
     'GLM-5.4': { peak: 2.0, offPeak: 0.67 },
-    'GLM-5.3-Flash': { peak: 0.6, offPeak: 0.2 },
     'GLM-5.3': { peak: 3.0, offPeak: 1.0 },
-    'GLM-5': { peak: 3.0, offPeak: 2.0 },
+    'GLM-5.3-Flash': { peak: 1.2, offPeak: 0.4, promo: { ...FLASH_PROMO_2026 } },
   },
 };
 
 const WEEKDAY_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
+function clonePromo(p) {
+  if (!p || typeof p !== 'object') return null;
+  const start = typeof p.start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.start) ? p.start : null;
+  const end = typeof p.end === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.end) ? p.end : null;
+  const factor = Number(p.factor);
+  if (!start || !end || !Number.isFinite(factor) || factor <= 0) return null;
+  return { start, end, factor };
+}
+
+function cloneCreditEntry(v) {
+  const out = { input: v.input, output: v.output };
+  if (v.cached != null) out.cached = v.cached;
+  if (v.offPeakFactor != null) out.offPeakFactor = v.offPeakFactor;
+  if (v.promo) out.promo = { ...v.promo };
+  return out;
+}
+
+function cloneLegacyEntry(v) {
+  const out = { peak: v.peak, offPeak: v.offPeak };
+  if (v.promo) out.promo = { ...v.promo };
+  return out;
+}
+
+function parseRuleEntry(val) {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return null;
+  const promo = clonePromo(val.promo);
+  const inp = Number(val.input);
+  const out = Number(val.output);
+  if (Number.isFinite(inp) && inp > 0 && Number.isFinite(out) && out > 0) {
+    const entry = { kind: 'credits', input: inp, output: out };
+    const cached = Number(val.cached);
+    if (val.cached != null && Number.isFinite(cached) && cached >= 0) entry.cached = cached;
+    const opf = Number(val.offPeakFactor);
+    if (val.offPeakFactor != null && Number.isFinite(opf) && opf > 0) entry.offPeakFactor = opf;
+    if (promo) entry.promo = promo;
+    return entry;
+  }
+  const pk = Number(val.peak);
+  const op = Number(val.offPeak);
+  if (Number.isFinite(pk) && pk > 0 && Number.isFinite(op) && op > 0) {
+    const entry = { kind: 'legacy', peak: pk, offPeak: op };
+    if (promo) entry.promo = promo;
+    return entry;
+  }
+  return null;
+}
+
+function roundClean(n, dec = 4) {
+  return Number(Number(n).toFixed(dec));
+}
+
+function fmtPeakPt(n, maxDec = 2) {
+  const pow = 10 ** maxDec;
+  return String(Math.round((Number(n) + 1e-12) * pow) / pow);
+}
+
+function modelPrefixMatches(lowerModel, lowerPrefix) {
+  if (!lowerModel.startsWith(lowerPrefix)) return false;
+  const rest = lowerModel.slice(lowerPrefix.length);
+  return rest === '' || /^(\s|\[|\(|:|@|-\d{4,})/.test(rest);
+}
+
 export function normalizePeakRules(override) {
+  const isPreNorm = Boolean(override && typeof override === 'object' && override.__normalized === true);
+  let mode = DEFAULT_PEAK_RULES.mode;
+  let creditsOffPeakFactor = DEFAULT_PEAK_RULES.creditsOffPeakFactor;
   const schedule = {
     timeZone: DEFAULT_PEAK_RULES.schedule.timeZone,
     weekdays: [...DEFAULT_PEAK_RULES.schedule.weekdays],
     startHour: DEFAULT_PEAK_RULES.schedule.startHour,
     endHour: DEFAULT_PEAK_RULES.schedule.endHour,
   };
-  const models = { ...DEFAULT_PEAK_RULES.models };
+  const credits = {};
+  const legacy = {};
+  if (!isPreNorm) {
+    for (const [k, v] of Object.entries(DEFAULT_PEAK_RULES.credits)) credits[k] = cloneCreditEntry(v);
+    for (const [k, v] of Object.entries(DEFAULT_PEAK_RULES.legacy)) legacy[k] = cloneLegacyEntry(v);
+  }
+  const overrides = {};
+
   if (override && typeof override === 'object' && !Array.isArray(override)) {
-    const hasStructured = Boolean(override.schedule || override.models);
+    const hasStructured = Boolean(
+      isPreNorm || override.schedule || override.models || override.credits || override.legacy
+      || override.overrides || override.mode != null || override.creditsOffPeakFactor != null
+    );
+    if (override.mode === 'auto' || override.mode === 'credits' || override.mode === 'legacy') {
+      mode = override.mode;
+    }
+    const opf = Number(override.creditsOffPeakFactor);
+    if (override.creditsOffPeakFactor != null && Number.isFinite(opf) && opf > 0) {
+      creditsOffPeakFactor = opf;
+    }
     if (override.schedule && typeof override.schedule === 'object') {
       const s = override.schedule;
       if (typeof s.timeZone === 'string' && s.timeZone.trim()) schedule.timeZone = s.timeZone.trim();
@@ -498,24 +598,63 @@ export function normalizePeakRules(override) {
       if (Number.isInteger(s.startHour) && s.startHour >= 0 && s.startHour <= 24) schedule.startHour = s.startHour;
       if (Number.isInteger(s.endHour) && s.endHour >= 0 && s.endHour <= 24) schedule.endHour = s.endHour;
     }
+    if (override.credits && typeof override.credits === 'object' && !Array.isArray(override.credits)) {
+      for (const [prefix, val] of Object.entries(override.credits)) {
+        if (val === null) { delete credits[prefix]; continue; }
+        const parsed = parseRuleEntry(val);
+        if (parsed && parsed.kind === 'credits') {
+          const { kind: _k, ...entry } = parsed;
+          credits[prefix] = entry;
+        }
+      }
+    }
+    if (override.legacy && typeof override.legacy === 'object' && !Array.isArray(override.legacy)) {
+      for (const [prefix, val] of Object.entries(override.legacy)) {
+        if (val === null) { delete legacy[prefix]; continue; }
+        const parsed = parseRuleEntry(val);
+        if (parsed && parsed.kind === 'legacy') {
+          const { kind: _k, ...entry } = parsed;
+          legacy[prefix] = entry;
+        }
+      }
+    }
+    if (override.overrides && typeof override.overrides === 'object' && !Array.isArray(override.overrides)) {
+      for (const [prefix, val] of Object.entries(override.overrides)) {
+        if (val === null) { delete overrides[prefix]; continue; }
+        const parsed = parseRuleEntry(val);
+        if (parsed) overrides[prefix] = parsed;
+      }
+    }
     const modelSource = hasStructured ? override.models : override;
     if (modelSource && typeof modelSource === 'object' && !Array.isArray(modelSource)) {
       for (const [prefix, val] of Object.entries(modelSource)) {
         if (val === null) {
-          delete models[prefix];
+          delete credits[prefix];
+          delete legacy[prefix];
+          delete overrides[prefix];
           continue;
         }
-        if (val && typeof val === 'object') {
-          const pk = Number(val.peak);
-          const op = Number(val.offPeak);
-          if (Number.isFinite(pk) && pk > 0 && Number.isFinite(op) && op > 0) {
-            models[prefix] = { peak: pk, offPeak: op };
-          }
+        const parsed = parseRuleEntry(val);
+        if (!parsed) continue;
+        const { kind, ...entry } = parsed;
+        if (kind === 'credits') {
+          credits[prefix] = entry;
+          overrides[prefix] = { kind, ...cloneCreditEntry(entry) };
+        } else {
+          legacy[prefix] = entry;
+          overrides[prefix] = { kind, ...cloneLegacyEntry(entry) };
         }
       }
     }
   }
-  return { schedule, models };
+  return { __normalized: true, mode, schedule, creditsOffPeakFactor, credits, legacy, overrides };
+}
+
+export function resolveBillingMode(rulesMode = 'auto', limitType = null) {
+  if (rulesMode === 'credits' || rulesMode === 'legacy') return rulesMode;
+  const lt = typeof limitType === 'string' ? limitType.trim().toUpperCase() : '';
+  if (!lt || lt === 'CREDIT_LIMIT') return 'credits';
+  return 'legacy';
 }
 
 export function isPeakTime(tsMs = nowMs(), scheduleOverride = null) {
@@ -525,6 +664,9 @@ export function isPeakTime(tsMs = nowMs(), scheduleOverride = null) {
   try {
     fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       weekday: 'short',
       hour: '2-digit',
       minute: '2-digit',
@@ -534,6 +676,9 @@ export function isPeakTime(tsMs = nowMs(), scheduleOverride = null) {
     tz = DEFAULT_PEAK_RULES.schedule.timeZone;
     fmt = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       weekday: 'short',
       hour: '2-digit',
       minute: '2-digit',
@@ -545,34 +690,88 @@ export function isPeakTime(tsMs = nowMs(), scheduleOverride = null) {
   const weekday = WEEKDAY_MAP[parts.weekday] ?? 0;
   const hour = Number(parts.hour) % 24;
   const minute = Number(parts.minute) || 0;
+  const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
   const inDay = schedule.weekdays.includes(weekday);
   const inWindow = schedule.startHour < schedule.endHour
     ? (hour >= schedule.startHour && hour < schedule.endHour)
     : (hour >= schedule.startHour || hour < schedule.endHour);
-  return { isPeak: inDay && inWindow, weekday, hour, minute, timeZone: tz };
+  return { isPeak: inDay && inWindow, weekday, hour, minute, dateKey, timeZone: tz };
 }
 
-export function resolvePeakMultiplier(modelId, tsMs = nowMs(), rulesOverride = null) {
+export function resolvePeakMultiplier(modelId, tsMs = nowMs(), rulesOverride = null, opts = null) {
   const raw = String(modelId || '').trim();
   if (!raw) return null;
-  const { schedule, models } = normalizePeakRules(rulesOverride);
+  const rules = normalizePeakRules(rulesOverride);
+  const billingMode = resolveBillingMode(opts?.mode || rules.mode, opts?.limitType ?? null);
+  const baseTable = billingMode === 'legacy' ? rules.legacy : rules.credits;
+  const table = {};
+  for (const [k, v] of Object.entries(baseTable)) {
+    table[k] = { kind: billingMode, ...v };
+  }
+  for (const [k, v] of Object.entries(rules.overrides || {})) {
+    table[k] = v;
+  }
   const lower = raw.toLowerCase();
-  const entries = Object.entries(models).sort((a, b) => b[0].length - a[0].length);
+  const entries = Object.entries(table).sort((a, b) => b[0].length - a[0].length);
   for (const [prefix, rates] of entries) {
-    if (lower.startsWith(prefix.toLowerCase())) {
-      const time = isPeakTime(tsMs, schedule);
-      const multiplier = time.isPeak ? rates.peak : rates.offPeak;
+    if (!modelPrefixMatches(lower, prefix.toLowerCase())) continue;
+    const time = isPeakTime(tsMs, rules.schedule);
+    const promo = rates.promo && time.dateKey >= rates.promo.start && time.dateKey <= rates.promo.end
+      ? rates.promo
+      : null;
+    const promoFactor = promo ? promo.factor : 1;
+    if (rates.kind === 'credits') {
+      const offFactor = rates.offPeakFactor != null ? rates.offPeakFactor : rules.creditsOffPeakFactor;
+      const periodFactor = time.isPeak ? 1 : offFactor;
+      const scale = periodFactor * promoFactor;
+      const peakCredits = {
+        input: roundClean(rates.input * promoFactor),
+        cached: rates.cached != null ? roundClean(rates.cached * promoFactor) : null,
+        output: roundClean(rates.output * promoFactor),
+      };
+      const offPeakCredits = {
+        input: roundClean(rates.input * offFactor * promoFactor),
+        cached: rates.cached != null ? roundClean(rates.cached * offFactor * promoFactor) : null,
+        output: roundClean(rates.output * offFactor * promoFactor),
+      };
+      const effCredits = {
+        input: roundClean(rates.input * scale),
+        cached: rates.cached != null ? roundClean(rates.cached * scale) : null,
+        output: roundClean(rates.output * scale),
+      };
       return {
         modelPrefix: prefix,
-        multiplier,
-        label: `${multiplier.toFixed(2)}×`,
+        billingMode: 'credits',
+        multiplier: periodFactor,
+        periodFactor,
+        offPeakFactor: offFactor,
+        credits: effCredits,
+        peakCredits,
+        offPeakCredits,
+        promoActive: Boolean(promo),
+        promo,
+        label: `${fmtPeakPt(effCredits.input, 2)}/${fmtPeakPt(effCredits.output, 2)}`,
         isPeak: time.isPeak,
         periodLabel: time.isPeak ? '高峰' : '非高峰',
         timeZone: time.timeZone,
-        startHour: schedule.startHour,
-        endHour: schedule.endHour,
+        startHour: rules.schedule.startHour,
+        endHour: rules.schedule.endHour,
       };
     }
+    const multiplier = roundClean((time.isPeak ? rates.peak : rates.offPeak) * promoFactor);
+    return {
+      modelPrefix: prefix,
+      billingMode: 'legacy',
+      multiplier,
+      promoActive: Boolean(promo),
+      promo,
+      label: `${multiplier.toFixed(2)}×`,
+      isPeak: time.isPeak,
+      periodLabel: time.isPeak ? '高峰' : '非高峰',
+      timeZone: time.timeZone,
+      startHour: rules.schedule.startHour,
+      endHour: rules.schedule.endHour,
+    };
   }
   return null;
 }

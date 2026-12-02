@@ -807,6 +807,99 @@ try {
     );
   }
 
+  // 11. Model selector credit-point / legacy badges, provider filter, boundary match & promo expiry
+  {
+    const readPanelBadges = () => ev(`(function(){
+      var panel = document.querySelector('[data-testid="composer-model-panel"]');
+      if (!panel) return [];
+      return [].slice.call(panel.querySelectorAll('[role="option"]')).map(function(row){
+        var b = row.querySelector('[data-zprism-peak]');
+        return {
+          testid: row.getAttribute('data-testid'),
+          badge: b ? b.textContent : null,
+          period: b ? b.getAttribute('data-zp-period') : null,
+          title: b ? b.title : null
+        };
+      });
+    })()`);
+    await ev(`(function(){
+      var p = document.createElement('div');
+      p.setAttribute('data-testid', 'composer-model-panel');
+      var rows = [
+        ['chat-model-select-item-custom:account%3Abigmodel-individual-coding-plan:GLM-5.4', 'GLM-5.4'],
+        ['chat-model-select-item-custom:account%3Abigmodel-individual-coding-plan:GLM-5.3', 'GLM-5.3'],
+        ['chat-model-select-item-custom:account%3Abigmodel-individual-coding-plan:GLM-5.3-Flash', 'GLM-5.3-Flash'],
+        ['chat-model-select-item-custom:account%3Abigmodel-individual-coding-plan:GLM-5.3-FlashX', 'GLM-5.3-FlashX'],
+        ['chat-model-select-item-custom:bigmodel-api:GLM-5.3', 'GLM-5.3'],
+        ['chat-model-select-item-custom:account%3Abigmodel-individual-coding-plan:GLM-5.2', 'GLM-5.2']
+      ];
+      rows.forEach(function(r){
+        var d = document.createElement('div');
+        d.setAttribute('role', 'option');
+        d.setAttribute('data-testid', r[0]);
+        var s = document.createElement('span');
+        s.textContent = r[1];
+        d.appendChild(s);
+        p.appendChild(d);
+      });
+      document.body.appendChild(p);
+    })()`);
+
+    const tOffPromo = new Date('2026-12-03T13:59:00+08:00').getTime();
+    const tPeakPromo = new Date('2026-12-03T14:30:00+08:00').getTime();
+    const tOffPost = new Date('2026-12-25T13:59:00+08:00').getTime();
+
+    await ev(`window.__zprism.setData(${JSON.stringify({ ...SAMPLE_DATA, quota: { ...SAMPLE_DATA.quota, limitType: 'CREDIT_LIMIT' } })})`);
+    await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tOffPromo} })`);
+    const offCredits = (await readPanelBadges()).value;
+    const byId = (arr, pat) => arr.find((x) => pat.test(x.testid || ''));
+    ok(
+      byId(offCredits, /:GLM-5\.4$/)?.badge === '2.3/8' &&
+      /缓存 0\.55/.test(byId(offCredits, /:GLM-5\.4$/)?.title || '') &&
+      byId(offCredits, /coding-plan:GLM-5\.3$/)?.badge === '3.45/12' &&
+      byId(offCredits, /:GLM-5\.3-Flash$/)?.badge === '0.58/2' &&
+      /限时5折/.test(byId(offCredits, /:GLM-5\.3-Flash$/)?.title || '') &&
+      byId(offCredits, /:GLM-5\.3-FlashX$/)?.badge === null &&
+      byId(offCredits, /bigmodel-api:GLM-5\.3$/)?.badge === null &&
+      byId(offCredits, /:GLM-5\.2$/)?.badge === null,
+      'CREDIT_LIMIT off-peak renders compact 2-number credit pills, full tooltip, and skips FlashX/5.2/bigmodel-api',
+      offCredits,
+    );
+
+    await ev(`window.__zprism.peak.configure({ nowMs: ${tPeakPromo} })`);
+    const peakCredits = (await readPanelBadges()).value;
+    ok(
+      byId(peakCredits, /:GLM-5\.4$/)?.badge === '4.6/16' &&
+      byId(peakCredits, /:GLM-5\.4$/)?.period === 'peak' &&
+      byId(peakCredits, /coding-plan:GLM-5\.3$/)?.badge === '6.9/24' &&
+      byId(peakCredits, /:GLM-5\.3-Flash$/)?.badge === '1.15/4',
+      'CREDIT_LIMIT peak flips badges live to 4.6/16, 6.9/24, 1.15/4',
+      peakCredits,
+    );
+
+    await ev(`window.__zprism.peak.configure({ nowMs: ${tOffPost} })`);
+    const postCredits = (await readPanelBadges()).value;
+    ok(
+      byId(postCredits, /:GLM-5\.3-Flash$/)?.badge === '1.15/4' &&
+      !/限时5折/.test(byId(postCredits, /:GLM-5\.3-Flash$/)?.title || ''),
+      'Flash promo expires automatically on 2026-12-25 (0.58/2 -> 1.15/4)',
+      postCredits,
+    );
+
+    await ev(`window.__zprism.peak.configure({ nowMs: ${tOffPromo} })`);
+    await ev(`window.__zprism.setData(${JSON.stringify({ ...SAMPLE_DATA, quota: { ...SAMPLE_DATA.quota, limitType: 'TOKENS_LIMIT' } })})`);
+    const legacyRows = (await readPanelBadges()).value;
+    ok(
+      byId(legacyRows, /:GLM-5\.4$/)?.badge === '0.67×' &&
+      byId(legacyRows, /coding-plan:GLM-5\.3$/)?.badge === '1.00×' &&
+      byId(legacyRows, /:GLM-5\.3-Flash$/)?.badge === '0.20×',
+      'setData with legacy limitType (TOKENS_LIMIT) switches open panel live to V2 multipliers',
+      legacyRows,
+    );
+
+    await ev(`(function(){ var p = document.querySelector('[data-testid="composer-model-panel"]'); if (p) p.remove(); window.__zprism.peak.configure({ nowMs: null, limitType: null }); })()`);
+  }
+
   c.close();
 } finally {
   try { chrome.kill('SIGKILL'); } catch {}
