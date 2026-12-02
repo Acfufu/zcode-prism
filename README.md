@@ -11,7 +11,7 @@
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**问题反馈 (Issues)**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.15.0-0f172a?style=flat-square" alt="Version 0.15.0" />
+  <img src="https://img.shields.io/badge/Version-0.16.0-0f172a?style=flat-square" alt="Version 0.16.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -79,7 +79,7 @@
 <details>
 <summary><strong>技术细节：架构、安全边界与测试覆盖（点击展开）</strong></summary>
 
-**zcode-prism (`v0.15.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
+**zcode-prism (`v0.16.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
 
 - **三通道架构**：`daemon.mjs`（launchd 状态机：watch → 确认 → 温和重启带 `--remote-debugging-port=0` → 端口发现 → attach → 注入 → WAL 变动 2–3s 局部推送 + 60s 全量周期）+ `payload/boot.js`（幂等注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块）+ `omni.mjs`（本地流式网关：`127.0.0.1` 随机端口 + 32 字节令牌 + `Range 206` 流式 + 检视台单页）。
 - **主题引擎**：宿主渲染层自带 247 个 shadcn 风格语义 CSS 变量（`--color-*`），主题 = `html.dark[data-zprism-theme="x"]` 作用域变量覆盖，注入 `<style>` 靠后天然赢 cascade；dark / light 各自独立记忆预设，`prefers-color-scheme` 翻转经 `MutationObserver` 自动跟随。
@@ -87,7 +87,7 @@
 - **Omni 流式网关**：仅监听 `127.0.0.1`，URL 令牌鉴权（32B hex，constant-time 校验）；`Host` 钉死 + 敏感路径拦截（`.ssh` / `.aws` / `.gnupg` / `.kube` / 密钥类扩展）+ UNC 拒绝 + `realpath` 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪；`/stream` 支持 `Range: bytes=` 四形态与 `416`，检视台页带严格 CSP（裸 HTML/SVG `default-src 'none'; sandbox`）。链接激活走 CSS Custom Highlight API——零 DOM 篡改。
 - **纵深安全边界**：CDP 仅 loopback、随机端口；激活需 osascript 显式确认弹窗一次，拒绝进 30 分钟冷却；daemon paused 启动，`prismctl resume` 才触碰 app；relaunch 只会 TERM「打开文件落在管辖目录」的实例且 TERM 前 pid 复检（TOCTOU 防护），永不 force-kill（25 秒温和退出窗口）；relaunch 失败退避 2min/5min，3 连败自动挂起 + macOS 通知——官方若收紧调试端口，最多 3 次尝试后自动停手。
 - **版本化注入与热升级**：daemon 记录每个 target 的 persist-script identifier，payload 版本或内容指纹（`BOOT_HASH` / `SANDBOX_HASH`）不符 → remove 旧脚本 + `window.__zpCleanup` / UNMOUNT 快照清挂载 + 重注入；文档级代际计数器 `window.__zpGen` 让同版本旧闭包自动变哑，防升级期双绑定。自 0.2.0 起四十余度实战热升级零重启。
-- **测试覆盖**：离线套件 15 套（含静态一致性棘轮 47/47、数据面、Omni 网关、思考翻译网关、会话跟随、sandbox、窗口过滤、persist 孤儿、检视台、HUD 双语/配额/层级、重启守卫、`custom.css`、macOS launcher、Phase C UI）由 GitHub Actions 双 Job CI 机械门禁；生产活实例 UI 回归（uitest 系列）按版本存证。
+- **测试覆盖**：离线套件 17 套（含静态一致性棘轮、构建新鲜度、数据面、Omni 网关、思考翻译网关、会话跟随、sandbox、窗口过滤、persist 孤儿、检视台、HUD 双语/配额/层级、重启守卫、`custom.css`、macOS launcher、Phase C UI、大纲虚拟滚动穿透）由 GitHub Actions 双 Job CI 机械门禁（`node app/tools/check.mjs`）；生产活实例 UI 回归（uitest 系列）按版本存证。
 - **已知限制**：timeline 虚拟化导致未滚到的轮次不入大纲注册表；流式吐字期间程序化滚动被宿主吸底覆盖，跳转在 turn 结束后执行；EFFORT 档位枚举硬编码当前宿主三档（官方加档需对齐 `EFF_LEVELS`）。
 
 </details>
@@ -159,9 +159,10 @@ zcode-prism/
 
 #### 常用开发与验证命令
 ```bash
-node app/tools/omni-gateway-test.mjs   # Omni 网关独立测试（纯 Node，86 项，无需打开 app）
+node app/payload/build.mjs             # 修改 app/payload/src/ 后重建 boot.js
+node app/tools/check.mjs --fast        # 亚秒级静态与构建门禁（语法 / 新鲜度 / 棘轮 / 版本一致性）
+node app/tools/check.mjs               # 运行本机全部离线测试套件（17 套）
 node app/tools/probe.mjs               # 对活实例只读探针（变量 / 选择器 / 截图；--emulate-light 抓亮色）
-node app/tools/uitest-v05.mjs          # v0.5 活实例回归 24 项（需生产 daemon paused + 测试网关）
 ```
 
 </details>
@@ -180,7 +181,7 @@ node app/tools/uitest-v05.mjs          # v0.5 活实例回归 24 项（需生产
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.15.0},
+  version      = {0.16.0},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

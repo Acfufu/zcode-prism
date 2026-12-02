@@ -1,0 +1,28 @@
+name: 功能建议 (Feature Request)
+description: 提出新能力、交互优化或适配增强想法
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: precheck
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已浏览过 CHANGELOG.md 的 [Unreleased] 与 HANDOFF.md 的「下一步」，确认非重复需求
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 痛点或使用场景
+      description: 你在日常使用 ZCode 时遇到了什么不便，希望解决什么问题？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案与产品克制说明
+      description: 简述期望交互或技术思路。本项目坚持零 npm 依赖、零宿主磁盘篡改（不碰 app.asar）、数据面只读与产品克制。
+    validations:
+      required: true

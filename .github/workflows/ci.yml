@@ -28,61 +28,15 @@ jobs:
           command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium
           command -v lsof >/dev/null || (sudo apt-get update && sudo apt-get install -y lsof)
 
-      - name: Syntax check all sources
-        run: |
-          find app poc -name '*.mjs' -print0 | xargs -0 -n1 node --check
-          node --check app/payload/boot.js
-          node --check app/payload/sandbox.js
-
-      - name: Static ratchet guard suite (pure Node)
-        run: node app/tools/static-ratchet-test.mjs
-
-      - name: Payload build freshness suite (pure Node)
-        run: node app/tools/payload-build-test.mjs
-
-      - name: Data plane test suite (pure Node + node:sqlite)
-        run: node app/tools/data-plane-test.mjs
-
-      - name: Omni gateway test suite (pure Node)
-        run: node app/tools/omni-gateway-test.mjs
-
-      - name: Thought gateway test suite (pure Node)
-        run: node app/tools/thought-gateway-test.mjs
-
-      - name: Sandbox injection test suite (Node + Headless Chrome OOPIF)
-        run: node app/tools/sandbox-test.mjs
-
-      - name: Window filter test suite (mock CDP + Headless Chrome)
-        run: node app/tools/window-filter-test.mjs
-
-      - name: Persist-script orphan neutralization suite (Headless Chrome)
-        run: node app/tools/persist-orphan-test.mjs
-
-      - name: Session-following context vial suite (Headless Chrome + mock CDP)
-        run: node app/tools/session-follow-test.mjs
-
-      - name: HUD bilingual & quota counter mode suite (Headless Chrome)
-        run: node app/tools/hud-i18n-quota-test.mjs
-
-      - name: HUD floating-layer switch suite (Headless Chrome)
-        run: node app/tools/hud-layer-test.mjs
-
-      - name: User custom.css hot-reload & TOCTOU suite (Node + Headless Chrome)
-        run: node app/tools/custom-css-test.mjs
-
-      - name: Phase C UI suite — draft guard, working beam & unread badge (Headless Chrome)
-        run: node app/tools/phase-c-ui-test.mjs
-
-      - name: Outline virtual-scroll breakthrough suite (Headless Chrome)
-        run: node app/tools/outline-virtual-test.mjs
-
-      # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
-      # proprietary codecs (absent from runner Chromium); run locally on macOS.
-      # uitest-v0x / probe-* are live-app suites by design (login-state ZCode
-      # instance required) and can never run headless in CI.
+      # Single source of truth for JS syntax, orphan suite detection, and all
+      # 14 cross-platform offline suites (emits ::group:: per suite in Actions).
+      # NOT in Linux CI: omni-viewer-test (needs proprietary MediaRecorder codecs;
+      # runs locally on macOS) and uitest-v*/probe-* (live ZCode instance required).
+      - name: Run offline verification suites (Linux CI)
+        run: node app/tools/check.mjs --ci-linux
 
   macos-guard:
-    name: macOS Native Relaunch Guard
+    name: macOS Native Relaunch & Launcher Guard
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -92,11 +46,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Syntax check zsh control scripts
-        run: zsh -n app/prismctl app/install.sh app/uninstall.sh
-
-      - name: Launcher wrapper & safe uninstall suite (macOS sandbox)
-        run: node app/tools/launcher-test.mjs
-
-      - name: Relaunch guard test suite (macOS lsof/ps/osascript)
-        run: node app/tools/relaunch-guard-test.mjs
+      # Runs zsh -n on control scripts, orphan suite check, launcher-test,
+      # and relaunch-guard-test (macOS lsof/ps/osascript).
+      - name: Run macOS native guard suites
+        run: node app/tools/check.mjs --ci-macos

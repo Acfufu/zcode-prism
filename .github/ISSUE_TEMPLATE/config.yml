@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 报告安全漏洞（Security Advisories）
+    url: https://github.com/Acfufu/zcode-prism/security/advisories/new
+    about: 请勿在公开 Issue 中披露可利用的安全细节，统一通过 GitHub Security Advisories 私密上报。

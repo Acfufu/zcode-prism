@@ -1,0 +1,83 @@
+# AGENTS.md — zcode-prism
+
+> 本文件是 `zcode-prism` 仓库的**唯一 Agent 规范真源**（`CLAUDE.md` 仅作 `@AGENTS.md` 薄指针）。
+> 项目定位：基于公开 Chrome DevTools Protocol（CDP）与本地 `127.0.0.1` 网关的 **ZCode 桌面版（Electron）净室光学增强套件**，运行在 macOS（Apple Silicon），Node.js 24，零外部依赖。
+
+## 绝对红线（Hard Invariants）
+
+1. **零 npm 依赖**：`app/` 与 `poc/` 严禁引入 `package.json` 或任何第三方 npm / Python 运行时包，只使用 Node 标准库与系统自带工具（`zsh`、`lsof`、`ps`、`osascript`）。
+2. **净室与法务边界**：`reference/`（GPL-3.0 上游克隆，已 gitignore）仅限只读研读思路与机制，**严禁复制任何代码进 `app/`**。绝不提交 `reference/`、`app/config.json` 或 `app/evidence/` 下的截图与日志（仅 `app/evidence/v05-demo.csv` 演示夹具例外）。
+3. **零磁盘篡改与最小权限**：不修改宿主 `ZCode.app` / `app.asar` / `zcode.cjs`；数据面只读 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（严禁触碰套餐核销/写接口）；CDP 与 Omni 网关仅绑定 `127.0.0.1` 随机端口；凭据永不回传前端或落盘。
+4. **Payload 构建唯一入口**：修改渲染层载荷一律编辑 `app/payload/src/00..20*.js`，**严禁手改 `app/payload/boot.js`**（纯机械拼接产物）。改完必须执行 `node app/payload/build.mjs`，否则 `payload-build-test` 拦截漂移。
+5. **不可破坏的静态契约**（由 `static-ratchet-test.mjs` 与 `payload-build-test.mjs` 机械锁死）：
+   - `app/daemon.mjs` 中 `UNMOUNT_SNIPPET` 与 `PORT_FILE` 之间**禁止插入新常量**（活体测试正则提取边界）；新常量放 `COOLDOWN_FILE` 之后。
+   - `boot.js` 与 `sandbox.js` 顶层只许纯声明，严禁在 `DOMContentLoaded` 前触碰 `document.documentElement` / `body` / `head`（`document-start` 时 `documentElement === null`）。
+   - 新增任何顶层 DOM ID、`[data-zprism-owned]`、宿主 `data-zprism*` 属性、CSS Highlights、`--zprism-sync` 或 Shadow DOM 产物，必须对称补齐到 `app/payload/src/01-core-runtime.js`（`zpSweepStale`）与 `app/daemon.mjs`（`UNMOUNT_SNIPPET`）。
+6. **活体交互铁律**：
+   - **绝不对活体 ZCode 派发合成 `Escape` 键**——会触发宿主快捷键自中断当前驱动它的工具调用（关弹窗一律改用 `body` 外点 `pointerdown`）。
+   - 注入类改动不能只看 `evalJson` 返回无异常，**验收必须落在真实 DOM 存在性断言**（历史上曾出现异常被吞或 `document-start` 静默死亡）。
+   - 绝不在未验证实例归属保护的情况下触发真机 relaunch（详见 `docs/HOST_FACTS.md` 事故记录）。
+
+## 仓库架构速查
+
+| 路径 | 职责 |
+| :--- | :--- |
+| `app/daemon.mjs` | launchd 常驻状态机：检测实例 → 首次确认 → 温和带 CDP 重启 → 端口发现 → 主窗与沙盒注入 → WAL 增量/定期推数 |
+| `app/cdp.mjs` | 最小 CDP 客户端（`/json/list`、`/json/version`、Browser/Page WS、persist-script、辅助弹窗过滤） |
+| `app/data.mjs` | 只读数据面：双池配额 + 重置卡 + 峰谷倍率 + `db.sqlite`（WAL 只读）上下文/速率/TTFT/子代理 + 区域家族解析 |
+| `app/omni.mjs` | 本地流式网关（`127.0.0.1` + 32B token + Host 钉死）：`/meta`、`/stream`（Range 206）、`/viewer`、`/sandbox`、`/session`、`/api/translate`、`/open-with` |
+| `app/omni-workbench.mjs` | Omni 检视台单页渲染器（媒体/表格/字体/HTML 沙盒/源码） |
+| `app/translate.mjs` | 思考字幕翻译引擎（4 遍 Markdown 掩码 + GTX POST / Edge / GLM） |
+| `app/custom-css.mjs` | 用户 `custom.css` TOCTOU 安全读取（`O_NOFOLLOW` + `dev:ino` 复检）与热重载指纹 |
+| `app/payload/src/` + `build.mjs` → `boot.js` | 主渲染层注入载荷（21 个有序模块拼接为单 IIFE 文件；详见 `app/payload/AGENTS.md`） |
+| `app/payload/sandbox.js` | `zcode-sandbox://plugin-*` 独立 iframe 主题同步载荷 |
+| `app/prismctl` / `install.sh` / `uninstall.sh` | macOS launchd 控制、可选直启包装器（`launcher`）与无损卸载脚本 |
+| `app/tools/` | 统一校验编排器 `check.mjs` + 17 套离线测试 + 活体回归 `uitest-*` + 探针 `probe-*`（详见 `app/tools/AGENTS.md`） |
+
+## 常用开发与验证命令
+
+```bash
+# 1. 重建 payload/boot.js（修改 app/payload/src/ 后必跑）
+node app/payload/build.mjs
+node app/payload/build.mjs --check
+
+# 2. 亚秒级静态与构建门禁（语法 + boot.js 新鲜度 + 静态棘轮 + 版本一致性）
+node app/tools/check.mjs --fast
+
+# 3. 本机全量离线回归（自动执行当前 OS 支持的全部离线套件 + 孤儿测试检测）
+node app/tools/check.mjs
+
+# 4. 单跑指定离线套件 / 查看全部离线套件清单
+node app/tools/check.mjs --list
+node app/tools/check.mjs --suite static-ratchet
+
+# 5. 启用本机零依赖 pre-commit hook（一次配置）
+git config core.hooksPath .githooks
+```
+
+### 生产零重启热升级流程
+
+- **开发期改 payload**：自 `v0.14.0` 起 daemon 通过 16 位 SHA-256 `BOOT_HASH` / `SANDBOX_HASH` 检测变更，开发期改 `src/` 无需急着 bump `PRISM_VERSION`。流程：改 `app/payload/src/*.js` → `node app/payload/build.mjs` → `node app/tools/check.mjs --fast` → `./app/prismctl resume`（kickstart daemon，ZCode 宿主零重启，下一 tick 自动卸载旧代并重注）。
+- **改 `app/config.json`**：`./app/prismctl pause && ./app/prismctl resume`。
+
+## 发版与提交约定
+
+- **提交信息风格**（文档约定，中英皆可）：
+  - 日常提交：`type(scope): 简洁摘要`（如 `feat(workbench): ...`、`fix(vial): ...`、`perf(daemon): ...`、`docs: ...`）
+  - 发版提交：`zcode-prism vX.Y.Z: 摘要`
+- **发版同步清单**（bump `app/payload/src/00-header.js` 的 `PRISM_VERSION` 时必须同步，否则 `static-ratchet-test.mjs` 版本一致性门禁报错）：
+  1. `node app/payload/build.mjs` 重建 `app/payload/boot.js`
+  2. 同步版本号：`CITATION.cff`、`README.md`（徽标/正文/BibTeX）、`README.en.md`（徽标/正文/BibTeX）、`CHANGELOG.md`（顶部版本段）
+  3. 确认 `SECURITY.md` 支持版本表覆盖当前 `major.minor.x`
+  4. 更新 `HANDOFF.md` 顶部当前状态（历史验收细项按需追加到 `docs/archive/HANDOFF_LOG.md`）
+  5. 运行 `node app/tools/check.mjs` 全绿，并按改动范围补跑对应活体回归
+
+## 局部规则与深度文档导航（按需加载）
+
+- 修改 `app/payload/src/` 或 `sandbox.js` 前，先读 **[app/payload/AGENTS.md](app/payload/AGENTS.md)**
+- 新增或运行测试/探针前，先读 **[app/tools/AGENTS.md](app/tools/AGENTS.md)**
+- 排查宿主 DOM / Electron / CDP / SQLite 怪癖或历史事故，查 **[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
+- 查看当前生产状态、活跃路线图与开放技术债，查 **[HANDOFF.md](HANDOFF.md)**
+- 追溯 `v0.2–v0.16` 逐版历史验收细节，查 **[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
+- 专题文档：`docs/CUSTOM_CSS_GUIDE.md`、`docs/resource-usage-audit.md`、`docs/design-context-vial-session-following.md`、`docs/absorption-plan-agy-powertools.md`、`docs/absorption-plan-zcode-statusbar.md`
+- 协作与安全策略：`CONTRIBUTING.md`、`SECURITY.md`

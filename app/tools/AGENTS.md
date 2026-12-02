@@ -1,0 +1,70 @@
+# app/tools/AGENTS.md — 测试与探针开发规范
+
+> 继承根目录 [AGENTS.md](../../AGENTS.md)。本目录平铺了三类工具脚本（保持路径不动以兼容历史文档与脚本引用），编写与执行时请严格区分其边界。
+
+## 1. 脚本分类与 CI 契约
+
+1. **统一校验入口**：`check.mjs`
+   - 维护全部离线测试套件的显式有序清单 `SUITES`，并自动执行**未注册 `*-test.mjs` 孤儿检测**。
+   - **新增任何离线测试 `*-test.mjs` 时，必须同步登记到 `check.mjs` 的 `SUITES` 清单中**，否则 `--fast` 与 CI 会直接报错拦截。
+2. **离线测试套件（`*-test.mjs`，17 套）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
+   - 凡需浏览器者，必须通过 `find-chrome.mjs` 探测 Chrome/Chromium 与安全启动参数，并用其导出的 `rmRf()` 清理临时 profile（避免 SIGKILL 后 `ENOTEMPTY` 竞态）。
+   - 在 `CI=true` 环境下**禁止静默 SKIP**（缺浏览器直接 fail）。
+   - 凡经 `evalJson` 注入 `boot.js` 到刚打开的 Headless Chrome 页面，须先等待导航离开 `about:blank` 且夹具 DOM 就绪再 `ev(BOOT_SRC)`（避免注入落进 `about:blank` 后被随即提交的真实页面冲毁），随后等待 `window.__zprism` 挂载完成（`DOMContentLoaded` defer 契约）。
+3. **活体 UI 回归（`uitest-v*.mjs`，12 套）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
+4. **只读/维护探针（`probe*.mjs`，14 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
+
+## 2. 活体测试血泪铁律（来自真实事故复盘）
+
+详见 [docs/HOST_FACTS.md](../../docs/HOST_FACTS.md)，写或跑任何 `uitest-*` / `probe-*` 必须严守：
+
+1. **绝不派发合成 `Escape` 键**：合成 ESC 会触发宿主渲染层的「中断工具调用」快捷键，杀掉驱动测试的会话命令。关闭面板/弹层一律改用 `body` 外点合成 `pointerdown` / 纯鼠标事件。
+2. **保护生产页面状态（测试租约 + LS 还原）**：
+   - 跑涉及网关/主题/元数据的活体套件时，要么暂停生产 daemon（`./app/prismctl pause`），要么按 `uitest-v05/v06/v08` 范式在页面申领带 TTL 的 `window.__zprismTestLease`。
+   - 开场捕获真实 `localStorage` 与主题/档位态，`finally` 无损还原；**严禁硬编码还原为 `prism/prism` 或某个档位**。
+3. **崩套幂等自愈**：植入 DOM 夹具必须「**判空在前、暂存在后**」，开头加幂等预清扫段，且对未植入路径做空引用防护，避免异常跳过 `finally` 把合成夹具留在用户真实会话里。
+4. **长会话是默认前提**：宿主 timeline 会虚拟化、navigator dot 会懒渲染；断言前做必要滚顶预处理，或按环境真实供给自适应，不要假设新开短会话。
+5. **夹具与宿主细节**：
+   - 测试夹具**不要**挂 `data-zprism-owned`（Omni 扫描器会自动跳过自家治理元素）。
+   - `diffs-container` 可能是注册型自定义元素，`attachShadow` 必须 `try/catch` 回退复用现有 `shadowRoot`。
+   - 折叠测高夹具必须用真实多行内容撑高（`scrollHeight` 穿透不了纯 CSS `height:` 盒高）。
+   - `evalJson` 不会自动 await async IIFE，且不能只看 eval 无异常——必须断言真实 DOM 状态；对象返回值用 `JSON.stringify` 序列化回传更稳。
+6. **端口与目录**：部分旧 `uitest`（`v02–v08`）可能读取 `ZPRISM_TEST_PORT`，运行前先看脚本头部注释；写截图前自行 `mkdirSync(..., { recursive: true })`；测试绝不写死 9222 端口，一律 `port=0` 随机。
+
+## 3. 全目录脚本速查索引
+
+### 编排器与公共设施
+- `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / 默认全量 / `--list` / `--suite`）
+- `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf`
+- `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
+
+### 离线测试套件（17 套，均登记于 `check.mjs`）
+- **极速静态与构建门禁（`--fast` + Linux CI）**：
+  - `payload-build-test.mjs` — `src/` 清单完整性、`boot.js` 逐字节新鲜度、注入契约、1200 行棘轮
+  - `static-ratchet-test.mjs` — UNMOUNT 对称、`document-start` 纯声明、脚本边界、色值棘轮、文档版本一致性
+- **纯 Node 离线单测（Linux CI）**：
+  - `data-plane-test.mjs` — `data.mjs` SQLite/WAL/速率/重置卡/峰谷/会话跟随/区域家族
+  - `omni-gateway-test.mjs` — `omni.mjs` 鉴权/Host/Range/路径 vetting/sandbox jail/`/session`/`/open-with`
+  - `thought-gateway-test.mjs` — `translate.mjs` 掩码/分块/双通道 MT/GLM/并发限流
+- **Headless Chrome 离线套件（Linux CI）**：
+  - `sandbox-test.mjs` — OOPIF 跨源沙盒主题注入、reload 持久与卸载
+  - `window-filter-test.mjs` — 辅助弹窗（`update-status`）过滤与清扫
+  - `persist-orphan-test.mjs` — persist-script 孤儿中和与多代热升级资源回收
+  - `session-follow-test.mjs` — 试管与大纲跨会话跟随、`draft` 休眠与防串台
+  - `hud-i18n-quota-test.mjs` — HUD 双语、配额计数模式、隐藏珠子、重置卡倒计时浮层
+  - `hud-layer-test.mjs` — 常驻浮件置顶/普通层级切换与遮罩穿透
+  - `custom-css-test.mjs` — 用户 `custom.css` TOCTOU 安全读取与热重载
+  - `phase-c-ui-test.mjs` — 重启草稿守护、光学工作流光、后台未读标题 `(N)`
+  - `outline-virtual-test.mjs` — 工作台大纲突破 timeline 虚拟化测试
+- **macOS 专属 CI 套件（`macos-guard` Job）**：
+  - `launcher-test.mjs` — macOS 直启包装器与 `uninstall.sh` 保留策略
+  - `relaunch-guard-test.mjs` — relaunch 防误杀三重门隔离回归（`lsof`/`ps`/`osascript`）
+- **本地 macOS 离线套件（因专有视频编解码依赖不跑 Linux CI）**：
+  - `omni-viewer-test.mjs` — 检视台媒体（webm 逐帧/A-B/抓帧、wav 波形、字体样张、HTML 沙盒）
+
+### 活体 UI 回归（12 套，需真实登录态 ZCode）
+- `uitest-v02.mjs`（基座/HUD/主题）、`uitest-v03.mjs`（双作用域/试管/usageUrl）、`uitest-v04.mjs`（工作台大纲/跳转/折叠）、`uitest-v043.mjs`（折叠记忆/阈值/aria 融合）、`uitest-v044.mjs`（EFFORT 档位条）、`uitest-v05.mjs`（Omni 高亮/菜单/面板）、`uitest-v06.mjs`（思考字幕）、`uitest-v07.mjs`（WebGL2 光学试管）、`uitest-v08.mjs`（wsRoot/媒体/沙盒深化）、`uitest-v09.mjs`（活体 MCP iframe）、`uitest-v10.mjs`（速率/重置卡/峰谷徽标）、`uitest-v15.mjs`（Phase C 光学流光/未读/草稿）
+
+### 诊断与维护探针（14 套）
+- 通用/验收/清理：`probe.mjs`（CSS 变量与 `--emulate-light`）、`probe-v093-accept.mjs`（活页 10 项全模块验收）、`probe-wb43-cleanup.mjs`（幂等清扫崩溃残留夹具）
+- 专项 DOM 探针：`probe-workbench.mjs`、`probe-workspace.mjs`、`probe-working-state.mjs`、`probe-hud-pebble.mjs`、`probe-layer-z.mjs`、`probe-thought.mjs`、`probe-thought-slider.mjs`、`probe-thought-levels.mjs`、`probe-thought-setter.mjs`、`probe-model-menu.mjs`、`probe-model-menu2.mjs`

@@ -16,6 +16,9 @@
 //      semantic variables in boot.js / sandbox.js / omni-workbench.mjs,
 //      exempting THEMES / :root token blocks and var(--*, fallback).
 //      actual > baseline => FAIL; actual < baseline => PASS + tighten hint.
+//   5. Version & doc consistency: keeps PRISM_VERSION (src/00-header.js)
+//      aligned with CITATION.cff, README.md, README.en.md, CHANGELOG.md top
+//      released heading, and SECURITY.md supported minor row.
 //
 // Usage:
 //   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
@@ -645,6 +648,42 @@ console.log('4. style/color ratchet (exempts THEMES / :root tokens & var(--*, fa
       console.log(`\nUpdated ${BASELINE_PATH}:`, JSON.stringify(observed));
       if (tightened.length === 0) console.log('Baseline already at tightest observed counts.');
     }
+  }
+}
+
+/* ==== 5. Version & doc consistency ======================================== */
+console.log('5. version & doc consistency:');
+{
+  const headerSrc = readFileSync(join(APP_DIR, 'payload', 'src', '00-header.js'), 'utf8');
+  const verMatch = headerSrc.match(/var PRISM_VERSION = '([^']+)'/);
+  const ver = verMatch ? verMatch[1] : null;
+  const minorMatch = ver ? ver.match(/^(\d+\.\d+)\.\d+/) : null;
+  const minorTag = minorMatch ? `${minorMatch[1]}.x` : null;
+  ok(Boolean(ver && minorTag), `PRISM_VERSION resolved from src/00-header.js (${ver})`);
+
+  if (ver && minorTag) {
+    const citation = readFileSync(join(REPO_ROOT, 'CITATION.cff'), 'utf8');
+    const cffVer = (citation.match(/^version:\s*([^\s#]+)/m) || [])[1] || null;
+    ok(cffVer === ver, `CITATION.cff version (${cffVer}) matches PRISM_VERSION (${ver})`);
+
+    for (const readmeName of ['README.md', 'README.en.md']) {
+      const txt = readFileSync(join(REPO_ROOT, readmeName), 'utf8');
+      const badgeVer = (txt.match(/img\.shields\.io\/badge\/Version-([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)-/) || [])[1] || null;
+      const introVer = (txt.match(/\*\*zcode-prism \(`v([^`]+)`\)\*\*/) || [])[1] || null;
+      const bibVer = (txt.match(/^\s*version\s*=\s*\{([^}]+)\}/m) || [])[1] || null;
+      ok(badgeVer === ver, `${readmeName} badge version (${badgeVer}) matches ${ver}`);
+      ok(introVer === ver, `${readmeName} intro version (${introVer}) matches ${ver}`);
+      ok(bibVer === ver, `${readmeName} BibTeX version (${bibVer}) matches ${ver}`);
+    }
+
+    const changelog = readFileSync(join(REPO_ROOT, 'CHANGELOG.md'), 'utf8');
+    const clVer = (changelog.match(/^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]/m) || [])[1] || null;
+    ok(clVer === ver, `CHANGELOG.md top released heading (${clVer}) matches ${ver}`);
+
+    const security = readFileSync(join(REPO_ROOT, 'SECURITY.md'), 'utf8');
+    const supportedLines = security.split('\n').filter((l) => l.includes('✅'));
+    const minorCovered = supportedLines.some((l) => l.includes(minorTag));
+    ok(minorCovered, `SECURITY.md supported table covers ${minorTag}`, supportedLines.join(' | '));
   }
 }
 

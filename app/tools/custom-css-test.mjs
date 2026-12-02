@@ -209,6 +209,12 @@ try {
   await c.connect();
   const ev = (expr) => c.evalJson(expr);
 
+  // Wait for the initial navigation off about:blank to commit our fixture page
+  // before injecting BOOT_SRC (otherwise eval lands in about:blank and is wiped
+  // milliseconds later when http://127.0.0.1:<httpPort>/ commits).
+  const pageReady = await until(async () => (await ev(`location.port === '${httpPort}' && document.readyState !== 'loading' && !!document.getElementById('box')`)).value === true);
+  ok(pageReady, 'fixture page navigated and ready before boot');
+
   await ev(BOOT_SRC);
   // boot.js defers its mount to DOMContentLoaded when the document is still
   // loading — wait for the API instead of racing it (Chrome timing dependent).

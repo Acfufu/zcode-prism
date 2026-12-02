@@ -1,0 +1,47 @@
+#!/bin/sh
+# Zero-dependency pre-commit hook for zcode-prism.
+# Enable once per clone: git config core.hooksPath .githooks
+# Strictly read-only: never mutates tracked files during commit.
+set -eu
+
+# 1. Defense-in-depth staged path guard (clean-room & privacy boundaries)
+# Uses a heredoc so filenames with spaces never word-split and `blocked` stays in this shell.
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+blocked=""
+if [ -n "$staged" ]; then
+  while IFS= read -r path; do
+    [ -z "$path" ] && continue
+    case "$path" in
+      reference/*|reference)
+        blocked="${blocked}
+  - ${path} (clean-room boundary: GPL upstream must never be committed)"
+        ;;
+      app/config.json)
+        blocked="${blocked}
+  - ${path} (machine-local config; edit app/config.default.json for defaults)"
+        ;;
+      app/evidence/v05-demo.csv)
+        # Allowed demo fixture
+        ;;
+      app/evidence/*|poc/evidence/*)
+        blocked="${blocked}
+  - ${path} (local test evidence / screenshots must not be committed)"
+        ;;
+    esac
+  done <<EOF
+$staged
+EOF
+fi
+
+if [ -n "$blocked" ]; then
+  printf 'pre-commit BLOCKED forbidden staged file(s):%s\n' "$blocked" >&2
+  exit 1
+fi
+
+# 2. Sub-second static, build freshness, ratchet & version consistency gate
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-commit ERROR: 'node' not found in PATH" >&2
+  exit 1
+fi
+
+node app/tools/check.mjs --fast

@@ -11,7 +11,7 @@ Three theme presets · Dual light/dark scopes · Live quota HUD · 1M optical co
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**Changelog**](./CHANGELOG.md) · [**Issues**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.15.0-0f172a?style=flat-square" alt="Version 0.15.0" />
+  <img src="https://img.shields.io/badge/Version-0.16.0-0f172a?style=flat-square" alt="Version 0.16.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -79,7 +79,7 @@ Bare links, `@` references, `file://` URLs and `path#L10-L20` line suffixes are 
 <details>
 <summary><strong>Technical details: architecture, security boundaries & test coverage (click to expand)</strong></summary>
 
-**zcode-prism (`v0.15.0`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic, now including live thought-subtitle translation:
+**zcode-prism (`v0.16.0`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic, now including live thought-subtitle translation:
 
 - **Three-part architecture**: `daemon.mjs` (launchd state machine: watch → consent → gentle restart with `--remote-debugging-port=0` → port discovery → attach → inject → WAL-delta push within 2-3s + full cycle every 60s) + `payload/boot.js` (idempotent injected payload: theme engine / HUD / vial / workbench / Omni module) + `omni.mjs` (local streaming gateway: `127.0.0.1` random port + 32-byte token + `Range 206` streaming + viewer single page).
 - **Theme engine**: the host renderer ships 247 shadcn-style semantic CSS variables (`--color-*`); a theme is a scoped variable override (`html.dark[data-zprism-theme="x"]`), with the injected `<style>` winning the cascade by ordering. Dark / light presets are remembered independently and follow the host's scheme flip via `MutationObserver`.
@@ -87,7 +87,7 @@ Bare links, `@` references, `file://` URLs and `path#L10-L20` line suffixes are 
 - **Omni streaming gateway**: listens on `127.0.0.1` only, URL-token auth (32B hex, constant-time compare); pinned `Host` + sensitive-path vetting (`.ssh` / `.aws` / `.gnupg` / `.kube` / key-like extensions) + UNC rejection + `realpath` re-check + NUL-probe binary sniffing + UTF-8 tail trimming; `/stream` supports all four `Range: bytes=` forms plus `416`, and the viewer page ships a strict CSP (bare HTML/SVG: `default-src 'none'; sandbox`). Link activation uses the CSS Custom Highlight API — zero DOM tampering.
 - **Defense-in-depth**: CDP is loopback-only on a random port; activation requires a one-time osascript consent dialog (declines enter a 30-minute cooldown); the daemon starts paused and only touches the app after `prismctl resume`; relaunch only TERMs instances whose open files live under the managed directories, with a pid re-check before TERM (TOCTOU guard) and never force-kills (25s graceful window); relaunch failures back off 2min/5min and auto-suspend after 3 consecutive failures with a macOS notification.
 - **Version + hash hot upgrades**: the daemon tracks each target's persist-script identifier; on version or content-hash (`BOOT_HASH` / `SANDBOX_HASH`) mismatch it removes the old script, runs `window.__zpCleanup` / UNMOUNT teardown, and re-injects. A document-generation counter (`window.__zpGen`) mutes stale same-version closures during upgrades. Over forty production hot upgrades since 0.2.0, zero restarts.
-- **Test coverage**: 15 offline suites (static ratchet 47/47, data plane, Omni gateway, thought gateway, session-follow, sandbox, window filter, persist orphan, viewer, HUD i18n/quota/layer, relaunch guard, `custom.css`, macOS launcher, Phase C UI) gated by dual-job GitHub Actions CI; live-instance UI regressions (uitest series) archived per release.
+- **Test coverage**: 17 offline suites (static ratchet, payload build freshness, data plane, Omni gateway, thought gateway, session-follow, sandbox, window filter, persist orphan, viewer, HUD i18n/quota/layer, relaunch guard, `custom.css`, macOS launcher, Phase C UI, outline virtual-scroll breakthrough) gated by dual-job GitHub Actions CI (`node app/tools/check.mjs`); live-instance UI regressions (uitest series) archived per release.
 - **Known limitations**: timeline virtualization means unscrolled turns are missing from the outline registry; programmatic scrolling is overridden by the host's stick-to-bottom during streaming, so jumps run after the turn settles; the EFFORT level enum is hardcoded to the host's current three levels.
 
 </details>
@@ -157,9 +157,10 @@ zcode-prism/
 ```
 
 ```bash
-node app/tools/omni-gateway-test.mjs   # Omni gateway standalone tests (pure Node, 86 items, no app needed)
+node app/payload/build.mjs             # rebuild boot.js after editing app/payload/src/
+node app/tools/check.mjs --fast        # sub-second syntax + build freshness + ratchet + version gate
+node app/tools/check.mjs               # run all local offline suites (17 suites)
 node app/tools/probe.mjs               # read-only probe against a live instance (--emulate-light for light values)
-node app/tools/uitest-v05.mjs          # v0.5 live regression, 24 items (needs the production daemon paused + test gateway)
 ```
 
 </details>
@@ -178,7 +179,7 @@ node app/tools/uitest-v05.mjs          # v0.5 live regression, 24 items (needs t
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.15.0},
+  version      = {0.16.0},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }
