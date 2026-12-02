@@ -462,7 +462,7 @@ try {
 
     // Boot-time restore: LS='1' survives a fresh boot as the pebble (not display:none).
     // Unmount first — re-evaling the same version would short-circuit at touch().
-    await ev('try { delete window.__zprism; } catch (e) {} (function(){ var h = document.getElementById("zprism-hud"); if (h) h.remove(); var s = document.getElementById("zprism-hud-style"); if (s) s.remove(); })(); "unmounted"');
+    await ev('try { delete window.__zprism; } catch (e) {} ["zprism-hud","zprism-hud-style","zprism-vial","zprism-vial-pop","zprism-vial-style"].forEach(function(id){ var el = document.getElementById(id); if (el) el.remove(); }); "unmounted"');
     await ev('localStorage.setItem("__zprism-hud-hidden", "1")');
     await ev(BOOT_SRC);
     const bootHidden = (await ev(`(function(){

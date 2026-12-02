@@ -1882,7 +1882,13 @@ var zpBootMain = function () {
 
   function buildVial() {
     var v = document.getElementById('zprism-vial');
-    if (v) return v;
+    if (v && VP) return v;
+    if (v) {
+      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-style'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.remove();
+      });
+    }
     var style = document.createElement('style');
     style.id = 'zprism-vial-style';
     style.textContent =
@@ -4214,8 +4220,8 @@ var zpBootMain = function () {
        * and fall through to a fresh boot instead of leaving the stale version
        * live until the daemon's next poll heals it (tech-debt #6). */
       try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
-      zpSweepStale();
     }
+    zpSweepStale();
     ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
     window.__zpGen = ZP_GEN;
     window.__zprism = __zpApi;
