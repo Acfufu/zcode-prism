@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### 新增
+- **HUD 重置卡悬停到期时间与实时倒计时**（`cef1204`）：`#zp-reset-5h` / `#zp-reset-week` 胶囊悬停浮层展示精确到期时间戳与每秒跳动的实时倒计时（含过期状态处理），同步补充 `data-plane-test.mjs` 与 `hud-i18n-quota-test.mjs` 回归用例。
+
 ### 变更
 - README 演示截图全部换为合成 mock（假项目 / 假账号 / 假用量），不再包含真实会话画面
 - 测试存证（`app/evidence`、`poc/evidence` 下的截图与日志）改为仅留本地不入库；`v05-demo.csv` 演示 fixture 保留
