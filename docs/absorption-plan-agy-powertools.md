@@ -1,7 +1,7 @@
 # 外部参考评估与分期吸收计划：WhiteBr1ck/agy-powertools
 
 - **日期**：2026-12-02
-- **状态**：In Progress（Phase A `v0.14.0` 已交付验收；待按 Phase B → Phase C 依次实施与验收闭环）
+- **状态**：Completed（Phase A `v0.14.0`、Phase B `v0.14.1`、Phase C `v0.15.0` 已全部交付验收闭环；备忘候选按触发条件另立项）
 - **评估对象**：[`WhiteBr1ck/agy-powertools`](https://github.com/WhiteBr1ck/agy-powertools)（静态源码审查基线：`v2.19.8` / `3a647a0`，MIT License，3,754 Stars，66,641 LOC，59 套测试）
 - **本仓基线**：`zcode-prism` 工作区基线 `v0.13.1`（基于 `5222fc2`，9,447 LOC，零 npm 运行时依赖，`app/payload/boot.js` 4,483 行，色值棘轮基线 `boot.js: 28 / sandbox.js: 0 / omni-workbench.mjs: 133`）
 - **法务边界**：虽 MIT 与 GPL-3.0 兼容，本计划延续 [`docs/absorption-plan-zcode-statusbar.md`](./absorption-plan-zcode-statusbar.md) 确立的**净室独立实现纪律**——仅吸收架构机制、算法口径、渲染与安全工程实践，**零代码拷贝**。

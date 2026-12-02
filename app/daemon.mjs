@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl } from './data.mjs';
+import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -60,7 +61,7 @@ const CFG = {
 // paused defaults to true (fail-safe, mirrors config.default.json): a missing
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
-let config = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on' };
+let config = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on' };
 try {
   const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
@@ -81,7 +82,7 @@ const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
@@ -90,6 +91,7 @@ const UNMOUNT_SNIPPET =
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
   '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  'try{if(/^\\(\\d+\\)\\s+/.test(document.title))document.title=document.title.replace(/^\\(\\d+\\)\\s+/,"");}catch(e){}' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
   'document.documentElement.removeAttribute("data-zprism-theme");' +
   'document.documentElement.removeAttribute("data-zp-layer");' +
@@ -97,9 +99,10 @@ const UNMOUNT_SNIPPET =
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
+const CUSTOM_CSS_FILE = join(CFG.stateDir, 'custom.css');
 const SANDBOX_UNMOUNT_SNIPPET =
   '(function(){ try { if (window.__zprismSandbox && window.__zprismSandbox.unmount) window.__zprismSandbox.unmount(); } catch (e) {}' +
-  "document.querySelectorAll('#zprism-sandbox-style').forEach(function(el){el.remove();});" +
+  "document.querySelectorAll('#zprism-sandbox-style,#zprism-custom-css').forEach(function(el){el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme");' +
   'try { delete window.__zprismSandbox; } catch (e) { window.__zprismSandbox = undefined; } })()';
 // Short-lived in-memory lease set by live CDP test suites (e.g. uitest-v06) so
@@ -202,6 +205,24 @@ function peakPushExpr() {
     rules: normalizePeakRules(config.peakBadgeRules),
   };
   return `window.__zprism.peak&&window.__zprism.peak.configure(${JSON.stringify(cfg)})`;
+}
+
+const customCssWatcher = new CustomCssWatcher(CUSTOM_CSS_FILE, {
+  enabled: config.customCss === 'on',
+  onWarn: (msg) => log('custom.css:', msg),
+});
+customCssWatcher.poll();
+
+function customCssPushExpr() {
+  return `window.__zprism.setCustomCss&&window.__zprism.setCustomCss(${JSON.stringify(customCssWatcher.snapshot())})`;
+}
+
+function sandboxCustomCssPushExpr() {
+  return `window.__zprismSandbox&&window.__zprismSandbox.applyCustomCss&&window.__zprismSandbox.applyCustomCss(${JSON.stringify(customCssWatcher.snapshot())})`;
+}
+
+function unreadPushExpr() {
+  return `window.__zprism.unread&&window.__zprism.unread.configure(${JSON.stringify({ enabled: config.unreadBadge !== 'off' })})`;
 }
 
 /* omni: local streaming gateway (v0.5) + thought-subtitle translation
@@ -723,6 +744,10 @@ async function attachToSandboxes(sandboxes, themeSnap) {
           else sig = themeSnap.sig;
         }
       }
+      if (!mounted || probe.value?.customCssRev !== customCssWatcher.revision) {
+        const cssRes = await c.evalJson(sandboxCustomCssPushExpr());
+        if (cssRes?.error) log(`sandbox customCss ${tid}:`, cssRes.error);
+      }
       return { mounted, identifier, sig };
     });
     if (res && !res.error) {
@@ -783,7 +808,7 @@ async function attachToPages(pages, port) {
     const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
       const probe = await c.evalJson(
-        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hash: window.__zprism.hash || null, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
+        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hash: window.__zprism.hash || null, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), customCssRev: (typeof window.__zprism.getCustomCss === 'function' ? window.__zprism.getCustomCss().revision : null), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
       );
       if (probe.value?.lease) return { leased: true };
       const liveVer = probe.value?.version || null;
@@ -819,6 +844,10 @@ async function attachToPages(pages, port) {
       }
       if (needPush) {
         await c.evalJson(`window.__zprism&&(${peakPushExpr()})`);
+        await c.evalJson(`window.__zprism&&(${unreadPushExpr()})`);
+      }
+      if (needPush || probe.value?.customCssRev !== customCssWatcher.revision) {
+        await c.evalJson(`window.__zprism&&(${customCssPushExpr()})`);
       }
       if ((lastQuota || lastReset || lastUsage) && needPush) {
         // pre-mount probe can't read the sid yet — push for the sticky sid
@@ -1008,6 +1037,9 @@ async function tick() {
   await cleanupAuxiliaryPages(targets, port);
   const pages = mainRendererPages(targets);
   if (!pages.length) return;
+  if (customCssWatcher.poll()) {
+    log(`custom.css: rev=${customCssWatcher.revision} (${customCssWatcher.enabled ? customCssWatcher.css.length + 'B' : 'off'})`);
+  }
   const attach = await attachToPages(pages, port);
   if (config.mcpIframe !== 'off') {
     await syncSandboxesNow(targets);

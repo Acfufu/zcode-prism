@@ -64,6 +64,12 @@ jobs:
       - name: HUD floating-layer switch suite (Headless Chrome)
         run: node app/tools/hud-layer-test.mjs
 
+      - name: User custom.css hot-reload & TOCTOU suite (Node + Headless Chrome)
+        run: node app/tools/custom-css-test.mjs
+
+      - name: Phase C UI suite — draft guard, working beam & unread badge (Headless Chrome)
+        run: node app/tools/phase-c-ui-test.mjs
+
       # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
       # proprietary codecs (absent from runner Chromium); run locally on macOS.
       # uitest-v0x / probe-* are live-app suites by design (login-state ZCode
@@ -79,6 +85,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Syntax check zsh control scripts
+        run: zsh -n app/prismctl app/install.sh app/uninstall.sh
+
+      - name: Launcher wrapper & safe uninstall suite (macOS sandbox)
+        run: node app/tools/launcher-test.mjs
 
       - name: Relaunch guard test suite (macOS lsof/ps/osascript)
         run: node app/tools/relaunch-guard-test.mjs

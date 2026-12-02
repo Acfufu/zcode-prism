@@ -469,13 +469,16 @@ console.log('2. UNMOUNT closure guard:');
 
   // sandbox.js unmount closure
   const sbStyleId = (SANDBOX_SRC.match(/var STYLE_ID = '([^']+)'/) || [])[1];
+  const sbCustomId = (SANDBOX_SRC.match(/var CUSTOM_CSS_ID = '([^']+)'/) || [])[1];
   const sbAttrs = new Set([...SANDBOX_SRC.matchAll(/documentElement\.setAttribute\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
   const sbUnmountBlock = extractFunctionBody(SANDBOX_SRC, 'unmount');
   const sbUnmountBody = sbUnmountBlock ? sbUnmountBlock.body : '';
   ok(Boolean(sbStyleId) && sandboxUnmountStr.includes(`#${sbStyleId}`) && sbUnmountBody.includes('STYLE_ID'), `sandbox unmount covers #${sbStyleId}`);
+  ok(Boolean(sbCustomId) && sandboxUnmountStr.includes(`#${sbCustomId}`) && sbUnmountBody.includes('CUSTOM_CSS_ID'), `sandbox unmount covers #${sbCustomId}`);
   const missSbAttr = [...sbAttrs].filter((a) => !sandboxUnmountStr.includes(`removeAttribute("${a}")`) || !sbUnmountBody.includes(`removeAttribute('${a}')`));
   ok(sbAttrs.size > 0 && missSbAttr.length === 0, `sandbox unmount cleans all root attrs (${[...sbAttrs].join(', ')})`, missSbAttr);
   ok(sandboxUnmountStr.includes('delete window.__zprismSandbox') && sbUnmountBody.includes('delete window.__zprismSandbox'), 'sandbox unmount clears window.__zprismSandbox');
+  ok(unmountSnippetStr.includes('document.title') && sweepBody.includes('document.title'), 'UNMOUNT_SNIPPET and zpSweepStale() both strip unread title prefix');
 }
 
 /* ==== 3. document-start pure-declaration guard ============================ */

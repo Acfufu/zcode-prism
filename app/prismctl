@@ -1,22 +1,167 @@
 #!/bin/zsh
 # prismctl — control the zcode-prism agent.
-#   status | pause | resume | logs | config
+#   status | pause | resume | suspend | logs [n] | config | launcher <install|remove|status>
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LABEL="dev.acfufu.zcode-prism"
 DOMAIN="gui/$(id -u)/${LABEL}"
 LOG="$HOME/Library/Logs/zcode-prism.log"
-CONFIG="$DIR/config.json"
+CONFIG="${ZPRISM_CONFIG:-$DIR/config.json}"
+STATE_DIR="${ZPRISM_STATE_DIR:-$HOME/Library/Application Support/zcode-prism}"
+STATE="${STATE_DIR}/state.json"
 
-set_cfg() { python3 -c "import json,sys; p='$CONFIG'; d=json.load(open(p)); d['$1']=json.loads(sys.argv[1]); json.dump(d,open(p,'w'),indent=2)" "$2"; }
+LAUNCHER_DIR="${ZPRISM_LAUNCHER_DIR:-$HOME/Applications}"
+ZCODE_APP="${ZPRISM_APP_PATH:-/Applications/ZCode.app}"
+LAUNCHER_BUNDLE="${LAUNCHER_DIR}/ZCode (Prism).app"
+LAUNCHER_CONTENTS="${LAUNCHER_BUNDLE}/Contents"
+LAUNCHER_MARKER="${LAUNCHER_CONTENTS}/.zcode-prism-launcher"
+LAUNCHER_BIN="${LAUNCHER_CONTENTS}/MacOS/launcher"
+LAUNCHER_PLIST="${LAUNCHER_CONTENTS}/Info.plist"
+LAUNCHER_RES="${LAUNCHER_CONTENTS}/Resources"
+LAUNCHER_BUNDLE_ID="dev.acfufu.zcode-prism.launcher"
+LSREG="/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister"
+
+set_cfg() { python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]=json.loads(sys.argv[3]); json.dump(d,open(p,'w'),indent=2)" "$CONFIG" "$1" "$2"; }
+
+is_managed_launcher() {
+  [ -d "$LAUNCHER_BUNDLE" ] &&
+    [ ! -L "$LAUNCHER_BUNDLE" ] &&
+    [ -f "$LAUNCHER_MARKER" ] &&
+    [ ! -L "$LAUNCHER_MARKER" ] &&
+    grep -q '^managed-by=zcode-prism$' "$LAUNCHER_MARKER" 2>/dev/null
+}
+
+launcher_install() {
+  if [ -L "$LAUNCHER_BUNDLE" ]; then
+    echo "refusing symlink at $LAUNCHER_BUNDLE" >&2
+    exit 1
+  fi
+  if [ -e "$LAUNCHER_BUNDLE" ] && ! is_managed_launcher; then
+    echo "refusing to overwrite unmanaged app bundle at $LAUNCHER_BUNDLE" >&2
+    exit 1
+  fi
+  if [ ! -d "$ZCODE_APP" ]; then
+    echo "ZCode.app not found at $ZCODE_APP" >&2
+    exit 1
+  fi
+
+  mkdir -p "$LAUNCHER_DIR" "$LAUNCHER_CONTENTS/MacOS" "$LAUNCHER_RES"
+
+  local icon_file=""
+  if [ -d "$ZCODE_APP/Contents/Resources" ]; then
+    local icns_list
+    icns_list=("$ZCODE_APP/Contents/Resources/"*.icns(N))
+    if [ ${#icns_list[@]} -gt 0 ]; then
+      cp -f "${icns_list[@]}" "$LAUNCHER_RES/"
+      icon_file="${icns_list[1]:t}"
+    fi
+  fi
+
+  local icon_plist=""
+  if [ -n "$icon_file" ]; then
+    local icon_escaped
+    icon_escaped=$(python3 -c "import html,sys; print(html.escape(sys.argv[1]))" "$icon_file")
+    icon_plist="  <key>CFBundleIconFile</key><string>${icon_escaped}</string>"
+  fi
+
+  cat >| "$LAUNCHER_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>ZCode (Prism)</string>
+  <key>CFBundleExecutable</key><string>launcher</string>
+  <key>CFBundleIdentifier</key><string>${LAUNCHER_BUNDLE_ID}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>ZCode (Prism)</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.15.0</string>
+  <key>CFBundleVersion</key><string>0.15.0</string>
+${icon_plist}
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+
+  cat >| "$LAUNCHER_BIN" <<'EOF'
+#!/bin/sh
+set -eu
+ZCODE_APP="${ZPRISM_APP_PATH:-/Applications/ZCode.app}"
+if [ ! -d "$ZCODE_APP" ]; then
+  /usr/bin/osascript -e 'display alert "ZCode (Prism)" message "未找到原版 ZCode.app。" as critical' 2>/dev/null || true
+  exit 1
+fi
+exec /usr/bin/open -a "$ZCODE_APP" --args --remote-debugging-port=0 "$@"
+EOF
+  chmod 0755 "$LAUNCHER_BIN"
+
+  cat >| "$LAUNCHER_MARKER" <<EOF
+managed-by=zcode-prism
+bundle-id=${LAUNCHER_BUNDLE_ID}
+version=0.15.0
+EOF
+
+  if [ "${ZPRISM_SKIP_LSREGISTER:-0}" != "1" ]; then
+    [ -x "$LSREG" ] && "$LSREG" -f "$LAUNCHER_BUNDLE" >/dev/null 2>&1 || true
+    command -v mdimport >/dev/null 2>&1 && mdimport "$LAUNCHER_BUNDLE" >/dev/null 2>&1 || true
+  fi
+  echo "launcher installed: $LAUNCHER_BUNDLE"
+}
+
+launcher_remove() {
+  if [ ! -e "$LAUNCHER_BUNDLE" ] && [ ! -L "$LAUNCHER_BUNDLE" ]; then
+    echo "launcher not installed ($LAUNCHER_BUNDLE)"
+    return 0
+  fi
+  if [ -L "$LAUNCHER_BUNDLE" ]; then
+    echo "refusing to remove symlink: $LAUNCHER_BUNDLE" >&2
+    exit 1
+  fi
+  if ! is_managed_launcher; then
+    echo "refusing to remove unmanaged directory: $LAUNCHER_BUNDLE (missing ownership marker)" >&2
+    exit 1
+  fi
+  if [ "${ZPRISM_SKIP_LSREGISTER:-0}" != "1" ]; then
+    [ -x "$LSREG" ] && "$LSREG" -u "$LAUNCHER_BUNDLE" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$LAUNCHER_BUNDLE"
+  echo "launcher removed: $LAUNCHER_BUNDLE"
+}
+
+launcher_status() {
+  if [ -L "$LAUNCHER_BUNDLE" ]; then
+    echo "launcher: symlink (unmanaged) at $LAUNCHER_BUNDLE"
+    exit 1
+  fi
+  if [ ! -e "$LAUNCHER_BUNDLE" ]; then
+    echo "launcher: not installed ($LAUNCHER_BUNDLE)"
+    echo "target: $ZCODE_APP ($([ -d "$ZCODE_APP" ] && echo present || echo missing))"
+    return 0
+  fi
+  if is_managed_launcher; then
+    local has_icon="no"
+    local icns_list
+    icns_list=("$LAUNCHER_RES/"*.icns(N))
+    [ ${#icns_list[@]} -gt 0 ] && has_icon="yes (${icns_list[1]:t})"
+    echo "launcher: installed (managed) at $LAUNCHER_BUNDLE"
+    echo "bundle-id: $LAUNCHER_BUNDLE_ID"
+    echo "executable: $([ -x "$LAUNCHER_BIN" ] && echo ok || echo missing)"
+    echo "icon: $has_icon"
+    echo "target: $ZCODE_APP ($([ -d "$ZCODE_APP" ] && echo present || echo missing))"
+  else
+    echo "launcher: unmanaged directory at $LAUNCHER_BUNDLE (missing marker)"
+    exit 1
+  fi
+}
 
 case "${1:-status}" in
   status)
     launchctl print "$DOMAIN" 2>/dev/null | grep -E 'state|pid|last exit' | head -4 || echo "not loaded"
     echo "config: $(cat "$CONFIG" 2>/dev/null | tr -d '\n')"
-    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
     if [ -f "$STATE" ]; then
-      if python3 -c "import json,sys; sys.exit(0 if json.load(open('$STATE')).get('suspended') else 1)" 2>/dev/null; then
+      if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('suspended') else 1)" "$STATE" 2>/dev/null; then
         echo "state: SUSPENDED (injection channel failed repeatedly; daemon will not touch the app)"
       fi
       echo "state: $(cat "$STATE" | tr -d '\n')"
@@ -24,18 +169,25 @@ case "${1:-status}" in
     ;;
   pause)   set_cfg paused true;  launchctl kickstart -k "$DOMAIN"; echo "paused (daemon restarted)" ;;
   suspend)
-    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
-    python3 -c "import json; p='$STATE'; d=json.load(open(p)); d['suspended']=True; d['suspendedAt']=None; d['suspendedReason']='manual'; json.dump(d,open(p,'w'),indent=2)" 2>/dev/null || echo "{}" > "$STATE"
+    mkdir -p "$STATE_DIR"
+    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['suspended']=True; d['suspendedAt']=None; d['suspendedReason']='manual'; json.dump(d,open(p,'w'),indent=2)" "$STATE" 2>/dev/null || echo "{}" > "$STATE"
     launchctl kickstart -k "$DOMAIN"; echo "suspended — daemon 完全不碰 ZCode;prismctl resume 恢复。"
     ;;
   resume)
     set_cfg paused false
-    STATE="$HOME/Library/Application Support/zcode-prism/state.json"
-    python3 -c "import json; p='$STATE'; d=json.load(open(p)); [d.pop(k,None) for k in ('suspended','suspendedAt','suspendedReason','relaunchFails','nextRetryAt')]; json.dump(d,open(p,'w'),indent=2)" 2>/dev/null || true
+    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); [d.pop(k,None) for k in ('suspended','suspendedAt','suspendedReason','relaunchFails','nextRetryAt')]; json.dump(d,open(p,'w'),indent=2)" "$STATE" 2>/dev/null || true
     launchctl kickstart -k "$DOMAIN"
     echo "resumed — 若 ZCode 未带调试端口运行,将弹确认框并温和重启一次。"
     ;;
   logs)    tail -n "${2:-50}" "$LOG" 2>/dev/null || echo "no log yet" ;;
   config)  cat "$CONFIG" 2>/dev/null || echo "no config" ;;
-  *) echo "usage: prismctl status|pause|resume|suspend|logs [n]|config"; exit 1 ;;
+  launcher)
+    case "${2:-status}" in
+      install) launcher_install ;;
+      remove)  launcher_remove ;;
+      status)  launcher_status ;;
+      *) echo "usage: prismctl launcher install|remove|status" >&2; exit 1 ;;
+    esac
+    ;;
+  *) echo "usage: prismctl status|pause|resume|suspend|logs [n]|config|launcher <install|remove|status>"; exit 1 ;;
 esac

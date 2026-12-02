@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.14.1';
+  var PRISM_VERSION = '0.15.0';
   var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
@@ -110,7 +110,8 @@ var zpBootMain = function () {
     try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-wb-style', 'zprism-wb-trigger',
-     'zprism-wb-outline', 'zprism-peak-style'].forEach(function (id) {
+     'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
+     'zprism-beam-style', 'zprism-beam'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -129,6 +130,11 @@ var zpBootMain = function () {
     ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover'].forEach(function (a) {
       document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
     });
+    try {
+      if (/^\(\d+\)\s+/.test(document.title || '')) {
+        document.title = String(document.title).replace(/^\(\d+\)\s+/, '');
+      }
+    } catch (e) {}
     document.documentElement.style.removeProperty('--zprism-sync');
     document.documentElement.removeAttribute('data-zprism-theme');
     document.documentElement.removeAttribute('data-zp-layer');
@@ -143,6 +149,10 @@ var zpBootMain = function () {
   var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)
   var LS_QUOTA_MODE_KEY = '__zprism-quota-mode'; // quota counter: 'used' | 'remaining' (v0.12.0)
   var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
+  var LS_BEAM_KEY = '__zprism-beam'; // composer working beam: 'off' | 'theme' | 'quota' (v0.15.0)
+  var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
+  var DRAFT_TTL_MS = 15 * 60 * 1000;
+  var DOC_BOOT_ID = window.__zpDocId || (window.__zpDocId = 'doc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8));
   /* demoted z-index for ambient floats in 'normal' layer mode: must sit above
    * host page content yet below host overlays (menus/modals/command palette —
    * measured live against the real host). Relative order of the ambient trio
@@ -539,6 +549,7 @@ var zpBootMain = function () {
    * preset without a map for this scope → app stock (style emptied). */
   function applyTheme(name, opts) {
     if (typeof zpVialWake === 'function') zpVialWake(); // vial tint follows the scope
+    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     if (name && name !== 'none') {
       // explicit set: apply to BOTH scopes (v0.2 "one preset" behavior)
       if (!THEMES[name]) name = 'prism';
@@ -582,6 +593,7 @@ var zpBootMain = function () {
 
   function clearTheme() {
     if (typeof zpVialWake === 'function') zpVialWake();
+    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     scopes.dark = 'none';
     scopes.light = 'none';
     saveScopes();
@@ -612,6 +624,7 @@ var zpBootMain = function () {
         var d = hostIsDark();
         if (d !== VP.dark) { VP.dark = d; vialWake(); }
       }
+      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     zpAddObserver(obs);
@@ -696,6 +709,14 @@ var zpBootMain = function () {
       engBtnTitle: 'translation engine: MT = free machine translation, GLM = coding-plan model',
       engMt: 'MT',
       engGlm: 'GLM',
+      beamLabel: 'beam',
+      beamTitle: 'composer working beam (opt-in): off / theme color / quota color',
+      beamOff: 'off',
+      beamTheme: 'theme',
+      beamQuota: 'quota',
+      beamOffTitle: 'disable composer working beam (0 GPU)',
+      beamThemeTitle: 'use active theme brand color (--color-brand)',
+      beamQuotaTitle: 'follow 5H/weekly quota threshold color',
       hideHud: 'hide HUD',
       showHudTitle: 'show HUD',
       vialTitleInit: 'context usage',
@@ -789,6 +810,14 @@ var zpBootMain = function () {
       engBtnTitle: '翻译引擎：机翻 = 免费机翻，GLM = Coding Plan 模型',
       engMt: '机翻',
       engGlm: 'GLM',
+      beamLabel: '流光',
+      beamTitle: '输入框工作流光（可选）：关 / 主题色 / 配额色',
+      beamOff: '关',
+      beamTheme: '主题色',
+      beamQuota: '配额色',
+      beamOffTitle: '关闭工作流光（零 GPU 占用）',
+      beamThemeTitle: '跟随当前主题品牌色（--color-brand）',
+      beamQuotaTitle: '按 5H / 周配额阈值自动切换状态色',
       hideHud: '隐藏面板',
       showHudTitle: '唤回面板',
       vialTitleInit: '上下文水位',
@@ -836,6 +865,11 @@ var zpBootMain = function () {
   try {
     if (localStorage.getItem(LS_LAYER_KEY) === 'normal') layerMode = 'normal';
   } catch (e) {}
+  var beamMode = 'off';
+  try {
+    var savedBeam = localStorage.getItem(LS_BEAM_KEY);
+    if (savedBeam === 'off' || savedBeam === 'theme' || savedBeam === 'quota') beamMode = savedBeam;
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -859,6 +893,14 @@ var zpBootMain = function () {
     var s = v.trim().toLowerCase();
     if (s === 'top' || s === 'always' || s === 'ontop' || s === '置顶') return 'top';
     if (s === 'normal' || s === '普通') return 'normal';
+    return null;
+  };
+  var normBeamMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'off' || s === 'none' || s === '关') return 'off';
+    if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
+    if (s === 'quota' || s === '配额' || s === '配额色') return 'quota';
     return null;
   };
 
@@ -962,6 +1004,10 @@ var zpBootMain = function () {
       '<button class="zp-th" id="zp-th-mode" title="' + uiT('subModeTitle') + '"></button></div>' +
       '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('engTitle') + '">' + uiT('engLabel') + '</span>' +
       '<button class="zp-th" id="zp-th-eng" title="' + uiT('engBtnTitle') + '"></button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('beamTitle') + '">' + uiT('beamLabel') + '</span>' +
+      '<button class="zp-th' + (beamMode === 'off' ? ' cur' : '') + '" id="zp-beam-off" data-beam="off" title="' + uiT('beamOffTitle') + '">' + uiT('beamOff') + '</button>' +
+      '<button class="zp-th' + (beamMode === 'theme' ? ' cur' : '') + '" id="zp-beam-theme" data-beam="theme" title="' + uiT('beamThemeTitle') + '">' + uiT('beamTheme') + '</button>' +
+      '<button class="zp-th' + (beamMode === 'quota' ? ' cur' : '') + '" id="zp-beam-quota" data-beam="quota" title="' + uiT('beamQuotaTitle') + '">' + uiT('beamQuota') + '</button></div>' +
       '<button class="zp-hide" id="zp-hidebtn">' + uiT('hideHud') + '</button>';
     var kids = panel.querySelectorAll('.zp-th[data-scope]');
     for (var i = 0; i < kids.length; i++) {
@@ -1010,6 +1056,11 @@ var zpBootMain = function () {
     });
     panel.querySelector('#zp-th-eng').addEventListener('click', function () {
       thCycleEngine(); thSettingsSync();
+    });
+    panel.querySelectorAll('.zp-th[data-beam]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (typeof zpSetBeamMode === 'function') zpSetBeamMode(b.getAttribute('data-beam'));
+      });
     });
   }
 
@@ -1533,6 +1584,10 @@ var zpBootMain = function () {
   var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
+  var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded
+  var zpSetBeamMode = null; // set by beamBuild; HUD settings panel calls it
+  var zpDraftCheckRestore = null; // set by draftBuild; session observer calls it
+  var zpWorkSync = null; // set by workBuild; session observer calls it
   var VP = null; // physics state
   var vialWired = false;
   var vialPlaceRaf = 0;
@@ -2507,6 +2562,8 @@ var zpBootMain = function () {
     // the same React commit as the flip, or an empty session with no rows to
     // mount) would otherwise leave the previous session's turns registered
     wbScheduleHarvest();
+    if (typeof zpDraftCheckRestore === 'function') zpDraftCheckRestore();
+    if (typeof zpWorkSync === 'function') zpWorkSync();
   }
   function zpOnSessionAttr() {
     if (zpStale()) return; // stale generation: its observer never disconnects, so just go inert
@@ -4506,6 +4563,888 @@ var zpBootMain = function () {
     peakScan();
   }
 
+  /* ---- Phase C: custom.css hot-reload (v0.15.0) ---------------------- */
+  var customCssRev = -1;
+  var customCssEnabled = false;
+  var customCssContent = '';
+  function getCustomCssState() {
+    var el = document.getElementById('zprism-custom-css');
+    return {
+      revision: customCssRev,
+      enabled: customCssEnabled,
+      mounted: Boolean(el && el.isConnected),
+      length: customCssContent.length
+    };
+  }
+  function setCustomCss(payload) {
+    if (!payload || typeof payload !== 'object') return getCustomCssState();
+    var rev = typeof payload.revision === 'number' && isFinite(payload.revision) ? payload.revision : null;
+    if (rev !== null && rev < customCssRev) {
+      return getCustomCssState();
+    }
+    var enabled = Boolean(payload.enabled);
+    var css = typeof payload.css === 'string' ? payload.css : '';
+    if (rev !== null && rev === customCssRev && enabled === customCssEnabled && css === customCssContent) {
+      var curEl = document.getElementById('zprism-custom-css');
+      var curParent = document.head || document.documentElement;
+      if (!enabled || !css) {
+        if (!curEl) return getCustomCssState();
+      } else if (curEl && curEl.textContent === css && (!curParent || curParent.lastElementChild === curEl)) {
+        return getCustomCssState();
+      }
+    }
+    if (rev !== null) customCssRev = rev;
+    customCssEnabled = enabled;
+    customCssContent = css;
+    var existing = document.getElementById('zprism-custom-css');
+    if (!enabled || !css) {
+      if (existing) existing.remove();
+      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      return getCustomCssState();
+    }
+    var style = existing || document.createElement('style');
+    style.id = 'zprism-custom-css';
+    if (style.textContent !== css) style.textContent = css;
+    var parent = document.head || document.documentElement;
+    if (parent && (style.parentNode !== parent || parent.lastElementChild !== style)) {
+      parent.appendChild(style);
+    }
+    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+    return getCustomCssState();
+  }
+
+  /* ---- Phase C: composer draft guard (v0.15.0) ----------------------- */
+  var draftTimer = 0;
+  var draftInputEl = null;
+  var draftInputObs = null;
+  var draftHandledSids = Object.create(null);
+
+  function draftReadMap() {
+    var out = {};
+    try {
+      var raw = localStorage.getItem(LS_DRAFT_KEY);
+      if (!raw) return out;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return out;
+      var now = Date.now();
+      var pruned = false;
+      for (var k in parsed) {
+        if (!Object.prototype.hasOwnProperty.call(parsed, k)) continue;
+        var rec = parsed[k];
+        if (!rec || typeof rec.text !== 'string' || !rec.text || (now - Number(rec.at || 0)) > DRAFT_TTL_MS) {
+          pruned = true;
+          continue;
+        }
+        out[k] = rec;
+      }
+      if (pruned) draftWriteMap(out);
+    } catch (e) {}
+    return out;
+  }
+  function draftWriteMap(map) {
+    try {
+      var keys = Object.keys(map || {});
+      if (!keys.length) localStorage.removeItem(LS_DRAFT_KEY);
+      else localStorage.setItem(LS_DRAFT_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+  function draftReadInputText(el) {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      return String(el.value || '');
+    }
+    var tc = String(el.textContent || '').replace(/\u200b/g, '');
+    if (!tc.trim()) return '';
+    var it = typeof el.innerText === 'string' ? el.innerText.replace(/\u200b/g, '') : tc;
+    var val = it.replace(/\n+$/, '');
+    return val || tc;
+  }
+  function draftWriteInputText(el, text) {
+    if (!el || !text) return false;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      try {
+        var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && typeof desc.set === 'function') desc.set.call(el, text);
+        else el.value = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (e) {
+        el.value = text;
+      }
+      return Boolean(draftReadInputText(el));
+    }
+    try {
+      if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+        var dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      }
+    } catch (e) {}
+    if (!draftReadInputText(el)) {
+      try {
+        if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+        var sel = window.getSelection && window.getSelection();
+        if (sel && document.createRange) {
+          var range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        if (typeof document.execCommand === 'function') {
+          document.execCommand('insertText', false, text);
+        }
+      } catch (e) {}
+    }
+    if (!draftReadInputText(el)) {
+      el.textContent = text;
+      try {
+        el.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
+      } catch (e) {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+    return Boolean(draftReadInputText(el));
+  }
+  function draftClearSid(sid) {
+    var key = sid || 'draft';
+    var map = draftReadMap();
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      delete map[key];
+      draftWriteMap(map);
+    }
+  }
+  function draftFlushNow() {
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = 0; }
+    var el = document.querySelector('[data-testid="v4-composer-input"]');
+    if (!el) return false;
+    var sid = zpReadSessionId() || 'draft';
+    var txt = draftReadInputText(el);
+    if (!txt || !txt.trim()) {
+      draftClearSid(sid);
+      return false;
+    }
+    draftHandledSids[sid] = true;
+    var map = draftReadMap();
+    map[sid] = { text: txt, at: Date.now(), doc: DOC_BOOT_ID };
+    draftWriteMap(map);
+    return true;
+  }
+  function draftOnInputChange() {
+    if (zpStale()) return;
+    var el = document.querySelector('[data-testid="v4-composer-input"]');
+    if (!el) return;
+    var sid = zpReadSessionId() || 'draft';
+    var txt = draftReadInputText(el);
+    draftHandledSids[sid] = true;
+    if (!txt || !txt.trim()) {
+      if (draftTimer) { clearTimeout(draftTimer); draftTimer = 0; }
+      draftClearSid(sid);
+      return;
+    }
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () {
+      draftTimer = 0;
+      if (!zpStale()) draftFlushNow();
+    }, 300);
+  }
+  function draftCheckRestore() {
+    if (zpStale()) return false;
+    var el = document.querySelector('[data-testid="v4-composer-input"]');
+    if (!el) return false;
+    var sid = zpReadSessionId() || 'draft';
+    var cur = draftReadInputText(el);
+    if (cur && cur.trim()) {
+      draftHandledSids[sid] = true;
+      var liveMap = draftReadMap();
+      if (liveMap[sid] && liveMap[sid].doc !== DOC_BOOT_ID) {
+        delete liveMap[sid];
+        draftWriteMap(liveMap);
+      }
+      return false;
+    }
+    if (draftHandledSids[sid]) return false;
+    var map = draftReadMap();
+    var rec = map[sid];
+    if (!rec || !rec.text || rec.doc === DOC_BOOT_ID) {
+      return false;
+    }
+    draftHandledSids[sid] = true;
+    var restored = draftWriteInputText(el, rec.text);
+    delete map[sid];
+    draftWriteMap(map);
+    return restored;
+  }
+  function draftBindInputObserver() {
+    var el = document.querySelector('[data-testid="v4-composer-input"]');
+    if (el === draftInputEl) return;
+    if (draftInputObs) { try { draftInputObs.disconnect(); } catch (e) {} draftInputObs = null; }
+    draftInputEl = el;
+    if (el && typeof MutationObserver === 'function') {
+      draftInputObs = new MutationObserver(function () {
+        if (zpStale()) return;
+        draftOnInputChange();
+      });
+      try {
+        draftInputObs.observe(el, { childList: true, characterData: true, subtree: true });
+      } catch (e) {}
+    }
+    if (el) draftCheckRestore();
+  }
+  function draftBuild() {
+    zpDraftCheckRestore = draftCheckRestore;
+    zpAddListener(document, 'input', function (e) {
+      var t = e.target;
+      if (t && t.closest && t.closest('[data-testid="v4-composer-input"]')) draftOnInputChange();
+    }, true);
+    zpAddListener(document, 'keyup', function (e) {
+      var t = e.target;
+      if (t && t.closest && t.closest('[data-testid="v4-composer-input"]')) draftOnInputChange();
+    }, true);
+    zpAddListener(document, 'compositionend', function (e) {
+      var t = e.target;
+      if (t && t.closest && t.closest('[data-testid="v4-composer-input"]')) draftOnInputChange();
+    }, true);
+    zpAddListener(window, 'pagehide', function () {
+      if (draftTimer) draftFlushNow();
+    });
+    zpAddListener(window, 'beforeunload', function () {
+      if (draftTimer) draftFlushNow();
+    });
+    zpAddDisposer(function () {
+      if (draftTimer) { clearTimeout(draftTimer); draftTimer = 0; }
+      if (draftInputObs) { try { draftInputObs.disconnect(); } catch (e) {} draftInputObs = null; }
+      draftInputEl = null;
+    });
+    draftBindInputObserver();
+    draftCheckRestore();
+  }
+
+  /* ---- Phase C: working-state + unread title (N) + composer beam ----- */
+  var TITLE_PREFIX_RE = /^\(\d+\)\s+/;
+  var unreadEnabled = true;
+  var unreadCount = 0;
+  var titleLock = false;
+  var titleLastWritten = null;
+  var titleObs = null;
+  var workActive = false;
+  var workLastSid = null;
+  var workTimer = 0;
+  var workObs = null;
+
+  function zpIsAgentWorking() {
+    if (document.querySelector('[data-testid="v4-stop"]')) return true;
+    if (document.querySelector('[data-reasoning-streaming-text]')) return true;
+    if (document.querySelector('[data-testid^="v4-turn-navigator-item"][data-running="true"]')) return true;
+    return false;
+  }
+
+  function unreadStripTitle(t) {
+    return String(t || '').replace(TITLE_PREFIX_RE, '');
+  }
+  function unreadApplyTitle() {
+    if (titleLock) return;
+    titleLock = true;
+    try {
+      var cur = String(document.title || '');
+      var base = unreadStripTitle(cur);
+      var want = (unreadEnabled && unreadCount > 0) ? ('(' + unreadCount + ') ' + base) : base;
+      titleLastWritten = want;
+      if (cur !== want) document.title = want;
+    } finally {
+      titleLock = false;
+    }
+  }
+  function unreadClear() {
+    if (unreadCount === 0 && !TITLE_PREFIX_RE.test(document.title || '')) return 0;
+    unreadCount = 0;
+    unreadApplyTitle();
+    return 0;
+  }
+  function unreadConfigure(patch) {
+    if (patch && typeof patch.enabled === 'boolean') {
+      unreadEnabled = patch.enabled;
+      if (!unreadEnabled) unreadClear();
+      else unreadApplyTitle();
+    }
+    return { enabled: unreadEnabled, count: unreadCount, title: document.title };
+  }
+  function unreadBuild() {
+    if (typeof MutationObserver === 'function' && document.head) {
+      titleObs = new MutationObserver(function () {
+        if (zpStale() || titleLock) return;
+        var cur = String(document.title || '');
+        if (cur === titleLastWritten) { titleLastWritten = null; return; }
+        titleLastWritten = null;
+        if (!unreadEnabled || unreadCount <= 0) return;
+        if (document.hasFocus && document.hasFocus()) { unreadClear(); return; }
+        var prefix = '(' + unreadCount + ') ';
+        if (cur.indexOf(prefix) !== 0) unreadApplyTitle();
+      });
+      try {
+        titleObs.observe(document.head, { childList: true, subtree: true, characterData: true });
+        zpAddObserver(titleObs);
+      } catch (e) {}
+    }
+    zpAddDisposer(function () {
+      unreadCount = 0;
+      titleLock = false;
+      try {
+        if (TITLE_PREFIX_RE.test(document.title || '')) {
+          document.title = unreadStripTitle(document.title);
+        }
+      } catch (e) {}
+    });
+  }
+
+  /* ---- ComposerWorkingBeam (WebGL2 rounded-rect SDF + SVG fallback) --- */
+  var BEAM_PAD = 4;
+  var beamEl = null;
+  var beamSvgRect = null;
+  var beamGl = null;
+  var beamRo = null;
+  var beamObsTarget = null;
+  var beamRaf = 0;
+  var beamThrottleTimer = 0;
+  var beamLastTs = 0;
+  var beamClock = 0;
+  var beamFade = 0;
+  var beamActive = false;
+  var beamDraws = 0;
+  var beamRect = null; // { left, top, width, height, radius }
+  var beamColorCanvas = null;
+  var beamRgb = [0.176, 0.831, 0.749];
+  var beamCssExpr = 'var(--color-brand)';
+
+  var BEAM_VERT = [
+    '#version 300 es',
+    'in vec2 a_pos;',
+    'out vec2 v_uv;',
+    'void main() {',
+    '  v_uv = a_pos * 0.5 + 0.5;',
+    '  gl_Position = vec4(a_pos, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+  var BEAM_FRAG = [
+    '#version 300 es',
+    'precision highp float;',
+    'in vec2 v_uv;',
+    'out vec4 outColor;',
+    'uniform vec2 u_size;',
+    'uniform float u_pad;',
+    'uniform float u_rad;',
+    'uniform float u_time;',
+    'uniform float u_alpha;',
+    'uniform vec3 u_color;',
+    'float sdRoundBox(vec2 p, vec2 b, float r) {',
+    '  vec2 q = abs(p) - b + vec2(r);',
+    '  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;',
+    '}',
+    'void main() {',
+    '  vec2 px = vec2(v_uv.x, 1.0 - v_uv.y) * u_size;',
+    '  vec2 center = u_size * 0.5;',
+    '  vec2 halfBox = max(vec2(1.0), center - vec2(u_pad));',
+    '  float rad = clamp(u_rad, 0.0, min(halfBox.x, halfBox.y));',
+    '  float d = sdRoundBox(px - center, halfBox, rad);',
+    '  float rim = exp(-abs(d) * 1.45) * smoothstep(-1.4, 0.05, d);',
+    '  float halo = exp(-max(d, 0.0) * 0.48) * smoothstep(-0.6, 0.5, d) * 0.42;',
+    '  float ang = atan(px.y - center.y, px.x - center.x);',
+    '  float w1 = 0.5 + 0.5 * cos(ang - u_time * 2.4);',
+    '  float w2 = 0.5 + 0.5 * cos(ang * 2.0 + u_time * 1.4);',
+    '  float beam = 0.30 + 0.50 * pow(w1, 3.0) + 0.22 * pow(w2, 2.0);',
+    '  vec3 col = mix(u_color, vec3(1.0), 0.34 * pow(w1, 5.0));',
+    '  float a = clamp((rim * 0.88 + halo) * beam * u_alpha, 0.0, 1.0);',
+    '  if (a <= 0.002) { outColor = vec4(0.0); return; }',
+    '  outColor = vec4(col, a);',
+    '}'
+  ].join('\n');
+
+  function beamParseCssColor(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return null;
+    var m6 = /^#([0-9a-f]{6})$/i.exec(s);
+    if (m6) {
+      var n6 = parseInt(m6[1], 16);
+      return [((n6 >> 16) & 255) / 255, ((n6 >> 8) & 255) / 255, (n6 & 255) / 255];
+    }
+    var m8 = /^#([0-9a-f]{8})$/i.exec(s);
+    if (m8) {
+      var n8 = parseInt(m8[1], 16);
+      return [((n8 >> 24) & 255) / 255, ((n8 >> 16) & 255) / 255, ((n8 >> 8) & 255) / 255];
+    }
+    var m3 = /^#([0-9a-f]{3})$/i.exec(s);
+    if (m3) {
+      var c = m3[1];
+      return [parseInt(c[0] + c[0], 16) / 255, parseInt(c[1] + c[1], 16) / 255, parseInt(c[2] + c[2], 16) / 255];
+    }
+    var mr = /^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)/i.exec(s);
+    if (mr) {
+      return [Math.min(1, Number(mr[1]) / 255), Math.min(1, Number(mr[2]) / 255), Math.min(1, Number(mr[3]) / 255)];
+    }
+    try {
+      var cv = beamColorCanvas || (beamColorCanvas = document.createElement('canvas'));
+      cv.width = 1; cv.height = 1;
+      var ctx = cv.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = 'black';
+        ctx.fillStyle = s;
+        var norm = String(ctx.fillStyle || '');
+        var m2 = /^#([0-9a-f]{6})$/i.exec(norm);
+        if (m2) {
+          var v2 = parseInt(m2[1], 16);
+          return [((v2 >> 16) & 255) / 255, ((v2 >> 8) & 255) / 255, (v2 & 255) / 255];
+        }
+        ctx.fillRect(0, 0, 1, 1);
+        var px = ctx.getImageData(0, 0, 1, 1).data;
+        if (px && px[3] > 0) return [px[0] / 255, px[1] / 255, px[2] / 255];
+      }
+    } catch (e) {}
+    return null;
+  }
+  function beamQuotaPct() {
+    var q = __zpApi && __zpApi.data && __zpApi.data.quota;
+    if (!q) return 0;
+    var p5 = (q.fiveHour && q.fiveHour.limit > 0) ? (q.fiveHour.used / q.fiveHour.limit) * 100 : 0;
+    var pw = (q.weekly && q.weekly.limit > 0) ? (q.weekly.used / q.weekly.limit) * 100 : 0;
+    return Math.max(p5, pw);
+  }
+  function beamSampleColor() {
+    var vars = ['--color-brand'];
+    var cssExpr = 'var(--color-brand)';
+    var fb = hostIsDark() ? [0.176, 0.831, 0.749] : [0.051, 0.580, 0.533];
+    if (beamMode === 'quota') {
+      var pct = beamQuotaPct();
+      if (pct > 80) {
+        vars = ['--color-danger', '--color-destructive'];
+        cssExpr = 'var(--color-danger, var(--color-destructive))';
+        fb = [0.937, 0.267, 0.267];
+      } else if (pct > 50) {
+        vars = ['--color-warning'];
+        cssExpr = 'var(--color-warning)';
+        fb = [0.961, 0.620, 0.043];
+      }
+    }
+    var rgb = null;
+    try {
+      var cs = getComputedStyle(document.documentElement);
+      for (var i = 0; i < vars.length; i++) {
+        var raw = cs.getPropertyValue(vars[i]).trim();
+        if (raw) {
+          rgb = beamParseCssColor(raw);
+          if (rgb) break;
+        }
+      }
+    } catch (e) {}
+    beamRgb = rgb || fb;
+    beamCssExpr = cssExpr;
+    if (beamEl) beamEl.style.setProperty('--zp-beam-css', cssExpr);
+  }
+  function beamCompile(gl) {
+    function make(type, src) {
+      var sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        var log = gl.getShaderInfoLog(sh) || 'beam shader error';
+        gl.deleteShader(sh);
+        throw new Error(log);
+      }
+      return sh;
+    }
+    var vs = make(gl.VERTEX_SHADER, BEAM_VERT);
+    var fs = make(gl.FRAGMENT_SHADER, BEAM_FRAG);
+    var prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'beam link error');
+    return prog;
+  }
+  function beamGlSetup(gl) {
+    var prog = beamCompile(gl);
+    var u = {
+      size: gl.getUniformLocation(prog, 'u_size'),
+      pad: gl.getUniformLocation(prog, 'u_pad'),
+      rad: gl.getUniformLocation(prog, 'u_rad'),
+      time: gl.getUniformLocation(prog, 'u_time'),
+      alpha: gl.getUniformLocation(prog, 'u_alpha'),
+      color: gl.getUniformLocation(prog, 'u_color')
+    };
+    var buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    return { prog: prog, buf: buf, u: u };
+  }
+  function beamDisposeGl(st) {
+    if (!st || st.disposed) return;
+    st.disposed = true;
+    var gl = st.gl;
+    if (!gl) return;
+    try {
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+        st.lost = true;
+        st.gl = null;
+        return;
+      }
+      try { gl.useProgram(null); } catch (e) {}
+      try { gl.bindBuffer(gl.ARRAY_BUFFER, null); } catch (e) {}
+      if (st.buf) { try { gl.deleteBuffer(st.buf); } catch (e) {} st.buf = null; }
+      if (st.prog) { try { gl.deleteProgram(st.prog); } catch (e) {} st.prog = null; }
+      try {
+        var lc = gl.getExtension && gl.getExtension('WEBGL_lose_context');
+        if (lc && typeof lc.loseContext === 'function') lc.loseContext();
+      } catch (e) {}
+    } catch (e) {}
+    st.lost = true;
+    st.gl = null;
+  }
+  function beamEnsureDom() {
+    if (!document.getElementById('zprism-beam-style')) {
+      var stEl = document.createElement('style');
+      stEl.id = 'zprism-beam-style';
+      stEl.textContent =
+        '#zprism-beam{position:fixed;z-index:2147483644;pointer-events:none;display:none;overflow:visible}' +
+        '[data-zp-layer="normal"] #zprism-beam{z-index:' + ZP_LAYER_NORMAL_Z + '}' +
+        '#zprism-beam canvas{display:none;width:100%;height:100%}' +
+        '#zprism-beam.zp-beam-gl canvas{display:block}' +
+        '#zprism-beam .zp-beam-svg{display:block;width:100%;height:100%;overflow:visible}' +
+        '#zprism-beam.zp-beam-gl .zp-beam-svg{display:none}' +
+        '#zprism-beam .zp-beam-rect{fill:none;stroke:var(--zp-beam-css,var(--color-brand));stroke-width:1.75;stroke-linecap:round;opacity:.88;stroke-dasharray:80 28;animation:zp-beam-dash 2.2s linear infinite}' +
+        '@keyframes zp-beam-dash{to{stroke-dashoffset:-108}}';
+      document.documentElement.appendChild(stEl);
+    }
+    var el = document.getElementById('zprism-beam');
+    if (el && beamEl === el) return el;
+    if (el) el.remove();
+    el = document.createElement('div');
+    el.id = 'zprism-beam';
+    el.innerHTML = '<svg class="zp-beam-svg" aria-hidden="true"><rect class="zp-beam-rect" x="4" y="4" width="100" height="40" rx="16" ry="16"/></svg>';
+    beamSvgRect = el.querySelector('.zp-beam-rect');
+    var cv = document.createElement('canvas');
+    el.appendChild(cv);
+    document.documentElement.appendChild(el);
+    beamEl = el;
+
+    if (beamGl) { beamDisposeGl(beamGl); beamGl = null; }
+    var gl = null;
+    try { gl = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false }); } catch (e) { gl = null; }
+    if (gl) {
+      try {
+        var gs = beamGlSetup(gl);
+        beamGl = { gl: gl, prog: gs.prog, buf: gs.buf, u: gs.u, canvas: cv, lost: false, disposed: false };
+        el.classList.add('zp-beam-gl');
+        zpAddListener(cv, 'webglcontextlost', function (e) {
+          e.preventDefault();
+          if (beamGl) beamGl.lost = true;
+          if (zpStale() || !beamEl) return;
+          beamEl.classList.remove('zp-beam-gl');
+          beamSync(true);
+        }, false);
+        zpAddListener(cv, 'webglcontextrestored', function () {
+          if (!beamGl || beamGl.disposed || zpStale()) return;
+          try {
+            var gl2 = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false });
+            var gs2 = beamGlSetup(gl2);
+            beamGl.gl = gl2;
+            beamGl.prog = gs2.prog;
+            beamGl.buf = gs2.buf;
+            beamGl.u = gs2.u;
+            beamGl.lost = false;
+            if (beamEl) beamEl.classList.add('zp-beam-gl');
+          } catch (e) {
+            beamGl.lost = true;
+          }
+          beamSync(true);
+        }, false);
+      } catch (e) {
+        beamGl = null;
+      }
+    }
+    if (!beamGl) el.classList.remove('zp-beam-gl');
+    beamSampleColor();
+    return el;
+  }
+  function beamTargetNode() {
+    var comp = document.querySelector('[data-testid="v4-composer"]');
+    if (!comp) return null;
+    return comp.querySelector('.chat-composer-input-surface') || comp;
+  }
+  function beamSyncObserver(target) {
+    if (!beamRo) return;
+    if (beamObsTarget !== target) {
+      if (beamObsTarget) { try { beamRo.unobserve(beamObsTarget); } catch (e) {} }
+      if (target) { try { beamRo.observe(target); } catch (e) {} }
+      beamObsTarget = target;
+    }
+  }
+  function beamPlace() {
+    var target = beamTargetNode();
+    beamSyncObserver(target);
+    if (!target || !target.isConnected) { beamRect = null; return null; }
+    var r = target.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) { beamRect = null; return null; }
+    var rad = 16;
+    try {
+      var br = parseFloat(getComputedStyle(target).borderRadius);
+      if (isFinite(br) && br > 0) rad = br;
+    } catch (e) {}
+    var w = Math.round(r.width + BEAM_PAD * 2);
+    var h = Math.round(r.height + BEAM_PAD * 2);
+    var left = Math.round(r.left - BEAM_PAD);
+    var top = Math.round(r.top - BEAM_PAD);
+    beamRect = { left: left, top: top, width: w, height: h, radius: rad };
+    if (beamEl) {
+      beamEl.style.left = left + 'px';
+      beamEl.style.top = top + 'px';
+      beamEl.style.width = w + 'px';
+      beamEl.style.height = h + 'px';
+      var svg = beamEl.querySelector('.zp-beam-svg');
+      if (svg) svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+      if (beamSvgRect) {
+        beamSvgRect.setAttribute('x', String(BEAM_PAD));
+        beamSvgRect.setAttribute('y', String(BEAM_PAD));
+        beamSvgRect.setAttribute('width', String(Math.max(2, w - BEAM_PAD * 2)));
+        beamSvgRect.setAttribute('height', String(Math.max(2, h - BEAM_PAD * 2)));
+        beamSvgRect.setAttribute('rx', String(rad));
+        beamSvgRect.setAttribute('ry', String(rad));
+      }
+    }
+    return beamRect;
+  }
+  function beamParkTimers() {
+    if (beamRaf) { cancelAnimationFrame(beamRaf); beamRaf = 0; }
+    if (beamThrottleTimer) { clearTimeout(beamThrottleTimer); beamThrottleTimer = 0; }
+    beamLastTs = 0;
+  }
+  function beamRenderFrame() {
+    if (!beamEl || !beamRect) return;
+    if (beamGl && !beamGl.lost && beamGl.gl) {
+      var gl = beamGl.gl;
+      var u = beamGl.u;
+      var cv = beamGl.canvas;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var pw = Math.max(2, Math.round(beamRect.width * dpr));
+      var ph = Math.max(2, Math.round(beamRect.height * dpr));
+      if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+      gl.viewport(0, 0, pw, ph);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(beamGl.prog);
+      gl.uniform2f(u.size, beamRect.width, beamRect.height);
+      gl.uniform1f(u.pad, BEAM_PAD);
+      gl.uniform1f(u.rad, beamRect.radius);
+      gl.uniform1f(u.time, beamClock);
+      gl.uniform1f(u.alpha, beamFade);
+      gl.uniform3fv(u.color, beamRgb);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      beamEl.style.opacity = '1';
+    } else {
+      beamEl.style.opacity = beamFade.toFixed(3);
+    }
+    beamDraws++;
+  }
+  function beamScheduleNext() {
+    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    if (!beamActive && beamFade <= 0.001) {
+      beamFade = 0;
+      beamParkTimers();
+      if (beamEl) beamEl.style.display = 'none';
+      return;
+    }
+    if (beamRaf || beamThrottleTimer) return;
+    var unfocused = typeof document.hasFocus === 'function' && !document.hasFocus();
+    if (unfocused) {
+      beamThrottleTimer = setTimeout(function () {
+        beamThrottleTimer = 0;
+        if (zpStale() || document.hidden) return;
+        beamRaf = requestAnimationFrame(beamFrame);
+      }, 50);
+    } else {
+      beamRaf = requestAnimationFrame(beamFrame);
+    }
+  }
+  function beamFrame(ts) {
+    beamRaf = 0;
+    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    var dt = beamLastTs ? Math.max(0.001, Math.min(0.12, (ts - beamLastTs) / 1000)) : 0.016;
+    beamLastTs = ts;
+    beamClock += dt;
+    if (beamActive) beamFade = Math.min(1, beamFade + dt * 4.5);
+    else beamFade = Math.max(0, beamFade - dt * 3.0);
+
+    var r = beamPlace();
+    if (!r || (!beamActive && beamFade <= 0.001)) {
+      beamFade = 0;
+      beamParkTimers();
+      if (beamEl) beamEl.style.display = 'none';
+      return;
+    }
+    if (beamEl && beamEl.style.display !== 'block') beamEl.style.display = 'block';
+    beamRenderFrame();
+    beamScheduleNext();
+  }
+  function beamSync(immediate) {
+    if (zpStale()) return;
+    beamActive = beamMode !== 'off' && workActive && Boolean(beamTargetNode());
+    if (beamMode === 'off') {
+      beamActive = false;
+      beamFade = 0;
+      beamParkTimers();
+      if (beamEl) beamEl.style.display = 'none';
+      return;
+    }
+    if (!beamEl && (beamActive || beamFade > 0)) beamEnsureDom();
+    if (beamEl) beamSampleColor();
+    if (document.hidden) {
+      beamParkTimers();
+      return;
+    }
+    if (!beamActive && beamFade <= 0.001) {
+      beamFade = 0;
+      beamParkTimers();
+      if (beamEl) beamEl.style.display = 'none';
+      return;
+    }
+    var r = beamPlace();
+    if (!r) {
+      beamFade = 0;
+      beamParkTimers();
+      if (beamEl) beamEl.style.display = 'none';
+      return;
+    }
+    if (beamEl) beamEl.style.display = 'block';
+    if (immediate) {
+      beamParkTimers();
+      if (beamActive && beamFade < 0.15) beamFade = 0.2;
+    }
+    beamScheduleNext();
+  }
+  function setBeamMode(mode) {
+    var next = normBeamMode(mode);
+    if (!next) return beamMode;
+    beamMode = next;
+    try { localStorage.setItem(LS_BEAM_KEY, beamMode); } catch (e) {}
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.style.display !== 'none') {
+      panel.querySelectorAll('.zp-th[data-beam]').forEach(function (b) {
+        if (b.getAttribute('data-beam') === beamMode) b.classList.add('cur');
+        else b.classList.remove('cur');
+      });
+    }
+    beamSync(true);
+    return beamMode;
+  }
+  function beamDiagnostics() {
+    return {
+      mode: beamMode,
+      active: beamActive,
+      working: workActive,
+      fade: +beamFade.toFixed(3),
+      running: Boolean(beamRaf || beamThrottleTimer),
+      pausedHidden: Boolean(document.hidden),
+      throttledUnfocused: Boolean(typeof document.hasFocus === 'function' && !document.hasFocus() && !document.hidden),
+      backend: (beamGl && !beamGl.lost) ? 'webgl2' : 'svg',
+      draws: beamDraws,
+      color: beamRgb.slice(),
+      colorVar: beamCssExpr,
+      rect: beamRect
+    };
+  }
+  function beamBuild() {
+    zpSetBeamMode = setBeamMode;
+    zpBeamRefresh = function () {
+      if (beamMode !== 'off') beamSampleColor();
+      if (beamActive || beamFade > 0) beamSync(false);
+    };
+    if (typeof ResizeObserver === 'function') {
+      beamRo = zpAddObserver(new ResizeObserver(function () {
+        if (!zpStale() && (beamActive || beamFade > 0)) beamPlace();
+      }));
+    }
+    zpAddListener(window, 'resize', function () {
+      if (beamActive || beamFade > 0) beamPlace();
+    });
+    zpAddListener(document, 'visibilitychange', function () {
+      if (document.hidden) beamParkTimers();
+      else beamSync(true);
+    });
+    zpAddListener(window, 'focus', function () {
+      unreadClear();
+      if (beamThrottleTimer) {
+        clearTimeout(beamThrottleTimer);
+        beamThrottleTimer = 0;
+      }
+      if (beamActive || beamFade > 0) beamSync(false);
+    });
+    zpAddListener(window, 'blur', function () {
+      if (beamActive || beamFade > 0) beamSync(false);
+    });
+    zpAddDisposer(function () {
+      beamParkTimers();
+      if (beamGl) { beamDisposeGl(beamGl); beamGl = null; }
+      beamObsTarget = null;
+      beamRo = null;
+      if (beamEl) { beamEl.remove(); beamEl = null; }
+      beamSvgRect = null;
+      var stEl = document.getElementById('zprism-beam-style');
+      if (stEl) stEl.remove();
+    });
+    if (beamMode !== 'off') beamEnsureDom();
+    beamSync(false);
+  }
+
+  function workSync() {
+    if (zpStale()) return false;
+    draftBindInputObserver();
+    draftCheckRestore();
+    var curSid = zpReadSessionId();
+    var nowWorking = zpIsAgentWorking();
+    if (workActive && !nowWorking) {
+      if (unreadEnabled && (typeof document.hasFocus !== 'function' || !document.hasFocus()) && workLastSid === curSid) {
+        unreadCount++;
+        unreadApplyTitle();
+      }
+    }
+    workActive = nowWorking;
+    workLastSid = curSid;
+    beamSync(false);
+    return nowWorking;
+  }
+  function workSchedule() {
+    if (zpStale() || workTimer) return;
+    workTimer = setTimeout(function () {
+      workTimer = 0;
+      workSync();
+    }, 50);
+  }
+  function workBuild() {
+    zpWorkSync = workSync;
+    if (typeof MutationObserver === 'function' && document.body) {
+      workObs = new MutationObserver(workSchedule);
+      try {
+        workObs.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['data-testid', 'data-running', 'data-reasoning-streaming-text']
+        });
+        zpAddObserver(workObs);
+      } catch (e) {}
+    }
+    zpAddDisposer(function () {
+      if (workTimer) { clearTimeout(workTimer); workTimer = 0; }
+      workActive = false;
+    });
+    workSync();
+  }
+
   /* ---- public API ---------------------------------------------------- */
   var __zpApi = {
     version: PRISM_VERSION,
@@ -4529,6 +5468,7 @@ var zpBootMain = function () {
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
       vialRefreshOpenPop();
+      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
@@ -4728,6 +5668,26 @@ var zpBootMain = function () {
       },
       scan: function () { thoughtTick(); return this.get(); }
     },
+    setCustomCss: function (p) { return setCustomCss(p); },
+    getCustomCss: function () { return getCustomCssState(); },
+    beam: {
+      get: function () { return beamMode; },
+      set: function (m) { return setBeamMode(m); },
+      state: function () { return beamDiagnostics(); },
+      refresh: function () { beamSync(true); return beamDiagnostics(); }
+    },
+    unread: {
+      configure: function (p) { return unreadConfigure(p); },
+      state: function () { return { enabled: unreadEnabled, count: unreadCount, title: document.title }; },
+      clear: function () { return unreadClear(); },
+      sync: function () { return workSync(); }
+    },
+    draft: {
+      flush: function () { return draftFlushNow(); },
+      restore: function () { return draftCheckRestore(); },
+      list: function () { return draftReadMap(); }
+    },
+    isWorking: function () { return zpIsAgentWorking(); },
     openUsage: function () {
       try { window.open(usageUrl, '_blank'); } catch (e) {}
       return usageUrl;
@@ -4780,6 +5740,10 @@ var zpBootMain = function () {
     omniBuild();
     thoughtBuild();
     peakBuild();
+    unreadBuild();
+    draftBuild();
+    workBuild();
+    beamBuild();
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
     // session following (v0.11): seed the focused session, then watch the
     // pane's data-session-id. Attribute-filtered subtree observer — only

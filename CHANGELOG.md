@@ -14,6 +14,25 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.15.0] - 2026-12-02
+
+### 新增与加固 — Phase C：macOS 直启包装器 + `custom.css` 热重载 + 光学流光（Opt-In）+ 未读标题 `(N)`
+
+- **macOS 可选直启包装器与草稿守护（[app/prismctl](app/prismctl)、[app/uninstall.sh](app/uninstall.sh)、[app/payload/boot.js](app/payload/boot.js) `PRISM_VERSION = '0.15.0'`）**：
+  1. `prismctl launcher install | remove | status`：纯按需在 `~/Applications/ZCode (Prism).app` 生成轻包装 `.app`（`LSUIElement=true`、`dev.acfufu.zcode-prism.launcher`、自动复制 `ZCode.app/Contents/Resources/*.icns`、`exec /usr/bin/open -a "/Applications/ZCode.app" --args --remote-debugging-port=0 "$@"`、`lsregister -f` + `mdimport`）；写入归属标记文件 `.zcode-prism-launcher`，`install`/`remove` 与 `uninstall.sh` 严格拒绝符号链接与未托管目录。
+  2. `boot.js` 新增重启前未发送草稿保护：对 `[data-testid="v4-composer-input"]`（兼容 Lexical `contenteditable` 与 `<textarea>`）按 `data-session-id` 索引防抖镜像至 `localStorage['__zprism-pending-drafts']`（15 分钟 TTL、`window.__zpDocId` 同页代际守卫、清空/发送即删防误回填、`pagehide`/`beforeunload` 兜底刷盘），重启后对空输入框静默恢复并清除条目。
+- **用户 `custom.css` TOCTOU 安全热重载与卸载防误删（[app/custom-css.mjs](app/custom-css.mjs)、[app/daemon.mjs](app/daemon.mjs)、[app/payload/boot.js](app/payload/boot.js)、[app/payload/sandbox.js](app/payload/sandbox.js) `SANDBOX_VERSION = '0.15.0'`、[app/config.default.json](app/config.default.json)、[docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md)）**：
+  - `config.default.json` 新增 `customCss`（默认 `"off"`）；用户文件路径固定为 `~/Library/Application Support/zcode-prism/custom.css`（256KB UTF-8 上限）。
+  - `custom-css.mjs` 采用 `lstatSync` 拒绝符号链接 → `openSync(O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` → `fstatSync` + 后置 `lstatSync` `dev:ino` TOCTOU 复检；`daemon.mjs` 3s tick 按 `dev:ino:mtimeMs:ctimeMs:size` 检出变化后携带递增 `revision` 热推至主页面与 `sandbox.js`，`<style id="zprism-custom-css">` 恒置 `<head>` 末尾赢过层叠，乱序 `revision` 忽略、关闭即清节点不删盘文件。
+  - `app/uninstall.sh` 改为精准删除 `state.json`、`cooldown` 与受管 `ZCode (Prism).app`，**默认保留用户 `custom.css`**，仅显式传 `--purge` 时一并清理。
+  - 新增 [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md)，收录活体探证的稳定选择器、语义 `--color-*` 变量体系及「紧凑排版」「用户消息气泡微着色」配方。
+- **光学输入框工作流光（Opt-In）与后台未读标题 `(N)`（[app/tools/probe-working-state.mjs](app/tools/probe-working-state.mjs)、[app/payload/boot.js](app/payload/boot.js)、[app/config.default.json](app/config.default.json)）**：
+  - 先行通过只读探针 `probe-working-state.mjs` 在活体 ZCode 4.x 采证 `[data-testid="v4-stop"]`、`[data-reasoning-streaming-text]`、`[data-testid^="v4-turn-navigator-item"][data-running="true"]` 组合信号与 `.chat-composer-input-surface` 几何及 `--color-destructive` / `--color-warning` / `--color-brand` 变量名。
+  - `ComposerWorkingBeam`：在 `.chat-composer-input-surface` 外框叠加 DPR≤2 的 WebGL2 圆角矩形 SDF 画布（空闲 0 GPU 泊车 rAF、`document.hidden` 100% 暂停、`!document.hasFocus()` 降频至 ~20fps、聚焦 60fps、`webglcontextlost`/无 WebGL 自动退化 SVG 圆角描边、`zpAddDisposer` 显式 `deleteBuffer`/`deleteProgram`/`WEBGL_lose_context`）；HUD 齿轮面板新增 1 行 `BEAM`（`OFF`/`主题色`/`配额色`，默认 `OFF`），配色零新增硬编码色值（色值棘轮维持 `28 / 0 / 133`）。
+  - `config.default.json` 新增 `unreadBadge`（默认 `"on"`）：失焦期间轮次完成自增 `(N) ` 窗口标题前缀，带同步 `titleLock` + `titleLastWritten` 与 `<head>` `MutationObserver` 防宿主覆写，窗口 `focus` 及卸载/热更新彻底剥离。
+- **验证与 CI**：
+  - 新增 [launcher-test.mjs](app/tools/launcher-test.mjs)（`15/15`）、[custom-css-test.mjs](app/tools/custom-css-test.mjs)（`25/25`）、[phase-c-ui-test.mjs](app/tools/phase-c-ui-test.mjs)（`22/22`）及活体 [uitest-v15.mjs](app/tools/uitest-v15.mjs)（`8/8`），扩展 [static-ratchet-test.mjs](app/tools/static-ratchet-test.mjs)（`47/47`）并同步接入 [.github/workflows/ci.yml](.github/workflows/ci.yml)（`linux-fast` + `macos-guard` 含 `zsh -n` 校验）；活体 `launchctl kickstart` 零重启热升级（`0.14.1#77455158 → 0.15.0#21c2342b → 0.15.0#e0c98464`，ZCode `<zcode_pid>` 不变）。
+
 ## [0.14.1] - 2026-12-02
 
 ### 新增与加固 — Phase B：Omni 外部编辑器精确跳行 + 数据面速度防失真 / 掉缓存异常 / 吞吐折线图

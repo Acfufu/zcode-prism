@@ -1,14 +1,60 @@
 #!/bin/zsh
-# uninstall.sh — stop the agent, remove plist and state.
+# uninstall.sh — stop the agent, remove plist, managed launcher, and runtime state.
+# Preserves user custom.css by default unless --purge is passed.
 # ZCode 还原:退出 ZCode 后正常重开即无任何注入(载荷只在 daemon attach 时存在)。
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LABEL="dev.acfufu.zcode-prism"
-PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
+PLIST="${ZPRISM_LAUNCH_PLIST:-$HOME/Library/LaunchAgents/${LABEL}.plist}"
+STATE_DIR="${ZPRISM_STATE_DIR:-$HOME/Library/Application Support/zcode-prism}"
+LAUNCHER_DIR="${ZPRISM_LAUNCHER_DIR:-$HOME/Applications}"
+LAUNCHER_BUNDLE="${LAUNCHER_DIR}/ZCode (Prism).app"
+LAUNCHER_MARKER="${LAUNCHER_BUNDLE}/Contents/.zcode-prism-launcher"
 
-launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null && echo "agent stopped" || echo "agent not loaded"
+PURGE=0
+for arg in "$@"; do
+  case "$arg" in
+    --purge) PURGE=1 ;;
+    -h|--help)
+      echo "usage: uninstall.sh [--purge]"
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $arg" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [ "${ZPRISM_SKIP_LAUNCHCTL:-0}" != "1" ]; then
+  launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null && echo "agent stopped" || echo "agent not loaded"
+fi
 rm -f "$PLIST"
-rm -rf "$HOME/Library/Application Support/zcode-prism"
-echo "plist + state removed."
+
+if [ -d "$LAUNCHER_BUNDLE" ] && [ ! -L "$LAUNCHER_BUNDLE" ] && [ -f "$LAUNCHER_MARKER" ] && [ ! -L "$LAUNCHER_MARKER" ] && grep -q '^managed-by=zcode-prism$' "$LAUNCHER_MARKER" 2>/dev/null; then
+  rm -rf "$LAUNCHER_BUNDLE"
+  echo "managed launcher removed: ${LAUNCHER_BUNDLE}"
+elif [ -e "$LAUNCHER_BUNDLE" ] || [ -L "$LAUNCHER_BUNDLE" ]; then
+  echo "skipped unmanaged/symlink launcher: ${LAUNCHER_BUNDLE}"
+fi
+
+if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
+  rm -f "$STATE_DIR/state.json" "$STATE_DIR/cooldown"
+  if [ "$PURGE" -eq 1 ]; then
+    rm -f "$STATE_DIR/custom.css"
+    rm -rf "$STATE_DIR"
+    echo "plist + state + custom.css purged."
+  else
+    if [ -e "$STATE_DIR/custom.css" ] || [ -L "$STATE_DIR/custom.css" ]; then
+      echo "plist + runtime state removed; preserved custom.css at ${STATE_DIR}/custom.css (use --purge to delete)."
+    else
+      rmdir "$STATE_DIR" 2>/dev/null || true
+      echo "plist + state removed."
+    fi
+  fi
+else
+  echo "plist removed."
+fi
+
 echo "残留 config/log 在 ${DIR}/config.json 与 ~/Library/Logs/zcode-prism.log(手动删)"
 echo "如 ZCode 当前带调试端口运行:退出重开一次即完全还原。"
