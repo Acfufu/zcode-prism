@@ -34,7 +34,9 @@ const ev = (expr) => c.evalJson(expr);
 const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 const UNMOUNT =
-  '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
+  '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
+  'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
+  'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 
@@ -174,8 +176,8 @@ const preObj = JSON.parse(pre);
 
 // 10. fallback dock above the HUD when no composer (simulated at payload level)
 {
-  await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (comp) { window.__zpRealQ = document.querySelector.bind(document); document.querySelector = function(s) { return s === "[data-testid=\\"v4-composer\\"]" ? null : window.__zpRealQ(s); }; } return true; })()');
-  await sleep(900); // ≥1 placement tick
+  await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (comp) { window.__zpRealQ = document.querySelector.bind(document); document.querySelector = function(s) { return s === "[data-testid=\\"v4-composer\\"]" ? null : window.__zpRealQ(s); }; } window.dispatchEvent(new Event("resize")); return true; })()');
+  await sleep(150); // rAF placement after layout/resize event
   const r = await ev('(function(){ if (window.__zpRealQ) document.querySelector = window.__zpRealQ; var v = document.getElementById("zprism-vial"); var hud = document.getElementById("zprism-hud"); if (!v || !hud) return null; var vr = v.getBoundingClientRect(); var hr = hud.getBoundingClientRect(); return { above: vr.bottom <= hr.top + 2, nearLeft: Math.abs(vr.left - hr.left) < 24 }; })()');
   check('no composer → vial docks above HUD', r.value && r.value.above && r.value.nearLeft, JSON.stringify(r.value ?? r.error));
   await shot('vial-fallback-dock');

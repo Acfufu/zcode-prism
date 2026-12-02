@@ -462,6 +462,10 @@ console.log('2. UNMOUNT closure guard:');
   for (const token of ['diffs-container', 'zp-wfold', 'adoptedStyleSheets', '__zprism']) {
     ok(unmountSnippetStr.includes(token) && sweepBody.includes(token), `shadow DOM cleanup covers ${token} in both daemon & boot`);
   }
+  ok(
+    unmountSnippetStr.includes('__zpCleanup') && sweepBody.includes('__zpCleanup'),
+    'generation disposer cleanup (__zpCleanup) is wired symmetrically in both daemon & boot',
+  );
 
   // sandbox.js unmount closure
   const sbStyleId = (SANDBOX_SRC.match(/var STYLE_ID = '([^']+)'/) || [])[1];

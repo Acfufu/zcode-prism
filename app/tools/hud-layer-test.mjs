@@ -310,11 +310,14 @@ try {
   {
     await ev('document.getElementById("zp-layer-top").click()');
     await ev(`(function(){
+      try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
+      try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
       try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
       ['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial',
-       'zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){
+       'zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style'].forEach(function(id){
         var el = document.getElementById(id); if (el) el.remove();
       });
+      document.querySelectorAll('#zprism-omni-style,#zprism-thought-style,[data-zprism-owned],[data-zprism-peak]').forEach(function(el){ el.remove(); });
       document.documentElement.removeAttribute('data-zp-layer');
       return 'unmounted';
     })()`);

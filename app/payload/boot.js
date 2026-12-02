@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.12.6';
+  var PRISM_VERSION = '0.13.1';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -44,11 +44,58 @@ var zpBootMain = function () {
   function zpStale() {
     return window.__zpGen !== ZP_GEN;
   }
+  /* Generation-scoped resource registry (v0.13.1): every interval, observer,
+   * document/window listener and pending frame registered by this generation
+   * registers a disposer here. zpSweepStale() and daemon UNMOUNT_SNIPPET call
+   * window.__zpCleanup() on hot upgrade or unmount so old generations release
+   * 100% of their timers/observers/listeners instead of accumulating inert
+   * callbacks across upgrades. Callbacks still keep zpStale() as defense in
+   * depth. */
+  var zpDisposers = [];
+  function zpAddDisposer(fn) {
+    if (typeof fn === 'function') zpDisposers.push(fn);
+  }
+  function zpCleanupSelf() {
+    var list = zpDisposers.splice(0, zpDisposers.length);
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](); } catch (e) {}
+    }
+  }
+  function zpAddInterval(fn, ms) {
+    var id = setInterval(function () {
+      if (zpStale()) { clearInterval(id); return; }
+      fn();
+    }, ms);
+    zpDisposers.push(function () { clearInterval(id); });
+    return id;
+  }
+  function zpAddListener(target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== 'function') return null;
+    var wrapped = function (e) {
+      if (zpStale()) return;
+      fn(e);
+    };
+    target.addEventListener(type, wrapped, opts);
+    zpDisposers.push(function () {
+      try { target.removeEventListener(type, wrapped, opts); } catch (e) {}
+    });
+    return wrapped;
+  }
+  function zpAddObserver(obs) {
+    if (obs && typeof obs.disconnect === 'function') {
+      zpDisposers.push(function () {
+        try { obs.disconnect(); } catch (e) {}
+      });
+    }
+    return obs;
+  }
   /* Remove the DOM/state left by a stale mount on this document. Keep in sync
    * with UNMOUNT_SNIPPET in daemon.mjs (that copy additionally serves live
-   * documents where no API exists to call — this one runs only when an older
-   * generation's API was up, so the old closures just go inert via zpStale). */
+   * documents where no API exists to call — both invoke window.__zpCleanup()
+   * first so the previous generation disconnects its timers/observers/listeners). */
   function zpSweepStale() {
+    try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
+    try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style'].forEach(function (id) {
@@ -542,11 +589,21 @@ var zpBootMain = function () {
     return applyTheme(null, { noSave: true });
   }
 
-  // follow the host's dark/light flip (system appearance change): the
-  // observer re-resolves per-scope presets, so dark→prism / light→ember
-  // style pairings switch live
-  new MutationObserver(function () { applyTheme(null, { noSave: true }); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  // follow the host's dark/light flip (system appearance change): wired in
+  // zpStart() (never on same-version touch() re-evals) and disconnected on
+  // cleanup; also wakes the optical vial immediately instead of polling.
+  function startThemeObserver() {
+    var obs = new MutationObserver(function () {
+      if (zpStale()) { obs.disconnect(); return; }
+      applyTheme(null, { noSave: true });
+      if (VP) {
+        var d = hostIsDark();
+        if (d !== VP.dark) { VP.dark = d; vialWake(); }
+      }
+    });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    zpAddObserver(obs);
+  }
 
   /* ---- HUD ---------------------------------------------------------- */
   var fmt = function (n) {
@@ -1155,7 +1212,7 @@ var zpBootMain = function () {
         else { panel.style.left = '8px'; panel.style.right = 'auto'; }
       }
     });
-    document.addEventListener('pointerdown', function (e) {
+    zpAddListener(document, 'pointerdown', function (e) {
       if (panel.style.display !== 'none' && !hud.contains(e.target)) panel.style.display = 'none';
     }, true);
 
@@ -1167,6 +1224,12 @@ var zpBootMain = function () {
     try {
       if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
     } catch (e) {}
+    zpAddDisposer(function () {
+      if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
+    });
+    /* "sync Ns ago" & effort-row tickers: started at mount time and cleared on cleanup */
+    zpAddInterval(renderAge, 5000);
+    zpAddInterval(effortRowSync, 2000);
     return hud;
   }
 
@@ -1179,6 +1242,7 @@ var zpBootMain = function () {
     hud.style.left = x + 'px';
     hud.style.top = y + 'px';
     hud.style.bottom = 'auto';
+    if (ctxData) vialSchedulePlace();
   }
 
   var zpAgeObs = null;
@@ -1266,11 +1330,7 @@ var zpBootMain = function () {
     effortRowSync(); // renderBody wipes the body; re-add the effort row now
   }
 
-  /* "sync Ns ago" ticker for the age line (self-clears on hot upgrade) */
-  var zpAgeTimer = setInterval(function () {
-    if (zpStale()) { clearInterval(zpAgeTimer); return; }
-    renderAge();
-  }, 5000);
+  /* age ticker is registered via zpAddInterval inside buildHud() */
 
   /* ---- effort strip ---------------------------------------------------- */
   /* The host ships a NATIVE thought-effort slider inside the model panel
@@ -1419,10 +1479,7 @@ var zpBootMain = function () {
     var txt = effortLast.pending ? '…' : e.label;
     if (val.textContent !== txt) val.textContent = txt;
   }
-  var zpEffTimer = setInterval(function () {
-    if (zpStale()) { clearInterval(zpEffTimer); return; }
-    effortRowSync();
-  }, 2000);
+  /* effort-row ticker is registered via zpAddInterval inside buildHud() */
 
   /* ---- context vial (optical, v0.7.0) ----------------------------------
    * Slim optical water vial docked next to the composer showing the live
@@ -1450,6 +1507,37 @@ var zpBootMain = function () {
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var VP = null; // physics state
+  var vialWired = false;
+  var vialPlaceRaf = 0;
+  var vialRo = null;
+  var vialObsComp = null;
+  var vialObsHud = null;
+  var vialLastPos = null; // { x, y } — skip redundant style writes when unchanged
+
+  function vialSyncResizeTargets() {
+    if (!vialRo) return;
+    var comp = document.querySelector('[data-testid="v4-composer"]');
+    var hud = document.getElementById('zprism-hud');
+    if (vialObsComp !== comp) {
+      if (vialObsComp) { try { vialRo.unobserve(vialObsComp); } catch (e) {} }
+      if (comp) { try { vialRo.observe(comp); } catch (e) {} }
+      vialObsComp = comp;
+    }
+    if (vialObsHud !== hud) {
+      if (vialObsHud) { try { vialRo.unobserve(vialObsHud); } catch (e) {} }
+      if (hud) { try { vialRo.observe(hud); } catch (e) {} }
+      vialObsHud = hud;
+    }
+  }
+
+  function vialSchedulePlace() {
+    if (zpStale() || !ctxData || vialPlaceRaf) return;
+    vialPlaceRaf = requestAnimationFrame(function () {
+      vialPlaceRaf = 0;
+      if (zpStale()) return;
+      placeVial();
+    });
+  }
 
   function ctxPct(d) {
     return d && d.capacity > 0 ? Math.min(100, (d.tokens / d.capacity) * 100) : 0;
@@ -1889,6 +1977,7 @@ var zpBootMain = function () {
         if (el) el.remove();
       });
     }
+    vialLastPos = null;
     var style = document.createElement('style');
     style.id = 'zprism-vial-style';
     style.textContent =
@@ -1944,12 +2033,6 @@ var zpBootMain = function () {
         pop2.style.display = 'none';
       }
     });
-    document.addEventListener('pointerdown', function (e) {
-      var pop2 = document.getElementById('zprism-vial-pop');
-      if (pop2 && pop2.style.display === 'block' && !pop2.contains(e.target) && e.target.id !== 'zprism-vial') {
-        pop2.style.display = 'none';
-      }
-    }, true);
     /* optical engine (WebGL2); any failure → the CSS path stays */
     var p = vialPhys();
     vialGl = vialInitGl(v);
@@ -1958,14 +2041,29 @@ var zpBootMain = function () {
       v.classList.add('zp-vial-gl');
     }
     zpVialWake = vialWake;
-    setInterval(function () {
-      placeVial();
-      var d = hostIsDark();
-      if (d !== p.dark) { p.dark = d; vialWake(); } // scope flip → re-tint
-    }, 700);
-    document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) vialWake();
-    });
+    if (!vialWired) {
+      vialWired = true;
+      zpAddListener(document, 'pointerdown', function (e) {
+        var pop2 = document.getElementById('zprism-vial-pop');
+        if (pop2 && pop2.style.display === 'block' && !pop2.contains(e.target) && e.target.id !== 'zprism-vial') {
+          pop2.style.display = 'none';
+        }
+      }, true);
+      zpAddListener(document, 'visibilitychange', function () {
+        if (!document.hidden) vialWake();
+      });
+      zpAddListener(window, 'resize', vialSchedulePlace);
+      if (typeof ResizeObserver === 'function') {
+        vialRo = zpAddObserver(new ResizeObserver(vialSchedulePlace));
+      }
+      zpAddDisposer(function () {
+        if (vialPlaceRaf) { cancelAnimationFrame(vialPlaceRaf); vialPlaceRaf = 0; }
+        if (VP && VP.raf) { cancelAnimationFrame(VP.raf); VP.raf = 0; }
+        vialObsComp = null;
+        vialObsHud = null;
+        vialRo = null;
+      });
+    }
     return v;
   }
 
@@ -2001,6 +2099,7 @@ var zpBootMain = function () {
       }
       vialWake();
     }
+    placeVial();
   }
 
   function renderVialPop() {
@@ -2059,9 +2158,12 @@ var zpBootMain = function () {
   }
 
   function placeVial() {
+    if (zpStale()) return;
     var v = document.getElementById('zprism-vial');
     if (!v || !ctxData) return;
-    var h = v.offsetHeight || 46, w = v.offsetWidth || 8;
+    vialSyncResizeTargets();
+    var isGl = v.classList.contains('zp-vial-gl');
+    var h = isGl ? VIAL_H : 46, w = isGl ? VIAL_W : 8;
     var x = null, y = null;
     var comp = document.querySelector('[data-testid="v4-composer"]');
     if (comp) {
@@ -2076,8 +2178,10 @@ var zpBootMain = function () {
       }
     }
     if (x == null) return;
-    x = Math.max(4, Math.min(x, window.innerWidth - w - 4));
-    y = Math.max(4, Math.min(y, window.innerHeight - h - 4));
+    x = Math.round(Math.max(4, Math.min(x, window.innerWidth - w - 4)));
+    y = Math.round(Math.max(4, Math.min(y, window.innerHeight - h - 4)));
+    if (vialLastPos && vialLastPos.x === x && vialLastPos.y === y) return;
+    vialLastPos = { x: x, y: y };
     v.style.left = x + 'px';
     v.style.top = y + 'px';
   }
@@ -2442,10 +2546,22 @@ var zpBootMain = function () {
     } else {
       wbTurns.forEach(function (t) { delete t.nav; });
     }
+    var prevTl = wbRoTarget;
     wbBindTimeline();
     wbSyncCodeBlocks(conv);
     var trig = document.getElementById('zprism-wb-trigger');
-    if (trig) trig.style.display = wbTurns.size ? '' : 'none';
+    if (trig) {
+      var wasHidden = trig.style.display === 'none';
+      var showTrig = wbTurns.size > 0;
+      trig.style.display = showTrig ? '' : 'none';
+      if (showTrig && (wasHidden || !wbLastTrigPos || wbRoTarget !== prevTl)) {
+        wbPlaceTrigger();
+      }
+    }
+    if (ctxData) {
+      var curComp = document.querySelector('[data-testid="v4-composer"]');
+      if (curComp !== vialObsComp || !vialLastPos) vialSchedulePlace();
+    }
     if (switched) {
       // a switch mid-viewing must not leave the previous session's list on
       // screen: the popup only re-renders on open/filter otherwise, and a
@@ -2459,8 +2575,24 @@ var zpBootMain = function () {
     if (wbHarvestTimer) return;
     wbHarvestTimer = setTimeout(wbHarvest, 200);
   }
+  var wbRo = null;
+  var wbRoTarget = null;
+  var wbPlaceRaf = 0;
+  var wbLastTrigPos = null;
+  function wbSchedulePlace() {
+    if (zpStale() || wbPlaceRaf) return;
+    wbPlaceRaf = requestAnimationFrame(function () {
+      wbPlaceRaf = 0;
+      wbPlaceTrigger();
+    });
+  }
   function wbBindTimeline() {
     var tl = wbTimeline();
+    if (wbRo && tl !== wbRoTarget) {
+      if (wbRoTarget) { try { wbRo.unobserve(wbRoTarget); } catch (e) {} }
+      if (tl) { try { wbRo.observe(tl); } catch (e) {} }
+      wbRoTarget = tl;
+    }
     if (!tl || tl === wbBoundTimeline) return;
     if (wbBoundTimeline) wbBoundTimeline.removeEventListener('scroll', wbScheduleHarvest);
     tl.addEventListener('scroll', wbScheduleHarvest, { passive: true });
@@ -2598,9 +2730,15 @@ var zpBootMain = function () {
     var tl = wbTimeline();
     if (!trig) return;
     if (!tl || trig.style.display === 'none') return;
+    if (wbRo && wbRoTarget !== tl) wbBindTimeline();
     var vr = tl.getBoundingClientRect();
-    trig.style.left = Math.max(4, Math.round(vr.left + 6)) + 'px';
-    trig.style.top = Math.max(4, Math.round(vr.top + vr.height / 2 - 15)) + 'px';
+    var left = Math.max(4, Math.round(vr.left + 6));
+    var top = Math.max(4, Math.round(vr.top + vr.height / 2 - 15));
+    if (!wbLastTrigPos || wbLastTrigPos.left !== left || wbLastTrigPos.top !== top) {
+      wbLastTrigPos = { left: left, top: top };
+      trig.style.left = left + 'px';
+      trig.style.top = top + 'px';
+    }
     var pop = document.getElementById('zprism-wb-outline');
     if (pop && pop.style.display === 'block') wbPlaceOutline();
   }
@@ -2666,7 +2804,7 @@ var zpBootMain = function () {
       if (show) { wbRenderList(); pop.style.display = 'block'; wbPlaceOutline(); }
       else pop.style.display = 'none';
     });
-    document.addEventListener('pointerdown', function (e) {
+    zpAddListener(document, 'pointerdown', function (e) {
       var api = window.__zprism;
       if (!api || api.version !== PRISM_VERSION) return; // stale-payload sentinel
       if (pop.style.display === 'block' && !pop.contains(e.target) && e.target !== trig) pop.style.display = 'none';
@@ -2684,7 +2822,7 @@ var zpBootMain = function () {
      * keymap. Editable targets (composer, filter input) are left alone.
      * Both document-level handlers carry the stale-payload sentinel so a
      * hot upgrade never double-binds behavior. */
-    document.addEventListener('keydown', function (e) {
+    zpAddListener(document, 'keydown', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       if (e.key === 'Escape') { if (pop.style.display === 'block') { e.stopPropagation(); wbCloseOutline(); } return; }
@@ -2694,12 +2832,36 @@ var zpBootMain = function () {
       if (wbJump(e.key === 'ArrowUp' ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); }
     }, true);
 
-    new MutationObserver(wbScheduleHarvest).observe(document.body, { childList: true, subtree: true });
+    var wbBodyObs = new MutationObserver(wbScheduleHarvest);
+    wbBodyObs.observe(document.body, { childList: true, subtree: true });
+    zpAddObserver(wbBodyObs);
     // root class flips (dark/light) change sticky/fold surfaces → resample
-    new MutationObserver(wbScheduleHarvest).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    window.addEventListener('resize', wbScheduleHarvest);
-    setInterval(wbPlaceTrigger, 900);
-    setTimeout(wbHarvest, 400);
+    var wbRootObs = new MutationObserver(wbScheduleHarvest);
+    wbRootObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    zpAddObserver(wbRootObs);
+    if (typeof ResizeObserver === 'function') {
+      wbRo = zpAddObserver(new ResizeObserver(wbSchedulePlace));
+    }
+    zpAddListener(window, 'resize', function () {
+      wbScheduleHarvest();
+      wbSchedulePlace();
+    });
+    var wbInitTimer = setTimeout(function () {
+      if (!zpStale()) wbHarvest();
+    }, 400);
+    zpAddDisposer(function () {
+      clearTimeout(wbInitTimer);
+      clearTimeout(wbHarvestTimer);
+      wbHarvestTimer = 0;
+      if (wbPlaceRaf) { cancelAnimationFrame(wbPlaceRaf); wbPlaceRaf = 0; }
+      if (wbBoundTimeline) {
+        try { wbBoundTimeline.removeEventListener('scroll', wbScheduleHarvest); } catch (e) {}
+        wbBoundTimeline = null;
+      }
+      wbRoTarget = null;
+      wbRo = null;
+      wbLastTrigPos = null;
+    });
   }
 
   /* ---- omni (v0.5) ----------------------------------------------------- *
@@ -2790,14 +2952,42 @@ var zpBootMain = function () {
   /* system-browser open with a short per-URL LS-stamped dedupe window:
    * same-version sibling closures (fact 13) each run their own watchdog/
    * click path and must not double-open the SAME url, while rapid distinct
-   * opens stay independent */
+   * opens stay independent. Stored in one bounded key (max 16 recent entries,
+   * 60s TTL, gateway token stripped) instead of unbounded per-URL keys. */
+  var LS_OMNI_OPEN_KEY = '__zprism-omni-open';
+  var OMNI_OPEN_MAX = 16;
+  var OMNI_OPEN_TTL_MS = 60000;
+  function omniPurgeLegacyOpenKeys() {
+    try {
+      var rm = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('__zprism-omni-open:') === 0) rm.push(k);
+      }
+      for (var j = 0; j < rm.length; j++) localStorage.removeItem(rm[j]);
+    } catch (e) {}
+  }
   function omniExternalOpen(url) {
-    var key = '__zprism-omni-open:' + url;
+    var norm = String(url || '').replace(/([?&])(token|t)=[^&]*/gi, '$1$2=_');
     try {
       var now = Date.now();
-      var last = parseInt(localStorage.getItem(key) || '0', 10);
+      var map = JSON.parse(localStorage.getItem(LS_OMNI_OPEN_KEY) || '{}');
+      if (!map || typeof map !== 'object' || Array.isArray(map)) map = {};
+      var last = Number(map[norm] || 0);
       if (now - last < 400) return false;
-      localStorage.setItem(key, String(now));
+      var kept = [];
+      for (var k in map) {
+        if (!Object.prototype.hasOwnProperty.call(map, k) || k === norm) continue;
+        var ts = Number(map[k] || 0);
+        if (ts > 0 && now - ts < OMNI_OPEN_TTL_MS) kept.push([k, ts]);
+      }
+      kept.sort(function (a, b) { return b[1] - a[1]; });
+      var next = {};
+      next[norm] = now;
+      for (var i = 0; i < kept.length && i < OMNI_OPEN_MAX - 1; i++) {
+        next[kept[i][0]] = kept[i][1];
+      }
+      localStorage.setItem(LS_OMNI_OPEN_KEY, JSON.stringify(next));
     } catch (e) {}
     window.open(url, '_blank');
     return true;
@@ -3197,6 +3387,7 @@ var zpBootMain = function () {
     // stacked same-id styles from earlier boots: remove ALL stale copies
     // (getElementById only sees the first — one surviving copy re-triangles
     // the UNMOUNT gap forever)
+    omniPurgeLegacyOpenKeys();
     var olds = document.querySelectorAll('#zprism-omni-style');
     for (var i = 0; i < olds.length; i++) olds[i].remove();
     var st = document.createElement('style');
@@ -3204,7 +3395,7 @@ var zpBootMain = function () {
     st.textContent = omniStyleText();
     document.documentElement.appendChild(st);
 
-    document.addEventListener('click', function (e) {
+    zpAddListener(document, 'click', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       if (!omniCfg.enabled || !omniTracked.length) return;
@@ -3219,7 +3410,7 @@ var zpBootMain = function () {
       else omniRoutePath(hit);
     }, true);
 
-    document.addEventListener('contextmenu', function (e) {
+    zpAddListener(document, 'contextmenu', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       omniCloseMenu();
@@ -3232,20 +3423,20 @@ var zpBootMain = function () {
       omniOpenMenu(hit, e.clientX, e.clientY);
     }, true);
 
-    document.addEventListener('pointerdown', function (e) {
+    zpAddListener(document, 'pointerdown', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       var m = document.getElementById('zprism-omni-menu');
       if (m && !m.contains(e.target)) omniCloseMenu();
     }, true);
 
-    document.addEventListener('scroll', function () {
+    zpAddListener(document, 'scroll', function () {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       omniCloseMenu();
     }, true);
 
-    document.addEventListener('keydown', function (e) {
+    zpAddListener(document, 'keydown', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       if (e.key === 'Escape' && document.getElementById('zprism-omni-menu')) {
@@ -3254,7 +3445,7 @@ var zpBootMain = function () {
       }
     }, true);
 
-    document.addEventListener('mousemove', function (e) {
+    zpAddListener(document, 'mousemove', function (e) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       var now = Date.now();
@@ -3265,7 +3456,7 @@ var zpBootMain = function () {
       else document.documentElement.removeAttribute('data-zp-omni-hover');
     });
 
-    window.addEventListener('message', function (ev) {
+    zpAddListener(window, 'message', function (ev) {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       if (!omniMeta || ev.origin !== omniMeta.baseUrl) return;
@@ -3278,15 +3469,27 @@ var zpBootMain = function () {
     });
 
     // theme flips (host dark/light or prism preset) re-sync the panel page
-    new MutationObserver(function () {
+    var omniRootObs = new MutationObserver(function () {
       var api = window.__zprism;
       if (zpStale() || !api || api.version !== PRISM_VERSION) return;
       omniSyncPanelTheme();
-    }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    });
+    omniRootObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    zpAddObserver(omniRootObs);
 
-    new MutationObserver(omniScheduleScan).observe(document.body, { childList: true, subtree: true, characterData: true });
-    setInterval(omniScan, 2500); // virtualization moves rows without mutations we always see
-    setTimeout(omniScan, 300);
+    var omniBodyObs = new MutationObserver(omniScheduleScan);
+    omniBodyObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    zpAddObserver(omniBodyObs);
+    zpAddInterval(omniScan, 2500); // virtualization moves rows without mutations we always see
+    var omniInitTimer = setTimeout(function () {
+      if (!zpStale()) omniScan();
+    }, 300);
+    zpAddDisposer(function () {
+      clearTimeout(omniInitTimer);
+      clearTimeout(omniScanTimer);
+      clearTimeout(panelWatch);
+      clearTimeout(omniToast._h);
+    });
     omni._wired = true;
   }
 
@@ -3525,7 +3728,7 @@ var zpBootMain = function () {
   }
 
   function thBuildSub() {
-    var olds = document.querySelectorAll('#zprism-thought-style');
+    var olds = document.querySelectorAll('#zprism-thought-style,#zprism-thought-sub');
     for (var i = 0; i < olds.length; i++) olds[i].remove();
     var st = document.createElement('style');
     st.id = 'zprism-thought-style';
@@ -3674,8 +3877,14 @@ var zpBootMain = function () {
 
   function thoughtBuild() {
     thBuildSub();
-    setInterval(thoughtTick, TH_TICK_MS);
-    setTimeout(thoughtTick, 500);
+    zpAddInterval(thoughtTick, TH_TICK_MS);
+    var thInitTimer = setTimeout(function () {
+      if (!zpStale()) thoughtTick();
+    }, 500);
+    zpAddDisposer(function () {
+      clearTimeout(thInitTimer);
+      clearTimeout(thFadeTimer);
+    });
   }
 
   function thCycleMode() {
@@ -3952,15 +4161,20 @@ var zpBootMain = function () {
       document.documentElement.appendChild(style);
     }
     if (document.body) {
-      new MutationObserver(function () {
+      var peakObs = new MutationObserver(function () {
         if (peakStale()) return;
         if (document.querySelector(EFF_PANEL)) peakScheduleScan();
-      }).observe(document.body, { childList: true, subtree: true });
+      });
+      peakObs.observe(document.body, { childList: true, subtree: true });
+      zpAddObserver(peakObs);
     }
-    setInterval(function () {
+    zpAddInterval(function () {
       if (peakStale()) return;
       if (peakCfg.enabled && document.querySelector(EFF_PANEL)) peakScan();
     }, 30000);
+    zpAddDisposer(function () {
+      if (peakRaf) { cancelAnimationFrame(peakRaf); peakRaf = 0; }
+    });
     peakScan();
   }
 
@@ -4057,6 +4271,7 @@ var zpBootMain = function () {
        * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
       mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
       poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
+      place: function () { vialLastPos = null; placeVial(); },
       state: function () {
         var p = VP;
         if (!p) return null;
@@ -4224,7 +4439,9 @@ var zpBootMain = function () {
     zpSweepStale();
     ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
     window.__zpGen = ZP_GEN;
+    window.__zpCleanup = zpCleanupSelf;
     window.__zprism = __zpApi;
+    startThemeObserver();
     buildHud();
     buildWorkbench();
     omniBuild();
@@ -4237,9 +4454,12 @@ var zpBootMain = function () {
     zpSessionId = zpReadSessionId();
     if (zpSessionId) zpSessionPull();
     try {
-      new MutationObserver(zpOnSessionAttr).observe(document.body, {
+      var sessObs = new MutationObserver(zpOnSessionAttr);
+      sessObs.observe(document.body, {
         attributes: true, attributeFilter: ['data-session-id'], subtree: true,
       });
+      zpAddObserver(sessObs);
+      zpAddDisposer(function () { clearTimeout(zpSessionTimer); zpSessionTimer = 0; });
     } catch (e) {}
     loadScopes();
     if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots

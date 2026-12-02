@@ -283,6 +283,168 @@ if (!chromePath) {
     })()`)).value;
     ok(e.errs.length === 0, 'E: zero uncaught errors from the document-start persist-script', e);
     ok(e.gen === 1 && e.huds === 1, 'E: payload mounts itself from the persist-script (gen 1, single HUD)', e);
+
+    // -- scenario F: generation cleanup + ResizeObserver placement + bounded omni-open LS
+    // Instruments setInterval/clearInterval, document/window add/removeEventListener,
+    // MutationObserver & ResizeObserver across 3 full hot-upgrade cycles and a
+    // same-version touch(). Verifies zero leaked intervals/observers/listeners,
+    // absence of 700ms/900ms placement polling, bounded token-free omni-open LS,
+    // and single #zprism-thought-sub.
+    const openedF = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidF = openedF?.result?.targetId;
+    const pageF = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidF), { label: 'page F target' });
+    const cF = new CdpClient(pageF.webSocketDebuggerUrl);
+    await cF.connect();
+    await cF.addScriptOnNewDocument(`(function () {
+      var S = window.__zpTrack = {
+        intervals: new Map(),
+        listeners: 0,
+        mutObs: 0,
+        resObs: 0,
+        opened: []
+      };
+      var origSI = window.setInterval.bind(window);
+      var origCI = window.clearInterval.bind(window);
+      window.setInterval = function (fn, ms) {
+        var id = origSI.apply(null, arguments);
+        S.intervals.set(id, ms);
+        return id;
+      };
+      window.clearInterval = function (id) {
+        S.intervals.delete(id);
+        return origCI.apply(null, arguments);
+      };
+      var origDocAdd = Document.prototype.addEventListener;
+      var origDocRem = Document.prototype.removeEventListener;
+      Document.prototype.addEventListener = function (t, fn, o) {
+        if (this === document && t !== 'DOMContentLoaded') S.listeners++;
+        return origDocAdd.apply(this, arguments);
+      };
+      Document.prototype.removeEventListener = function (t, fn, o) {
+        if (this === document && t !== 'DOMContentLoaded') S.listeners--;
+        return origDocRem.apply(this, arguments);
+      };
+      var origWinAdd = window.addEventListener.bind(window);
+      var origWinRem = window.removeEventListener.bind(window);
+      window.addEventListener = function () { S.listeners++; return origWinAdd.apply(null, arguments); };
+      window.removeEventListener = function () { S.listeners--; return origWinRem.apply(null, arguments); };
+      var OrigMO = window.MutationObserver;
+      window.MutationObserver = function (cb) {
+        var inst = new OrigMO(cb);
+        var active = false;
+        var oObs = inst.observe.bind(inst);
+        var oDis = inst.disconnect.bind(inst);
+        inst.observe = function () { if (!active) { active = true; S.mutObs++; } return oObs.apply(null, arguments); };
+        inst.disconnect = function () { if (active) { active = false; S.mutObs--; } return oDis.apply(null, arguments); };
+        return inst;
+      };
+      var OrigRO = window.ResizeObserver;
+      if (OrigRO) {
+        window.ResizeObserver = function (cb) {
+          var inst = new OrigRO(cb);
+          var active = false;
+          var oObs = inst.observe.bind(inst);
+          var oDis = inst.disconnect.bind(inst);
+          inst.observe = function () { if (!active) { active = true; S.resObs++; } return oObs.apply(null, arguments); };
+          inst.disconnect = function () { if (active) { active = false; S.resObs--; } return oDis.apply(null, arguments); };
+          return inst;
+        };
+      }
+      window.open = function (u) { S.opened.push(String(u)); return {}; };
+    })()`);
+    await cF.evalJson('location.reload()');
+    await until(async () => (await cF.evalJson('Boolean(window.__zpTrack)')).value, { label: 'tracker on page F' });
+    // Seed legacy unbounded __zprism-omni-open:* keys + host composer/timeline before first boot
+    await cF.evalJson(`(function () {
+      for (var i = 0; i < 5; i++) localStorage.setItem('__zprism-omni-open:http://127.0.0.1:9999/viewer?token=secret' + i, String(Date.now()));
+      var comp = document.createElement('div');
+      comp.setAttribute('data-testid', 'v4-composer');
+      comp.style.cssText = 'position:fixed;left:100px;bottom:20px;width:400px;height:60px;';
+      document.body.appendChild(comp);
+      var tl = document.createElement('div');
+      tl.setAttribute('data-testid', 'v4-timeline');
+      tl.style.cssText = 'position:fixed;left:20px;top:20px;width:600px;height:400px;overflow:auto;';
+      var conv = document.createElement('div');
+      conv.setAttribute('data-testid', 'conversation');
+      tl.appendChild(conv);
+      document.body.appendChild(tl);
+    })()`);
+    const snapF = () => cF.evalJson(`(function () {
+      var S = window.__zpTrack;
+      var legacyKeys = 0;
+      for (var i = 0; i < localStorage.length; i++) {
+        if (String(localStorage.key(i) || '').indexOf('__zprism-omni-open:') === 0) legacyKeys++;
+      }
+      return {
+        gen: window.__zpGen,
+        intervals: Array.from(S.intervals.values()).sort(function(a,b){return a-b;}),
+        intervalCount: S.intervals.size,
+        listeners: S.listeners,
+        mutObs: S.mutObs,
+        resObs: S.resObs,
+        thoughtSubs: document.querySelectorAll('#zprism-thought-sub').length,
+        legacyKeys: legacyKeys
+      };
+    })()`);
+    // Mount gen 1 + vial + workbench sync (binds timeline ResizeObserver)
+    await cF.evalJson(BOOT_SRC);
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    const f1 = (await snapF()).value;
+    ok(f1.gen === 1 && f1.legacyKeys === 0, 'F1: first mount clears legacy __zprism-omni-open:* keys', f1);
+    ok(!f1.intervals.includes(700) && !f1.intervals.includes(900),
+      'F1: no 700ms/900ms placement polling intervals registered', f1.intervals);
+    ok(f1.resObs >= 2, 'F1: vial and workbench register ResizeObservers', f1);
+    // Same-version touch() must allocate zero extra intervals/observers/listeners
+    await cF.evalJson(BOOT_SRC);
+    const fTouch = (await snapF()).value;
+    ok(
+      fTouch.gen === f1.gen && fTouch.intervalCount === f1.intervalCount &&
+      fTouch.listeners === f1.listeners && fTouch.mutObs === f1.mutObs && fTouch.resObs === f1.resObs,
+      'F2: same-version touch() allocates zero intervals, listeners, or observers', { f1, fTouch },
+    );
+    // 3 full upgrade cycles (simulating daemon hot upgrades) must keep live counts constant
+    const olderBoot = BOOT_SRC.replace(`var PRISM_VERSION = '${BOOT_VER}'`, "var PRISM_VERSION = '0.99.0'");
+    await cF.evalJson(olderBoot);
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson(BOOT_SRC);
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson(olderBoot);
+    await cF.evalJson(BOOT_SRC);
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    const fUp = (await snapF()).value;
+    ok(
+      fUp.gen === 5 && fUp.intervalCount === f1.intervalCount &&
+      fUp.listeners === f1.listeners && fUp.mutObs === f1.mutObs && fUp.resObs === f1.resObs &&
+      fUp.thoughtSubs === 1,
+      'F3: after 4 hot-upgrade generations, live intervals/listeners/observers/thoughtSubs remain constant (zero leak)',
+      { f1, fUp },
+    );
+    // Unmount cleanup releases 100% of intervals, observers, and global listeners
+    await cF.evalJson('window.__zpCleanup && window.__zpCleanup()');
+    const fClean = (await snapF()).value;
+    ok(
+      fClean.intervalCount === 0 && fClean.listeners === 0 && fClean.mutObs === 0 && fClean.resObs === 0,
+      'F4: __zpCleanup() releases 100% of intervals, listeners, and observers', fClean,
+    );
+    // Bounded single-key omni-open dedupe (caps at 16, strips token=)
+    await cF.evalJson(BOOT_SRC);
+    const omniOpenRes = (await cF.evalJson(`(function () {
+      for (var i = 0; i < 25; i++) {
+        window.__zprism.omni.open('https://example.com/p/' + i + '?token=SECRET_TOK_' + i);
+      }
+      var raw = localStorage.getItem('__zprism-omni-open') || '{}';
+      var map = JSON.parse(raw);
+      var legacy = 0;
+      for (var j = 0; j < localStorage.length; j++) {
+        if (String(localStorage.key(j) || '').indexOf('__zprism-omni-open:') === 0) legacy++;
+      }
+      return { count: Object.keys(map).length, hasSecret: raw.indexOf('SECRET_TOK_') >= 0, legacy: legacy };
+    })()`)).value;
+    ok(
+      omniOpenRes && omniOpenRes.count === 16 && !omniOpenRes.hasSecret && omniOpenRes.legacy === 0,
+      'F5: omni-open uses single bounded LS key (cap=16, token stripped, zero legacy keys)', omniOpenRes,
+    );
+    cF.close();
   } finally {
     try { chrome.kill('SIGKILL'); } catch {}
     await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);

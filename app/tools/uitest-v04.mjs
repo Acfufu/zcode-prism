@@ -35,7 +35,9 @@ const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8'
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 // keep in sync with daemon.mjs UNMOUNT_SNIPPET (incl. the shadow sweep)
 const UNMOUNT =
-  '(function(){ try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
+  '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
+  'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
+  'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
   "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'document.querySelectorAll("diffs-container").forEach(function(h){var sr=h.shadowRoot;if(!sr)return;' +
