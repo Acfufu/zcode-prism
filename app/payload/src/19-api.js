@@ -122,10 +122,40 @@
     wb: {
       stats: wbStats,
       turns: function () {
-        return wbTurnList().map(function (t) { return { id: t.id, text: t.text, nav: t.nav || null }; });
+        return wbTurnList().map(function (t) {
+          return {
+            id: t.id,
+            text: t.text,
+            nav: t.nav || null,
+            unitIndex: t.unitIndex != null ? t.unitIndex : null,
+            mounted: !!wbMountedEl(t)
+          };
+        });
       },
       jump: function (delta) { return wbJump(delta); },
       jumpTo: function (id) { return wbJumpTo(id); },
+      loadAll: function () {
+        var started = wbEnsureFullHistory(true);
+        return {
+          started: started,
+          loading: !!wbHistoryState.loading,
+          canLoadOlder: !!wbHistoryState.canLoadOlder,
+          turns: wbTurns.size
+        };
+      },
+      bridge: function () {
+        var b = wbTimelineBridge();
+        return {
+          connected: !!b,
+          totalCount: b ? b.totalCount : 0,
+          loadedRows: b && Array.isArray(b.rows) ? b.rows.length : 0,
+          canLoadOlder: !!(b && b.canLoadOlder),
+          loadingOlder: !!(b && b.loadingOlder),
+          hasScrollToQuery: !!(b && b.scrollToQuery),
+          hasVirtualizer: !!(b && b.virtualizer),
+          turns: wbTurns.size
+        };
+      },
       foldMin: function () { return wbFoldMin; },
       setFoldMin: function (px) { return wbSetFoldMin(px); },
       sync: function () { wbHarvest(); return wbTurns.size; },
@@ -133,7 +163,7 @@
         var pop = document.getElementById('zprism-wb-outline');
         if (!pop) return 'missing';
         var show = open == null ? pop.style.display !== 'block' : !!open;
-        if (show) { wbRenderList(); pop.style.display = 'block'; wbPlaceOutline(); }
+        if (show) wbOpenOutline();
         else pop.style.display = 'none';
         return show ? 'open' : 'closed';
       }

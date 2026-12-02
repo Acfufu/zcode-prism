@@ -73,6 +73,9 @@ jobs:
       - name: Phase C UI suite — draft guard, working beam & unread badge (Headless Chrome)
         run: node app/tools/phase-c-ui-test.mjs
 
+      - name: Outline virtual-scroll breakthrough suite (Headless Chrome)
+        run: node app/tools/outline-virtual-test.mjs
+
       # NOT in CI: omni-viewer-test — needs MediaRecorder webm encoding with
       # proprietary codecs (absent from runner Chromium); run locally on macOS.
       # uitest-v0x / probe-* are live-app suites by design (login-state ZCode

@@ -13,16 +13,16 @@
    *                (data-file="path") have their own collapse UI: skipped.
    *                Styling crosses via adoptedStyleSheets on each shadow
    *                root (shared CSSStyleSheet, marked __zprism for unmount).
-   * The timeline is VIRTUALIZED (row ids ran past 60 while only ~23 nodes
-   * were mounted) and the host's own turn navigator renders its dots lazily
-   * (data-rendered-item-count stayed 0 even with visibility forced), so
-   * jumps/outline run on our own registry: a debounced observer records user
-   * turns as they pass through the mounted window (scrolling moves the
-   * window), and jump-to-unmounted walks the list with scroll hops until the
-   * target row mounts, then smooth-scrolls onto it. Known limits: turns
-   * skipped before mount are learned only when scrolled through; while the
-   * current turn streams the host force-follows the bottom and overrides
-   * programmatic scrolls (jumps included) until the stream settles. */
+   * The timeline is VIRTUALIZED (windowed DOM + older-page pagination) and
+   * the host's own turn navigator renders its dots lazily. To break through
+   * virtualization, wbTimelineBridge() reads the host timeline's React fiber
+   * by semantic props/hooks (virtualizedUnits/liveUnit visibleUserInputs +
+   * rows fallback) to discover every loaded user turn with its exact
+   * unitIndex, triggers onLoadAllOlder()/onLoadOlder() on demand when
+   * canLoadOlder is true, and jumps unmounted turns via the host's native
+   * scrollToQueryActionRef / virtualizer.scrollToIndex (falling back to an
+   * adaptive bidirectional row-id-guided scroll search when no fiber bridge
+   * is present). DOM harvesting remains active as fallback & text merger. */
   /* v0.4.2 hardening: the fold threshold is user-adjustable (HUD settings),
    * and fold state is remembered by CONTENT signature — the host rebuilds
    * diffs-container shadow roots while a turn streams (per-node state dies
@@ -74,22 +74,223 @@
     try { localStorage.setItem(LS_WB_FOLDMEMO_KEY, JSON.stringify(keep)); } catch (e) {}
   }
 
-  var wbTurns = new Map(); // data-row-id -> { id, text, nav? }
+  var wbTurns = new Map(); // data-row-id -> { id, text, nav?, unitIndex? }
   var wbConvKey = null;
   var wbLastJumpId = null;
   var wbHarvestTimer = 0;
   var wbBoundTimeline = null;
   var wbShadowSheet = null;
   var wbStats = { folds: 0, jumps: 0, restores: 0 };
+  var wbJumpSeq = 0;
+  var wbJumpTimer = 0;
+  var wbJumpRaf = 0;
+  var wbLoadSeq = 0;
+  var wbLoadTimer = 0;
+  var wbHistoryState = { key: null, loading: false, canLoadOlder: false, totalCount: 0, loadedRows: 0 };
 
   var wbEsc = function (s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   };
+  var wbCleanText = function (s) {
+    return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  };
 
   function wbConv() { return document.querySelector('[data-testid="conversation"]'); }
   function wbTimeline() { return document.querySelector('[data-testid="v4-timeline"]'); }
+
+  /* Read the host timeline's React fiber by semantic prop/state shape (never
+   * minified component names or fixed hook indices): exposes all loaded user
+   * turns beyond the virtualized DOM window, exact virtualizer unitIndex,
+   * native scrollToQueryActionRef jump, and onLoadAllOlder pagination. Fails
+   * closed to null on fixtures or future host refactors so DOM-only mode works. */
+  function wbTimelineBridge() {
+    var tl = wbTimeline();
+    if (!tl) return null;
+    try {
+      var keys = Object.keys(tl);
+      var fk = null;
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].indexOf('__reactFiber$') === 0 || keys[i].indexOf('__reactInternalInstance$') === 0) {
+          fk = keys[i];
+          break;
+        }
+      }
+      if (!fk) return null;
+      var f = tl[fk];
+      var found = null;
+      for (var depth = 0; f && depth < 25; depth++, f = f.return) {
+        var p = f.memoizedProps;
+        if (p && typeof p === 'object' && Array.isArray(p.rows) &&
+            ('scrollToQueryActionRef' in p || 'canLoadOlder' in p || 'onLoadAllOlder' in p || 'totalCount' in p)) {
+          found = f;
+          break;
+        }
+      }
+      if (!found) return null;
+      var props = found.memoizedProps;
+      var unitState = null;
+      var virtualizer = null;
+      var h = found.memoizedState;
+      for (var hi = 0; h && hi < 120; hi++, h = h.next) {
+        var raw = h.memoizedState;
+        var cand = Array.isArray(raw) ? raw[0] : raw;
+        if (!cand || typeof cand !== 'object') continue;
+        if (!unitState && Array.isArray(cand.virtualizedUnits) && ('liveUnitIndex' in cand)) {
+          unitState = cand;
+        }
+        if (!virtualizer) {
+          if (typeof cand.scrollToIndex === 'function' && typeof cand.getVirtualItems === 'function') {
+            virtualizer = cand;
+          } else if (cand.current && typeof cand.current === 'object' &&
+              typeof cand.current.scrollToIndex === 'function' && typeof cand.current.getVirtualItems === 'function') {
+            virtualizer = cand.current;
+          }
+        }
+        if (unitState && virtualizer) break;
+      }
+      var stqRef = props.scrollToQueryActionRef;
+      return {
+        props: props,
+        rows: props.rows,
+        totalCount: typeof props.totalCount === 'number' ? props.totalCount : props.rows.length,
+        canLoadOlder: !!props.canLoadOlder,
+        loadingOlder: !!props.loadingOlder,
+        onLoadOlder: typeof props.onLoadOlder === 'function' ? props.onLoadOlder : null,
+        onLoadAllOlder: typeof props.onLoadAllOlder === 'function' ? props.onLoadAllOlder : null,
+        scrollToQuery: stqRef && typeof stqRef.current === 'function' ? stqRef.current : null,
+        unitState: unitState,
+        virtualizer: virtualizer
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function wbExtractBridgeTurns(bridge) {
+    var out = [];
+    if (!bridge) return out;
+    var seen = new Set();
+    try {
+      var us = bridge.unitState;
+      if (us && Array.isArray(us.virtualizedUnits)) {
+        var pushUnit = function (u, uIdx) {
+          if (!u || !Array.isArray(u.visibleUserInputs)) return;
+          for (var j = 0; j < u.visibleUserInputs.length; j++) {
+            var item = u.visibleUserInputs[j];
+            if (!item || item.visibility === 'hidden') continue;
+            var id = Number(item.rowId);
+            if (!isFinite(id) || seen.has(id)) continue;
+            seen.add(id);
+            out.push({ id: id, text: wbCleanText(item.text), unitIndex: uIdx });
+          }
+        };
+        for (var i = 0; i < us.virtualizedUnits.length; i++) pushUnit(us.virtualizedUnits[i], i);
+        if (us.liveUnit && typeof us.liveUnitIndex === 'number') pushUnit(us.liveUnit, us.liveUnitIndex);
+      }
+      if (!out.length && Array.isArray(bridge.rows)) {
+        for (var k = 0; k < bridge.rows.length; k++) {
+          var r = bridge.rows[k];
+          if (!r || r.visibility === 'hidden') continue;
+          if (r.kind !== 'userInput' && r.role !== 'user') continue;
+          var rid = Number(r.rowId != null ? r.rowId : r.id);
+          if (!isFinite(rid) || seen.has(rid)) continue;
+          seen.add(rid);
+          out.push({ id: rid, text: wbCleanText(r.text), unitIndex: null });
+        }
+      }
+    } catch (e) {}
+    return out;
+  }
+
+  function wbCancelJump() {
+    wbJumpSeq++;
+    if (wbJumpTimer) { clearTimeout(wbJumpTimer); wbJumpTimer = 0; }
+    if (wbJumpRaf) { cancelAnimationFrame(wbJumpRaf); wbJumpRaf = 0; }
+  }
+
+  function wbEnsureFullHistory(force, onDone) {
+    var bridge = wbTimelineBridge();
+    if (!bridge || !bridge.canLoadOlder) {
+      wbHistoryState.loading = false;
+      wbHistoryState.canLoadOlder = false;
+      if (typeof onDone === 'function') onDone(false);
+      return false;
+    }
+    if (wbHistoryState.loading && !force) return true;
+    wbHistoryState.loading = true;
+    wbHistoryState.key = wbConvKey;
+    var seq = ++wbLoadSeq;
+    var key = wbConvKey;
+    var pop = document.getElementById('zprism-wb-outline');
+    if (pop && pop.style.display === 'block') wbRenderList(false);
+
+    var finish = function (changed) {
+      if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+      wbHistoryState.loading = false;
+      wbHarvest();
+      var p = document.getElementById('zprism-wb-outline');
+      if (p && p.style.display === 'block') wbRenderList(false);
+      if (typeof onDone === 'function') onDone(changed);
+    };
+
+    var pumpOlder = function (hopsLeft, prevLoaded) {
+      if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+      var b = wbTimelineBridge();
+      if (!b || !b.canLoadOlder || hopsLeft <= 0 || !b.onLoadOlder) {
+        finish(true);
+        return;
+      }
+      try {
+        Promise.resolve(b.onLoadOlder()).then(function () {
+          if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+          wbLoadTimer = setTimeout(function () {
+            wbLoadTimer = 0;
+            if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+            var b2 = wbTimelineBridge();
+            var curLoaded = b2 ? b2.rows.length : prevLoaded;
+            wbHarvest();
+            var p = document.getElementById('zprism-wb-outline');
+            if (p && p.style.display === 'block') wbRenderList(false);
+            if (b2 && b2.canLoadOlder && curLoaded > prevLoaded) {
+              pumpOlder(hopsLeft - 1, curLoaded);
+            } else {
+              finish(true);
+            }
+          }, 80);
+        }).catch(function () { finish(false); });
+      } catch (e) { finish(false); }
+    };
+
+    if (bridge.onLoadAllOlder) {
+      try {
+        Promise.resolve(bridge.onLoadAllOlder()).then(function () {
+          if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+          wbLoadTimer = setTimeout(function () {
+            wbLoadTimer = 0;
+            if (zpStale() || seq !== wbLoadSeq || key !== wbConvKey) return;
+            var b2 = wbTimelineBridge();
+            if (b2 && b2.canLoadOlder && b2.onLoadOlder) {
+              pumpOlder(20, b2.rows.length);
+            } else {
+              finish(true);
+            }
+          }, 80);
+        }).catch(function () {
+          pumpOlder(20, bridge.rows.length);
+        });
+      } catch (e) {
+        pumpOlder(20, bridge.rows.length);
+      }
+    } else if (bridge.onLoadOlder) {
+      pumpOlder(20, bridge.rows.length);
+    } else {
+      finish(false);
+      return false;
+    }
+    return true;
+  }
   function wbSessionKey() {
     /* Session identity = the pane's data-session-id (v0.11.1: same anchor the
      * vial follows; probe-verified 2026-12-02 — exactly one live node, flips
@@ -216,18 +417,52 @@
     var switched = false;
     if (key !== wbConvKey) {
       switched = wbConvKey !== null; // the very first harvest only primes the key
-      wbConvKey = key; wbTurns.clear(); wbLastJumpId = null;
+      wbConvKey = key;
+      wbTurns.clear();
+      wbLastJumpId = null;
+      wbCancelJump();
+      wbLoadSeq++;
+      if (wbLoadTimer) { clearTimeout(wbLoadTimer); wbLoadTimer = 0; }
+      wbHistoryState = { key: key, loading: false, canLoadOlder: false, totalCount: 0, loadedRows: 0 };
     }
+    var prevSize = wbTurns.size;
+    var prevCanLoad = wbHistoryState.canLoadOlder;
+    /* Bridge harvest: the host timeline keeps loaded row data in its React
+     * fiber state beyond the virtualized DOM window — merge those turns in so
+     * the outline lists the whole loaded session, not just mounted rows. */
+    var bridge = wbTimelineBridge();
+    var bridgeTurns = wbExtractBridgeTurns(bridge);
+    for (var bi = 0; bi < bridgeTurns.length; bi++) {
+      var bt = bridgeTurns[bi];
+      var existing = wbTurns.get(bt.id);
+      if (!existing) {
+        wbTurns.set(bt.id, { id: bt.id, text: bt.text, unitIndex: bt.unitIndex });
+      } else {
+        if (bt.text && !existing.text) existing.text = bt.text;
+        existing.unitIndex = bt.unitIndex;
+      }
+    }
+    wbHistoryState.key = wbConvKey;
+    wbHistoryState.canLoadOlder = !!(bridge && bridge.canLoadOlder);
+    wbHistoryState.totalCount = bridge ? bridge.totalCount : 0;
+    wbHistoryState.loadedRows = bridge && Array.isArray(bridge.rows) ? bridge.rows.length : 0;
+
     var rows = conv.querySelectorAll('[data-testid^="v4-row-"][data-row-id]');
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       if (!r.querySelector('[data-v4-user-input-bubble]')) continue;
       var id = parseInt(r.getAttribute('data-row-id'), 10);
-      if (isNaN(id) || wbTurns.has(id)) continue;
+      if (isNaN(id)) continue;
       // snippet from the bubble only — the row carries toolbar buttons whose
       // labels (copy/edit…) would pollute the outline text
       var bubble = r.querySelector('[data-v4-user-input-bubble]');
-      wbTurns.set(id, { id: id, text: String((bubble || r).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90) });
+      var domText = wbCleanText((bubble || r).textContent);
+      var curRec = wbTurns.get(id);
+      if (!curRec) {
+        wbTurns.set(id, { id: id, text: domText, unitIndex: null });
+      } else if (domText && !curRec.text) {
+        curRec.text = domText;
+      }
     }
     var nav = wbNavLabels();
     if (nav && nav.length === wbTurns.size) {
@@ -252,12 +487,10 @@
       var curComp = document.querySelector('[data-testid="v4-composer"]');
       if (curComp !== vialObsComp || !vialLastPos) vialSchedulePlace();
     }
-    if (switched) {
-      // a switch mid-viewing must not leave the previous session's list on
-      // screen: the popup only re-renders on open/filter otherwise, and a
-      // stale item's click would land on a foreign row (or nowhere)
+    if (switched || wbTurns.size !== prevSize || wbHistoryState.canLoadOlder !== prevCanLoad) {
+      // a switch or history hydration mid-viewing must refresh the open outline
       var popOpen = document.getElementById('zprism-wb-outline');
-      if (popOpen && popOpen.style.display === 'block') wbRenderList();
+      if (popOpen && popOpen.style.display === 'block') wbRenderList(false);
     }
   }
   function wbScheduleHarvest() {
@@ -297,6 +530,19 @@
   }
   function wbMountedEl(t) { return document.querySelector('[data-row-id="' + t.id + '"]'); }
 
+  function wbVisibleRowRange(tl) {
+    if (!tl) return null;
+    var nodes = tl.querySelectorAll('[data-row-id]');
+    var min = Infinity, max = -Infinity;
+    for (var i = 0; i < nodes.length; i++) {
+      var id = parseInt(nodes[i].getAttribute('data-row-id'), 10);
+      if (isNaN(id)) continue;
+      if (id < min) min = id;
+      if (id > max) max = id;
+    }
+    return min <= max ? { min: min, max: max } : null;
+  }
+
   function wbCurrentIdx(turns) {
     var tl = wbTimeline();
     if (!tl) return -1;
@@ -311,34 +557,42 @@
       var d = Math.abs(top - vr.top);
       if (d < nd) { nd = d; nearest = i; }
     }
-    if (idx < 0) idx = nearest; // view sits inside a virtualized gap
+    if (idx < 0) idx = nearest;
+    // Viewport sits inside a long assistant reply (no user bubble mounted):
+    // infer the owning turn from any mounted [data-row-id] near the viewport.
+    if (idx < 0 && turns.length) {
+      var allRows = tl.querySelectorAll('[data-row-id]');
+      var visId = -1, nearId = -1, nearDist = Infinity;
+      for (var r = 0; r < allRows.length; r++) {
+        var rid = parseInt(allRows[r].getAttribute('data-row-id'), 10);
+        if (isNaN(rid)) continue;
+        var rTop = allRows[r].getBoundingClientRect().top;
+        if (rTop <= mid + 8) visId = rid;
+        var rd = Math.abs(rTop - vr.top);
+        if (rd < nearDist) { nearDist = rd; nearId = rid; }
+      }
+      var anchorId = visId >= 0 ? visId : nearId;
+      if (anchorId >= 0) {
+        for (var k = 0; k < turns.length; k++) {
+          if (turns[k].id <= anchorId) idx = k;
+          else break;
+        }
+        if (idx < 0) idx = 0;
+      }
+    }
     if (idx < 0 && wbLastJumpId != null) {
       for (var j = 0; j < turns.length; j++) if (turns[j].id === wbLastJumpId) idx = j;
     }
     return idx;
   }
 
-  function wbScrollSearch(t, dir) {
+  function wbScrollToEl(el, instant) {
     var tl = wbTimeline();
-    if (!tl) return null;
-    var hops = 0;
-    var step = function () {
-      if (wbHarvestTimer) { clearTimeout(wbHarvestTimer); wbHarvestTimer = 0; wbHarvest(); }
-      var el = wbMountedEl(t);
-      if (el) return el;
-      if (++hops > 40 || !tl.isConnected) return null;
-      tl.scrollTop += (dir >= 0 ? 1 : -1) * Math.round(tl.clientHeight * 0.75);
-      setTimeout(step, 60);
-      return null;
-    };
-    return step();
-  }
-
-  function wbScrollToEl(el) {
-    var tl = wbTimeline();
-    if (!tl) { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    if (!tl) { el.scrollIntoView({ block: 'start', behavior: instant ? 'auto' : 'smooth' }); return; }
     var tr = el.getBoundingClientRect(), vr = tl.getBoundingClientRect();
-    tl.scrollTo({ top: Math.max(0, tl.scrollTop + tr.top - vr.top - 14), behavior: 'smooth' });
+    var target = Math.max(0, tl.scrollTop + tr.top - vr.top - 14);
+    if (instant) tl.scrollTop = target;
+    else tl.scrollTo({ top: target, behavior: 'smooth' });
   }
 
   function wbPulse(el) {
@@ -347,14 +601,162 @@
     setTimeout(function () { bubble.removeAttribute('data-zprism-pulse'); }, 950);
   }
 
-  function wbJumpCore(t, dir) {
-    var el = wbMountedEl(t) || wbScrollSearch(t, dir);
-    if (!el) return false;
-    wbLastJumpId = t.id;
-    wbScrollToEl(el);
-    wbPulse(el);
-    wbStats.jumps++;
+  function wbFinishVirtualJump(t, el, settleAlign, seq) {
+    var tl = wbTimeline();
+    var beforeTop = tl ? tl.scrollTop : 0;
+    if (settleAlign && tl) {
+      var tr = el.getBoundingClientRect(), vr = tl.getBoundingClientRect();
+      var delta = tr.top - vr.top;
+      if (delta < -8 || delta > 64) {
+        tl.scrollTop = Math.max(0, tl.scrollTop + delta - 14);
+      }
+    } else {
+      wbScrollToEl(el, true);
+    }
+    var moved = tl && Math.abs(tl.scrollTop - beforeTop) >= 1;
+    if (moved) {
+      // If final alignment changed scrollTop, wait one frame for any scroll-driven
+      // virtualizer re-render to settle, then pulse the live mounted node.
+      wbJumpRaf = requestAnimationFrame(function () {
+        wbJumpRaf = 0;
+        if (zpStale() || seq !== wbJumpSeq) return;
+        var liveEl = wbMountedEl(t) || (el.isConnected ? el : null);
+        if (liveEl) wbPulse(liveEl);
+      });
+    } else {
+      var liveEl = wbMountedEl(t) || (el.isConnected ? el : null);
+      if (liveEl) wbPulse(liveEl);
+    }
+  }
+
+  /* Async adaptive bidirectional scroll-search fallback when the host's
+   * virtualizer jump isn't available or didn't mount the row in time. Uses
+   * mounted [data-row-id] bounds to self-correct direction and halves step
+   * size on overshoot so tall/short virtualized rows are never skipped. */
+  function wbScrollSearch(t, initDir, seq, onFound) {
+    var tl = wbTimeline();
+    if (!tl) return false;
+    var hops = 0;
+    var curDir = initDir < 0 ? -1 : 1;
+    var prevDir = 0;
+    var stepScale = 0.85;
+    var stalled = 0;
+    var step = function () {
+      wbJumpTimer = 0;
+      if (zpStale() || seq !== wbJumpSeq || !tl.isConnected) return;
+      if (wbHarvestTimer) { clearTimeout(wbHarvestTimer); wbHarvestTimer = 0; wbHarvest(); }
+      var el = wbMountedEl(t);
+      if (el) {
+        onFound(t, el, false, seq);
+        return;
+      }
+      if (++hops > 80) return;
+      var range = wbVisibleRowRange(tl);
+      if (range) {
+        var nextDir = curDir;
+        if (t.id < range.min) nextDir = -1;
+        else if (t.id > range.max) nextDir = 1;
+        if (prevDir && nextDir !== prevDir) {
+          stepScale = Math.max(0.25, stepScale * 0.5);
+        }
+        prevDir = nextDir;
+        curDir = nextDir;
+      }
+      var beforeTop = tl.scrollTop;
+      var delta = Math.max(120, Math.round((tl.clientHeight || 400) * stepScale));
+      var maxTop = Math.max(0, tl.scrollHeight - tl.clientHeight);
+      var nextTop = Math.max(0, Math.min(maxTop, beforeTop + curDir * delta));
+      tl.scrollTop = nextTop;
+      if (Math.abs(tl.scrollTop - beforeTop) < 1) {
+        stalled++;
+        if (curDir < 0 && stalled === 1) {
+          var b = wbTimelineBridge();
+          if (b && b.canLoadOlder && b.onLoadOlder) {
+            try { b.onLoadOlder(); } catch (e) {}
+            wbJumpTimer = setTimeout(step, 180);
+            return;
+          }
+        }
+        if (stalled >= 2) return;
+      } else {
+        stalled = 0;
+      }
+      wbJumpTimer = setTimeout(step, 50);
+    };
+    step();
     return true;
+  }
+
+  function wbWaitVirtualMount(t, dir, seq, maxFrames, onFound) {
+    var frames = 0;
+    var tick = function () {
+      wbJumpRaf = 0;
+      if (zpStale() || seq !== wbJumpSeq) return;
+      var el = wbMountedEl(t);
+      if (el) {
+        // Give the host's own rAF alignment 2 frames to settle, then verify
+        // offset and pulse without fighting the host scrollTop assignment.
+        var settle = 2;
+        var post = function () {
+          wbJumpRaf = 0;
+          if (zpStale() || seq !== wbJumpSeq) return;
+          var liveEl = wbMountedEl(t) || el;
+          if (--settle > 0) { wbJumpRaf = requestAnimationFrame(post); return; }
+          if (liveEl && liveEl.isConnected) onFound(t, liveEl, true, seq);
+        };
+        wbJumpRaf = requestAnimationFrame(post);
+        return;
+      }
+      if (++frames < maxFrames) {
+        wbJumpRaf = requestAnimationFrame(tick);
+      } else {
+        // Virtualizer jump didn't mount target in time — fall back cleanly.
+        wbScrollSearch(t, dir, seq, onFound);
+      }
+    };
+    wbJumpRaf = requestAnimationFrame(tick);
+  }
+
+  function wbJumpCore(t, dir) {
+    wbCancelJump();
+    var seq = wbJumpSeq;
+    var el = wbMountedEl(t);
+    if (el) {
+      wbLastJumpId = t.id;
+      wbScrollToEl(el, false);
+      wbPulse(el);
+      wbStats.jumps++;
+      return true;
+    }
+    var tl = wbTimeline();
+    if (!tl) return false;
+    // Refresh unitIndex from live fiber right before jumping (older pagination
+    // shifts unit indices as earlier turns prepend).
+    var bridge = wbTimelineBridge();
+    if (bridge) {
+      var fresh = wbExtractBridgeTurns(bridge);
+      for (var i = 0; i < fresh.length; i++) {
+        if (fresh[i].id === t.id) {
+          t.unitIndex = fresh[i].unitIndex;
+          break;
+        }
+      }
+    }
+    wbLastJumpId = t.id;
+    wbStats.jumps++;
+    if (bridge && t.unitIndex != null) {
+      var dispatched = false;
+      if (bridge.scrollToQuery) {
+        try { bridge.scrollToQuery({ rowId: t.id, unitIndex: t.unitIndex }); dispatched = true; } catch (e) {}
+      } else if (bridge.virtualizer && typeof bridge.virtualizer.scrollToIndex === 'function') {
+        try { bridge.virtualizer.scrollToIndex(t.unitIndex, { align: 'start', behavior: 'auto' }); dispatched = true; } catch (e) {}
+      }
+      if (dispatched) {
+        wbWaitVirtualMount(t, dir, seq, 28, wbFinishVirtualJump);
+        return true;
+      }
+    }
+    return wbScrollSearch(t, dir, seq, wbFinishVirtualJump);
   }
 
   function wbJump(delta) {
@@ -362,13 +764,36 @@
     if (!turns.length) return false;
     var idx = wbCurrentIdx(turns);
     if (idx < 0) idx = delta > 0 ? -1 : 0;
+    // Alt+ArrowUp at the top of the currently loaded window while older pages
+    // exist: hydrate full history, then step to the newly discovered turn above.
+    if (delta < 0 && idx <= 0 && wbHistoryState.canLoadOlder) {
+      var anchorId = turns[0].id;
+      wbEnsureFullHistory(false, function () {
+        var nextTurns = wbTurnList();
+        var pos = -1;
+        for (var i = 0; i < nextTurns.length; i++) if (nextTurns[i].id === anchorId) { pos = i; break; }
+        if (pos > 0) wbJumpCore(nextTurns[pos - 1], -1);
+      });
+      return true;
+    }
     var ti = Math.min(turns.length - 1, Math.max(0, idx + delta));
     return wbJumpCore(turns[ti], delta);
   }
   function wbJumpTo(id) {
     var turns = wbTurnList();
-    for (var i = 0; i < turns.length; i++) if (turns[i].id === id) return wbJumpCore(turns[i], 1);
-    return false;
+    var targetIdx = -1;
+    for (var i = 0; i < turns.length; i++) if (turns[i].id === id) { targetIdx = i; break; }
+    if (targetIdx < 0) return false;
+    var t = turns[targetIdx];
+    var dir = 1;
+    var range = wbVisibleRowRange(wbTimeline());
+    if (range) {
+      dir = t.id < range.min ? -1 : 1;
+    } else {
+      var cur = wbCurrentIdx(turns);
+      if (cur >= 0 && targetIdx < cur) dir = -1;
+    }
+    return wbJumpCore(t, dir);
   }
 
   function wbCloseOutline() {
@@ -376,15 +801,35 @@
     if (pop) pop.style.display = 'none';
   }
 
-  function wbRenderList() {
+  function wbOpenOutline() {
+    var pop = document.getElementById('zprism-wb-outline');
+    if (!pop) return false;
+    wbHarvest();
+    if (wbHistoryState.canLoadOlder) wbEnsureFullHistory(false);
+    wbRenderList(true);
+    pop.style.display = 'block';
+    wbPlaceOutline();
+    var curItem = pop.querySelector('.zp-w-item.cur');
+    if (curItem && typeof curItem.scrollIntoView === 'function') {
+      try { curItem.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    }
+    return true;
+  }
+
+  function wbRenderList(resetScroll) {
     var pop = document.getElementById('zprism-wb-outline');
     if (!pop) return;
+    var list = pop.querySelector('#zp-w-list');
+    var prevScroll = (list && !resetScroll) ? list.scrollTop : 0;
     var input = pop.querySelector('#zp-w-filter');
     var filter = input ? String(input.value || '').trim().toLowerCase() : '';
     var turns = wbTurnList();
     var cur = wbCurrentIdx(turns);
     var count = pop.querySelector('#zp-w-count');
-    if (count) count.textContent = '· ' + turns.length + ' turns';
+    if (count) {
+      var suffix = wbHistoryState.loading ? ' · loading…' : (wbHistoryState.canLoadOlder ? '+' : '');
+      count.textContent = '· ' + turns.length + suffix + ' turns';
+    }
     var html = [];
     for (var i = 0; i < turns.length; i++) {
       var t = turns[i];
@@ -396,8 +841,10 @@
         (tip ? ' title="' + wbEsc(tip) + '"' : '') + '>' +
         '<span class="zp-w-n">' + (i + 1) + '</span><span class="zp-w-t">' + wbEsc(txt) + '</span></div>');
     }
-    var list = pop.querySelector('#zp-w-list');
-    if (list) list.innerHTML = html.length ? html.join('') : '<div class="zp-w-empty">no matching turns</div>';
+    if (list) {
+      list.innerHTML = html.length ? html.join('') : '<div class="zp-w-empty">no matching turns</div>';
+      if (!resetScroll && prevScroll > 0) list.scrollTop = prevScroll;
+    }
   }
 
   function wbPlaceOutline() {
@@ -491,7 +938,7 @@
     trig.addEventListener('click', function (e) {
       e.stopPropagation();
       var show = pop.style.display !== 'block';
-      if (show) { wbRenderList(); pop.style.display = 'block'; wbPlaceOutline(); }
+      if (show) wbOpenOutline();
       else pop.style.display = 'none';
     });
     zpAddListener(document, 'pointerdown', function (e) {
@@ -500,7 +947,7 @@
       if (pop.style.display === 'block' && !pop.contains(e.target) && e.target !== trig) pop.style.display = 'none';
     }, true);
     pop.addEventListener('input', function (e) {
-      if (e.target && e.target.id === 'zp-w-filter') wbRenderList();
+      if (e.target && e.target.id === 'zp-w-filter') wbRenderList(true);
     });
     pop.querySelector('#zp-w-list').addEventListener('click', function (e) {
       var item = e.target.closest('.zp-w-item');
@@ -543,6 +990,9 @@
       clearTimeout(wbInitTimer);
       clearTimeout(wbHarvestTimer);
       wbHarvestTimer = 0;
+      wbCancelJump();
+      wbLoadSeq++;
+      if (wbLoadTimer) { clearTimeout(wbLoadTimer); wbLoadTimer = 0; }
       if (wbPlaceRaf) { cancelAnimationFrame(wbPlaceRaf); wbPlaceRaf = 0; }
       if (wbBoundTimeline) {
         try { wbBoundTimeline.removeEventListener('scroll', wbScheduleHarvest); } catch (e) {}
