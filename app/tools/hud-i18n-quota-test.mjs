@@ -6,11 +6,12 @@
 // Usage: node app/tools/hud-i18n-quota-test.mjs
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
+import { OmniGateway } from '../omni.mjs';
 import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -479,6 +480,186 @@ try {
       bootHidden,
     );
     await ev('window.__zprism.show()');
+  }
+
+  // 9. Phase B (v0.14.1): Vial Bezier sparkline + hover crosshair + cache anomaly pill + Omni external open-with
+  {
+    const phaseBDir = mkdtempSync(join(tmpdir(), 'zprism-pb-chrome-'));
+    const fakeApps = join(phaseBDir, 'Apps');
+    const mkCli = (bundle, cli) => {
+      const full = join(fakeApps, bundle, cli);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, '#!/bin/sh\nexit 0\n');
+      chmodSync(full, 0o755);
+    };
+    mkCli('Cursor.app', 'Contents/Resources/app/bin/cursor');
+    mkCli('Visual Studio Code.app', 'Contents/Resources/app/bin/code');
+    mkCli('Zed.app', 'Contents/MacOS/cli');
+    mkCli('Windsurf.app', 'Contents/Resources/app/bin/windsurf');
+    mkCli('IntelliJ IDEA.app', 'Contents/MacOS/idea'); // 5th editor -> capped at 4 in menu
+    mkdirSync(join(fakeApps, 'Ghostty.app', 'Contents'), { recursive: true });
+    const sampleFile = join(phaseBDir, 'demo.ts');
+    writeFileSync(sampleFile, 'export const x = 1;\n');
+    const realSample = realpathSync(sampleFile);
+
+    const spawns = [];
+    const gwPb = new OmniGateway({
+      openWith: {
+        appsDirs: [fakeApps],
+        platform: 'darwin',
+        noCache: true,
+        spawnImpl: (command, args, opts) => {
+          spawns.push({ command, args, opts });
+          return { on() {}, unref() {} };
+        },
+      },
+    });
+    const gwPbInfo = await gwPb.start();
+    try {
+      await ev(`window.__zprism.setContext(${JSON.stringify({
+        sessionId: SID, model: 'GLM-5.4', input: 100000, output: 1200,
+        cacheRead: 0, cacheWrite: 500, tokens: 101200, capacity: 1048576, at: now,
+      })})`);
+      await ev(`window.__zprism.setSpeed(${JSON.stringify({
+        sessionId: SID,
+        sessionAvgTps: 64.0,
+        lastTps: 70.5,
+        lastTtftMs: 900,
+        peakTps: 78.2,
+        recent: [
+          { idx: 1, tps: 55.0, out: 300, ttftMs: 1100, ts: now - 30_000 },
+          { idx: 2, tps: 62.5, out: 400, ttftMs: 850, ts: now - 20_000 },
+          { idx: 3, tps: 78.2, out: 500, ttftMs: 700, ts: now - 10_000 },
+          { idx: 4, tps: 70.5, out: 450, ttftMs: 900, ts: now },
+        ],
+        cacheAnomaly: { kind: 'cleared', prevHit: 82, curHit: 0, gapSec: 42 },
+        sampleCount: 4,
+        subagentTokens: 0,
+        subagentActive: false,
+      })})`);
+      await ev('window.__zprism.setLang("zh"); document.getElementById("zprism-vial").click();');
+      await sleep(80);
+
+      const sparkZh = (await ev(`(function(){
+        var pop = document.getElementById('zprism-vial-pop');
+        var svg = pop.querySelector('#zp-v-spark-svg');
+        var warn = pop.querySelector('#zp-v-cache-warn');
+        var peak = pop.querySelector('[data-zp-metric="peak-tps"] .zp-val');
+        return {
+          hasSvg: !!svg,
+          vb: svg ? svg.getAttribute('viewBox') : null,
+          par: svg ? svg.getAttribute('preserveAspectRatio') : null,
+          hasAvg: !!pop.querySelector('#zp-v-avg-line'),
+          hasLastDot: !!pop.querySelector('.zp-v-lastdot'),
+          peak: peak ? peak.textContent : null,
+          warnText: warn ? warn.textContent : null,
+          warnTitle: warn ? warn.title : null,
+          warnColor: warn ? getComputedStyle(warn).color : null,
+        };
+      })()`)).value;
+      ok(
+        sparkZh.hasSvg && sparkZh.vb === '0 0 240 48' && sparkZh.par === 'xMidYMid meet' &&
+        sparkZh.hasAvg && sparkZh.hasLastDot && sparkZh.peak === '78.2 t/s' &&
+        /82→0%/.test(sparkZh.warnText || '') && /缓存清空 82% → 0% · 间隔 42s/.test(sparkZh.warnTitle || ''),
+        'vial popover renders 240x48 Bezier sparkline, peak TPS, and ZH cache anomaly pill',
+        sparkZh,
+      );
+
+      // Hover crosshair readout with xMidYMid meet coordinate mapping
+      const hoverRes = (await ev(`(function(){
+        var svg = document.getElementById('zp-v-spark-svg');
+        var r = svg.getBoundingClientRect();
+        svg.dispatchEvent(new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: r.left + r.width * 0.66,
+          clientY: r.top + r.height * 0.5,
+        }));
+        var xh = document.getElementById('zp-v-xhair');
+        var info = document.getElementById('zp-v-spark-info');
+        var during = { shown: xh.style.display !== 'none', info: info.textContent };
+        svg.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+        var after = { hidden: xh.style.display === 'none', info: info.textContent };
+        return { during: during, after: after };
+      })()`)).value;
+      ok(
+        hoverRes && hoverRes.during.shown && /#3 · 78\.2 t\/s · 首字 700ms/.test(hoverRes.during.info) &&
+        hoverRes.after.hidden && /近 4 轮/.test(hoverRes.after.info),
+        'sparkline hover crosshair displays #idx / tok/s / TTFT and resets on mouseleave',
+        hoverRes,
+      );
+
+      // < 3 samples hides sparkline
+      await ev(`window.__zprism.setSpeed(${JSON.stringify({
+        sessionId: SID, sessionAvgTps: 64.0, lastTps: 70.5, lastTtftMs: 900,
+        recent: [{ idx: 1, tps: 60, out: 100, ttftMs: 500, ts: now }, { idx: 2, tps: 68, out: 120, ttftMs: 400, ts: now }],
+        cacheAnomaly: null, sampleCount: 2, subagentTokens: 0, subagentActive: false,
+      })})`);
+      const noSpark = (await ev('({ chart: !!document.getElementById("zp-v-spark-svg"), warn: !!document.getElementById("zp-v-cache-warn") })')).value;
+      ok(!noSpark.chart && !noSpark.warn, 'sparkline hidden when recent < 3 and warn hidden when cacheAnomaly is null', noSpark);
+
+      // Omni external open-with integration in Headless Chrome
+      await ev('document.getElementById("zprism-vial-pop").style.display = "none"');
+      await ev(`window.__zprism.omni.setMeta(${JSON.stringify({ baseUrl: gwPbInfo.baseUrl, token: gwPbInfo.token })})`);
+      await waitFor(async () => ((await ev('window.__zprism.omni.apps().length')).value || 0) === 6, 5_000, 50);
+      const appsFromUi = (await ev('window.__zprism.omni.apps()')).value;
+      ok(Array.isArray(appsFromUi) && appsFromUi.length === 6 && appsFromUi[0].id === 'cursor',
+        'boot.js fetches /open-with/apps on omniSetMeta without exposing local paths', appsFromUi);
+
+      await ev(`(function(){
+        var conv = document.querySelector('[data-testid="conversation"]') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'zp-pb-conv' }));
+        conv.setAttribute('data-testid', 'conversation');
+        var p = document.createElement('p');
+        p.id = 'zp-pb-link';
+        p.style.cssText = 'position:fixed;left:320px;top:120px;margin:0;font:14px/1.6 monospace';
+        p.textContent = 'Check ' + ${JSON.stringify(sampleFile)} + ':42:7 please.';
+        conv.appendChild(p);
+        window.__zprism.omni.scan();
+      })()`);
+      await sleep(80);
+      const pt = (await ev(`(function(){
+        var p = document.getElementById('zp-pb-link');
+        var tn = p.firstChild;
+        var idx = tn.nodeValue.indexOf(${JSON.stringify(sampleFile)});
+        var r = document.createRange();
+        r.setStart(tn, idx + 1);
+        r.setEnd(tn, idx + 6);
+        var rc = r.getBoundingClientRect();
+        return { x: Math.round(rc.left + rc.width / 2), y: Math.round(rc.top + rc.height / 2) };
+      })()`)).value;
+      await ev(`document.elementFromPoint(${pt.x}, ${pt.y}).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${pt.x}, clientY: ${pt.y} }))`);
+      await sleep(80);
+      const menuInfo = (await ev(`(function(){
+        var m = document.getElementById('zprism-omni-menu');
+        if (!m) return null;
+        return {
+          hdr: m.querySelector('.zp-omni-hdr')?.textContent || null,
+          labels: Array.from(m.querySelectorAll('.zp-omni-item span:last-child')).map(function (s) { return s.textContent; }),
+        };
+      })()`)).value;
+      ok(
+        menuInfo && menuInfo.hdr === '用外部工具打开' &&
+        menuInfo.labels.some((l) => l === 'Cursor :42:7') &&
+        menuInfo.labels.some((l) => l === 'Ghostty 终端') &&
+        !menuInfo.labels.some((l) => /IntelliJ/.test(l)),
+        'context menu appends compact external-tools group (<=4 editors + 1 terminal) with :line:col',
+        menuInfo,
+      );
+      await ev(`(function(){
+        var rows = document.querySelectorAll('#zprism-omni-menu .zp-omni-item');
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].textContent.indexOf('Cursor :42:7') >= 0) { rows[i].click(); break; }
+        }
+      })()`);
+      const spawned = await waitFor(() => spawns.length === 1, 5_000, 50);
+      ok(
+        spawned && spawns[0].args[0] === '-g' && spawns[0].args[1] === `${realSample}:42:7`,
+        'clicking external editor item invokes POST /open-with with header token and line:col',
+        spawns,
+      );
+    } finally {
+      await gwPb.stop();
+      rmRf(phaseBDir);
+    }
   }
 
   c.close();

@@ -18,6 +18,17 @@ const DEFAULT_USAGE_DB = join(homedir(), '.zcode', 'cli', 'db', 'db.sqlite');
 const DB_IDLE_DEFAULT_MS = 60_000;
 const SPEED_MIN_GEN_MS = 200;
 const SPEED_MAX_GEN_MS = 3_600_000;
+const TAIL_FLUSH_MAX_GEN_MS = 1500;
+const TAIL_FLUSH_MAX_RATIO = 0.06;
+const TAIL_FLUSH_MIN_TOKENS = 500;
+const PEAK_SUSTAINED_MIN_GEN_MS = 3000;
+const PEAK_SUSTAINED_MIN_TOKENS = 100;
+const RECENT_SPEED_LIMIT = 14;
+const CACHE_ANOMALY_MAX_GAP_MS = 180_000;
+const CACHE_ANOMALY_MIN_PREV_READ = 4000;
+const CACHE_ANOMALY_MIN_PREV_RATIO = 0.5;
+const CACHE_ANOMALY_DROP_PP = 0.4;
+const CACHE_ANOMALY_MAX_CUR_RATIO = 0.2;
 const REASONING_OLS_MIN_SAMPLES = 5;
 const REASONING_OLS_SLOPE_THRESHOLD = 2.0; // ms / reasoning_token
 const SUBAGENT_ACTIVE_WINDOW_MS = 30_000;
@@ -257,18 +268,16 @@ function parseResetCards(arr) {
 function summarizeResetCards(items5h, itemsWeek, now) {
   const fh = items5h.filter((c) => c.expireAt == null || c.expireAt > now);
   const wk = itemsWeek.filter((c) => c.expireAt == null || c.expireAt > now);
-  let fiveHourNearestExpireAt = null;
-  let weeklyNearestExpireAt = null;
-  for (const c of fh) {
-    if (c.expireAt != null && (fiveHourNearestExpireAt == null || c.expireAt < fiveHourNearestExpireAt)) {
-      fiveHourNearestExpireAt = c.expireAt;
-    }
-  }
-  for (const c of wk) {
-    if (c.expireAt != null && (weeklyNearestExpireAt == null || c.expireAt < weeklyNearestExpireAt)) {
-      weeklyNearestExpireAt = c.expireAt;
-    }
-  }
+  const fiveHourExpireAts = fh
+    .map((c) => c.expireAt)
+    .filter((ts) => ts != null)
+    .sort((a, b) => a - b);
+  const weeklyExpireAts = wk
+    .map((c) => c.expireAt)
+    .filter((ts) => ts != null)
+    .sort((a, b) => a - b);
+  const fiveHourNearestExpireAt = fiveHourExpireAts.length ? fiveHourExpireAts[0] : null;
+  const weeklyNearestExpireAt = weeklyExpireAts.length ? weeklyExpireAts[0] : null;
   let nearestExpireAt = null;
   if (fiveHourNearestExpireAt != null && weeklyNearestExpireAt != null) {
     nearestExpireAt = Math.min(fiveHourNearestExpireAt, weeklyNearestExpireAt);
@@ -282,6 +291,8 @@ function summarizeResetCards(items5h, itemsWeek, now) {
     nearestExpireAt,
     fiveHourNearestExpireAt,
     weeklyNearestExpireAt,
+    fiveHourExpireAts,
+    weeklyExpireAts,
   };
 }
 
@@ -999,21 +1010,109 @@ function computeSubagentActive(lastSubagentAt, runningCount, now) {
   return false;
 }
 
+function emptySpeedSnapshot(sessionId = null) {
+  return {
+    sessionId,
+    sessionAvgTps: null,
+    lastTps: null,
+    lastTtftMs: null,
+    peakTps: null,
+    recent: [],
+    cacheAnomaly: null,
+    sampleCount: 0,
+    subagentTokens: 0,
+    subagentActive: false,
+  };
+}
+
+function cloneSpeedValue(v, subagentActive) {
+  return {
+    ...v,
+    recent: v.recent.map((pt) => ({ ...pt })),
+    cacheAnomaly: v.cacheAnomaly ? { ...v.cacheAnomaly } : null,
+    subagentActive,
+  };
+}
+
+/* Detect buffered tail-flush bursts where the provider buffers output and emits
+ * all tokens at the very end (<1.5s generation window, <6% of total request
+ * duration, >=500 output tokens), preventing fake multi-thousand TPS spikes. */
+export function isBufferedTailFlush(genMs, fullMs, outputTokens) {
+  return (
+    Number.isFinite(genMs) &&
+    Number.isFinite(fullMs) &&
+    Number.isFinite(outputTokens) &&
+    genMs >= 0 &&
+    genMs < TAIL_FLUSH_MAX_GEN_MS &&
+    fullMs > 0 &&
+    genMs / fullMs < TAIL_FLUSH_MAX_RATIO &&
+    outputTokens >= TAIL_FLUSH_MIN_TOKENS
+  );
+}
+
+function quantileSorted(sorted, q) {
+  const n = sorted.length;
+  if (n === 0) return null;
+  if (n === 1) return sorted[0];
+  const pos = (n - 1) * q;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+function computeRobustPeakTps(samples) {
+  if (!samples.length) return null;
+  const sustained = samples.filter(
+    (s) => s.genMs >= PEAK_SUSTAINED_MIN_GEN_MS && s.out >= PEAK_SUSTAINED_MIN_TOKENS,
+  );
+  const pool = (sustained.length > 0 ? sustained : samples).map((s) => s.out / (s.genMs / 1000));
+  if (!pool.length) return null;
+  const sorted = pool.slice().sort((a, b) => a - b);
+  if (sorted.length < 4) return round1(sorted[sorted.length - 1]);
+  const q1 = quantileSorted(sorted, 0.25);
+  const q3 = quantileSorted(sorted, 0.75);
+  const iqr = Math.max(0, q3 - q1);
+  const fence = Math.max(q3 + 1.5 * iqr, q3 * 1.25);
+  const inliers = sorted.filter((v) => v <= fence);
+  const best = inliers.length ? inliers[inliers.length - 1] : sorted[sorted.length - 1];
+  return round1(best);
+}
+
+function detectCacheAnomaly(samples) {
+  if (samples.length < 2) return null;
+  const cur = samples[samples.length - 1];
+  const prev = samples[samples.length - 2];
+  if (!cur.modelId || prev.modelId !== cur.modelId) return null;
+  if (cur.compactEpoch !== prev.compactEpoch) return null;
+  if (prev.completedAt == null || cur.startedAt == null) return null;
+  const gapMs = cur.startedAt - prev.completedAt;
+  if (!Number.isFinite(gapMs) || gapMs < 0 || gapMs > CACHE_ANOMALY_MAX_GAP_MS) return null;
+  if (prev.cacheRead < CACHE_ANOMALY_MIN_PREV_READ || prev.inputTokens <= 0 || cur.inputTokens <= 0) {
+    return null;
+  }
+  const prevRatio = Math.min(1, Math.max(0, prev.cacheRead / prev.inputTokens));
+  if (prevRatio < CACHE_ANOMALY_MIN_PREV_RATIO) return null;
+  const curRatio = Math.min(1, Math.max(0, cur.cacheRead / cur.inputTokens));
+  const prevHit = Math.round(prevRatio * 100);
+  const curHit = Math.round(curRatio * 100);
+  const gapSec = Math.round(gapMs / 1000);
+  if (cur.cacheRead === 0) {
+    return { kind: 'cleared', prevHit, curHit: 0, gapSec };
+  }
+  if (prevRatio - curRatio >= CACHE_ANOMALY_DROP_PP && curRatio < CACHE_ANOMALY_MAX_CUR_RATIO) {
+    return { kind: 'dropped', prevHit, curHit, gapSec };
+  }
+  return null;
+}
+
 export function fetchSpeed(sessionId = null, opts = null) {
   try {
     return fetchSpeedQuery(sessionId, opts);
   } catch {
     // module contract: failures are returned, never thrown — same shape the
     // no-session path below returns
-    return {
-      sessionId: sessionId || null,
-      sessionAvgTps: null,
-      lastTps: null,
-      lastTtftMs: null,
-      sampleCount: 0,
-      subagentTokens: 0,
-      subagentActive: false,
-    };
+    return emptySpeedSnapshot(sessionId || null);
   }
 }
 
@@ -1027,17 +1126,7 @@ function fetchSpeedQuery(sessionId, opts = null) {
       : (opts && typeof opts.watermark === 'string' ? opts.watermark : readWatermark(db, dbPath));
   // explicit session id (UI-focused pane) wins; else legacy presence/global pick
   const sid = sessionId || resolveActiveSessionId(db);
-  if (!sid) {
-    return {
-      sessionId: null,
-      sessionAvgTps: null,
-      lastTps: null,
-      lastTtftMs: null,
-      sampleCount: 0,
-      subagentTokens: 0,
-      subagentActive: false,
-    };
-  }
+  if (!sid) return emptySpeedSnapshot(null);
   if (
     _speedCache &&
     _speedCache.dbPath === dbPath &&
@@ -1046,55 +1135,96 @@ function fetchSpeedQuery(sessionId, opts = null) {
   ) {
     _stats.speedCacheHits++;
     const subagentActive = computeSubagentActive(_speedCache.lastSubagentAt, _speedCache.runningCount, now);
-    return { ..._speedCache.value, subagentActive };
+    return cloneSpeedValue(_speedCache.value, subagentActive);
   }
 
   const rows = db.prepare(
-    `SELECT provider_id AS providerId,
+    `SELECT query_source AS querySource,
+            provider_id AS providerId,
+            model_id AS modelId,
             started_at AS startedAt,
             first_token_at AS firstTokenAt,
             completed_at AS completedAt,
             time_to_first_token_ms AS ttftMs,
+            input_tokens AS inputTokens,
             output_tokens AS outputTokens,
-            reasoning_tokens AS reasoningTokens
+            reasoning_tokens AS reasoningTokens,
+            cache_read_input_tokens AS cacheRead
        FROM model_usage
       WHERE session_id = ?
         AND status = 'completed'
-        AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')
+        AND (query_source IN ('main_turn', 'compact') OR query_source IS NULL OR query_source = '')
       ORDER BY started_at ASC, rowid ASC`,
   ).all(sid);
 
   let totalOut = 0;
   let totalGenMs = 0;
-  let sampleCount = 0;
-  let lastSample = null;
+  let compactEpoch = 0;
+  const samples = [];
 
   for (const r of rows) {
+    if (r.querySource === 'compact') {
+      compactEpoch++;
+      continue;
+    }
     const out = Number(r.outputTokens || 0);
     if (out <= 0 || r.completedAt == null) continue;
+    const completedAt = Number(r.completedAt);
+    const startedAt = r.startedAt != null ? Number(r.startedAt) : null;
+    const firstTokenAt = r.firstTokenAt != null ? Number(r.firstTokenAt) : null;
     const reasoning = Number(r.reasoningTokens || 0);
     let genMs = null;
     if (reasoning <= 0) {
-      if (r.firstTokenAt != null) genMs = Number(r.completedAt) - Number(r.firstTokenAt);
+      if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
     } else if (providerFirstChunkImmediate(db, r.providerId, dbPath, watermark)) {
-      if (r.firstTokenAt != null) genMs = Number(r.completedAt) - Number(r.firstTokenAt);
-    } else if (r.startedAt != null) {
-      genMs = Number(r.completedAt) - Number(r.startedAt);
+      if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
+    } else if (startedAt != null) {
+      genMs = completedAt - startedAt;
     }
-    if (genMs == null || !Number.isFinite(genMs) || genMs < SPEED_MIN_GEN_MS || genMs >= SPEED_MAX_GEN_MS) {
+    if (genMs == null || !Number.isFinite(genMs) || genMs < 0) {
+      continue;
+    }
+    const fullMs = startedAt != null ? completedAt - startedAt : null;
+    if (fullMs != null && isBufferedTailFlush(genMs, fullMs, out)) {
+      genMs = fullMs;
+    }
+    if (genMs < SPEED_MIN_GEN_MS || genMs >= SPEED_MAX_GEN_MS) {
       continue;
     }
     let ttftMs = null;
     if (r.ttftMs != null && Number.isFinite(Number(r.ttftMs)) && Number(r.ttftMs) >= 0) {
       ttftMs = Math.round(Number(r.ttftMs));
-    } else if (r.firstTokenAt != null && r.startedAt != null && Number(r.firstTokenAt) >= Number(r.startedAt)) {
-      ttftMs = Math.round(Number(r.firstTokenAt) - Number(r.startedAt));
+    } else if (firstTokenAt != null && startedAt != null && firstTokenAt >= startedAt) {
+      ttftMs = Math.round(firstTokenAt - startedAt);
     }
     totalOut += out;
     totalGenMs += genMs;
-    sampleCount++;
-    lastSample = { out, genMs, ttftMs };
+    samples.push({
+      idx: samples.length + 1,
+      out,
+      genMs,
+      ttftMs,
+      tps: round1(out / (genMs / 1000)),
+      startedAt,
+      completedAt,
+      modelId: typeof r.modelId === 'string' ? r.modelId : '',
+      inputTokens: Number(r.inputTokens || 0),
+      cacheRead: Number(r.cacheRead || 0),
+      compactEpoch,
+    });
   }
+
+  const sampleCount = samples.length;
+  const lastSample = sampleCount > 0 ? samples[sampleCount - 1] : null;
+  const peakTps = computeRobustPeakTps(samples);
+  const recent = samples.slice(-RECENT_SPEED_LIMIT).map((s) => ({
+    idx: s.idx,
+    tps: s.tps,
+    out: s.out,
+    ttftMs: s.ttftMs,
+    ts: s.completedAt,
+  }));
+  const cacheAnomaly = detectCacheAnomaly(samples);
 
   let subagentTokens = 0;
   let lastSubagentAt = null;
@@ -1145,12 +1275,15 @@ function fetchSpeedQuery(sessionId, opts = null) {
   const value = {
     sessionId: sid,
     sessionAvgTps: sampleCount > 0 ? round1(totalOut / (totalGenMs / 1000)) : null,
-    lastTps: lastSample ? round1(lastSample.out / (lastSample.genMs / 1000)) : null,
+    lastTps: lastSample ? lastSample.tps : null,
     lastTtftMs: lastSample ? lastSample.ttftMs : null,
+    peakTps,
+    recent,
+    cacheAnomaly,
     sampleCount,
     subagentTokens,
     subagentActive,
   };
   _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt, runningCount };
-  return { ...value };
+  return cloneSpeedValue(value, subagentActive);
 }

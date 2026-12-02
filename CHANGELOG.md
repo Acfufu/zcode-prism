@@ -14,6 +14,22 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.14.1] - 2026-12-02
+
+### 新增与加固 — Phase B：Omni 外部编辑器精确跳行 + 数据面速度防失真 / 掉缓存异常 / 吞吐折线图
+
+- **Omni 外部编辑器与终端精确跳行（[app/omni.mjs](app/omni.mjs) `OMNI_GATEWAY_VERSION = '0.10.0'`、[app/payload/boot.js](app/payload/boot.js) `PRISM_VERSION = '0.14.1'`、[SECURITY.md](SECURITY.md)）**：
+  1. 新增只读白名单发现 `discoverOpenWithApps()`（60s 缓存，扫描 `/Applications`、`~/Applications` 及内置 `Terminal.app` 路径，涵盖 VS Code / VS Code Insiders / Cursor / Windsurf / Trae / Zed / Sublime Text / JetBrains 全家桶 / Android Studio / Xcode 及 iTerm / Ghostty / Warp / WezTerm / Kitty / Alacritty / Terminal）；`GET /open-with/apps` 仅返回 `{ id, label, kind }`，绝不暴露本机可执行路径。
+  2. 新增 `POST /open-with`（`{ path, appId, line?, column? }`）：**强制 `X-ZPrism-Token` 请求头鉴权且拒绝 URL `?token=` 查询参数**；经 `vetFile()` / 目录目标 `isSensitivePath` + `realpath` 复检 + `isDirectory` 防穿越；`appId` 严格匹配实时白名单、`line`/`column` 仅接受 `1..1_000_000` 正整数；服务端自行拼装参数并以 `spawn(..., { detached: true, stdio: 'ignore', shell: false })` 派生后 `.unref()`。同步更新 [SECURITY.md](SECURITY.md) 安全边界说明。
+  3. `boot.js` 右键菜单对文件链接追加紧凑「用外部工具打开」分组（优先前 4 个编辑器 + 1 个终端，未检出时静默省略），`omniPeelToken()` 提取 `:L:C` 列号透传；修复 `#zprism-omni-menu` 展开时被同置顶 HUD 遮挡的层级问题。
+- **数据面速度防失真与掉缓存异常（[app/data.mjs](app/data.mjs)）**：
+  - 导出 `isBufferedTailFlush(genMs, fullMs, outputTokens)`：识别 `genMs < 1500 && fullMs > 0 && (genMs / fullMs) < 0.06 && outputTokens >= 500` 的缓冲尾包冲刷，回退采用 `fullMs` 参与 `lastTps` 与加权 `sessionAvgTps`。
+  - `fetchSpeed()` 向后兼容扩展 `peakTps`（`genMs >= 3000 && outputTokens >= 100` 持续流式样本经 `max(Q3 + 1.5*IQR, Q3 * 1.25)` 去离群峰值，无持续样本时回退全体有效样本）、`recent`（最近最多 14 次有效主对话 `[{ idx, tps, out, ttftMs, ts }]`）与 `cacheAnomaly`（同模型 `0 <= gapMs <= 180_000`、跨 `compact` 豁免、上轮 `cacheRead >= 4000` 且命中率 `>= 50%` 时检测 `cleared` / `dropped`）。
+- **试管 Popover 微型吞吐折线图与告警胶囊（[app/payload/boot.js](app/payload/boot.js)）**：
+  - `recent.length >= 3` 时渲染 240×48px 原生 SVG 贝塞尔面积折线图（均值虚线、末点光晕、hover 十字准线与 `xMidYMid meet` 坐标校正读数 `#idx · tok/s · TTFT`）及 `peak speed` / `稳健峰值` 行；`cacheAnomaly` 非空时于缓存读数行右侧挂 `--color-warning` 告警胶囊与悬停拆解。全部配色严格走 `--color-*` 语义变量（色值棘轮维持 `boot.js: 28`）。
+- **验证与测试**：
+  - 扩展 [data-plane-test.mjs](app/tools/data-plane-test.mjs)（`105/105`）、[omni-gateway-test.mjs](app/tools/omni-gateway-test.mjs)（`107/107`）、[hud-i18n-quota-test.mjs](app/tools/hud-i18n-quota-test.mjs)（`26/26`）、[thought-gateway-test.mjs](app/tools/thought-gateway-test.mjs)（`96/96`）及活体 [uitest-v10.mjs](app/tools/uitest-v10.mjs)（`18/18`）、[uitest-v05.mjs](app/tools/uitest-v05.mjs)（`27/27`）；[static-ratchet-test.mjs](app/tools/static-ratchet-test.mjs) `45/45`（色值基线 `28 / 0 / 133` 不变）；活体 `launchctl kickstart` 零重启热升级（含同版本跨指纹热更新 `0.14.1#2ea69f36 → 0.14.1#77455158`，ZCode `<zcode_pid>` 不变）。
+
 ## [0.14.0] - 2026-12-02
 
 ### 新增与加固 — Phase A：思考翻译引擎质变 + 热升级指纹 / WebGL 显式释放 / 原子写盘 / 隐藏态降耗

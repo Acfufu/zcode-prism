@@ -6,7 +6,8 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
 
 | 版本 | 支持状态 |
 | :--- | :--- |
-| 0.11.x | ✅ 支持 |
+| 0.14.x | ✅ 支持 |
+| 0.11.x – 0.13.x | ✅ 支持 |
 | 0.8.x – 0.10.x | ✅ 支持 |
 | < 0.8 | ❌ 请升级 |
 
@@ -22,6 +23,11 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
 - CDP 仅 loopback，`--remote-debugging-port=0` 随机端口；daemon 只 attach 自己管辖实例；
 - 激活需显式确认弹窗一次；daemon paused 出厂，`prismctl resume` 才触碰 app；
 - Omni 网关仅监听 `127.0.0.1`，32 字节令牌 constant-time 校验 + `Host` 钉死；敏感路径（`.ssh` / `.aws` / 密钥类）硬拦截，`realpath` 复检防穿越；检视台页带严格 CSP；
+- **白名单本地编辑器与终端唤起（`GET /open-with/apps`、`POST /open-with`，v0.14.1）**：
+  - 仅扫描 macOS 静态白名单目录（`/Applications`、`~/Applications` 及内置 `Terminal.app` 路径），`GET /open-with/apps` 只返回 `{ id, label, kind }`，绝不向前端暴露本机可执行路径；
+  - `POST /open-with` **强制 `X-ZPrism-Token` 请求头鉴权**，显式拒绝 URL `?token=` 查询参数，杜绝超链接或页面导航误触发外部程序；
+  - 目标路径必经 `vetFile()`（或目录目标的敏感路径 + `realpath` 复检 + `isDirectory` 校验），`appId` 必须命中实时白名单，`line`/`column` 仅接受 `1..1_000_000` 正整数；
+  - 命令行参数完全由服务端构造，以 `spawn(command, args, { detached: true, stdio: 'ignore', shell: false })` 派生且不经 shell 解释。
 - relaunch 仅温和 TERM「打开文件落在管辖目录」的实例，TERM 前 pid 复检，永不 force-kill；
 - 凭据零落盘：遥测读取的 API key 只存在于宿主自有配置文件，本项目不存储、不转发、不上报任何凭据或用量数据——所有数据面请求都发往官方接口。
 

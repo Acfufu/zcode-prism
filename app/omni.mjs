@@ -3,6 +3,7 @@
 // metadata, HTTP Range streaming, and the workbench page. Local-only tool:
 // every request must carry the token, every path must resolve to a regular
 // local file outside the sensitive-path guard lists. No external deps.
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { translateText, MAX_INFLIGHT } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const OMNI_GATEWAY_VERSION = '0.9.0';
+export const OMNI_GATEWAY_VERSION = '0.10.0';
 
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
@@ -117,6 +118,8 @@ function isSensitivePath(absPath) {
   const ext = path.extname(base);
   if (SENSITIVE_NAMES.has(base)) return true;
   if (SENSITIVE_EXTS.has(ext)) return true;
+  const norm = segs.join('/').toLowerCase();
+  if (norm.includes('/.config/gcloud/') || norm.endsWith('/.config/gcloud')) return true;
   return segs.some((seg) => SENSITIVE_DIR_SEGS.has(seg.toLowerCase()));
 }
 
@@ -143,6 +146,169 @@ async function vetFile(absPath) {
   const st = await fs.promises.stat(real).catch(() => null);
   if (!st || !st.isFile()) { const e = new Error('Not a regular file'); e.statusCode = 400; throw e; }
   return { real, st };
+}
+
+/* Vet an /open-with target path: files go through vetFile(), and directory
+ * targets re-run sensitive-path + realpath containment + isDirectory(). */
+async function vetOpenWithTarget(rawInput) {
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
+    const e = new Error('Missing path'); e.statusCode = 400; throw e;
+  }
+  if (isRemoteSharePath(rawInput)) {
+    const e = new Error('Remote share path blocked'); e.statusCode = 403; throw e;
+  }
+  const abs = stripPathDecorations(rawInput);
+  try {
+    const vetted = await vetFile(abs);
+    return { real: vetted.real, st: vetted.st, isDir: false };
+  } catch (err) {
+    if (!(err && err.statusCode === 400 && err.message === 'Not a regular file')) {
+      throw err;
+    }
+  }
+  if (isSensitivePath(abs)) {
+    const e = new Error('Sensitive path blocked'); e.statusCode = 403; throw e;
+  }
+  let real;
+  try {
+    real = await fs.promises.realpath(abs);
+  } catch {
+    const e = new Error('Path not found'); e.statusCode = 404; throw e;
+  }
+  if (isSensitivePath(real)) {
+    const e = new Error('Sensitive path blocked'); e.statusCode = 403; throw e;
+  }
+  const st = await fs.promises.stat(real).catch(() => null);
+  if (!st || !st.isDirectory()) {
+    const e = new Error('Not a regular file or directory'); e.statusCode = 400; throw e;
+  }
+  return { real, st, isDir: true };
+}
+
+/* ---- macOS external editor / terminal whitelist discovery (v0.14.1) ---- */
+const OPEN_WITH_CACHE_TTL_MS = 60_000;
+const OPEN_WITH_MAX_LINE = 1_000_000;
+const OPEN_WITH_APPS = [
+  { id: 'cursor', label: 'Cursor', kind: 'editor', style: 'vscode', bundles: ['Cursor.app'], clis: ['Contents/Resources/app/bin/cursor'] },
+  { id: 'vscode', label: 'VS Code', kind: 'editor', style: 'vscode', bundles: ['Visual Studio Code.app'], clis: ['Contents/Resources/app/bin/code'] },
+  { id: 'vscode-insiders', label: 'VS Code Insiders', kind: 'editor', style: 'vscode', bundles: ['Visual Studio Code - Insiders.app'], clis: ['Contents/Resources/app/bin/code', 'Contents/Resources/app/bin/code-insiders'] },
+  { id: 'windsurf', label: 'Windsurf', kind: 'editor', style: 'vscode', bundles: ['Windsurf.app'], clis: ['Contents/Resources/app/bin/windsurf'] },
+  { id: 'trae', label: 'Trae', kind: 'editor', style: 'vscode', bundles: ['Trae.app'], clis: ['Contents/Resources/app/bin/trae'] },
+  { id: 'zed', label: 'Zed', kind: 'editor', style: 'colon', bundles: ['Zed.app'], clis: ['Contents/MacOS/cli'] },
+  { id: 'sublime', label: 'Sublime Text', kind: 'editor', style: 'colon', bundles: ['Sublime Text.app'], clis: ['Contents/SharedSupport/bin/subl'] },
+  { id: 'idea', label: 'IntelliJ IDEA', kind: 'editor', style: 'jetbrains', bundles: ['IntelliJ IDEA.app', 'IntelliJ IDEA CE.app', 'IntelliJ IDEA Ultimate.app'], clis: ['Contents/MacOS/idea'] },
+  { id: 'pycharm', label: 'PyCharm', kind: 'editor', style: 'jetbrains', bundles: ['PyCharm.app', 'PyCharm CE.app', 'PyCharm Professional.app'], clis: ['Contents/MacOS/pycharm'] },
+  { id: 'webstorm', label: 'WebStorm', kind: 'editor', style: 'jetbrains', bundles: ['WebStorm.app'], clis: ['Contents/MacOS/webstorm'] },
+  { id: 'goland', label: 'GoLand', kind: 'editor', style: 'jetbrains', bundles: ['GoLand.app'], clis: ['Contents/MacOS/goland'] },
+  { id: 'rider', label: 'Rider', kind: 'editor', style: 'jetbrains', bundles: ['Rider.app'], clis: ['Contents/MacOS/rider'] },
+  { id: 'clion', label: 'CLion', kind: 'editor', style: 'jetbrains', bundles: ['CLion.app'], clis: ['Contents/MacOS/clion'] },
+  { id: 'android-studio', label: 'Android Studio', kind: 'editor', style: 'jetbrains', bundles: ['Android Studio.app'], clis: ['Contents/MacOS/studio'] },
+  { id: 'xcode', label: 'Xcode', kind: 'editor', style: 'open-a', bundles: ['Xcode.app'], clis: [] },
+  { id: 'iterm', label: 'iTerm', kind: 'terminal', style: 'terminal', bundles: ['iTerm.app'], clis: [] },
+  { id: 'ghostty', label: 'Ghostty', kind: 'terminal', style: 'terminal', bundles: ['Ghostty.app'], clis: [] },
+  { id: 'warp', label: 'Warp', kind: 'terminal', style: 'terminal', bundles: ['Warp.app'], clis: [] },
+  { id: 'wezterm', label: 'WezTerm', kind: 'terminal', style: 'terminal', bundles: ['WezTerm.app'], clis: [] },
+  { id: 'kitty', label: 'Kitty', kind: 'terminal', style: 'terminal', bundles: ['kitty.app', 'Kitty.app'], clis: [] },
+  { id: 'alacritty', label: 'Alacritty', kind: 'terminal', style: 'terminal', bundles: ['Alacritty.app'], clis: [] },
+  { id: 'terminal', label: 'Terminal', kind: 'terminal', style: 'terminal', bundles: ['Terminal.app'], clis: [], extraDirs: ['/System/Applications/Utilities', '/Applications/Utilities'] },
+];
+
+let _openWithCache = { key: '', at: 0, entries: [] };
+
+export function clearOpenWithCache() {
+  _openWithCache = { key: '', at: 0, entries: [] };
+}
+
+function resolveOpenWithEntries(opts = {}) {
+  const platform = opts.platform || process.platform;
+  if (platform !== 'darwin') return [];
+  const customDirs = Array.isArray(opts.appsDirs) ? opts.appsDirs : null;
+  const baseDirs = customDirs || ['/Applications', path.join(homedir(), 'Applications')];
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  const key = `${platform}\0${baseDirs.join('\0')}\0${customDirs ? '0' : '1'}`;
+  if (!opts.noCache && _openWithCache.key === key && now - _openWithCache.at < OPEN_WITH_CACHE_TTL_MS) {
+    return _openWithCache.entries;
+  }
+  const entries = [];
+  for (const spec of OPEN_WITH_APPS) {
+    const dirs = customDirs || (spec.extraDirs ? [...baseDirs, ...spec.extraDirs] : baseDirs);
+    let found = null;
+    for (const dir of dirs) {
+      for (const bundle of spec.bundles) {
+        const bundlePath = path.join(dir, bundle);
+        let st;
+        try { st = fs.statSync(bundlePath); } catch { continue; }
+        if (!st || !st.isDirectory()) continue;
+        if (spec.clis.length === 0) {
+          found = { id: spec.id, label: spec.label, kind: spec.kind, style: spec.style, bundlePath, cliPath: null };
+          break;
+        }
+        for (const relCli of spec.clis) {
+          const cliPath = path.join(bundlePath, relCli);
+          let cst;
+          try { cst = fs.statSync(cliPath); } catch { continue; }
+          if (cst && cst.isFile() && (cst.mode & 0o111) !== 0) {
+            found = { id: spec.id, label: spec.label, kind: spec.kind, style: spec.style, bundlePath, cliPath };
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (found) break;
+    }
+    if (found) entries.push(found);
+  }
+  _openWithCache = { key, at: now, entries };
+  return entries;
+}
+
+export function discoverOpenWithApps(opts = {}) {
+  return resolveOpenWithEntries(opts).map(({ id, label, kind }) => ({ id, label, kind }));
+}
+
+function parseOptionalPosInt(val, name) {
+  if (val === undefined || val === null) return null;
+  if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > OPEN_WITH_MAX_LINE) {
+    const e = new Error(`Invalid ${name}`);
+    e.statusCode = 400;
+    throw e;
+  }
+  return val;
+}
+
+function buildOpenWithLaunch(entry, realTarget, isDir, line, column) {
+  if (entry.kind === 'terminal') {
+    const targetDir = isDir ? realTarget : path.dirname(realTarget);
+    if (isSensitivePath(targetDir)) {
+      const e = new Error('Sensitive directory blocked');
+      e.statusCode = 403;
+      throw e;
+    }
+    return { command: '/usr/bin/open', args: ['-a', entry.bundlePath, targetDir] };
+  }
+  if (entry.style === 'open-a') {
+    return { command: '/usr/bin/open', args: ['-a', entry.bundlePath, realTarget] };
+  }
+  if (entry.style === 'vscode') {
+    if (isDir || line == null) return { command: entry.cliPath, args: [realTarget] };
+    const loc = column != null ? `${realTarget}:${line}:${column}` : `${realTarget}:${line}`;
+    return { command: entry.cliPath, args: ['-g', loc] };
+  }
+  if (entry.style === 'colon') {
+    if (isDir || line == null) return { command: entry.cliPath, args: [realTarget] };
+    const loc = column != null ? `${realTarget}:${line}:${column}` : `${realTarget}:${line}`;
+    return { command: entry.cliPath, args: [loc] };
+  }
+  if (entry.style === 'jetbrains') {
+    if (isDir || line == null) return { command: entry.cliPath, args: [realTarget] };
+    const args = ['--line', String(line)];
+    if (column != null) args.push('--column', String(column));
+    args.push(realTarget);
+    return { command: entry.cliPath, args };
+  }
+  const e = new Error('Unsupported app style');
+  e.statusCode = 400;
+  throw e;
 }
 
 /* Trim a trailing incomplete UTF-8 sequence so sliced text never ends in
@@ -281,7 +447,7 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, translate, sessionProvider } = {}) {
+  constructor({ workbenchRenderer, translate, sessionProvider, openWith } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     this.srv = null;
     this.port = 0;
@@ -298,6 +464,9 @@ export class OmniGateway {
      * engines); production omits it and the engines use globalThis.fetch.
      * null → POST /api/translate answers 403 (feature off). */
     this.translate = translate || null;
+    /* external editor/terminal whitelist launcher (v0.14.1): false → 403;
+     * { appsDirs?, platform?, spawnImpl?, noCache? } test seams in tests. */
+    this.openWith = openWith === false ? false : (openWith && typeof openWith === 'object' ? openWith : {});
     this.thoughtInflight = 0;
     this.thoughtStats = { served: 0, errors: 0, busy: 0 };
     this.sandboxes = new Map(); // id → { id, tok, root, at } — live HTML preview jails
@@ -351,6 +520,11 @@ export class OmniGateway {
     return tokenEquals(this.token, h || q);
   }
 
+  _headerAuthed(req) {
+    const h = String(req.headers['x-zprism-token'] || '').trim();
+    return tokenEquals(this.token, h);
+  }
+
   _json(res, code, obj, extra = {}) {
     if (res.headersSent) return;
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
@@ -401,12 +575,20 @@ export class OmniGateway {
       if (rawRoute.startsWith('/sandbox/')) {
         return await this._sandbox(req, res, url, rawRoute);
       }
+      const route = url.pathname;
+      // POST /open-with strictly enforces X-ZPrism-Token header auth and rejects
+      // query-carried tokens so hyperlinks or navigation can never trigger it.
+      if (route === '/open-with') {
+        if (!this._headerAuthed(req) || url.searchParams.has('token')) {
+          return this._json(res, 401, { ok: false, error: 'Unauthorized' });
+        }
+        if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+        return await this._openWith(req, res);
+      }
       if (!this._authed(req, url)) {
         return this._json(res, 401, { ok: false, error: 'Unauthorized' });
       }
 
-      const route = url.pathname;
-      // the one POST route (thought subtitles); everything else stays GET/HEAD
       if (route === '/api/translate') {
         if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
         return await this._apiTranslate(req, res);
@@ -419,6 +601,9 @@ export class OmniGateway {
         return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION });
       }
 
+      if (route === '/open-with/apps') {
+        return this._openWithApps(req, res);
+      }
       if (route === '/session') {
         return await this._session(req, res, url);
       }
@@ -492,6 +677,68 @@ export class OmniGateway {
     } finally {
       this.thoughtInflight--;
     }
+  }
+
+  _discoverOpenWithEntries() {
+    if (this.openWith === false) return [];
+    const opts = {};
+    if (this.openWith.appsDirs) opts.appsDirs = this.openWith.appsDirs;
+    if (this.openWith.platform) opts.platform = this.openWith.platform;
+    if (this.openWith.noCache) opts.noCache = true;
+    return resolveOpenWithEntries(opts);
+  }
+
+  _openWithApps(req, res) {
+    if (this.openWith === false) {
+      return this._json(res, 403, { ok: false, error: 'Open-with disabled' });
+    }
+    const apps = this._discoverOpenWithEntries().map(({ id, label, kind }) => ({ id, label, kind }));
+    return this._json(res, 200, { ok: true, apps });
+  }
+
+  async _openWith(req, res) {
+    if (this.openWith === false) {
+      return this._json(res, 403, { ok: false, error: 'Open-with disabled' });
+    }
+    let body;
+    try {
+      body = JSON.parse(await this._readBody(req, 16 * 1024) || '{}');
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: 'Bad JSON body' });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return this._json(res, 400, { ok: false, error: 'Bad JSON body' });
+    }
+    const appId = typeof body.appId === 'string' ? body.appId.trim() : '';
+    if (!appId) {
+      return this._json(res, 400, { ok: false, error: 'Missing appId' });
+    }
+    const entry = this._discoverOpenWithEntries().find((a) => a.id === appId);
+    if (!entry) {
+      return this._json(res, 400, { ok: false, error: 'Unknown or unavailable appId' });
+    }
+    const line = parseOptionalPosInt(body.line, 'line');
+    const column = parseOptionalPosInt(body.column, 'column');
+    if (column !== null && line === null) {
+      return this._json(res, 400, { ok: false, error: 'column requires line' });
+    }
+    const target = await vetOpenWithTarget(body.path);
+    const { command, args } = buildOpenWithLaunch(entry, target.real, target.isDir, line, column);
+    const spawnFn = this.openWith.spawnImpl || spawn;
+    try {
+      const child = spawnFn(command, args, { detached: true, stdio: 'ignore', shell: false });
+      if (child && typeof child.on === 'function') child.on('error', () => {});
+      if (child && typeof child.unref === 'function') child.unref();
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Launch failed' });
+    }
+    return this._json(res, 200, {
+      ok: true,
+      appId: entry.id,
+      kind: entry.kind,
+      line: target.isDir ? null : line,
+      column: target.isDir ? null : column,
+    });
   }
 
   /* GET /session?sessionId=sess_… — per-session telemetry snapshot for the

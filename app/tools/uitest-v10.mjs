@@ -178,6 +178,53 @@ try {
     const ok2 = r2.value && r2.value.hasDot === false && r2.value.subVal === '42.8K';
     check('setSpeed() clears active dot while preserving subagent total', !!ok2, JSON.stringify(r2.value ?? r2.error));
 
+    // Phase B.2: 240x48 Bezier sparkline + hover crosshair + peakTps + cacheAnomaly warning pill
+    const nowTs = Date.now();
+    await ev(`window.__zprism.setSpeed(${JSON.stringify({
+      ...WITH_SUB_ACTIVE,
+      subagentActive: false,
+      peakTps: 81.4,
+      recent: [
+        { idx: 1, tps: 54.2, out: 320, ttftMs: 920, ts: nowTs - 40_000 },
+        { idx: 2, tps: 68.4, out: 410, ttftMs: 810, ts: nowTs - 30_000 },
+        { idx: 3, tps: 81.4, out: 540, ttftMs: 650, ts: nowTs - 20_000 },
+        { idx: 4, tps: 72.1, out: 480, ttftMs: 450, ts: nowTs },
+      ],
+      cacheAnomaly: { kind: 'cleared', prevHit: 82, curHit: 0, gapSec: 42 },
+    })})`);
+    await sleep(150);
+    const rPb = await ev(`(function(){
+      var pop = document.getElementById('zprism-vial-pop');
+      var svg = pop.querySelector('#zp-v-spark-svg');
+      var warn = pop.querySelector('#zp-v-cache-warn');
+      var peak = pop.querySelector('[data-zp-metric="peak-tps"] .zp-val');
+      var hoverOk = false, hoverInfo = '';
+      if (svg) {
+        var rect = svg.getBoundingClientRect();
+        svg.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: rect.left + rect.width * 0.66, clientY: rect.top + rect.height * 0.5 }));
+        var xh = pop.querySelector('#zp-v-xhair');
+        var inf = pop.querySelector('#zp-v-spark-info');
+        hoverInfo = inf ? inf.textContent : '';
+        hoverOk = !!(xh && xh.style.display !== 'none' && /#3 · 81\\.4 t\\/s/.test(hoverInfo));
+        svg.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+      }
+      return {
+        hasSvg: !!svg,
+        vb: svg ? svg.getAttribute('viewBox') : null,
+        par: svg ? svg.getAttribute('preserveAspectRatio') : null,
+        peak: peak ? peak.textContent : null,
+        hasWarn: !!warn,
+        warnTitle: warn ? warn.title : null,
+        hoverOk: hoverOk,
+        hoverInfo: hoverInfo,
+      };
+    })()`);
+    const okPb = rPb.value && rPb.value.hasSvg && rPb.value.vb === '0 0 240 48' &&
+      rPb.value.par === 'xMidYMid meet' && rPb.value.peak === '81.4 t/s' &&
+      rPb.value.hasWarn && /82% → 0%/.test(rPb.value.warnTitle || '') && rPb.value.hoverOk;
+    check('Phase B: vial popover renders Bezier sparkline, hover crosshair, peak TPS & cacheAnomaly pill', !!okPb, JSON.stringify(rPb.value ?? rPb.error));
+    await shot('v10-vial-pop-phaseb');
+
     // Close popover
     await ev('document.getElementById("zprism-vial").click()');
     await sleep(120);

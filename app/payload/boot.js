@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.14.0';
+  var PRISM_VERSION = '0.14.1';
   var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
@@ -714,9 +714,17 @@ var zpBootMain = function () {
       vialCacheRw: 'cache r/w',
       vialAvgSpeed: 'avg speed',
       vialLastTurn: 'last turn',
+      vialPeakSpeed: 'peak speed',
       vialTtft: 'TTFT',
       vialSubagents: 'subagents',
       vialSubActive: 'subagent active',
+      vialSparkTurnsPrefix: 'recent ',
+      vialSparkTurnsSuffix: ' turns',
+      vialCacheClearedTip: 'cache cleared ',
+      vialCacheDroppedTip: 'cache dropped ',
+      vialCacheGapTip: ' · gap ',
+      vialCacheClearedBadge: 'cache 0%',
+      vialCacheDroppedBadge: 'cache drop',
       vialLastTurnAt: ' · last turn ',
       vialEstSub: 'current session · last request estimate'
     },
@@ -799,9 +807,17 @@ var zpBootMain = function () {
       vialCacheRw: '缓存 读/写',
       vialAvgSpeed: '平均速度',
       vialLastTurn: '上轮速度',
+      vialPeakSpeed: '稳健峰值',
       vialTtft: '首字延迟',
       vialSubagents: '子代理',
       vialSubActive: '子代理运行中',
+      vialSparkTurnsPrefix: '近 ',
+      vialSparkTurnsSuffix: ' 轮吞吐',
+      vialCacheClearedTip: '缓存清空 ',
+      vialCacheDroppedTip: '缓存骤降 ',
+      vialCacheGapTip: ' · 间隔 ',
+      vialCacheClearedBadge: '缓存归零',
+      vialCacheDroppedBadge: '缓存骤降',
       vialLastTurnAt: ' · 上轮 ',
       vialEstSub: '当前会话 · 最近一次请求估算'
     }
@@ -1025,8 +1041,7 @@ var zpBootMain = function () {
     renderAge();
     if (ctxData) {
       renderVial();
-      var pop = document.getElementById('zprism-vial-pop');
-      if (pop && pop.style.display === 'block') renderVialPop();
+      vialRefreshOpenPop();
     } else {
       var v = document.getElementById('zprism-vial');
       if (v) v.title = uiT('vialTitleInit');
@@ -2058,6 +2073,13 @@ var zpBootMain = function () {
       '#zprism-vial-pop .zp-v-row .zp-val{font-variant-numeric:tabular-nums}' +
       '#zprism-vial-pop .zp-v-sep{margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
       '#zprism-vial-pop .zp-v-dot{color:var(--color-brand,#2dd4bf);font-size:9px;margin-right:3px}' +
+      '#zprism-vial-pop .zp-v-warn{display:inline-flex;align-items:center;margin-left:5px;padding:0 5px;' +
+      'border-radius:999px;font-size:9px;line-height:1.45;font-weight:600;color:var(--color-warning,#f59e0b);' +
+      'background:color-mix(in srgb,var(--color-warning,#f59e0b) 15%,transparent);' +
+      'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 38%,transparent);vertical-align:baseline;white-space:nowrap}' +
+      '#zprism-vial-pop .zp-v-chart{margin-top:5px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
+      '#zprism-vial-pop .zp-v-chart-head{display:flex;justify-content:space-between;gap:8px;font-size:10px;opacity:.75;margin-bottom:3px;font-variant-numeric:tabular-nums}' +
+      '#zprism-vial-pop .zp-v-spark{display:block;width:240px;height:48px;overflow:visible;cursor:crosshair}' +
       '#zprism-vial-pop .zp-v-sub{opacity:.5;font-size:10px;margin-top:2px}' +
       '#zprism-vial-pop .zp-v-link{margin-top:5px;cursor:pointer;color:var(--color-brand,#2dd4bf);font-size:10px}' +
       '#zprism-vial-pop .zp-v-link:hover{text-decoration:underline}';
@@ -2154,6 +2176,117 @@ var zpBootMain = function () {
     placeVial();
   }
 
+  var VIAL_SPARK_W = 240, VIAL_SPARK_H = 48;
+  function vialClampY(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+  function vialBezierPath(coords) {
+    var d = 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2);
+    for (var i = 0; i < coords.length - 1; i++) {
+      var p0 = coords[Math.max(0, i - 1)];
+      var p1 = coords[i];
+      var p2 = coords[i + 1];
+      var p3 = coords[Math.min(coords.length - 1, i + 2)];
+      var minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
+      var cp1x = p1.x + (p2.x - p0.x) / 6;
+      var cp1y = vialClampY(p1.y + (p2.y - p0.y) / 6, minY, maxY);
+      var cp2x = p2.x - (p3.x - p1.x) / 6;
+      var cp2y = vialClampY(p2.y - (p3.y - p1.y) / 6, minY, maxY);
+      d += ' C' + cp1x.toFixed(2) + ',' + cp1y.toFixed(2) + ' ' + cp2x.toFixed(2) + ',' + cp2y.toFixed(2) + ' ' + p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
+    }
+    return d;
+  }
+  function vialSparkSpec(sp) {
+    var raw = sp && Array.isArray(sp.recent) ? sp.recent : [];
+    var pts = [];
+    for (var i = 0; i < raw.length; i++) {
+      var r = raw[i];
+      if (r && typeof r.tps === 'number' && isFinite(r.tps) && r.tps >= 0) pts.push(r);
+    }
+    if (pts.length < 3) return null;
+    var padX = 6, padTop = 6, padBot = 6;
+    var minV = pts[0].tps, maxV = pts[0].tps;
+    for (var j = 1; j < pts.length; j++) {
+      if (pts[j].tps < minV) minV = pts[j].tps;
+      if (pts[j].tps > maxV) maxV = pts[j].tps;
+    }
+    var padV = Math.max(2, (maxV - minV) * 0.18);
+    var lo = Math.max(0, minV - padV);
+    var hi = maxV + padV;
+    var coords = [];
+    for (var k = 0; k < pts.length; k++) {
+      var cx = padX + (k / (pts.length - 1)) * (VIAL_SPARK_W - 2 * padX);
+      var cy = padTop + (1 - (pts[k].tps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot);
+      coords.push({ x: cx, y: cy, pt: pts[k] });
+    }
+    var lineD = vialBezierPath(coords);
+    var botY = (VIAL_SPARK_H - padBot).toFixed(2);
+    var areaD = lineD + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY + ' L' + coords[0].x.toFixed(2) + ',' + botY + ' Z';
+    var avgLine = '';
+    if (typeof sp.sessionAvgTps === 'number' && isFinite(sp.sessionAvgTps) && sp.sessionAvgTps > 0) {
+      var ay = vialClampY(padTop + (1 - (sp.sessionAvgTps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot), padTop, VIAL_SPARK_H - padBot);
+      avgLine = '<line id="zp-v-avg-line" x1="' + padX + '" y1="' + ay.toFixed(2) + '" x2="' + (VIAL_SPARK_W - padX) + '" y2="' + ay.toFixed(2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.55" stroke-dasharray="3 3" stroke-width="1"/>';
+    }
+    var lastC = coords[coords.length - 1];
+    var defLabel = uiT('vialSparkTurnsPrefix') + pts.length + uiT('vialSparkTurnsSuffix');
+    var rightLabel = (sp.peakTps != null && fmtTps(sp.peakTps)) ? ('peak ' + fmtTps(sp.peakTps)) : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
+    var html = '<div class="zp-v-chart" id="zp-v-chart">' +
+      '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
+      '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
+      '<defs><linearGradient id="zp-v-grad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.28"/>' +
+      '<stop offset="100%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.02"/>' +
+      '</linearGradient></defs>' +
+      avgLine +
+      '<path class="zp-v-area" d="' + areaD + '" fill="url(#zp-v-grad)"/>' +
+      '<path class="zp-v-line" d="' + lineD + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle class="zp-v-glow" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="5" fill="var(--color-brand,#2dd4bf)" fill-opacity="0.24"/>' +
+      '<circle class="zp-v-lastdot" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="2.4" fill="var(--color-brand,#2dd4bf)"/>' +
+      '<line id="zp-v-xhair" x1="0" y1="2" x2="0" y2="' + (VIAL_SPARK_H - 2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.7" stroke-dasharray="2 2" stroke-width="1" style="display:none"/>' +
+      '<circle id="zp-v-xdot" cx="0" cy="0" r="3" fill="var(--color-brand,#2dd4bf)" stroke="var(--color-popover,#161616)" stroke-width="1.2" style="display:none"/>' +
+      '</svg></div>';
+    return { html: html, coords: coords, defLabel: defLabel };
+  }
+  function vialWireSpark(pop, spec) {
+    if (!spec) return;
+    var svg = pop.querySelector('#zp-v-spark-svg');
+    var info = pop.querySelector('#zp-v-spark-info');
+    var xh = pop.querySelector('#zp-v-xhair');
+    var xd = pop.querySelector('#zp-v-xdot');
+    if (!svg || !info || !xh || !xd) return;
+    var coords = spec.coords;
+    svg.addEventListener('mousemove', function (e) {
+      var rect = svg.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      // xMidYMid meet coordinate correction
+      var scale = Math.min(rect.width / VIAL_SPARK_W, rect.height / VIAL_SPARK_H);
+      if (!(scale > 0)) return;
+      var offX = (rect.width - VIAL_SPARK_W * scale) * 0.5;
+      var svgX = (e.clientX - rect.left - offX) / scale;
+      var best = coords[0], bestDist = Math.abs(coords[0].x - svgX);
+      for (var i = 1; i < coords.length; i++) {
+        var d = Math.abs(coords[i].x - svgX);
+        if (d < bestDist) { bestDist = d; best = coords[i]; }
+      }
+      var bx = best.x.toFixed(2), by = best.y.toFixed(2);
+      xh.setAttribute('x1', bx);
+      xh.setAttribute('x2', bx);
+      xh.style.display = '';
+      xd.setAttribute('cx', bx);
+      xd.setAttribute('cy', by);
+      xd.style.display = '';
+      var pt = best.pt;
+      var idxStr = pt.idx != null ? ('#' + pt.idx + ' · ') : '';
+      var ttftStr = pt.ttftMs != null && fmtMs(pt.ttftMs) ? (' · ' + uiT('ttft') + fmtMs(pt.ttftMs)) : '';
+      info.textContent = idxStr + Number(pt.tps).toFixed(1) + ' t/s' + ttftStr;
+    });
+    svg.addEventListener('mouseleave', function () {
+      xh.style.display = 'none';
+      xd.style.display = 'none';
+      info.textContent = spec.defLabel;
+    });
+  }
+
   function renderVialPop() {
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || !ctxData) return;
@@ -2175,13 +2308,16 @@ var zpBootMain = function () {
     var col = ctxColor(pct);
     var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
     var spHtml = '';
-    if (speedData && ((speedData.sampleCount > 0 && speedData.sessionAvgTps != null) || speedData.subagentTokens > 0)) {
+    var sparkSpec = null;
+    if (speedData && ((speedData.sampleCount > 0 && speedData.sessionAvgTps != null) || speedData.subagentTokens > 0 || (Array.isArray(speedData.recent) && speedData.recent.length >= 3))) {
       var spRows = [];
       if (speedData.sampleCount > 0 && speedData.sessionAvgTps != null) {
         var avgT = fmtTps(speedData.sessionAvgTps);
         if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + avgT + '</span></div>');
         var lastT = fmtTps(speedData.lastTps);
         if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + lastT + '</span></div>');
+        var peakT = fmtTps(speedData.peakTps);
+        if (peakT) spRows.push('<div class="zp-v-row" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + peakT + '</span></div>');
         var ttftT = fmtMs(speedData.lastTtftMs);
         if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + ttftT + '</span></div>');
       }
@@ -2189,7 +2325,20 @@ var zpBootMain = function () {
         var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
         spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
       }
-      if (spRows.length) spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + '</div>';
+      sparkSpec = vialSparkSpec(speedData);
+      if (spRows.length || sparkSpec) {
+        spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + (sparkSpec ? sparkSpec.html : '') + '</div>';
+      }
+    }
+    var cacheWarnHtml = '';
+    if (speedData && speedData.cacheAnomaly) {
+      var ca = speedData.cacheAnomaly;
+      var caTip = (ca.kind === 'cleared' ? uiT('vialCacheClearedTip') : uiT('vialCacheDroppedTip')) +
+        Number(ca.prevHit || 0) + '% → ' + Number(ca.curHit || 0) + '%' +
+        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's';
+      var caBadge = (ca.kind === 'cleared' ? uiT('vialCacheClearedBadge') : uiT('vialCacheDroppedBadge')) +
+        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
+      cacheWarnHtml = '<span class="zp-v-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(caTip) + '">' + wbEsc(caBadge) + '</span>';
     }
     pop.innerHTML =
       '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
@@ -2198,11 +2347,12 @@ var zpBootMain = function () {
       '<div class="zp-v-row"><span>' + uiT('vialFill') + '</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
       '<div class="zp-v-row"><span>' + uiT('vialInput') + '</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
       '<div class="zp-v-row"><span>' + uiT('vialOutput') + '</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialCacheRw') + '</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + '</span></div>' +
+      '<div class="zp-v-row" data-zp-metric="cache"><span>' + uiT('vialCacheRw') + '</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + cacheWarnHtml + '</span></div>' +
       spHtml +
       '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + uiT('vialLastTurnAt') + when + '</div>' +
       '<div class="zp-v-sub">' + uiT('vialEstSub') + '</div>' +
       '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
+    vialWireSpark(pop, sparkSpec);
     pop.querySelector('#zp-v-usage').addEventListener('click', function () {
       window.__zprism.openUsage();
       pop.style.display = 'none';
@@ -2238,11 +2388,20 @@ var zpBootMain = function () {
     v.style.top = y + 'px';
   }
 
+  function vialRefreshOpenPop() {
+    var pop = document.getElementById('zprism-vial-pop');
+    if (pop && pop.style.display === 'block' && ctxData) {
+      renderVialPop();
+      placeVialPop();
+    }
+  }
+
   function placeVialPop() {
     var pop = document.getElementById('zprism-vial-pop');
     var v = document.getElementById('zprism-vial');
-    if (!pop || !v) return;
+    if (!pop || !v || v.style.display === 'none') return;
     var vr = v.getBoundingClientRect();
+    if (vr.width <= 0 && vr.height <= 0) return;
     pop.style.left = '0px';
     pop.style.top = '0px';
     var pw = pop.offsetWidth || 200, ph = pop.offsetHeight || 140;
@@ -2298,8 +2457,7 @@ var zpBootMain = function () {
         apiD.data = Object.assign({}, apiD.data, { speed: null });
         renderBody(apiD.data);
       } else renderBody({ speed: null });
-      var popD = document.getElementById('zprism-vial-pop');
-      if (popD && popD.style.display === 'block') renderVialPop();
+      vialRefreshOpenPop();
       return;
     }
     var m = omniMeta;
@@ -2334,8 +2492,7 @@ var zpBootMain = function () {
           api.data = Object.assign({}, api.data, { speed: speedData });
           renderBody(api.data);
         } else renderBody({ speed: speedData });
-        var pop = document.getElementById('zprism-vial-pop');
-        if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
+        vialRefreshOpenPop();
       }).catch(function () {});
     } catch (e) {}
   }
@@ -2943,6 +3100,9 @@ var zpBootMain = function () {
   var omniCfg = { enabled: true, linkTarget: 'panel' };
   var omni = { _hlUrl: null, _hlPath: null }; // Highlight registry refs
   var omniMeta = null;          // { baseUrl, token } from daemon push
+  var omniOpenApps = [];        // [{ id, label, kind }] discovered via GET /open-with/apps
+  var omniOpenAppsKey = '';     // baseUrl|token for current cached apps list
+  var omniOpenAppsAt = 0;
   var panelBroken = false;      // iframe route failed once → degrade to external
   var panelAlive = false;
   var panelWatch = 0;
@@ -2974,6 +3134,7 @@ var zpBootMain = function () {
       '#zprism-omni-menu .zp-omni-item:hover{background:var(--color-menu-hover,var(--color-selected,#2dd4bf1f))}' +
       '#zprism-omni-menu .zp-omni-item .zp-omni-ico{width:16px;text-align:center;opacity:.75}' +
       '#zprism-omni-menu .zp-omni-sep{height:1px;margin:4px 6px;background:var(--color-border,#2b3b32);opacity:.6}' +
+      '#zprism-omni-menu .zp-omni-hdr{padding:4px 10px 2px;font-size:10px;opacity:.55;letter-spacing:.04em;pointer-events:none}' +
       '#zprism-omni-panel{position:fixed;z-index:2147482999;display:none;flex-direction:column;' +
       'background:var(--color-panel,#101713);border:1px solid var(--color-border,#2b3b32);border-radius:12px;' +
       'overflow:hidden;box-shadow:0 12px 44px #000c}' +
@@ -3072,15 +3233,16 @@ var zpBootMain = function () {
     }
     var token = raw.slice(0, end);
     var consumed = end;
-    var lineStart = null, lineEnd = null;
+    var lineStart = null, lineEnd = null, col = null;
     var rest = text.slice(matchEnd - (raw.length - end));
     var m = OMNI_LINE_SUFFIX_RE.exec(rest);
     if (m && token && /\.[A-Za-z0-9]{1,8}$/.test(token)) {
       lineStart = parseInt(m[2] || m[4], 10) || null;
+      col = m[5] ? (parseInt(m[5], 10) || null) : null;
       lineEnd = parseInt(m[3] || m[5] || m[6], 10) || null;
       consumed = end + m[1].length;
     }
-    return { token: token, consumed: consumed, lineStart: lineStart, lineEnd: lineEnd };
+    return { token: token, consumed: consumed, lineStart: lineStart, lineEnd: lineEnd, col: col };
   }
 
   function omniEnsureHighlights() {
@@ -3159,7 +3321,7 @@ var zpBootMain = function () {
             node: node, start: mk[0], end: mk[0] + peeled.consumed, type: mk[2],
             raw: peeled.token, path: mk[2] === 'path' ? peeled.token : '',
             url: mk[2] === 'url' ? peeled.token : '',
-            lineStart: peeled.lineStart, lineEnd: peeled.lineEnd
+            lineStart: peeled.lineStart, lineEnd: peeled.lineEnd, col: peeled.col
           };
           var r = document.createRange();
           try { r.setStart(node, rec.start); r.setEnd(node, Math.min(rec.end, v.length)); } catch (e) { continue; }
@@ -3355,7 +3517,76 @@ var zpBootMain = function () {
     } catch (e) {}
   }
 
-  /* ---- context menu ------------------------------------------------------ */
+  /* ---- context menu & external open-with ------------------------------- */
+  function omniFetchOpenApps(force) {
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) {
+      omniOpenApps = [];
+      omniOpenAppsKey = '';
+      omniOpenAppsAt = 0;
+      return Promise.resolve([]);
+    }
+    var key = m.baseUrl + '|' + m.token;
+    if (!force && omniOpenAppsKey === key && (Date.now() - omniOpenAppsAt) < 60000) {
+      return Promise.resolve(omniOpenApps);
+    }
+    try {
+      return fetch(m.baseUrl + '/open-with/apps', {
+        headers: { 'X-ZPrism-Token': m.token },
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(2500) : undefined,
+      }).then(function (r) { return r && r.ok ? r.json() : null; }).then(function (j) {
+        if (zpStale() || !omniMeta || (omniMeta.baseUrl + '|' + omniMeta.token) !== key) return [];
+        if (j && j.ok && Array.isArray(j.apps)) {
+          omniOpenApps = j.apps.filter(function (a) {
+            return a && typeof a.id === 'string' && typeof a.label === 'string' && (a.kind === 'editor' || a.kind === 'terminal');
+          });
+          omniOpenAppsKey = key;
+          omniOpenAppsAt = Date.now();
+          return omniOpenApps;
+        }
+        omniOpenApps = [];
+        return [];
+      }).catch(function () {
+        if (omniOpenAppsKey !== key) omniOpenApps = [];
+        return [];
+      });
+    } catch (e) {
+      return Promise.resolve([]);
+    }
+  }
+
+  function omniOpenWith(rec, appId, explicitLine, explicitCol) {
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) { omniToast('网关未就绪(daemon 未推送 omni 元数据)'); return Promise.resolve(false); }
+    var abs = omniResolvePath((rec && (rec.path || rec.raw)) || '');
+    if (!abs || !appId) return Promise.resolve(false);
+    var payload = { path: abs, appId: String(appId) };
+    var ln = explicitLine != null ? explicitLine : (rec && rec.lineStart != null ? rec.lineStart : null);
+    var cl = explicitCol != null ? explicitCol : (rec && rec.col != null ? rec.col : null);
+    if (ln != null) payload.line = ln;
+    if (cl != null && ln != null) payload.column = cl;
+    try {
+      return fetch(m.baseUrl + '/open-with', {
+        method: 'POST',
+        headers: { 'X-ZPrism-Token': m.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(4000) : undefined,
+      }).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (j) {
+          if (r && r.ok && j && j.ok) return true;
+          omniToast('外部打开失败: ' + ((j && j.error) || ('HTTP ' + (r ? r.status : '?'))));
+          return false;
+        });
+      }).catch(function () {
+        omniToast('外部打开失败');
+        return false;
+      });
+    } catch (e) {
+      omniToast('外部打开失败');
+      return Promise.resolve(false);
+    }
+  }
+
   function omniCloseMenu() {
     var m = document.getElementById('zprism-omni-menu');
     if (m) m.remove();
@@ -3382,6 +3613,38 @@ var zpBootMain = function () {
       items.push({ ico: '↗', label: '用系统默认程序打开', fn: function () {
         omniExternalOpen(abs.startsWith('/') ? 'file://' + abs : 'file://~/' + abs);
       } });
+      if (omniMeta && omniOpenApps.length) {
+        var extEditors = [];
+        var extTerm = null;
+        for (var ai = 0; ai < omniOpenApps.length; ai++) {
+          var app = omniOpenApps[ai];
+          if (app.kind === 'editor' && extEditors.length < 4) extEditors.push(app);
+          else if (app.kind === 'terminal' && !extTerm) extTerm = app;
+        }
+        if (extEditors.length || extTerm) {
+          items.push({ sep: true });
+          items.push({ hdr: '用外部工具打开' });
+          var lineTag = rec.lineStart ? (' :' + rec.lineStart + (rec.col ? ':' + rec.col : '')) : '';
+          for (var ei = 0; ei < extEditors.length; ei++) {
+            (function (ed) {
+              items.push({
+                ico: '✎',
+                label: ed.label + lineTag,
+                fn: function () { omniOpenWith(rec, ed.id); },
+              });
+            })(extEditors[ei]);
+          }
+          if (extTerm) {
+            (function (tm) {
+              items.push({
+                ico: '⌘',
+                label: tm.label + ' 终端',
+                fn: function () { omniOpenWith(rec, tm.id); },
+              });
+            })(extTerm);
+          }
+        }
+      }
     }
     var m = document.createElement('div');
     m.id = 'zprism-omni-menu';
@@ -3392,6 +3655,13 @@ var zpBootMain = function () {
           var sep = document.createElement('div');
           sep.className = 'zp-omni-sep';
           m.appendChild(sep);
+          return;
+        }
+        if (it.hdr) {
+          var hdr = document.createElement('div');
+          hdr.className = 'zp-omni-hdr';
+          hdr.textContent = it.hdr;
+          m.appendChild(hdr);
           return;
         }
         var row = document.createElement('div');
@@ -3411,6 +3681,7 @@ var zpBootMain = function () {
     var r = m.getBoundingClientRect();
     var l = Math.min(x, window.innerWidth - r.width - 8);
     var t = Math.min(y, window.innerHeight - r.height - 8);
+    m.style.zIndex = '2147483647';
     m.style.left = Math.max(4, l) + 'px';
     m.style.top = Math.max(4, t) + 'px';
   }
@@ -3543,6 +3814,7 @@ var zpBootMain = function () {
       clearTimeout(omniToast._h);
     });
     omni._wired = true;
+    if (omniMeta) omniFetchOpenApps(false);
   }
 
   function omniConfigure(patch) {
@@ -3573,8 +3845,12 @@ var zpBootMain = function () {
         omniMeta.wsRoot = m.wsRoot;
       }
       try { localStorage.setItem(LS_OMNI_META_KEY, JSON.stringify(omniMeta)); } catch (e) {}
+      omniFetchOpenApps(false);
     } else {
       omniMeta = null;
+      omniOpenApps = [];
+      omniOpenAppsKey = '';
+      omniOpenAppsAt = 0;
       try { localStorage.removeItem(LS_OMNI_META_KEY); } catch (e) {}
     }
     omniScheduleScan();
@@ -4252,8 +4528,7 @@ var zpBootMain = function () {
       // session's SPEED row even with the module var protected
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
-      var pop = document.getElementById('zprism-vial-pop');
-      if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
+      vialRefreshOpenPop();
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
@@ -4298,8 +4573,7 @@ var zpBootMain = function () {
       } else {
         renderBody({ speed: speedData });
       }
-      var pop = document.getElementById('zprism-vial-pop');
-      if (pop && pop.style.display === 'block' && ctxData) renderVialPop();
+      vialRefreshOpenPop();
     },
     getSpeed: function () { return speedData; },
     setReset: function (rst) {
@@ -4386,6 +4660,12 @@ var zpBootMain = function () {
         var s = String(raw || '').trim();
         if (/^https?:\/\//i.test(s)) { omniExternalOpen(s); return 'url'; }
         return omniRoutePath({ type: 'path', raw: s, path: s });
+      },
+      apps: function () { return omniOpenApps.slice(); },
+      refreshApps: function () { return omniFetchOpenApps(true); },
+      openWith: function (raw, appId, line, col) {
+        var s = String(raw || '').trim();
+        return omniOpenWith({ type: 'path', raw: s, path: s }, appId, line, col);
       },
       panel: {
         open: function (raw) {

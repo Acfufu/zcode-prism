@@ -13,7 +13,7 @@
 // the production gateway meta). Restores everything it touches. Screenshots
 // into $ZPRISM_TEST_ROOT/logs/. Env: ZPRISM_TEST_PORT, ZPRISM_TEST_ROOT.
 import { join } from 'node:path';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
@@ -294,6 +294,65 @@ await ev(`(function(){
   const execs = await ev('JSON.stringify(window.__zpExec)');
   const calls = JSON.parse(execs.value || '[]');
   check('@引用 menu → insertText call captured', calls.some((x) => x.cmd === 'insertText' && x.value === '@' + fxTxt + ' '), execs.value ?? execs.error);
+}
+
+// 11b. Phase B.1: external open-with menu & header-only POST /open-with (mock spawn)
+{
+  const fakeApps = join(fxDir, 'Apps');
+  const cliPath = join(fakeApps, 'Cursor.app', 'Contents', 'Resources', 'app', 'bin', 'cursor');
+  mkdirSync(join(cliPath, '..'), { recursive: true });
+  writeFileSync(cliPath, '#!/bin/sh\nexit 0\n');
+  chmodSync(cliPath, 0o755);
+  mkdirSync(join(fakeApps, 'Ghostty.app', 'Contents'), { recursive: true });
+  const spawns = [];
+  const gwOpen = new OmniGateway({
+    workbenchRenderer: renderWorkbenchHtml,
+    openWith: {
+      appsDirs: [fakeApps],
+      platform: 'darwin',
+      noCache: true,
+      spawnImpl: (command, args, opts) => {
+        spawns.push({ command, args, opts });
+        return { on() {}, unref() {} };
+      },
+    },
+  });
+  const openInfo = await gwOpen.start();
+  try {
+    await ev(setMetaJs({ baseUrl: openInfo.baseUrl, token: openInfo.token }));
+    await sleep(200);
+    const appsCount = (await ev('window.__zprism.omni.apps().length')).value;
+    check('Phase B: omni.setMeta loads /open-with/apps list', appsCount === 2, `apps=${appsCount}`);
+
+    await ev(`(function(){
+      var fx = document.getElementById('zp-omni-fixture');
+      if (fx) fx.textContent = 'open-with check: ' + ${JSON.stringify(fxTxt)} + ':18:4 end';
+      window.__zprism.omni.scan();
+    })()`);
+    await sleep(120);
+    const pt = (await ev(rangeCenterJs(fxTxt))).value;
+    if (!pt) { check('Phase B: coordinate fetch for line:col link', false, 'no range rect'); }
+    else await ev(mouse(pt.x, pt.y, 'contextmenu'));
+    await sleep(200);
+    const openRow = await ev('(function(){ var rows = document.querySelectorAll("#zprism-omni-menu .zp-omni-item"); for (var i=0;i<rows.length;i++){ if (rows[i].textContent.indexOf("Cursor :18:4") >= 0) { var r = rows[i].getBoundingClientRect(); return { x: Math.round(r.left + r.width/2), y: Math.round(r.top + r.height/2) }; } } return null; })()');
+    check('Phase B: context menu renders external editor item with :18:4', Boolean(openRow.value), JSON.stringify(openRow.value));
+    if (openRow.value) {
+      await ev(mouse(openRow.value.x, openRow.value.y, 'click'));
+      await sleep(250);
+    }
+    const realFx = realpathSync(fxTxt);
+    check(
+      'Phase B: clicking external editor fires header-authed POST /open-with with -g file:18:4',
+      spawns.length === 1 && spawns[0].command === cliPath && spawns[0].args[0] === '-g' && spawns[0].args[1] === `${realFx}:18:4`,
+      JSON.stringify(spawns),
+    );
+  } finally {
+    await gwOpen.stop();
+    await ev(setMetaJs({ baseUrl: gwInfo.baseUrl, token: gwInfo.token }));
+    await ev(fixtureJs);
+    await ev('window.__zprism.omni.scan()');
+    await sleep(150);
+  }
 }
 
 // 12. meta loss → graceful toast, no crash

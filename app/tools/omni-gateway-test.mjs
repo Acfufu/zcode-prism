@@ -4,9 +4,9 @@
 // contract: token auth, host pinning, Range streaming, text slicing with
 // UTF-8 tail handling, binary sniffing, sensitive-path blocking, and the
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
-import { OmniGateway } from '../omni.mjs';
+import { OmniGateway, discoverOpenWithApps, clearOpenWithCache } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, chmodSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -345,6 +345,242 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
     ok(rAfter.res.status === 200, 'listener survives provider throw', rAfter.res.status);
   } finally {
     await gwSess.stop();
+  }
+}
+
+/* ---- /open-with/apps & POST /open-with (v0.14.1) ------------------------ */
+{
+  console.log('/open-with (whitelist apps, header-only auth, spawn args):');
+  const fakeApps = join(root, 'Applications');
+  const mkCliApp = (bundleRel, cliRel, mode = 0o755) => {
+    const cliFull = join(fakeApps, bundleRel, cliRel);
+    mkdirSync(join(cliFull, '..'), { recursive: true });
+    writeFileSync(cliFull, '#!/bin/sh\nexit 0\n');
+    chmodSync(cliFull, mode);
+    return cliFull;
+  };
+  const cursorCli = mkCliApp('Cursor.app', 'Contents/Resources/app/bin/cursor');
+  const vscodeCli = mkCliApp('Visual Studio Code.app', 'Contents/Resources/app/bin/code');
+  const zedCli = mkCliApp('Zed.app', 'Contents/MacOS/cli');
+  const ideaCli = mkCliApp('IntelliJ IDEA.app', 'Contents/MacOS/idea');
+  mkCliApp('Trae.app', 'Contents/Resources/app/bin/trae', 0o644); // non-executable -> ignored
+  mkdirSync(join(fakeApps, 'Xcode.app', 'Contents'), { recursive: true });
+  mkdirSync(join(fakeApps, 'Ghostty.app', 'Contents'), { recursive: true });
+  mkdirSync(join(fakeApps, 'EvilApp.app', 'Contents'), { recursive: true }); // non-whitelisted -> ignored
+
+  clearOpenWithCache();
+  const nonDarwin = discoverOpenWithApps({ platform: 'linux', appsDirs: [fakeApps], noCache: true });
+  ok(Array.isArray(nonDarwin) && nonDarwin.length === 0, 'discoverOpenWithApps returns [] on non-darwin');
+
+  const darwinApps = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps], noCache: true });
+  ok(
+    darwinApps.some((a) => a.id === 'cursor' && a.kind === 'editor') &&
+    darwinApps.some((a) => a.id === 'zed' && a.kind === 'editor') &&
+    darwinApps.some((a) => a.id === 'idea' && a.kind === 'editor') &&
+    darwinApps.some((a) => a.id === 'xcode' && a.kind === 'editor') &&
+    darwinApps.some((a) => a.id === 'ghostty' && a.kind === 'terminal') &&
+    !darwinApps.some((a) => a.id === 'trae') &&
+    !darwinApps.some((a) => /evil/i.test(a.id)),
+    'discoverOpenWithApps discovers whitelisted executable editors & terminals only',
+    darwinApps,
+  );
+
+  // 60s cache hit test
+  const cachedA = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps] });
+  const cachedB = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps] });
+  ok(cachedA.length === cachedB.length && cachedA.length === 6, 'discoverOpenWithApps caches 6-app list', cachedA);
+
+  const spawns = [];
+  const mockSpawn = (command, args, opts) => {
+    let unrefed = false;
+    spawns.push({ command, args, opts, get unrefed() { return unrefed; } });
+    return {
+      on() {},
+      unref() { unrefed = true; },
+    };
+  };
+
+  const gwOpen = new OmniGateway({
+    openWith: { appsDirs: [fakeApps], platform: 'darwin', noCache: true, spawnImpl: mockSpawn },
+  });
+  const openInfo = await gwOpen.start();
+  const oBase = openInfo.baseUrl;
+  const oTok = openInfo.token;
+  const oHdr = { 'X-ZPrism-Token': oTok, 'Content-Type': 'application/json' };
+  const realRoot = realpathSync(root);
+  const realPlain = realpathSync(join(root, 'plain.txt'));
+  const realDirD = realpathSync(join(root, 'dir.d'));
+  symlinkSync(join(root, '.ssh', 'id_rsa'), join(root, 'ssh-file-link.txt'));
+  symlinkSync(join(root, '.ssh'), join(root, 'ssh-dir-link'));
+  writeFileSync(join(root, '.env'), 'SECRET=1\n');
+
+  try {
+    // GET /open-with/apps
+    const appsUnauth = await fetch(`${oBase}/open-with/apps`);
+    ok(appsUnauth.status === 401, 'GET /open-with/apps without token → 401', appsUnauth.status);
+    const appsRes = await fetch(`${oBase}/open-with/apps`, { headers: { 'X-ZPrism-Token': oTok } });
+    const appsText = await appsRes.text();
+    const appsJson = JSON.parse(appsText);
+    ok(
+      appsRes.status === 200 &&
+      appsJson.ok === true &&
+      appsJson.apps.length === 6 &&
+      appsJson.apps.every((a) => Object.keys(a).sort().join(',') === 'id,kind,label') &&
+      !appsText.includes(fakeApps) &&
+      !appsText.includes('Contents'),
+      'GET /open-with/apps returns {id,label,kind} only and never leaks local paths',
+      appsJson,
+    );
+
+    // POST /open-with header-only auth (explicitly rejects query-token)
+    const rQueryOnly = await fetch(`${oBase}/open-with?token=${oTok}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: realPlain, appId: 'cursor', line: 10 }),
+    });
+    ok(rQueryOnly.status === 401 && spawns.length === 0, 'POST /open-with rejects query-token auth → 401', rQueryOnly.status);
+
+    const rBothTok = await fetch(`${oBase}/open-with?token=${oTok}`, {
+      method: 'POST',
+      headers: oHdr,
+      body: JSON.stringify({ path: realPlain, appId: 'cursor', line: 10 }),
+    });
+    ok(rBothTok.status === 401 && spawns.length === 0, 'POST /open-with rejects URL ?token= even with header → 401', rBothTok.status);
+
+    const rWrongMethod = await fetch(`${oBase}/open-with`, { headers: { 'X-ZPrism-Token': oTok } });
+    ok(rWrongMethod.status === 405, 'GET /open-with → 405', rWrongMethod.status);
+
+    // Validation & path guards
+    const postOpen = async (bodyObj) => {
+      const r = await fetch(`${oBase}/open-with`, {
+        method: 'POST',
+        headers: oHdr,
+        body: JSON.stringify(bodyObj),
+      });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    };
+
+    const rBadApp = await postOpen({ path: realPlain, appId: 'evilapp' });
+    ok(rBadApp.status === 400, 'non-whitelisted appId → 400', rBadApp);
+
+    const rNoApp = await postOpen({ path: realPlain });
+    ok(rNoApp.status === 400, 'missing appId → 400', rNoApp);
+
+    const rLine0 = await postOpen({ path: realPlain, appId: 'cursor', line: 0 });
+    const rLineBig = await postOpen({ path: realPlain, appId: 'cursor', line: 1_000_001 });
+    const rLineStr = await postOpen({ path: realPlain, appId: 'cursor', line: '10' });
+    const rLineFloat = await postOpen({ path: realPlain, appId: 'cursor', line: 12.5 });
+    const rColNoLine = await postOpen({ path: realPlain, appId: 'cursor', column: 5 });
+    const rColBig = await postOpen({ path: realPlain, appId: 'cursor', line: 10, column: 1_000_001 });
+    ok(
+      rLine0.status === 400 && rLineBig.status === 400 && rLineStr.status === 400 &&
+      rLineFloat.status === 400 && rColNoLine.status === 400 && rColBig.status === 400,
+      'invalid / out-of-range line or column → 400',
+      { rLine0, rLineBig, rLineStr, rLineFloat, rColNoLine, rColBig },
+    );
+
+    const rSensSsh = await postOpen({ path: join(root, '.ssh', 'id_rsa'), appId: 'cursor' });
+    const rSensEnv = await postOpen({ path: join(root, '.env'), appId: 'cursor' });
+    const rSensUnc = await postOpen({ path: '\\\\server\\share\\x.txt', appId: 'cursor' });
+    const rSensSymlinkFile = await postOpen({ path: join(root, 'ssh-file-link.txt'), appId: 'cursor' });
+    const rSensSymlinkDir = await postOpen({ path: join(root, 'ssh-dir-link'), appId: 'ghostty' });
+    const rSensDir = await postOpen({ path: join(root, '.ssh'), appId: 'ghostty' });
+    ok(
+      rSensSsh.status === 403 && rSensEnv.status === 403 && rSensUnc.status === 403 &&
+      rSensSymlinkFile.status === 403 && rSensSymlinkDir.status === 403 && rSensDir.status === 403 &&
+      spawns.length === 0,
+      'sensitive files/dirs, UNC, and symlinks into .ssh blocked → 403',
+      { rSensSsh, rSensEnv, rSensUnc, rSensSymlinkFile, rSensSymlinkDir, rSensDir },
+    );
+
+    const rMiss = await postOpen({ path: join(root, 'missing-open.txt'), appId: 'cursor' });
+    ok(rMiss.status === 404 && spawns.length === 0, 'missing file → 404', rMiss);
+
+    // Editor & terminal CLI arg construction via mock spawn
+    const rCursor = await postOpen({ path: join(root, 'plain.txt'), appId: 'cursor', line: 42, column: 7 });
+    const s0 = spawns[spawns.length - 1];
+    ok(
+      rCursor.status === 200 &&
+      s0.command === cursorCli &&
+      JSON.stringify(s0.args) === JSON.stringify(['-g', `${realPlain}:42:7`]) &&
+      s0.opts.detached === true && s0.opts.stdio === 'ignore' && s0.opts.shell === false && s0.unrefed === true,
+      'vscode/cursor style builds `cli -g file:L:C` with detached+shell:false+unref',
+      { rCursor, s0 },
+    );
+
+    const rVscodeNoLine = await postOpen({ path: join(root, 'plain.txt'), appId: 'vscode' });
+    const s1 = spawns[spawns.length - 1];
+    ok(
+      rVscodeNoLine.status === 200 && s1.command === vscodeCli &&
+      JSON.stringify(s1.args) === JSON.stringify([realPlain]),
+      'vscode without line passes plain realpath',
+      s1,
+    );
+
+    const rZed = await postOpen({ path: join(root, 'plain.txt'), appId: 'zed', line: 12, column: 3 });
+    const s2 = spawns[spawns.length - 1];
+    ok(
+      rZed.status === 200 && s2.command === zedCli &&
+      JSON.stringify(s2.args) === JSON.stringify([`${realPlain}:12:3`]),
+      'zed style builds `cli file:L:C`',
+      s2,
+    );
+
+    const rIdea = await postOpen({ path: join(root, 'plain.txt'), appId: 'idea', line: 99, column: 4 });
+    const s3 = spawns[spawns.length - 1];
+    ok(
+      rIdea.status === 200 && s3.command === ideaCli &&
+      JSON.stringify(s3.args) === JSON.stringify(['--line', '99', '--column', '4', realPlain]),
+      'jetbrains style builds `cli --line L --column C file`',
+      s3,
+    );
+
+    const rXcode = await postOpen({ path: join(root, 'plain.txt'), appId: 'xcode', line: 5 });
+    const s4 = spawns[spawns.length - 1];
+    ok(
+      rXcode.status === 200 && s4.command === '/usr/bin/open' &&
+      JSON.stringify(s4.args) === JSON.stringify(['-a', join(fakeApps, 'Xcode.app'), realPlain]),
+      'xcode uses `/usr/bin/open -a Xcode.app file`',
+      s4,
+    );
+
+    const rTermFile = await postOpen({ path: join(root, 'plain.txt'), appId: 'ghostty', line: 5 });
+    const s5 = spawns[spawns.length - 1];
+    ok(
+      rTermFile.status === 200 && s5.command === '/usr/bin/open' &&
+      JSON.stringify(s5.args) === JSON.stringify(['-a', join(fakeApps, 'Ghostty.app'), realRoot]),
+      'terminal on file target opens parent directory via `open -a`',
+      s5,
+    );
+
+    const rTermDir = await postOpen({ path: join(root, 'dir.d'), appId: 'ghostty' });
+    const s6 = spawns[spawns.length - 1];
+    ok(
+      rTermDir.status === 200 && s6.command === '/usr/bin/open' &&
+      JSON.stringify(s6.args) === JSON.stringify(['-a', join(fakeApps, 'Ghostty.app'), realDirD]),
+      'terminal on directory target opens directory itself via `open -a`',
+      s6,
+    );
+
+    // Feature-off gateway returns 403 when openWith: false
+    const gwOff = new OmniGateway({ openWith: false });
+    const offInfo = await gwOff.start();
+    try {
+      const rAppsOff = await fetch(`${offInfo.baseUrl}/open-with/apps`, { headers: { 'X-ZPrism-Token': offInfo.token } });
+      const rPostOff = await fetch(`${offInfo.baseUrl}/open-with`, {
+        method: 'POST',
+        headers: { 'X-ZPrism-Token': offInfo.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: realPlain, appId: 'cursor' }),
+      });
+      ok(rAppsOff.status === 403 && rPostOff.status === 403, 'openWith:false answers 403 on both routes', {
+        apps: rAppsOff.status, post: rPostOff.status,
+      });
+    } finally {
+      await gwOff.stop();
+    }
+  } finally {
+    await gwOpen.stop();
+    clearOpenWithCache();
   }
 }
 

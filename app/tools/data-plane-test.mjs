@@ -32,6 +32,7 @@ const {
   fetchUsage,
   fetchContext,
   fetchSpeed,
+  isBufferedTailFlush,
   fetchWorkspaceRoot,
   dbStamp,
   readUsageWatermark,
@@ -954,6 +955,205 @@ try {
   const sWmSub = fetchSpeed('sess_wm_13');
   ok(sWmSub.subagentTokens === 3400 && sWmSub.subagentActive === true,
     'two-step subagent query aggregates multi-level descendants accurately', sWmSub);
+
+  /* ---- 14. Phase B (v0.14.1): tail flush, IQR peak, recent 14, cacheAnomaly ---- */
+  console.log('14. Speed hardening (tail flush, IQR peakTps, recent 14, cacheAnomaly):');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 4_000_000;
+
+  // 14a. isBufferedTailFlush boundary checks
+  ok(isBufferedTailFlush(400, 20_000, 500) === true, 'tail flush true on exact boundary (400/20000=0.02, out=500)');
+  ok(isBufferedTailFlush(400, 20_000, 499) === false, 'tail flush false below 500 tokens');
+  ok(isBufferedTailFlush(1500, 50_000, 1000) === false, 'tail flush false when genMs >= 1500');
+  ok(isBufferedTailFlush(1200, 20_000, 1000) === false, 'tail flush false when gen/full === 0.06');
+  ok(isBufferedTailFlush(1199, 20_000, 1000) === true, 'tail flush true when gen/full < 0.06 and gen < 1500');
+  ok(isBufferedTailFlush(100, 0, 1000) === false, 'tail flush false when fullMs <= 0');
+
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_tail_14', null, '/tmp/ws-14', fakeNow);
+  // Buffered tail flush: raw gen = 400ms (2500 t/s!), full = 20_000ms (50.0 t/s)
+  insertUsage({
+    session_id: 'sess_tail_14',
+    started_at: fakeNow - 25_000,
+    first_token_at: fakeNow - 5_400,
+    completed_at: fakeNow - 5_000,
+    time_to_first_token_ms: 19_600,
+    output_tokens: 1000,
+  });
+  // Ultra-short <200ms tail flush: raw gen = 50ms, full = 10_000ms, out = 500 -> recovered as 50.0 t/s
+  insertUsage({
+    session_id: 'sess_tail_14',
+    started_at: fakeNow - 12_000,
+    first_token_at: fakeNow - 2_050,
+    completed_at: fakeNow - 2_000,
+    time_to_first_token_ms: 9_950,
+    output_tokens: 500,
+  });
+  const sTail = fetchSpeed('sess_tail_14');
+  ok(sTail.sampleCount === 2 && sTail.lastTps === 50 && sTail.sessionAvgTps === 50,
+    'buffered tail flush falls back to fullMs in fetchSpeed (eliminates fake 2500 t/s spike)', sTail);
+
+  // 14b. IQR peakTps outlier removal & fallback
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_iqr_14', null, '/tmp/ws-14', fakeNow);
+  const sustainedTps = [50, 55, 60, 62, 65, 500]; // 500 t/s is extreme sustained outlier
+  for (let i = 0; i < sustainedTps.length; i++) {
+    const st = fakeNow - 300_000 + i * 20_000;
+    const gen = 4000; // >= 3000ms
+    const out = Math.round(sustainedTps[i] * (gen / 1000)); // >= 200 tokens
+    insertUsage({
+      session_id: 'sess_iqr_14',
+      started_at: st,
+      first_token_at: st + 500,
+      completed_at: st + 500 + gen,
+      time_to_first_token_ms: 500,
+      output_tokens: out,
+    });
+  }
+  // Mix in fast short bursts (<3s, <100 tok): must NOT pollute sustained peakTps
+  for (let i = 0; i < 3; i++) {
+    const st = fakeNow - 100_000 + i * 5000;
+    insertUsage({
+      session_id: 'sess_iqr_14',
+      started_at: st,
+      first_token_at: st + 100,
+      completed_at: st + 600, // 500ms < 3000ms
+      time_to_first_token_ms: 100,
+      output_tokens: 90, // 180 t/s short burst
+    });
+  }
+  const sIqr = fetchSpeed('sess_iqr_14');
+  ok(sIqr.peakTps === 65, 'IQR fence removes 500 t/s outlier and short bursts from peakTps (65.0)', sIqr);
+
+  // Fallback to all valid samples when zero sustained samples exist
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_iqr_fb', null, '/tmp/ws-14', fakeNow);
+  for (const [i, out] of [50, 55, 58, 60, 450].entries()) {
+    const st = fakeNow - 60_000 + i * 5000;
+    insertUsage({
+      session_id: 'sess_iqr_fb',
+      started_at: st,
+      first_token_at: st + 100,
+      completed_at: st + 1100, // 1000ms < 3000ms -> zero sustained samples
+      time_to_first_token_ms: 100,
+      output_tokens: out,
+    });
+  }
+  const sIqrFb = fetchSpeed('sess_iqr_fb');
+  ok(sIqrFb.peakTps === 60, 'when zero sustained samples exist, peakTps falls back to all valid samples with IQR', sIqrFb);
+
+  // 14c. recent 14-point truncation (mixed with compact & session_title)
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_rec_14', null, '/tmp/ws-14', fakeNow);
+  for (let i = 0; i < 18; i++) {
+    const st = fakeNow - 400_000 + i * 10_000;
+    insertUsage({
+      session_id: 'sess_rec_14',
+      started_at: st,
+      first_token_at: st + 200,
+      completed_at: st + 2200,
+      time_to_first_token_ms: 200,
+      output_tokens: 100 + i * 10,
+    });
+    if (i === 5) {
+      insertUsage({ session_id: 'sess_rec_14', query_source: 'compact', started_at: st + 3000, completed_at: st + 4000, input_tokens: 50000, output_tokens: 500 });
+      insertUsage({ session_id: 'sess_rec_14', query_source: 'session_title', started_at: st + 4500, completed_at: st + 5000, input_tokens: 200, output_tokens: 12 });
+    }
+  }
+  const sRec = fetchSpeed('sess_rec_14');
+  ok(
+    sRec.sampleCount === 18 &&
+    Array.isArray(sRec.recent) &&
+    sRec.recent.length === 14 &&
+    sRec.recent[0].idx === 5 &&
+    sRec.recent[13].idx === 18 &&
+    typeof sRec.recent[13].tps === 'number' &&
+    sRec.recent[13].out === 270 &&
+    sRec.recent[13].ttftMs === 200 &&
+    typeof sRec.recent[13].ts === 'number',
+    'recent truncates to latest 14 valid main_turn samples with idx 5..18',
+    { count: sRec.sampleCount, len: sRec.recent.length, first: sRec.recent[0], last: sRec.recent[13] },
+  );
+  // Clone protection on cache hit
+  sRec.recent[0].tps = 9999;
+  const sRecHit = fetchSpeed('sess_rec_14');
+  ok(sRecHit.recent[0].tps !== 9999, 'speed cache hit returns cloned recent array', sRecHit.recent[0]);
+
+  // 14d. cacheAnomaly positive & negative cases
+  const runCachePair = (sid, opts) => {
+    writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+      sid, null, '/tmp/ws-14', fakeNow);
+    const t0 = fakeNow - 200_000;
+    const prevComp = t0 + 2000;
+    insertUsage({
+      session_id: sid,
+      model_id: opts.prevModel || 'GLM-5.4',
+      started_at: t0,
+      first_token_at: t0 + 300,
+      completed_at: prevComp,
+      time_to_first_token_ms: 300,
+      input_tokens: opts.prevIn ?? 100_000,
+      output_tokens: 150,
+      cache_read_input_tokens: opts.prevCache ?? 82_000,
+    });
+    if (opts.compactBetween) {
+      insertUsage({
+        session_id: sid,
+        query_source: 'compact',
+        model_id: opts.prevModel || 'GLM-5.4',
+        started_at: prevComp + 5_000,
+        completed_at: prevComp + 8_000,
+        input_tokens: 90_000,
+        output_tokens: 1000,
+      });
+    }
+    const curStart = prevComp + (opts.gapMs ?? 42_000);
+    insertUsage({
+      session_id: sid,
+      model_id: opts.curModel || 'GLM-5.4',
+      started_at: curStart,
+      first_token_at: curStart + 300,
+      completed_at: curStart + 2300,
+      time_to_first_token_ms: 300,
+      input_tokens: opts.curIn ?? 102_000,
+      output_tokens: 150,
+      cache_read_input_tokens: opts.curCache ?? 0,
+    });
+    return fetchSpeed(sid).cacheAnomaly;
+  };
+
+  const caCleared = runCachePair('sess_ca_clr', { prevCache: 82_000, curCache: 0, gapMs: 42_000 });
+  ok(
+    caCleared && caCleared.kind === 'cleared' && caCleared.prevHit === 82 && caCleared.curHit === 0 && caCleared.gapSec === 42,
+    'cacheAnomaly detects cleared cache (82% -> 0% in 42s)',
+    caCleared,
+  );
+  const caDropped = runCachePair('sess_ca_drop', { prevCache: 82_000, curIn: 100_000, curCache: 15_000, gapMs: 30_000 });
+  ok(
+    caDropped && caDropped.kind === 'dropped' && caDropped.prevHit === 82 && caDropped.curHit === 15 && caDropped.gapSec === 30,
+    'cacheAnomaly detects sharp drop >=40pp and <20%',
+    caDropped,
+  );
+  const caAbove20 = runCachePair('sess_ca_25', { prevCache: 82_000, curIn: 100_000, curCache: 25_000, gapMs: 30_000 });
+  ok(caAbove20 === null, 'cacheAnomaly stays null when curHit >= 20% even if drop >= 40pp', caAbove20);
+
+  const caSmallPrev = runCachePair('sess_ca_small', { prevIn: 5000, prevCache: 3500, curCache: 0, gapMs: 30_000 });
+  ok(caSmallPrev === null, 'cacheAnomaly stays null when prev cacheRead < 4000', caSmallPrev);
+
+  const caLowPrevRatio = runCachePair('sess_ca_lowp', { prevIn: 20_000, prevCache: 9000, curCache: 0, gapMs: 30_000 });
+  ok(caLowPrevRatio === null, 'cacheAnomaly stays null when prev hit rate < 50%', caLowPrevRatio);
+
+  const caCompact = runCachePair('sess_ca_cmp', { prevCache: 82_000, curCache: 0, gapMs: 42_000, compactBetween: true });
+  ok(caCompact === null, 'cacheAnomaly exempt across compact', caCompact);
+
+  const caOver180 = runCachePair('sess_ca_180', { prevCache: 82_000, curCache: 0, gapMs: 181_000 });
+  ok(caOver180 === null, 'cacheAnomaly exempt when gapMs > 180_000', caOver180);
+
+  const caModelSwitch = runCachePair('sess_ca_mod', { prevModel: 'GLM-5.4', curModel: 'GLM-5.3-Flash', prevCache: 82_000, curCache: 0, gapMs: 20_000 });
+  ok(caModelSwitch === null, 'cacheAnomaly exempt when model changed', caModelSwitch);
+
+  const caOverlap = runCachePair('sess_ca_ovl', { prevCache: 82_000, curCache: 0, gapMs: -500 });
+  ok(caOverlap === null, 'cacheAnomaly exempt when gapMs < 0 (overlapping turns)', caOverlap);
 
   resetDataPlaneForTest();
   setFetchImpl(null);
