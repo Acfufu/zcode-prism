@@ -14,6 +14,28 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.13.1] - 2026-12-02
+
+### 优化与修复 — 资源占用审计五项落地（稳态 CPU ~6–7% 降至 ~0.55% 个核）
+
+- **背景**：[docs/resource-usage-audit.md](docs/resource-usage-audit.md) 实测暴露三处持续空转（daemon 每 30s 派生 `lsof` ≈ 3.6% 核、v0.11.0 水位全表扫描 18ms×2/3s、渲染层热升级旧代不回收且 700ms `placeVial` 无守卫）以及配额重复拉取（~174 次/小时）与 `__zprism-omni-open:*` 键无限增长。本版全部收口。
+- **daemon（[app/daemon.mjs](app/daemon.mjs)）**：
+  1. `detectAppCached()` 在缓存 pid 存活且 CDP 健康附着（`attachedPort` 非空、零 miss）时跳过 `ps+lsof` 重扫，非稳态 TTL 拉到 10 分钟，`relaunchWithCdp()` 保留 TERM 前无缓存 `detectApp()` 复检；45s 实测窗内 `lsof` 派生次数 **0 次**。
+  2. 删除重复的 `quotaLoop` 定时器，合并为单一 `refreshRemoteQuota()`（启动预热 1 次、`pushData` 每 5 分钟刷新 1 次），清理只写不读的 `lastQuotaAt`；出站 HTTPS 由 ~174 次/小时降至 **~36 次/小时**（降 79%）。
+  3. 每次刷新（`pushData` / `pushLocalData` / `sidChanged`）复用单次 `readUsageWatermark()`；`UNMOUNT_SNIPPET` 同步接入 `window.__zpCleanup()`。
+- **数据面（[app/data.mjs](app/data.mjs)）**：
+  1. `readWatermark()` 拆分为 `MAX(rowid)` + `COUNT(*)` + 近 2000 行尾部 `MAX(completed_at)`，保留 60s 全表校准兜底；导出 `readUsageWatermark()` 并支持 `fetchUsage(wm)` / `fetchSpeed(sid, wm)` 复用，消除单次刷新双扫。
+  2. `fetchSpeed()` 子代理聚合改为两步查询（先递归 CTE 查 `session` 拿子会话 ID，无子代理直接返回，有子代理按 500 分块 `WHERE session_id IN (...)` 自动命中 `model_usage_session_turn_idx`，不硬编码 `INDEXED BY` 兼容无索引测试库）；活库实测无子代理 **0.077ms**、百级子代理父会话 **0.855ms**（原 17ms）。
+  3. `providerFirstChunkImmediate()` 已稳定 provider（样本 ≥ 5）缓存 10 分钟，避免每次水位变动重跑 9ms 回归查询。
+- **渲染层（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.13.1`）**：
+  1. 新增本代资源注册表（`zpAddInterval` / `zpAddListener` / `zpAddObserver` / `zpAddDisposer` → `window.__zpCleanup`），在 `zpSweepStale()` 与 `UNMOUNT_SNIPPET` 对称调用，热升级/卸载时 100% 释放定时器、观察者、全局监听与 rAF；将原在 `zpStart()` 前执行的主题观察者与两个定时器收进挂载期，同版本 `touch()` 零分配。
+  2. 移除 `placeVial`（700ms）与 `wbPlaceTrigger`（900ms）轮询，改为针对 `composer`/`#zprism-hud`/`timeline` 的 `ResizeObserver` + `window.resize` + 锚点变化触发，坐标未变不写样式；`html.dark` 翻转同步并入主题 `MutationObserver`。
+  3. `omniExternalOpen()` 改为单一有界键 `__zprism-omni-open`（上限 16 条、60s TTL、剥除 `token=`/`t=` 参数），启动自动清扫历史 `__zprism-omni-open:*` 键；`thBuildSub()` 开头清除已有 `#zprism-thought-sub` 防重。
+- **验证与复测**：
+  - 离线 12 套（`CI=true` 零 SKIP）合计 **471/471 PASS**（新增 14 项：`static-ratchet` 45、`data-plane` §13 85、`persist-orphan` Scenario F 46、`relaunch-guard` 12 及其他 8 套全绿）。
+  - 活体零重启热升级 `0.12.6 → 0.13.1`（ZCode `<zcode_pid>` 不变）；活体 6 套合计 **111/111 PASS**（`probe-v093-accept` 10、`uitest-v03` 26、`v04` 19、`v05` 24、`v07` 15、`v10` 17）。
+  - 实测资源占用：daemon 繁忙态 CPU **0.27% 个核** + `lsof` **0 次**（原合计 ~4.8%–5.6%）；活页新代渲染层 20.5s **0.28% wall**（`placeVial`/`wbPlaceTrigger` 均 0ms）；纯净 6 代热升级文档 10s 活 scriptId **= 1**（**0.30% wall**）；综合约 **0.55% 个核**（详见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md) §9）。
+
 ## [0.13.0] - 2026-12-02
 
 ### 新增 — 账号家族（region）贯穿：credentials 键家族 + monitor 域名区域适配
