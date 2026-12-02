@@ -201,5 +201,5 @@
 - [x] **Q3 Omni 外部编辑器执行边界**：`omni.mjs` 新增只读 `GET /open-with/apps` 与白名单 `POST /open-with`（仅 `X-ZPrism-Token` 请求头鉴权 + `vetFile()` 敏感路径拦截 + 预设 `appId` 目录白名单 + `shell: false`），并在 Phase B 同步更新 `SECURITY.md`。
 - [x] **Q4 Phase C 入选功能集**：4 项 P1 全选（macOS 直启包装器 + 重启草稿守护、`custom.css` 热重载、光学输入框 WebGL SDF 工作流光、后台轮次完成标题未读 `(N)`）。
 - [x] **Q5 `custom.css` 存放路径与卸载策略**：存放于 `~/Library/Application Support/zcode-prism/custom.css`；改造 `app/uninstall.sh` 改为精准删除 `state.json`/`cooldown`，默认保留 `custom.css`，仅传 `--purge` 时清除。
-- [x] **Q6 `boot.js` 模块化阈值**：本轮三期（完工预计 ~5,120 行）继续维持单文件零构建，锁定 **6,000 行** 为后续专题拆仓硬阈值。
+- [x] **Q6 `boot.js` 模块化阈值**：本轮三期（完工预计 ~5,120 行）继续维持单文件零构建，锁定 **6,000 行** 为后续专题拆仓硬阈值。（**2026-12-03 已触发并闭环**：`v0.16.0` 拆为 `src/` 21 模块 + `build.mjs` 构建器 + `payload-build-test` 15 断言，拆分初版与原文件逐字节相等，生产零重启热升级实测，详见 CHANGELOG 0.16.0）
 - [x] **Q7 Phase C 控制面与默认开关**：仅 `BEAM` 进 HUD 齿轮面板增 1 行（`OFF` / `主题色` / `配额色`，默认 `OFF`）；`customCss` 走 `config.json`（默认 `"off"`）；`unreadBadge` 走 `config.json`（默认 `"on"`）；macOS 直启包装器走 `prismctl launcher` 按需创建。

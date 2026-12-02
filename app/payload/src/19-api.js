@@ -1,0 +1,265 @@
+  /* ---- public API ---------------------------------------------------- */
+  var __zpApi = {
+    version: PRISM_VERSION,
+    hash: PRISM_HASH || null,
+    data: null,
+    dataAt: 0,
+    themes: Object.keys(THEMES),
+    touch: function () { /* re-eval on same doc: theme + HUD survive */ },
+    setData: function (d) {
+      this.data = d;
+      this.dataAt = Date.now();
+      if (d && typeof d.usageUrl === 'string' && d.usageUrl.indexOf('https://') === 0) usageUrl = d.usageUrl;
+      // session-following guard (v0.11): drop ctx/speed computed for a
+      // session other than the focused one (mid-switch push race)
+      var spFresh = !d || !('speed' in d) || zpSessionFresh(d.speed);
+      if (d && 'speed' in d && spFresh) speedData = d.speed || null;
+      if (d && 'reset' in d) resetData = d.reset || null;
+      // the guard must hold on the render path too: renderBody paints
+      // d.speed directly, so a stale push would still repaint the previous
+      // session's SPEED row even with the module var protected
+      renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
+      vialRefreshOpenPop();
+      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      var dot = document.getElementById('zp-dot');
+      if (dot) dot.classList.add('on');
+    },
+    setTheme: function (name) { return applyTheme(name); },
+    getTheme: function () { return activeScopeName(); },
+    getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
+    setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
+    getLang: function () { return uiLang; },
+    setLang: function (lang) { return setUiLang(lang); },
+    getQuotaMode: function () { return quotaMode; },
+    setQuotaMode: function (mode) { return setQuotaMode(mode); },
+    getLayerMode: function () { return layerMode; },
+    setLayerMode: function (mode) { return setLayerMode(mode); },
+    sandboxTheme: function () { return sandboxThemeSnapshot(); },
+    cycleTheme: function () {
+      var cur = scopes.dark === 'none' ? null : scopes.dark;
+      var i = cur ? this.themes.indexOf(cur) : -1;
+      var next = this.themes[(i + 1) % this.themes.length];
+      return this.setTheme(next);
+    },
+    setContext: function (ctx) {
+      ctxData = ctx;
+      if (ctx) renderVial();
+      else {
+        var v = document.getElementById('zprism-vial');
+        if (v) v.style.display = 'none';
+        var pop = document.getElementById('zprism-vial-pop');
+        if (pop) pop.style.display = 'none';
+      }
+    },
+    getContext: function () { return ctxData; },
+    /* live DOM read (not the cached zpSessionId): the daemon's 3s probe uses
+     * this as its fallback session-following channel, so it must reflect the
+     * pane even if the attribute observer missed a flip */
+    getSessionId: function () { return zpReadSessionId(); },
+    setSpeed: function (sp) {
+      speedData = sp || null;
+      if (this.data) {
+        var next = Object.assign({}, this.data, { speed: speedData });
+        this.data = next;
+        renderBody(next);
+      } else {
+        renderBody({ speed: speedData });
+      }
+      vialRefreshOpenPop();
+    },
+    getSpeed: function () { return speedData; },
+    setReset: function (rst) {
+      resetData = rst || null;
+      if (this.data) {
+        var next = Object.assign({}, this.data, { reset: resetData });
+        this.data = next;
+        renderBody(next);
+      } else {
+        renderBody({ reset: resetData });
+      }
+    },
+    getReset: function () { return resetData; },
+    peak: {
+      configure: function (patch) { return peakConfigure(patch); },
+      state: function () { return peakState(); },
+      scan: function () { return peakScan(); },
+      resolve: function (modelId, tsMs) { return peakResolve(modelId, tsMs); }
+    },
+    vial: {
+      /* optical engine introspection + manual splash (uitest hooks);
+       * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
+      mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
+      poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
+      place: function () { vialLastPos = null; placeVial(); },
+      state: function () {
+        var p = VP;
+        if (!p) return null;
+        return {
+          mode: vialGl && !vialGl.lost ? 'webgl2' : 'css',
+          fill: +p.fill.toFixed(4),
+          target: +p.target.toFixed(4),
+          settled: p.settled,
+          crit: p.crit,
+          tint: p.tint,
+          bubbles: p.bub.length,
+          dark: p.dark,
+          reduceMotion: p.reduceMotion,
+          running: !!p.raf
+        };
+      }
+    },
+    effort: {
+      levels: EFF_LEVELS.slice(),
+      get: function () { return effortRead(); }, // {model, level, label} | null (sync)
+      /* set/cycle run async page-side (panel open → setter → verify → close);
+       * CDP can't await promises — poll `last` until seq advances and
+       * pending flips false, then read the trigger aria as the truth */
+      set: function (v) { return effortSet(v); },
+      cycle: function () { return effortCycle(); },
+      last: effortLast // {seq, pending, ok, level, label, error}
+    },
+    wb: {
+      stats: wbStats,
+      turns: function () {
+        return wbTurnList().map(function (t) { return { id: t.id, text: t.text, nav: t.nav || null }; });
+      },
+      jump: function (delta) { return wbJump(delta); },
+      jumpTo: function (id) { return wbJumpTo(id); },
+      foldMin: function () { return wbFoldMin; },
+      setFoldMin: function (px) { return wbSetFoldMin(px); },
+      sync: function () { wbHarvest(); return wbTurns.size; },
+      outline: function (open) {
+        var pop = document.getElementById('zprism-wb-outline');
+        if (!pop) return 'missing';
+        var show = open == null ? pop.style.display !== 'block' : !!open;
+        if (show) { wbRenderList(); pop.style.display = 'block'; wbPlaceOutline(); }
+        else pop.style.display = 'none';
+        return show ? 'open' : 'closed';
+      }
+    },
+    omni: {
+      configure: function (patch) { return omniConfigure(patch); },
+      setMeta: function (m) { return omniSetMeta(m); },
+      /* baseUrl only; the token stays internal (it gates file streaming).
+       * wsRoot is not secret (a workspace dir path, feeds link resolution) */
+      meta: function () {
+        return omniMeta ? { baseUrl: omniMeta.baseUrl, wsRoot: omniMeta.wsRoot || null } : null;
+      },
+      linkTarget: function () { return omniCfg.linkTarget; },
+      stats: function () { return { urls: omniCounts.urls, paths: omniCounts.paths, tracked: omniTracked.length, enabled: omniCfg.enabled }; },
+      scan: function () { omniScan(); return omniCounts; },
+      open: function (raw) {
+        var s = String(raw || '').trim();
+        if (/^https?:\/\//i.test(s)) { omniExternalOpen(s); return 'url'; }
+        return omniRoutePath({ type: 'path', raw: s, path: s });
+      },
+      apps: function () { return omniOpenApps.slice(); },
+      refreshApps: function () { return omniFetchOpenApps(true); },
+      openWith: function (raw, appId, line, col) {
+        var s = String(raw || '').trim();
+        return omniOpenWith({ type: 'path', raw: s, path: s }, appId, line, col);
+      },
+      panel: {
+        open: function (raw) {
+          var s = String(raw || '').trim();
+          if (!omniMeta) return 'no-meta';
+          var url = omniViewerUrl({ type: 'path', raw: s, path: s });
+          omniOpenPanel(url, s);
+          return 'open';
+        },
+        close: function () { omniClosePanel(); return 'closed'; },
+        toggle: function (raw) {
+          var p = document.getElementById('zprism-omni-panel');
+          if (p && p.style.display === 'flex') return omniClosePanel();
+          return this.open(raw);
+        }
+      },
+      /* diagnostics: hit-test probe + closure wiring state */
+      _debug: function (x, y) {
+        var hit = omniHitTest(x, y);
+        return {
+          wired: omni._wired || false,
+          hit: hit ? { type: hit.type, raw: hit.raw } : null,
+          tracked: omniTracked.slice(0, 6).map(function (t) {
+            return { type: t.type, raw: (t.raw || '').slice(0, 40), live: t.node && t.node.isConnected };
+          }),
+          caret: (function () {
+            try {
+              var pr = document.caretRangeFromPoint(x, y);
+              return pr ? { off: pr.startOffset, isText: pr.startContainer.nodeType === 3 } : null;
+            } catch (e) { return 'err:' + e.message; }
+          })(),
+          styleCount: document.querySelectorAll('#zprism-omni-style').length
+        };
+      }
+    },
+    thought: {
+      get: function () {
+        return {
+          mode: thMode, engine: thEngine, active: thActive, skipped: thSkip,
+          buffered: thBuf.length, lines: thLines.length, queued: thQueue.length,
+          busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl)
+        };
+      },
+      /* set({mode, engine}) with validation; cycle() walks the display modes */
+      set: function (patch) {
+        if (patch && patch.mode != null) {
+          if (patch.mode === 'off' || patch.mode === 'bilingual' || patch.mode === 'immersive') thMode = patch.mode;
+        }
+        if (patch && patch.engine != null) {
+          if (patch.engine === 'mt' || patch.engine === 'glm') thEngine = patch.engine;
+        }
+        thSavePrefs();
+        if (thMode === 'off') thHide();
+        return thSettingsApiGet();
+      },
+      cycle: function () { thCycleMode(); return thSettingsApiGet(); },
+      setEngine: function (e) { return this.set({ engine: e }); },
+      stats: function () {
+        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, lastError: thLastError, lines: thLines };
+      },
+      scan: function () { thoughtTick(); return this.get(); }
+    },
+    setCustomCss: function (p) { return setCustomCss(p); },
+    getCustomCss: function () { return getCustomCssState(); },
+    beam: {
+      get: function () { return beamMode; },
+      set: function (m) { return setBeamMode(m); },
+      state: function () { return beamDiagnostics(); },
+      refresh: function () { beamSync(true); return beamDiagnostics(); }
+    },
+    unread: {
+      configure: function (p) { return unreadConfigure(p); },
+      state: function () { return { enabled: unreadEnabled, count: unreadCount, title: document.title }; },
+      clear: function () { return unreadClear(); },
+      sync: function () { return workSync(); }
+    },
+    draft: {
+      flush: function () { return draftFlushNow(); },
+      restore: function () { return draftCheckRestore(); },
+      list: function () { return draftReadMap(); }
+    },
+    isWorking: function () { return zpIsAgentWorking(); },
+    openUsage: function () {
+      try { window.open(usageUrl, '_blank'); } catch (e) {}
+      return usageUrl;
+    },
+    /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
+     * an invisible state needs a visible way back — the pebble IS the affordance */
+    hide: function () {
+      hideResetTip();
+      var hud = document.getElementById('zprism-hud');
+      if (hud) hud.classList.add('zp-hidden');
+      var panel = document.getElementById('zp-panel');
+      if (panel) panel.style.display = 'none';
+      try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
+      renderHudChrome();
+    },
+    show: function () {
+      var hud = document.getElementById('zprism-hud');
+      if (hud) hud.classList.remove('zp-hidden');
+      try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
+      renderHudChrome();
+    }
+  };

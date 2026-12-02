@@ -210,6 +210,10 @@ try {
   const ev = (expr) => c.evalJson(expr);
 
   await ev(BOOT_SRC);
+  // boot.js defers its mount to DOMContentLoaded when the document is still
+  // loading — wait for the API instead of racing it (Chrome timing dependent).
+  const mounted = await until(async () => (await ev('!!window.__zprism')).value === true);
+  ok(mounted, 'boot.js API mounts after deferred boot');
 
   const rRev2 = (await ev(`window.__zprism.setCustomCss({ enabled: true, revision: 2, css: '#box{padding:4px}' })`)).value;
   const stylePos = (await ev(`(function(){

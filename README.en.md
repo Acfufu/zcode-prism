@@ -127,7 +127,7 @@ cd zcode-prism/app
 | `linkTarget` | `"panel"` = in-app floating panel (auto-degrades to the browser after 4.5s); `"external"` = always the system browser |
 | `contextCapacity` | optional `{"<model-prefix>": tokens}` overrides; default 1048576 (GLM-5.x 1M) |
 
-Config changes need `./prismctl pause && ./prismctl resume`; payload changes need nothing — the daemon hot-upgrades on its next tick.
+Config changes need `./prismctl pause && ./prismctl resume`; payload changes go through the build pipeline — edit the source modules under `app/payload/src/` (never hand-edit `boot.js`; the `payload-build-test` freshness guard blocks drift), rebuild with `node app/payload/build.mjs`, then `./prismctl resume` restarts the daemon and the next tick hot-upgrades (the app itself never restarts).
 
 > **First activation**: the daemon gently quits ZCode and relaunches it with a local debugging port (`127.0.0.1` random only). Sessions and login state are unaffected. After a declined consent, it won't ask again for 30 minutes.
 
@@ -142,7 +142,10 @@ zcode-prism/
 │   ├── data.mjs                    # quota aggregation + local sqlite daily usage + context snapshot
 │   ├── omni.mjs                    # Omni local streaming gateway (token auth / Range 206 / path vetting / CSP)
 │   ├── omni-workbench.mjs          # viewer single-page renderer (native viewers + frozen-header tables)
-│   ├── payload/boot.js             # injected payload: theme engine / HUD / vial / workbench / Omni module
+│   ├── payload/                    # injected payload: boot.js is a build artifact (do not hand-edit)
+│   │   ├── src/                    # 21 source modules (00-header…20-boot: theme / HUD / vial / workbench / Omni…)
+│   │   ├── build.mjs               # builder: ordered-manifest concat of src/ → boot.js (zero deps, --check freshness)
+│   │   └── boot.js                 # single-file payload injected by the daemon (= concat(src/), built by build.mjs)
 │   ├── prismctl                    # status|pause|resume|suspend|logs|config
 │   ├── install.sh / uninstall.sh   # launchd lifecycle
 │   ├── tools/                      # probes & regression suites (data-plane / gateway / thought / session-follow / HUD offline suites + per-version live UI tests)

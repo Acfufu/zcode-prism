@@ -37,6 +37,9 @@ jobs:
       - name: Static ratchet guard suite (pure Node)
         run: node app/tools/static-ratchet-test.mjs
 
+      - name: Payload build freshness suite (pure Node)
+        run: node app/tools/payload-build-test.mjs
+
       - name: Data plane test suite (pure Node + node:sqlite)
         run: node app/tools/data-plane-test.mjs
 

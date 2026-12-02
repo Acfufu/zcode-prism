@@ -1,0 +1,377 @@
+  /* ---- HUD ---------------------------------------------------------- */
+  var fmt = function (n) {
+    if (n == null || isNaN(n)) return '–';
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return String(Math.round(n));
+  };
+  var fmtTps = function (n) {
+    if (n == null || !isFinite(n) || n <= 0) return null;
+    return Number(n).toFixed(1) + ' t/s';
+  };
+  var fmtMs = function (ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return null;
+    return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms';
+  };
+  /* ---- UI i18n & quota counter mode (v0.12.0) ------------------------- */
+  var UI_I18N = {
+    en: {
+      settingsTitle: 'settings',
+      collapseTitle: 'collapse',
+      expandTitle: 'expand',
+      waitData: 'waiting for data…',
+      noData: 'no data',
+      quotaRowUsedTitle: 'used quota',
+      quotaRowRemTitle: 'remaining quota',
+      row5h: '5H',
+      rowWeek: 'WEEK',
+      rowMcp: 'MCP DAY',
+      rowReset: 'RESET',
+      rowToday: 'TODAY',
+      rowSpeed: 'SPEED',
+      rowEffort: 'EFFORT',
+      inTok: 'in ',
+      outTok: 'out ',
+      cacheTok: 'cache ',
+      reqUnit: ' req',
+      ttft: 'TTFT ',
+      speedAvgTip: 'session avg ',
+      speedLastTip: 'last ',
+      speedTurnsTip: ' turns',
+      speedSubTip: 'subagents ',
+      syncNow: 'sync now',
+      syncAgoPrefix: 'sync ',
+      syncAgoSuffix: 's ago',
+      effortTipPrefix: 'thinking effort · ',
+      effortTipSuffix: ' (host-native slider bridge; click to cycle)',
+      scopeDark: 'dark',
+      scopeLight: 'light',
+      themeStock: 'stock',
+      foldLabel: 'fold',
+      foldTitle: 'code fold threshold (rendered height)',
+      foldDecTitle: 'lower fold threshold',
+      foldIncTitle: 'raise fold threshold',
+      quotaLabel: 'quota',
+      quotaTitle: 'quota counter: used (count-up) / left (count-down)',
+      quotaUsed: 'used',
+      quotaRem: 'left',
+      quotaUsedTitle: 'count-up: show used / limit',
+      quotaRemTitle: 'count-down: show remaining % and left / limit',
+      layerLabel: 'layer',
+      layerTitle: 'floating layer: top (default, above host overlays) / normal (host overlays can cover)',
+      layerTop: 'top',
+      layerNormal: 'normal',
+      layerTopTitle: 'always on top: HUD & context vial float above host dialogs/menus',
+      layerNormalTitle: 'normal: host dialogs/menus can cover HUD & vial (summoned panels stay on top)',
+      langLabel: 'lang',
+      langTitle: 'UI language (HUD & context vial): EN / 中文',
+      subLabel: 'subs',
+      subTitle: 'thinking subtitles: bilingual / immersive / off',
+      subModeTitle: 'thinking subtitles: click to cycle bilingual → immersive → off',
+      subOff: 'off',
+      subBi: 'bilingual',
+      subImm: 'immersive',
+      engLabel: 'engine',
+      engTitle: 'subtitle engine: MT (free) / GLM (plan quota)',
+      engBtnTitle: 'translation engine: MT = free machine translation, GLM = coding-plan model',
+      engMt: 'MT',
+      engGlm: 'GLM',
+      beamLabel: 'beam',
+      beamTitle: 'composer working beam (opt-in): off / theme color / quota color',
+      beamOff: 'off',
+      beamTheme: 'theme',
+      beamQuota: 'quota',
+      beamOffTitle: 'disable composer working beam (0 GPU)',
+      beamThemeTitle: 'use active theme brand color (--color-brand)',
+      beamQuotaTitle: 'follow 5H/weekly quota threshold color',
+      hideHud: 'hide HUD',
+      showHudTitle: 'show HUD',
+      vialTitleInit: 'context usage',
+      vialCompacted: 'context compacted · next turn refreshes',
+      vialEmpty: 'no completed turn yet in this session',
+      vialCtxPrefix: 'context ',
+      vialHead: 'CONTEXT',
+      vialSession: 'session',
+      vialDraft: 'draft',
+      vialCompactedSub: 'compacted · next turn refreshes the fill',
+      vialFollowSub: 'following current session · capacity configurable',
+      vialUsageLink: 'official usage console ↗',
+      vialFill: 'fill',
+      vialInput: 'input',
+      vialOutput: 'output',
+      vialCacheRw: 'cache r/w',
+      vialAvgSpeed: 'avg speed',
+      vialLastTurn: 'last turn',
+      vialPeakSpeed: 'peak speed',
+      vialTtft: 'TTFT',
+      vialSubagents: 'subagents',
+      vialSubActive: 'subagent active',
+      vialSparkTurnsPrefix: 'recent ',
+      vialSparkTurnsSuffix: ' turns',
+      vialCacheClearedTip: 'cache cleared ',
+      vialCacheDroppedTip: 'cache dropped ',
+      vialCacheGapTip: ' · gap ',
+      vialCacheClearedBadge: 'cache 0%',
+      vialCacheDroppedBadge: 'cache drop',
+      vialLastTurnAt: ' · last turn ',
+      vialEstSub: 'current session · last request estimate',
+      resetCard5h: '5H RESET CARD',
+      resetCardWeek: 'WEEKLY RESET CARD',
+      resetExpiresAt: 'expires at',
+      resetNearestAt: 'next expiry',
+      resetCountdown: 'expires in',
+      resetNearestIn: 'next in',
+      resetExpired: 'expired',
+      resetNoExpiry: 'no expiry',
+      resetAllCards: 'all cards',
+      resetMoreSuffix: ' more',
+      resetNoExpiryCountSuffix: ' no expiry'
+    },
+    zh: {
+      settingsTitle: '设置',
+      collapseTitle: '收起',
+      expandTitle: '展开',
+      waitData: '等待数据…',
+      noData: '暂无数据',
+      quotaRowUsedTitle: '正计（已用额度）',
+      quotaRowRemTitle: '倒计（剩余额度）',
+      row5h: '5小时',
+      rowWeek: '每周',
+      rowMcp: 'MCP 今日',
+      rowReset: '重置卡',
+      rowToday: '今日',
+      rowSpeed: '速度',
+      rowEffort: '思考强度',
+      inTok: '输入 ',
+      outTok: '输出 ',
+      cacheTok: '缓存 ',
+      reqUnit: ' 次',
+      ttft: '首字 ',
+      speedAvgTip: '会话均速 ',
+      speedLastTip: '上轮 ',
+      speedTurnsTip: ' 轮',
+      speedSubTip: '子代理 ',
+      syncNow: '刚刚同步',
+      syncAgoPrefix: '',
+      syncAgoSuffix: '秒前同步',
+      effortTipPrefix: '思考强度 · ',
+      effortTipSuffix: '（桥接原生滑块，点击切换）',
+      scopeDark: '深色',
+      scopeLight: '浅色',
+      themeStock: '原生',
+      foldLabel: '折叠',
+      foldTitle: '代码块折叠高度阈值',
+      foldDecTitle: '降低折叠阈值',
+      foldIncTitle: '提高折叠阈值',
+      quotaLabel: '额度',
+      quotaTitle: '额度统计方式：正计（已用）/ 倒计（剩余）',
+      quotaUsed: '正计',
+      quotaRem: '倒计',
+      quotaUsedTitle: '正计：显示已用 / 总额',
+      quotaRemTitle: '倒计：显示剩余百分比与余量 / 总额',
+      layerLabel: '层级',
+      layerTitle: '浮层层级：置顶（默认，盖住宿主弹层）/ 普通（宿主弹层可盖住）',
+      layerTop: '置顶',
+      layerNormal: '普通',
+      layerTopTitle: '置顶：统计面板与水位计浮在宿主弹窗、菜单之上',
+      layerNormalTitle: '普通：宿主弹窗/菜单可盖住统计面板与水位计（召唤面板不受影响）',
+      langLabel: '语言',
+      langTitle: '界面语言（统计面板与水位胶囊）：EN / 中文',
+      subLabel: '字幕',
+      subTitle: '思考字幕：双语 / 沉浸 / 关',
+      subModeTitle: '思考字幕：点击切换 双语 → 沉浸 → 关',
+      subOff: '关',
+      subBi: '双语',
+      subImm: '沉浸',
+      engLabel: '引擎',
+      engTitle: '翻译引擎：机翻（免费）/ GLM（消耗额度）',
+      engBtnTitle: '翻译引擎：机翻 = 免费机翻，GLM = Coding Plan 模型',
+      engMt: '机翻',
+      engGlm: 'GLM',
+      beamLabel: '流光',
+      beamTitle: '输入框工作流光（可选）：关 / 主题色 / 配额色',
+      beamOff: '关',
+      beamTheme: '主题色',
+      beamQuota: '配额色',
+      beamOffTitle: '关闭工作流光（零 GPU 占用）',
+      beamThemeTitle: '跟随当前主题品牌色（--color-brand）',
+      beamQuotaTitle: '按 5H / 周配额阈值自动切换状态色',
+      hideHud: '隐藏面板',
+      showHudTitle: '唤回面板',
+      vialTitleInit: '上下文水位',
+      vialCompacted: '上下文已压缩 · 下轮对话刷新',
+      vialEmpty: '当前会话暂无已完成轮次',
+      vialCtxPrefix: '上下文 ',
+      vialHead: '上下文',
+      vialSession: '会话',
+      vialDraft: '草稿',
+      vialCompactedSub: '已压缩 · 下一轮对话后刷新水位',
+      vialFollowSub: '跟随当前会话 · 容量可配置',
+      vialUsageLink: '官方用量控制台 ↗',
+      vialFill: '已用',
+      vialInput: '输入',
+      vialOutput: '输出',
+      vialCacheRw: '缓存 读/写',
+      vialAvgSpeed: '平均速度',
+      vialLastTurn: '上轮速度',
+      vialPeakSpeed: '稳健峰值',
+      vialTtft: '首字延迟',
+      vialSubagents: '子代理',
+      vialSubActive: '子代理运行中',
+      vialSparkTurnsPrefix: '近 ',
+      vialSparkTurnsSuffix: ' 轮吞吐',
+      vialCacheClearedTip: '缓存清空 ',
+      vialCacheDroppedTip: '缓存骤降 ',
+      vialCacheGapTip: ' · 间隔 ',
+      vialCacheClearedBadge: '缓存归零',
+      vialCacheDroppedBadge: '缓存骤降',
+      vialLastTurnAt: ' · 上轮 ',
+      vialEstSub: '当前会话 · 最近一次请求估算',
+      resetCard5h: '5小时重置卡',
+      resetCardWeek: '周重置卡',
+      resetExpiresAt: '过期时间',
+      resetNearestAt: '最近过期',
+      resetCountdown: '剩余时间',
+      resetNearestIn: '最近剩余',
+      resetExpired: '已过期',
+      resetNoExpiry: '无过期时间',
+      resetAllCards: '全部重置卡',
+      resetMoreSuffix: ' 张更多',
+      resetNoExpiryCountSuffix: ' 张无期限'
+    }
+  };
+  var uiLang = 'en';
+  var quotaMode = 'used';
+  try {
+    var savedLang = localStorage.getItem(LS_LANG_KEY);
+    if (savedLang === 'en' || savedLang === 'zh') uiLang = savedLang;
+  } catch (e) {}
+  try {
+    var savedQM = localStorage.getItem(LS_QUOTA_MODE_KEY);
+    if (savedQM === 'used' || savedQM === 'remaining') quotaMode = savedQM;
+  } catch (e) {}
+  var layerMode = 'top';
+  try {
+    if (localStorage.getItem(LS_LAYER_KEY) === 'normal') layerMode = 'normal';
+  } catch (e) {}
+  var beamMode = 'off';
+  try {
+    var savedBeam = localStorage.getItem(LS_BEAM_KEY);
+    if (savedBeam === 'off' || savedBeam === 'theme' || savedBeam === 'quota') beamMode = savedBeam;
+  } catch (e) {}
+  var uiT = function (k) {
+    var pack = UI_I18N[uiLang] || UI_I18N.en;
+    return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
+  };
+  var normUiLang = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'zh' || s === 'zh-cn' || s === 'zh-hans' || s === 'cn' || s === '中文') return 'zh';
+    if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
+    return null;
+  };
+  var normQuotaMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'used' || s === 'up' || s === 'countup' || s === '正计') return 'used';
+    if (s === 'remaining' || s === 'left' || s === 'down' || s === 'countdown' || s === '倒计') return 'remaining';
+    return null;
+  };
+  var normLayerMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'top' || s === 'always' || s === 'ontop' || s === '置顶') return 'top';
+    if (s === 'normal' || s === '普通') return 'normal';
+    return null;
+  };
+  var normBeamMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'off' || s === 'none' || s === '关') return 'off';
+    if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
+    if (s === 'quota' || s === '配额' || s === '配额色') return 'quota';
+    return null;
+  };
+
+  var fmtReset = function (ts) {
+    if (!ts) return '';
+    var s = Math.max(0, Math.round((ts - Date.now()) / 1000));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    if (uiLang === 'zh') {
+      if (s <= 0) return '即将重置';
+      if (h >= 24) {
+        var d = Math.floor(h / 24), rh = h % 24;
+        return d + '天' + (rh ? rh + '小时' : '') + '后重置';
+      }
+      if (h > 0) return h + '小时' + (m ? m + '分' : '') + '后重置';
+      return (m > 0 ? m + '分' : s + '秒') + '后重置';
+    }
+    if (s <= 0) return 'reset now';
+    return 'reset ' + (h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's'));
+  };
+  var pad2 = function (x) { return x < 10 ? '0' + x : String(x); };
+  var fmtExpire = function (ts) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
+      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+  };
+  var fmtExpireFull = function (ts) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
+      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + ':' + pad2(dt.getSeconds());
+  };
+  var fmtExpireShort = function (ts, now) {
+    if (!ts || !isFinite(ts)) return '';
+    var dt = new Date(ts);
+    if (isNaN(dt.getTime())) return '';
+    var refY = new Date(now || Date.now()).getFullYear();
+    var md = pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+    var prefix = dt.getFullYear() === refY ? md : (dt.getFullYear() + '-' + md);
+    return prefix + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+  };
+  var fmtCountdown = function (ts, now) {
+    if (!ts || !isFinite(ts)) return '';
+    var diff = ts - (now != null ? now : Date.now());
+    if (diff <= 0) return uiT('resetExpired');
+    var s = Math.ceil(diff / 1000);
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    if (uiLang === 'zh') {
+      if (d > 0) return d + '天 ' + pad2(h) + '时' + pad2(m) + '分' + pad2(sec) + '秒';
+      if (h > 0) return h + '时' + pad2(m) + '分' + pad2(sec) + '秒';
+      if (m > 0) return m + '分' + pad2(sec) + '秒';
+      return sec + '秒';
+    }
+    if (d > 0) return d + 'd ' + pad2(h) + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
+    if (h > 0) return h + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
+    if (m > 0) return m + 'm ' + pad2(sec) + 's';
+    return sec + 's';
+  };
+  var resetUrgencyColor = function (ts, now) {
+    if (!ts || !isFinite(ts)) return 'var(--color-brand,#2dd4bf)';
+    var diff = ts - (now != null ? now : Date.now());
+    if (diff <= 3600 * 1000) return 'var(--color-destructive,#ef4444)';
+    if (diff <= 24 * 3600 * 1000) return 'var(--color-warning,#f59e0b)';
+    return 'var(--color-brand,#2dd4bf)';
+  };
+  var resetPillHtml = function (count, expireAt, id, kind) {
+    if (!(count > 0)) return '';
+    var expStr = fmtExpire(expireAt);
+    var tip;
+    if (uiLang === 'zh') {
+      tip = (kind === '5h' ? '5小时重置卡' : '周重置卡') + ' ' + count + ' 张';
+      if (expStr) tip += ' · 最近到期 ' + expStr;
+    } else {
+      tip = (kind === '5h' ? '5H reset card' : 'Weekly reset card') + ' ×' + count;
+      if (expStr) tip += ' · expires ' + expStr;
+    }
+    return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
+  };
+

@@ -127,7 +127,7 @@ cd zcode-prism/app
 | `linkTarget` | `"panel"` = 应用内浮层面板（4.5s 无响应自动降级浏览器）；`"external"` = 始终系统浏览器 |
 | `contextCapacity` | 可选 `{"<模型前缀>": tokens}` 覆盖试管容量；默认 1048576（GLM-5.x 1M） |
 
-改 `config.json` 后 `./prismctl pause && ./prismctl resume` 生效；改 `payload/boot.js` 无需任何操作——daemon 下一 tick 自动热升级。
+改 `config.json` 后 `./prismctl pause && ./prismctl resume` 生效；改 payload 先编辑 `app/payload/src/` 下的源模块（勿手改 `boot.js`，`payload-build-test` 新鲜度检查会拦下），`node app/payload/build.mjs` 重建后 `./prismctl resume` 重启 daemon，下一 tick 即自动热升级（app 零重启）。
 
 > **首次重启说明**：激活时 daemon 会温和退出 ZCode 并自动带本地调试端口重启（仅 `127.0.0.1` 随机端口），你的会话与登录态不受影响。若弹窗被拒绝，30 分钟内不会再次询问。
 
@@ -143,7 +143,10 @@ zcode-prism/
 │   ├── data.mjs                    # 配额双接口聚合 + 本机 sqlite 今日用量 + 上下文快照
 │   ├── omni.mjs                    # Omni 本地流式网关（令牌鉴权 / Range 206 / 路径 vetting / CSP）
 │   ├── omni-workbench.mjs          # 检视台单页渲染器（原生查看器 + 冻结表头表格）
-│   ├── payload/boot.js             # 注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块
+│   ├── payload/                    # 注入载荷：boot.js 为构建产物（勿手改）
+│   │   ├── src/                    # 21 个源模块（00-header…20-boot：主题 / HUD / 试管 / 工作台 / Omni…）
+│   │   ├── build.mjs               # 构建器：有序清单拼接 src/ → boot.js（零依赖零转换，--check 验新鲜度）
+│   │   └── boot.js                 # daemon 注入的单文件载荷（= concat(src/)，由 build.mjs 生成）
 │   ├── prismctl                    # status|pause|resume|suspend|logs|config
 │   ├── install.sh / uninstall.sh   # launchd 生命周期
 │   ├── tools/                      # 探针与回归测试（数据面/网关/思考/会话跟随/HUD 等离线套件 + 各版本活实例 UI 回归）

@@ -17,6 +17,26 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.16.0] - 2026-12-03
+
+### 变更 — 工程演进：`boot.js` 模块化拆仓（Q6 拆仓阈值触发）
+
+`app/payload/boot.js` 达 6,104 行，触发 [Q6](docs/absorption-plan-agy-powertools.md) 锁定的 6,000 行拆仓硬阈值。运行时仍保持**单文件零构建**的注入形态——拆的是源码组织，不是注入单元。
+
+- **[app/payload/src/](app/payload/src/) 21 源模块 + [app/payload/build.mjs](app/payload/build.mjs) 构建器**：
+  1. **纯机械切分**：接缝全部落在既有 `/* ---- 段横幅 ---- */` 与空行边界（`00-header` 版本哈希与包装器、`01-core-runtime` 代际清扫、`02-state` LS 键、`03-themes` 主题引擎、`04-i18n-format` 双语与格式化、`05-reset-tip` 重置卡悬停、`06-hud` HUD 面板、`07-effort` 档位条、`08-vial` 光学试管、`09-session` 会话跟随、`10-workbench` 工作台、`11-omni` 链接激活层、`12-thought` 思考字幕、`13-peak` 峰谷徽标、`14-custom-css`、`15-drafts` 草稿守护、`16-unread` 未读标题、`17-beam` 工作流光、`18-work-sync`、`19-api` 控制面、`20-boot` 挂载尾），零新增注释、零改码；拆分初版 bundle 与原文件 `cmp` **逐字节相等**，运行语义零漂移。
+  2. **`build.mjs` 零依赖零转换**：显式有序 `MODULES` 清单（唯一组装真源，孤儿/缺失即抛错）+ 原子写（tmp+rename，同 daemon `atomicWriteFile` 纪律）+ `--check` 新鲜度模式；bundle 就是 `cat src/00…src/20`，daemon 的单文件 CDP 注入契约（`BOOT_HASH` 指纹、`var PRISM_HASH = ''` 占位符替换、`BOOT_VERSION` 正则提取）原样成立。
+  3. **`app/tools/payload-build-test.mjs`（新，15 断言，CI `linux-fast` 第 13 套）**：清单完整性（无缺失/孤儿/重复、模块尾 `\n`）、bundle 逐字节新鲜度（手改 `boot.js` 即 FAIL）、注入契约不变式（`PRISM_HASH` 单占位、`PRISM_VERSION` SemVer 且先于 `window.__zprism` 入口守卫、`zpBootMain` defer 包装器与 `DOMContentLoaded` 尾注——镜像 ratchet 契约做交叉防线）、单模块 ≤1200 行棘轮、`--check` 全新/污染双向 CLI 契约（临时目录克隆验证）。
+  4. **daemon 与 25 个 tools 消费者零改动**（继续读构建产物 `payload/boot.js`）；`PRISM_VERSION 0.15.0→0.16.0` 走 src→build 管线（`git diff` 恰一行）；`sandbox.js` 未动（`SANDBOX_VERSION` 保持 0.15.0）。
+- **custom-css-test 测试侧竞态修复（既有问题，与拆分无关）**：`ev(BOOT_SRC)` 落在 document-start 时 mount 依设计 defer 至 `DOMContentLoaded`，套件未等待即调 `setCustomCss`——当日 Chrome 时序抖动下稳定复现 `rRev2 undefined`，A/B 归因（golden 0.15.0 同样失败）确认非拆分引入；补「API 挂载」等待断言（25→26 项）。
+- **README/HANDOFF 口径修正**：「改 `payload/boot.js` 无需任何操作」与实现不符——daemon 是**进程启动时**一次性读取 payload，热升级实际入口 = 改 src → `node app/payload/build.mjs` → `./prismctl resume`（重启 daemon，app 零重启）→ 下一 tick 指纹比对自动重注入。
+
+### 验证
+
+- 16 套离线套件全绿（本地 macOS，`CI=true` 口径零 SKIP）：`static-ratchet` **47/47**（色值基线 `28/0/133` 零增长）、`payload-build` **15/15**（新）、`data-plane` **105**、`omni-gateway` **107**、`thought-gateway` **96**、`sandbox` **29**、`window-filter` **20**、`persist-orphan` **57**、`session-follow` **26**、`hud-i18n-quota` **32**、`hud-layer` **16**、`custom-css` **26**、`phase-c-ui` **22**、`omni-viewer` **21**（本地 macOS）、`launcher` **15**、`relaunch-guard` **12/12**。
+- **生产零重启热升级实测**：`./prismctl resume` kickstart daemon → 日志 `injected payload v0.16.0#135a1a9c into target … (upgrade from 0.15.0#234f60be)`；活体探针 `ver 0.16.0 / hash 135a1a9cabb4392f` 且 HUD/试管/Omni 全挂载。
+- 活体 `uitest-v15` **6/8**：两个 FAIL 探针归因为套件「静默会话」假设被本轮对话打破（宿主真实 `v4-stop` 挂载 + `isWorking()===true`，beam 收杆与未读 `(N)` 依赖工作态下降沿；历史 8/8 录于无轮次进行时），非回归。
+
 ## [0.15.0] - 2026-12-02
 
 ### 新增与加固 — Phase C：macOS 直启包装器 + `custom.css` 热重载 + 光学流光（Opt-In）+ 未读标题 `(N)`
