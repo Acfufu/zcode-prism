@@ -34,6 +34,7 @@ const {
   fetchSpeed,
   fetchWorkspaceRoot,
   dbStamp,
+  readUsageWatermark,
   closeUsageDb,
   isUsageDbOpen,
   setDbIdleMs,
@@ -884,6 +885,75 @@ try {
   delete process.env.ZPRISM_CODING_PLAN_CACHE;
   resetDataPlaneForTest();
   setFetchImpl(null);
+
+  /* ---- 13. Incremental watermark, 60s full reconcile & shared reuse ------ */
+  console.log('13. Incremental watermark, 60s full reconcile & shared reuse:');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 2_000_000;
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_wm_13', null, '/tmp/ws-wm13', fakeNow);
+  insertUsage({
+    id: 'u_wm13_running',
+    session_id: 'sess_wm_13',
+    started_at: fakeNow - 2000,
+    first_token_at: fakeNow - 1500,
+    completed_at: null,
+    status: 'running',
+    input_tokens: 0,
+    output_tokens: 0,
+  });
+  // First read triggers 1 full scan to anchor the baseline
+  const uWm0 = fetchUsage();
+  const st0 = getDataPlaneStats();
+  ok(uWm0 && st0.watermarkFullScans === 1 && st0.watermarkFastReads === 0,
+    'first watermark read runs one full baseline scan', st0);
+  // Subsequent reads within 60s use the incremental tail window (no full scan)
+  const sWm0 = fetchSpeed('sess_wm_13');
+  const st1 = getDataPlaneStats();
+  ok(sWm0.sampleCount === 0 && st1.watermarkFullScans === 1 && st1.watermarkFastReads === 1,
+    'subsequent watermark read within 60s uses incremental tail window', st1);
+  // In-place completion UPDATE is caught immediately by the fast tail read
+  writer.prepare(`UPDATE model_usage SET status = 'completed', completed_at = ?,
+                     input_tokens = 2000, output_tokens = 300 WHERE id = 'u_wm13_running'`).run(fakeNow - 500);
+  const sWm1 = fetchSpeed('sess_wm_13');
+  const st2 = getDataPlaneStats();
+  ok(sWm1.sampleCount === 1 && st2.watermarkFullScans === 1 && st2.watermarkFastReads === 2,
+    'in-place completion UPDATE invalidates cache via fast tail read (zero full scan)', { sWm1, st2 });
+  // Shared watermark: one readUsageWatermark() reused across fetchUsage + fetchSpeed
+  const wmShared = readUsageWatermark();
+  const stPreReuse = getDataPlaneStats();
+  const uReuse = fetchUsage(wmShared);
+  const sReuse = fetchSpeed('sess_wm_13', wmShared);
+  const stPostReuse = getDataPlaneStats();
+  ok(
+    Boolean(wmShared) && uReuse && sReuse.sampleCount === 1 &&
+    stPostReuse.watermarkFastReads === stPreReuse.watermarkFastReads &&
+    stPostReuse.watermarkFullScans === stPreReuse.watermarkFullScans,
+    'reusing readUsageWatermark() across fetchUsage + fetchSpeed performs zero extra watermark queries',
+    { before: stPreReuse, after: stPostReuse },
+  );
+  // After 60s, full reconciliation runs automatically as a safety net
+  fakeNow += 61_000;
+  const wmReconcile = readUsageWatermark();
+  const stRec = getDataPlaneStats();
+  ok(Boolean(wmReconcile) && stRec.watermarkFullScans === 2,
+    'after 60s watermark runs one full reconciliation pass', stRec);
+  // Two-step subagent lookup: empty children fast path + multi-level descendants
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_wm13_child', 'sess_wm_13', '/tmp/ws-wm13', fakeNow);
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_wm13_grand', 'sess_wm13_child', '/tmp/ws-wm13', fakeNow);
+  insertUsage({
+    session_id: 'sess_wm13_grand',
+    query_source: 'subagent',
+    started_at: fakeNow - 2000,
+    completed_at: fakeNow - 1000,
+    input_tokens: 3000,
+    output_tokens: 400,
+  });
+  const sWmSub = fetchSpeed('sess_wm_13');
+  ok(sWmSub.subagentTokens === 3400 && sWmSub.subagentActive === true,
+    'two-step subagent query aggregates multi-level descendants accurately', sWmSub);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

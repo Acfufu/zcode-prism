@@ -22,6 +22,10 @@ const REASONING_OLS_MIN_SAMPLES = 5;
 const REASONING_OLS_SLOPE_THRESHOLD = 2.0; // ms / reasoning_token
 const SUBAGENT_ACTIVE_WINDOW_MS = 30_000;
 const SUBAGENT_RUNNING_MAX_MS = 300_000;
+const WATERMARK_LOOKBACK_ROWS = 2000;
+const WATERMARK_FULL_RECONCILE_MS = 60_000;
+const PROVIDER_SLOPE_TTL_MS = 10 * 60_000;
+const SUBAGENT_IN_CHUNK = 500;
 
 function v2ConfigPath() {
   return process.env.ZPRISM_V2_CONFIG || DEFAULT_V2_CONFIG;
@@ -57,6 +61,8 @@ const _stats = {
   speedCacheHits: 0,
   credReloads: 0,
   resetCacheHits: 0,
+  watermarkFastReads: 0,
+  watermarkFullScans: 0,
 };
 export function getDataPlaneStats() {
   return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()] };
@@ -66,9 +72,10 @@ export function resetDataPlaneForTest() {
   _credsCache = { path: null, mtimeMs: -1, size: -1, region: null, value: null };
   _authFrozen.clear();
   _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
+  _wmState = { dbPath: null, lastMaxRowid: 0, fullCompletedAt: 0, lastFullAt: 0 };
   _usageCache = null;
   _speedCache = null;
-  _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
+  _providerSlopeCache = { dbPath: null, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
@@ -76,6 +83,8 @@ export function resetDataPlaneForTest() {
   _stats.speedCacheHits = 0;
   _stats.credReloads = 0;
   _stats.resetCacheHits = 0;
+  _stats.watermarkFastReads = 0;
+  _stats.watermarkFullScans = 0;
 }
 
 /* ---- credentials (mtime hot-reload + 401/403 fingerprint freeze) ----- */
@@ -618,16 +627,56 @@ export function dbStamp() {
   return maxMtime;
 }
 
-function readWatermark(db) {
+let _wmState = { dbPath: null, lastMaxRowid: 0, fullCompletedAt: 0, lastFullAt: 0 };
+
+function readWatermark(db, dbPath = _dbPath) {
   // composite, not bare MAX(rowid): rows are INSERTed as status='running'
   // with zeroed tokens and completed via in-place UPDATE — rowid survives an
   // UPDATE, so a bare-rowid watermark would freeze the speed/fill caches for
-  // a session's LAST turn until some future row INSERTs. COUNT(*) and
-  // MAX(completed_at) both move on the completion UPDATE.
-  const row = db.prepare(
-    'SELECT COALESCE(MAX(rowid), 0) AS w, COUNT(*) AS c, COALESCE(MAX(completed_at), 0) AS m FROM model_usage',
-  ).get();
-  return `${Number(row?.w || 0)}:${Number(row?.c || 0)}:${Number(row?.m || 0)}`;
+  // a session's LAST turn until some future row INSERTs.
+  // MAX(rowid) hits the B-tree rightmost leaf (~0.004ms) and COUNT(*) walks
+  // the narrowest index (~0.01ms). Avoid full-scanning model_usage for
+  // MAX(completed_at) on every 3s tick (~18ms on 88K rows): scan only the
+  // recent rowid tail (~0.07ms) and run one full-table reconciliation every
+  // 60s to catch rare completions of very old running rows outside the window.
+  const now = nowMs();
+  const w = Number(db.prepare('SELECT COALESCE(MAX(rowid), 0) AS w FROM model_usage').get()?.w || 0);
+  const c = Number(db.prepare('SELECT COUNT(*) AS c FROM model_usage').get()?.c || 0);
+  const needFull =
+    _wmState.dbPath !== dbPath ||
+    _wmState.lastFullAt <= 0 ||
+    now - _wmState.lastFullAt >= WATERMARK_FULL_RECONCILE_MS ||
+    w < _wmState.lastMaxRowid ||
+    w - _wmState.lastMaxRowid > WATERMARK_LOOKBACK_ROWS;
+  let m;
+  if (needFull) {
+    const full = db.prepare('SELECT COALESCE(MAX(completed_at), 0) AS m FROM model_usage').get();
+    m = Number(full?.m || 0);
+    _wmState = { dbPath, lastMaxRowid: w, fullCompletedAt: m, lastFullAt: now };
+    _stats.watermarkFullScans++;
+  } else {
+    const floor = Math.max(0, Math.min(_wmState.lastMaxRowid, w) - WATERMARK_LOOKBACK_ROWS);
+    const tail = db.prepare(
+      'SELECT COALESCE(MAX(completed_at), 0) AS m FROM model_usage WHERE rowid > ?',
+    ).get(floor);
+    const tailM = Number(tail?.m || 0);
+    m = Math.max(_wmState.fullCompletedAt, tailM);
+    _wmState.lastMaxRowid = w;
+    if (m > _wmState.fullCompletedAt) _wmState.fullCompletedAt = m;
+    _stats.watermarkFastReads++;
+  }
+  return `${w}:${c}:${m}`;
+}
+
+// Allow callers (e.g. daemon refresh cycles) to compute one watermark and reuse
+// it across fetchUsage() + fetchSpeed() in the same tick.
+export function readUsageWatermark() {
+  try {
+    const db = usageDb();
+    return readWatermark(db, _dbPath);
+  } catch {
+    return null;
+  }
 }
 
 function readLiveSessionIds(db) {
@@ -817,21 +866,24 @@ export function fetchWorkspaceRoot(sessionId = null) {
 
 let _usageCache = null; // { dbPath, since, watermark, value }
 
-export function fetchUsage() {
+export function fetchUsage(opts = null) {
   try {
-    return fetchUsageQuery();
+    return fetchUsageQuery(opts);
   } catch {
     return null; // module contract: failures are returned, never thrown
   }
 }
 
-function fetchUsageQuery() {
+function fetchUsageQuery(opts = null) {
   const dayStart = new Date(nowMs());
   dayStart.setHours(0, 0, 0, 0);
   const since = dayStart.getTime(); // started_at is epoch millis
   const db = usageDb();
   const dbPath = _dbPath;
-  const watermark = readWatermark(db);
+  const watermark =
+    typeof opts === 'string'
+      ? opts
+      : (opts && typeof opts.watermark === 'string' ? opts.watermark : readWatermark(db, dbPath));
   if (
     _usageCache &&
     _usageCache.dbPath === dbPath &&
@@ -865,7 +917,7 @@ function fetchUsageQuery() {
 /* ---- speed / TTFT / subagent telemetry ------------------------------- */
 
 let _speedCache = null; // { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount }
-let _providerSlopeCache = { dbPath: null, watermark: -1, map: new Map() };
+let _providerSlopeCache = { dbPath: null, map: new Map() }; // providerId -> { immediate, settled, watermark, at }
 
 function round1(n) {
   return Math.round(n * 10) / 10;
@@ -876,14 +928,21 @@ function round1(n) {
  * historical completed main-turn reasoning samples for the provider. If n >= 5
  * and the OLS slope < 2.0 ms/token, first_token_at marks the start of
  * generation rather than post-reasoning output, so generation window uses
- * (completed_at - first_token_at) instead of (completed_at - started_at). */
+ * (completed_at - first_token_at) instead of (completed_at - started_at).
+ * Once settled (>= 5 samples), this is a stable provider-side protocol trait —
+ * cache for PROVIDER_SLOPE_TTL_MS instead of re-scanning 500 rows on every 3s
+ * watermark bump. Unsettled (< 5 samples) stays watermark-keyed so new
+ * providers promote immediately upon reaching 5 samples. */
 function providerFirstChunkImmediate(db, providerId, dbPath, watermark) {
   if (!providerId) return false;
-  if (_providerSlopeCache.dbPath !== dbPath || _providerSlopeCache.watermark !== watermark) {
-    _providerSlopeCache = { dbPath, watermark, map: new Map() };
+  if (_providerSlopeCache.dbPath !== dbPath) {
+    _providerSlopeCache = { dbPath, map: new Map() };
   }
-  if (_providerSlopeCache.map.has(providerId)) {
-    return _providerSlopeCache.map.get(providerId);
+  const now = nowMs();
+  const hit = _providerSlopeCache.map.get(providerId);
+  if (hit) {
+    if (hit.settled && now - hit.at < PROVIDER_SLOPE_TTL_MS) return hit.immediate;
+    if (!hit.settled && hit.watermark === watermark) return hit.immediate;
   }
   const rows = db.prepare(
     `SELECT reasoning_tokens AS x, time_to_first_token_ms AS y
@@ -899,7 +958,8 @@ function providerFirstChunkImmediate(db, providerId, dbPath, watermark) {
   ).all(providerId);
   let immediate = false;
   const n = rows.length;
-  if (n >= REASONING_OLS_MIN_SAMPLES) {
+  const settled = n >= REASONING_OLS_MIN_SAMPLES;
+  if (settled) {
     let sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (const r of rows) {
       const x = Number(r.x);
@@ -915,7 +975,7 @@ function providerFirstChunkImmediate(db, providerId, dbPath, watermark) {
       immediate = slope < REASONING_OLS_SLOPE_THRESHOLD;
     }
   }
-  _providerSlopeCache.map.set(providerId, immediate);
+  _providerSlopeCache.map.set(providerId, { immediate, settled, watermark, at: now });
   return immediate;
 }
 
@@ -939,9 +999,9 @@ function computeSubagentActive(lastSubagentAt, runningCount, now) {
   return false;
 }
 
-export function fetchSpeed(sessionId = null) {
+export function fetchSpeed(sessionId = null, opts = null) {
   try {
-    return fetchSpeedQuery(sessionId);
+    return fetchSpeedQuery(sessionId, opts);
   } catch {
     // module contract: failures are returned, never thrown — same shape the
     // no-session path below returns
@@ -957,11 +1017,14 @@ export function fetchSpeed(sessionId = null) {
   }
 }
 
-function fetchSpeedQuery(sessionId) {
+function fetchSpeedQuery(sessionId, opts = null) {
   const db = usageDb();
   const dbPath = _dbPath;
   const now = nowMs();
-  const watermark = readWatermark(db);
+  const watermark =
+    typeof opts === 'string'
+      ? opts
+      : (opts && typeof opts.watermark === 'string' ? opts.watermark : readWatermark(db, dbPath));
   // explicit session id (UI-focused pane) wins; else legacy presence/global pick
   const sid = sessionId || resolveActiveSessionId(db);
   if (!sid) {
@@ -1040,25 +1103,41 @@ function fetchSpeedQuery(sessionId) {
     // output_tokens already includes reasoning_tokens and input_tokens already
     // includes cache_read/cache_creation (verified live 2026-12-01), so sum
     // input_tokens + output_tokens without double counting.
-    const sub = db.prepare(
+    // Two-step lookup: resolve descendant session IDs via session_parent_idx
+    // first (~0.007ms when none), then query model_usage by session_id IN (...)
+    // so SQLite picks model_usage_session_turn_idx without scanning all 88K
+    // rows or requiring an INDEXED BY hint (portable across unindexed fixtures).
+    const kids = db.prepare(
       `WITH RECURSIVE kids(id) AS (
          SELECT id FROM session WHERE parent_id = ?
-         UNION ALL
+         UNION
          SELECT s.id FROM session s JOIN kids k ON s.parent_id = k.id
        )
-       SELECT COALESCE(SUM(CASE WHEN m.status = 'completed'
-                                THEN COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)
-                                ELSE 0 END), 0) AS totalTokens,
-              MAX(COALESCE(m.completed_at, m.started_at)) AS lastAt,
-              SUM(CASE WHEN m.status NOT IN ('completed', 'error', 'cancelled')
-                       THEN 1 ELSE 0 END) AS runningCount
-         FROM kids k
-         JOIN model_usage m ON m.session_id = k.id`,
-    ).get(sid);
-    if (sub) {
-      subagentTokens = Number(sub.totalTokens || 0);
-      lastSubagentAt = sub.lastAt != null ? Number(sub.lastAt) : null;
-      runningCount = Number(sub.runningCount || 0);
+       SELECT id FROM kids`,
+    ).all(sid).map((r) => r.id).filter(Boolean);
+    if (kids.length > 0) {
+      for (let i = 0; i < kids.length; i += SUBAGENT_IN_CHUNK) {
+        const chunk = kids.slice(i, i + SUBAGENT_IN_CHUNK);
+        const marks = chunk.map(() => '?').join(',');
+        const sub = db.prepare(
+          `SELECT COALESCE(SUM(CASE WHEN status = 'completed'
+                                    THEN COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)
+                                    ELSE 0 END), 0) AS totalTokens,
+                  MAX(COALESCE(completed_at, started_at)) AS lastAt,
+                  SUM(CASE WHEN status NOT IN ('completed', 'error', 'cancelled')
+                           THEN 1 ELSE 0 END) AS runningCount
+             FROM model_usage
+            WHERE session_id IN (${marks})`,
+        ).get(...chunk);
+        if (sub) {
+          subagentTokens += Number(sub.totalTokens || 0);
+          if (sub.lastAt != null) {
+            const at = Number(sub.lastAt);
+            if (lastSubagentAt == null || at > lastSubagentAt) lastSubagentAt = at;
+          }
+          runningCount += Number(sub.runningCount || 0);
+        }
+      }
     }
   } catch { /* session table absent / schema drift */ }
 
