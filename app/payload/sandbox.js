@@ -6,11 +6,13 @@
  */
 ;(function () {
   var SANDBOX_VERSION = '0.9.0';
+  var SANDBOX_HASH = '';
   var STYLE_ID = 'zprism-sandbox-style';
   var CSS_KEY_RE = /^--[a-z0-9-]+$/i;
   var CSS_BAD_VAL_RE = /[;{}<>]/;
 
-  if (window.__zprismSandbox && window.__zprismSandbox.version === SANDBOX_VERSION) {
+  if (window.__zprismSandbox && window.__zprismSandbox.version === SANDBOX_VERSION &&
+      (!SANDBOX_HASH || window.__zprismSandbox.hash === SANDBOX_HASH)) {
     return;
   }
   if (window.__zprismSandbox && typeof window.__zprismSandbox.unmount === 'function') {
@@ -75,7 +77,7 @@
 
     var curAttr = document.documentElement.getAttribute('data-zprism-theme');
     if (curState.sig === sig && curAttr === theme && style.isConnected && style.textContent) {
-      return { version: SANDBOX_VERSION, theme: theme, dark: dark, sig: sig, styleMounted: true, cached: true };
+      return { version: SANDBOX_VERSION, hash: SANDBOX_HASH || null, theme: theme, dark: dark, sig: sig, styleMounted: true, cached: true };
     }
 
     document.documentElement.setAttribute('data-zprism-theme', theme);
@@ -100,6 +102,7 @@
     var style = document.getElementById(STYLE_ID);
     return {
       version: SANDBOX_VERSION,
+      hash: SANDBOX_HASH || null,
       theme: curState.theme,
       dark: curState.dark,
       sig: curState.sig,
@@ -110,6 +113,7 @@
 
   window.__zprismSandbox = {
     version: SANDBOX_VERSION,
+    hash: SANDBOX_HASH || null,
     apply: apply,
     unmount: unmount,
     state: state

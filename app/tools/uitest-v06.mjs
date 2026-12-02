@@ -60,7 +60,10 @@ const stubFetch = async (url, opts = {}) => {
   if (u.includes('translate_a/single')) {
     gtxCalls.push(u);
     let q = '';
-    try { q = decodeURIComponent(u.split('q=')[1] || ''); } catch { q = 'decode-err'; }
+    try {
+      if (opts && opts.body) q = new URLSearchParams(String(opts.body)).get('q') || '';
+      else q = decodeURIComponent(u.split('q=')[1] || '');
+    } catch { q = 'decode-err'; }
     return { ok: true, status: 200, text: async () => JSON.stringify([[['MT译:' + q.slice(0, 48), 'src', null, null]]]) };
   }
   const sent = JSON.parse((opts && opts.body) || '{}');

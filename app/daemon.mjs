@@ -13,10 +13,11 @@
 //   ZPRISM_NO_RELAUNCH  =1 → never quit/relaunch, only attach to live CDP
 //   ZPRISM_AUTO_APPROVE =1 → skip confirm dialog (tests only)
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
@@ -65,11 +66,16 @@ try {
   config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
 } catch {}
 
-const BOOT_SOURCE = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
-// versioned injection: re-inject (after unmounting) when the live payload is
-// missing OR an older version, so payload upgrades land without an app restart
+const BOOT_RAW = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+// versioned + content-hashed injection: re-inject (after unmounting) when the
+// live payload is missing, an older version, OR a different content hash
+// (same-version hot edits land cleanly without an app restart).
+const BOOT_HASH = createHash('sha256').update(BOOT_RAW, 'utf8').digest('hex').slice(0, 16);
+const BOOT_SOURCE = BOOT_RAW.replace("var PRISM_HASH = '';", `var PRISM_HASH = '${BOOT_HASH}';`);
 const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
-const SANDBOX_SOURCE = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
+const SANDBOX_RAW = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
+const SANDBOX_HASH = createHash('sha256').update(SANDBOX_RAW, 'utf8').digest('hex').slice(0, 16);
+const SANDBOX_SOURCE = SANDBOX_RAW.replace("var SANDBOX_HASH = '';", `var SANDBOX_HASH = '${SANDBOX_HASH}';`);
 const SANDBOX_VERSION = (SANDBOX_SOURCE.match(/SANDBOX_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
@@ -237,13 +243,32 @@ function omniPushExpr(sid) {
   return `window.__zprism.omni.setMeta(${omniPayload(sid)}),window.__zprism.omni.configure(${cfg})`;
 }
 
+function atomicWriteFile(filePath, data, mode = 0o600) {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  const tmp = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  let fd = null;
+  try {
+    fd = openSync(tmp, 'wx', mode);
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+    let off = 0;
+    while (off < buf.length) off += writeSync(fd, buf, off, buf.length - off);
+    try { fchmodSync(fd, mode); } catch {}
+    closeSync(fd);
+    fd = null;
+    renameSync(tmp, filePath);
+  } finally {
+    if (fd !== null) { try { closeSync(fd); } catch {} }
+    try { unlinkSync(tmp); } catch {}
+  }
+}
+
 function loadState() {
   try { return JSON.parse(readFileSync(STATE_FILE, 'utf8')); } catch { return {}; }
 }
 function saveState(patch) {
-  mkdirSync(CFG.stateDir, { recursive: true });
   const next = { ...loadState(), ...patch };
-  writeFileSync(STATE_FILE, JSON.stringify(next, null, 2));
+  atomicWriteFile(STATE_FILE, JSON.stringify(next, null, 2));
   return next;
 }
 function inCooldown() {
@@ -253,8 +278,7 @@ function inCooldown() {
   } catch { return false; }
 }
 function markCooldown() {
-  mkdirSync(CFG.stateDir, { recursive: true });
-  writeFileSync(COOLDOWN_FILE, String(Date.now()));
+  atomicWriteFile(COOLDOWN_FILE, String(Date.now()));
 }
 
 /* ---- graceful degradation ---------------------------------------------- */
@@ -662,7 +686,9 @@ async function attachToSandboxes(sandboxes, themeSnap) {
     const res = await withPage(sb.webSocketDebuggerUrl, async (c) => {
       const probe = await c.evalJson('window.__zprismSandbox ? window.__zprismSandbox.state() : null');
       const liveVer = probe.value?.version || null;
-      const mounted = SANDBOX_VERSION ? liveVer === SANDBOX_VERSION : Boolean(liveVer);
+      const liveHash = probe.value?.hash;
+      const hashOk = !SANDBOX_HASH || liveHash === undefined || liveHash === SANDBOX_HASH;
+      const mounted = SANDBOX_VERSION ? (liveVer === SANDBOX_VERSION && hashOk) : Boolean(liveVer);
       let identifier = null;
       if (!mounted) {
         if (prev && prev.identifier) {
@@ -673,7 +699,8 @@ async function attachToSandboxes(sandboxes, themeSnap) {
         const bootRes = await c.evalJson(SANDBOX_SOURCE);
         if (bootRes?.error) log(`sandbox eval FAILED on ${tid}:`, bootRes.error);
         touched++;
-        log(`injected sandbox v${SANDBOX_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
+        const fromTag = liveVer ? ` (upgrade from ${liveVer}${liveHash ? '#' + liveHash.slice(0, 8) : ''})` : '';
+        log(`injected sandbox v${SANDBOX_VERSION || '?'}#${SANDBOX_HASH.slice(0, 8)} into target ${tid}${fromTag}`);
       } else if (!prev) {
         // tech-debt #6 (sandbox side): fresh process over an already-current
         // sandbox mount — claim our own identifier so the next upgrade can remove
@@ -756,11 +783,13 @@ async function attachToPages(pages, port) {
     const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
       const probe = await c.evalJson(
-        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
+        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hash: window.__zprism.hash || null, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
       );
       if (probe.value?.lease) return { leased: true };
       const liveVer = probe.value?.version || null;
-      const mounted = BOOT_VERSION ? liveVer === BOOT_VERSION : liveVer === true;
+      const liveHash = probe.value?.hash;
+      const hashOk = !BOOT_HASH || liveHash === undefined || liveHash === BOOT_HASH;
+      const mounted = BOOT_VERSION ? (liveVer === BOOT_VERSION && hashOk) : liveVer === true;
       const needPush = !mounted || isNewTarget;
       let identifier = null;
       if (!mounted) {
@@ -768,12 +797,13 @@ async function attachToPages(pages, port) {
         if (prev && prev.identifier) {
           await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: prev.identifier }).catch(() => {});
         }
-        if (liveVer) await c.evalJson(UNMOUNT_SNIPPET); // stale version: clear old mount
+        if (liveVer) await c.evalJson(UNMOUNT_SNIPPET); // stale version/hash: clear old mount
         identifier = await c.addScriptOnNewDocument(BOOT_SOURCE);
         const bootRes = await c.evalJson(BOOT_SOURCE);
         if (bootRes?.error) log(`boot eval FAILED on ${tid}:`, bootRes.error); // mount threw mid-way — never treat as injected
         touched++;
-        log(`injected payload v${BOOT_VERSION || '?'} into target ${tid}${liveVer ? ` (upgrade from ${liveVer})` : ''}`);
+        const fromTag = liveVer ? ` (upgrade from ${liveVer}${liveHash ? '#' + liveHash.slice(0, 8) : ''})` : '';
+        log(`injected payload v${BOOT_VERSION || '?'}#${BOOT_HASH.slice(0, 8)} into target ${tid}${fromTag}`);
       } else if (isNewTarget) {
         // tech-debt #6: fresh process over a same-version live mount — the prior
         // process's persist-script identifier is gone (CDP has no enumeration), so

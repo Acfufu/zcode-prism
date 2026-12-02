@@ -32,7 +32,8 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.13.1';
+  var PRISM_VERSION = '0.14.0';
+  var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
    * only separate releases — two same-version closures (daemon tick racing a
@@ -61,12 +62,23 @@ var zpBootMain = function () {
       try { list[i](); } catch (e) {}
     }
   }
-  function zpAddInterval(fn, ms) {
+  function zpAddInterval(fn, ms, opts) {
+    var pauseHidden = Boolean(opts && opts.pauseWhenHidden);
     var id = setInterval(function () {
       if (zpStale()) { clearInterval(id); return; }
+      if (pauseHidden && document.hidden) return;
       fn();
     }, ms);
     zpDisposers.push(function () { clearInterval(id); });
+    if (pauseHidden) {
+      var wasHidden = Boolean(document.hidden);
+      zpAddListener(document, 'visibilitychange', function () {
+        var nowHidden = Boolean(document.hidden);
+        var woke = wasHidden && !nowHidden;
+        wasHidden = nowHidden;
+        if (woke && !zpStale()) fn();
+      });
+    }
     return id;
   }
   function zpAddListener(target, type, fn, opts) {
@@ -1229,7 +1241,7 @@ var zpBootMain = function () {
     });
     /* "sync Ns ago" & effort-row tickers: started at mount time and cleared on cleanup */
     zpAddInterval(renderAge, 5000);
-    zpAddInterval(effortRowSync, 2000);
+    zpAddInterval(effortRowSync, 2000, { pauseWhenHidden: true });
     return hud;
   }
 
@@ -1586,7 +1598,16 @@ var zpBootMain = function () {
       bubArr: new Float32Array(24),
       reduceMotion: false
     };
-    try { VP.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { VP.reduceMotion = false; }
+    try {
+      var mm = window.matchMedia('(prefers-reduced-motion: reduce)');
+      VP.reduceMotion = mm.matches;
+      zpAddListener(mm, 'change', function (ev) {
+        if (VP) {
+          VP.reduceMotion = Boolean(ev.matches);
+          vialWake();
+        }
+      });
+    } catch (e) { VP.reduceMotion = false; }
     return VP;
   }
   function vialWaveAt(p, u) {
@@ -1866,7 +1887,30 @@ var zpBootMain = function () {
     var loc = gl.getAttribLocation(prog, 'a_pos');
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    return { prog: prog, u: u };
+    return { prog: prog, buf: buf, u: u };
+  }
+  function vialDisposeGl(st) {
+    if (!st || st.disposed) return;
+    st.disposed = true;
+    var gl = st.gl;
+    if (!gl) return;
+    try {
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+        st.lost = true;
+        st.gl = null;
+        return;
+      }
+      try { gl.useProgram(null); } catch (e) {}
+      try { gl.bindBuffer(gl.ARRAY_BUFFER, null); } catch (e) {}
+      if (st.buf) { try { gl.deleteBuffer(st.buf); } catch (e) {} st.buf = null; }
+      if (st.prog) { try { gl.deleteProgram(st.prog); } catch (e) {} st.prog = null; }
+      try {
+        var lc = gl.getExtension && gl.getExtension('WEBGL_lose_context');
+        if (lc && typeof lc.loseContext === 'function') lc.loseContext();
+      } catch (e) {}
+    } catch (e) {}
+    st.lost = true;
+    st.gl = null;
   }
   function vialInitGl(v) {
     var cv = document.createElement('canvas');
@@ -1880,19 +1924,22 @@ var zpBootMain = function () {
       if (typeof console !== 'undefined') console.warn('[zprism] vial optical init failed:', e && e.message);
       return null;
     }
-    var state = { gl: gl, prog: st.prog, u: st.u, canvas: cv, lost: false };
-    cv.addEventListener('webglcontextlost', function (e) {
+    var state = { gl: gl, prog: st.prog, buf: st.buf, u: st.u, canvas: cv, lost: false, disposed: false };
+    zpAddListener(cv, 'webglcontextlost', function (e) {
       e.preventDefault();
       state.lost = true;
+      if (state.disposed || zpStale()) return;
       v.classList.remove('zp-vial-gl'); // CSS fallback takes over instantly
       vialWake();
     }, false);
-    cv.addEventListener('webglcontextrestored', function () {
+    zpAddListener(cv, 'webglcontextrestored', function () {
+      if (state.disposed || zpStale()) return;
       try {
         var gl2 = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false });
         var s2 = vialGlSetup(gl2);
         state.gl = gl2;
         state.prog = s2.prog;
+        state.buf = s2.buf;
         state.u = s2.u;
         state.lost = false;
         v.classList.add('zp-vial-gl');
@@ -1901,6 +1948,10 @@ var zpBootMain = function () {
       }
       vialWake();
     }, false);
+    zpAddDisposer(function () {
+      vialDisposeGl(state);
+      if (vialGl === state) vialGl = null;
+    });
     return state;
   }
   function vialRenderGl(p) {
@@ -2035,6 +2086,7 @@ var zpBootMain = function () {
     });
     /* optical engine (WebGL2); any failure → the CSS path stays */
     var p = vialPhys();
+    if (vialGl) { vialDisposeGl(vialGl); vialGl = null; }
     vialGl = vialInitGl(v);
     if (vialGl) {
       v.appendChild(vialGl.canvas);
@@ -3480,9 +3532,9 @@ var zpBootMain = function () {
     var omniBodyObs = new MutationObserver(omniScheduleScan);
     omniBodyObs.observe(document.body, { childList: true, subtree: true, characterData: true });
     zpAddObserver(omniBodyObs);
-    zpAddInterval(omniScan, 2500); // virtualization moves rows without mutations we always see
+    zpAddInterval(omniScan, 2500, { pauseWhenHidden: true }); // virtualization moves rows without mutations we always see
     var omniInitTimer = setTimeout(function () {
-      if (!zpStale()) omniScan();
+      if (!zpStale() && !document.hidden) omniScan();
     }, 300);
     zpAddDisposer(function () {
       clearTimeout(omniInitTimer);
@@ -3877,9 +3929,9 @@ var zpBootMain = function () {
 
   function thoughtBuild() {
     thBuildSub();
-    zpAddInterval(thoughtTick, TH_TICK_MS);
+    zpAddInterval(thoughtTick, TH_TICK_MS, { pauseWhenHidden: true });
     var thInitTimer = setTimeout(function () {
-      if (!zpStale()) thoughtTick();
+      if (!zpStale() && !document.hidden) thoughtTick();
     }, 500);
     zpAddDisposer(function () {
       clearTimeout(thInitTimer);
@@ -4171,7 +4223,7 @@ var zpBootMain = function () {
     zpAddInterval(function () {
       if (peakStale()) return;
       if (peakCfg.enabled && document.querySelector(EFF_PANEL)) peakScan();
-    }, 30000);
+    }, 30000, { pauseWhenHidden: true });
     zpAddDisposer(function () {
       if (peakRaf) { cancelAnimationFrame(peakRaf); peakRaf = 0; }
     });
@@ -4181,6 +4233,7 @@ var zpBootMain = function () {
   /* ---- public API ---------------------------------------------------- */
   var __zpApi = {
     version: PRISM_VERSION,
+    hash: PRISM_HASH || null,
     data: null,
     dataAt: 0,
     themes: Object.keys(THEMES),
@@ -4429,11 +4482,11 @@ var zpBootMain = function () {
    * sweeps an older generation's fresh mount before booting over it. */
   function zpStart() {
     if (window.__zprism) {
-      if (window.__zprism.version === PRISM_VERSION) { window.__zprism.touch(); return; }
-      /* stale mount (orphan persist-script of a previous daemon generation):
-       * booting over it would double every element, so sweep the old DOM/state
-       * and fall through to a fresh boot instead of leaving the stale version
-       * live until the daemon's next poll heals it (tech-debt #6). */
+      var curHash = window.__zprism.hash || '';
+      var hashOk = !PRISM_HASH || curHash === PRISM_HASH;
+      if (window.__zprism.version === PRISM_VERSION && hashOk) { window.__zprism.touch(); return; }
+      /* stale mount (orphan persist-script of a previous daemon generation or
+       * different content hash under the same version): sweep and re-boot. */
       try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
     }
     zpSweepStale();

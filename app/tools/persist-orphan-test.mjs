@@ -64,6 +64,15 @@ console.log('1. daemon claim-branch contracts:');
     'pages claim registers BOOT_SOURCE itself');
   ok(/else if \(!prev\) \{\s*\n[\s\S]*?addScriptOnNewDocument\(SANDBOX_SOURCE\)/.test(DAEMON_SRC),
     'sandbox claim registers SANDBOX_SOURCE itself');
+  ok(DAEMON_SRC.includes('BOOT_HASH') && DAEMON_SRC.includes('SANDBOX_HASH') &&
+     DAEMON_SRC.includes('hashOk'),
+    'daemon computes BOOT_HASH / SANDBOX_HASH and checks content hash on attach');
+  ok(DAEMON_SRC.includes('function atomicWriteFile(') &&
+     DAEMON_SRC.includes("openSync(tmp, 'wx'") &&
+     DAEMON_SRC.includes('renameSync(tmp, filePath)') &&
+     !DAEMON_SRC.includes('writeFileSync(STATE_FILE') &&
+     !DAEMON_SRC.includes('writeFileSync(COOLDOWN_FILE'),
+    'daemon uses atomicWriteFile (wx + 0o600 + renameSync) for state.json & cooldown');
 }
 
 /* ---- 2. Static contracts: boot.js stale-entry guard ---------------------- */
@@ -73,10 +82,23 @@ console.log('2. boot.js stale-entry guard contracts:');
   const verIdx = BOOT_SRC.indexOf("var PRISM_VERSION = '" + BOOT_VER + "'");
   ok(guardIdx >= 0 && verIdx >= 0 && verIdx < guardIdx,
     'PRISM_VERSION declared before the entry guard (guard compares versions)');
-  ok(/version === PRISM_VERSION\) \{ window\.__zprism\.touch\(\); return; \}/.test(BOOT_SRC),
-    'same version still short-circuits via touch()');
+  ok(BOOT_SRC.includes("var PRISM_HASH = '';") &&
+     /version === PRISM_VERSION && hashOk\)\s*\{\s*window\.__zprism\.touch\(\);\s*return;\s*\}/.test(BOOT_SRC),
+    'same version + matching hash short-circuits via touch()');
   ok(BOOT_SRC.includes('zpSweepStale()') && BOOT_SRC.includes('function zpSweepStale()'),
     'stale branch sweeps and falls through to a fresh boot');
+  ok(BOOT_SRC.includes('deleteBuffer') && BOOT_SRC.includes('deleteProgram') &&
+     BOOT_SRC.includes("getExtension('WEBGL_lose_context')"),
+    'boot.js disposer explicitly deletes WebGL buffer/program and calls WEBGL_lose_context');
+  ok(BOOT_SRC.includes('pauseWhenHidden') &&
+     BOOT_SRC.includes('zpAddInterval(effortRowSync, 2000, { pauseWhenHidden: true })') &&
+     BOOT_SRC.includes('zpAddInterval(omniScan, 2500, { pauseWhenHidden: true })') &&
+     BOOT_SRC.includes('zpAddInterval(thoughtTick, TH_TICK_MS, { pauseWhenHidden: true })'),
+    'boot.js pauses DOM-polling intervals when document.hidden is true');
+  const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
+  ok(SANDBOX_SRC.includes("var SANDBOX_HASH = '';") &&
+     SANDBOX_SRC.includes('window.__zprismSandbox.hash === SANDBOX_HASH'),
+    'sandbox.js enforces SANDBOX_HASH check on re-injection');
   for (const marker of ['zprism-hud', 'zprism-vial', 'zprism-wb-trigger', 'zprism-omni-style',
     'zprism-thought-style', 'data-zprism-owned', 'zp-omni-url', 'zp-wfold', '--zprism-sync',
     'data-zprism-theme', 'data-zprism-folded']) {
@@ -350,6 +372,24 @@ if (!chromePath) {
           return inst;
         };
       }
+      S.glOps = [];
+      if (typeof WebGL2RenderingContext !== 'undefined') {
+        var gp = WebGL2RenderingContext.prototype;
+        var oDelBuf = gp.deleteBuffer;
+        var oDelProg = gp.deleteProgram;
+        var oGetExt = gp.getExtension;
+        gp.deleteBuffer = function () { S.glOps.push('deleteBuffer'); return oDelBuf.apply(this, arguments); };
+        gp.deleteProgram = function () { S.glOps.push('deleteProgram'); return oDelProg.apply(this, arguments); };
+        gp.getExtension = function (name) {
+          var ext = oGetExt.apply(this, arguments);
+          if (name === 'WEBGL_lose_context' && ext && !ext.__zpWrapped) {
+            var oLose = ext.loseContext.bind(ext);
+            ext.loseContext = function () { S.glOps.push('loseContext'); return oLose(); };
+            ext.__zpWrapped = true;
+          }
+          return ext;
+        };
+      }
       window.open = function (u) { S.opened.push(String(u)); return {}; };
     })()`);
     await cF.evalJson('location.reload()');
@@ -383,7 +423,9 @@ if (!chromePath) {
         mutObs: S.mutObs,
         resObs: S.resObs,
         thoughtSubs: document.querySelectorAll('#zprism-thought-sub').length,
-        legacyKeys: legacyKeys
+        legacyKeys: legacyKeys,
+        glOps: S.glOps.slice(),
+        vialMode: window.__zprism && window.__zprism.vial ? window.__zprism.vial.mode() : null
       };
     })()`);
     // Mount gen 1 + vial + workbench sync (binds timeline ResizeObserver)
@@ -444,7 +486,129 @@ if (!chromePath) {
       omniOpenRes && omniOpenRes.count === 16 && !omniOpenRes.hasSecret && omniOpenRes.legacy === 0,
       'F5: omni-open uses single bounded LS key (cap=16, token stripped, zero legacy keys)', omniOpenRes,
     );
+    // WebGL2 explicit disposal verification (real GPU when available, mock GL fallback when headless lacks GPU)
+    if (fUp.vialMode === 'webgl2') {
+      const idxBuf = fClean.glOps.indexOf('deleteBuffer');
+      const idxProg = fClean.glOps.indexOf('deleteProgram');
+      const idxLose = fClean.glOps.indexOf('loseContext');
+      ok(idxBuf >= 0 && idxProg > idxBuf && idxLose > idxProg,
+        'F6: __zpCleanup() calls deleteBuffer → deleteProgram → WEBGL_lose_context.loseContext()', fClean.glOps);
+    } else {
+      const glMockRes = (await cF.evalJson(`(function () {
+        if (window.__zpCleanup) window.__zpCleanup();
+        var ops = [];
+        var origGetCtx = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type) {
+          if (type === 'webgl2') {
+            return {
+              VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+              ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7,
+              createShader: function () { return {}; },
+              shaderSource: function () {}, compileShader: function () {},
+              getShaderParameter: function () { return true; },
+              createProgram: function () { return {}; },
+              attachShader: function () {}, linkProgram: function () {},
+              deleteShader: function () {}, getProgramParameter: function () { return true; },
+              getUniformLocation: function () { return {}; },
+              createBuffer: function () { return { id: 'vbo' }; },
+              bindBuffer: function () {}, bufferData: function () {},
+              getAttribLocation: function () { return 0; },
+              enableVertexAttribArray: function () {}, vertexAttribPointer: function () {},
+              useProgram: function () {},
+              deleteBuffer: function () { ops.push('deleteBuffer'); },
+              deleteProgram: function () { ops.push('deleteProgram'); },
+              getExtension: function (n) {
+                return n === 'WEBGL_lose_context' ? { loseContext: function () { ops.push('loseContext'); } } : null;
+              }
+            };
+          }
+          return origGetCtx.apply(this, arguments);
+        };
+        try {
+          ${BOOT_SRC};
+          window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() });
+          window.__zpCleanup();
+        } finally {
+          HTMLCanvasElement.prototype.getContext = origGetCtx;
+        }
+        return ops;
+      })()`)).value;
+      ok(Array.isArray(glMockRes) && glMockRes[0] === 'deleteBuffer' && glMockRes[1] === 'deleteProgram' && glMockRes[2] === 'loseContext',
+        'F6: __zpCleanup() calls deleteBuffer → deleteProgram → WEBGL_lose_context.loseContext() (stubbed GL)', glMockRes);
+    }
     cF.close();
+
+    // -- scenario G: same PRISM_VERSION, different PRISM_HASH triggers sweep + reboot
+    const stampBoot = (h) => BOOT_SRC.replace("var PRISM_HASH = '';", `var PRISM_HASH = '${h}';`);
+    const openedG = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidG = openedG?.result?.targetId;
+    const pageG = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidG), { label: 'page G target' });
+    const cG = new CdpClient(pageG.webSocketDebuggerUrl);
+    await cG.connect();
+    await cG.addScriptOnNewDocument(stampBoot('aaaa1111bbbb2222'));
+    await cG.addScriptOnNewDocument(stampBoot('cccc3333dddd4444'));
+    await cG.evalJson('location.reload()');
+    await until(async () => {
+      const r = await cG.evalJson('window.__zprism && window.__zprism.hash');
+      return r.value === 'cccc3333dddd4444';
+    }, { label: 'hash-stamped boot on page G' });
+    const g1 = (await cG.evalJson(`({
+      version: window.__zprism.version,
+      hash: window.__zprism.hash,
+      gen: window.__zpGen,
+      huds: document.querySelectorAll('#zprism-hud').length
+    })`)).value;
+    ok(g1.version === BOOT_VER && g1.hash === 'cccc3333dddd4444' && g1.gen === 2 && g1.huds === 1,
+      'G1: same-version different-hash orphan triggers sweep + fresh boot on reload', g1);
+
+    await cG.evalJson(stampBoot('eeee5555ffff6666'));
+    const g2 = (await cG.evalJson(`({
+      hash: window.__zprism.hash,
+      gen: window.__zpGen,
+      huds: document.querySelectorAll('#zprism-hud').length
+    })`)).value;
+    ok(g2.hash === 'eeee5555ffff6666' && g2.gen === 3 && g2.huds === 1,
+      'G2: live eval of same-version different-hash sweeps + upgrades cleanly', g2);
+
+    await cG.evalJson(stampBoot('eeee5555ffff6666'));
+    const g3Gen = (await cG.evalJson('window.__zpGen')).value;
+    ok(g3Gen === 3, 'G3: same-version same-hash live eval short-circuits via touch()', g3Gen);
+    cG.close();
+
+    // -- scenario H: pauseWhenHidden skips hidden ticks & visibilitychange wakes immediately
+    const openedH = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidH = openedH?.result?.targetId;
+    const pageH = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidH), { label: 'page H target' });
+    const cH = new CdpClient(pageH.webSocketDebuggerUrl);
+    await cH.connect();
+    await cH.evalJson(`(function () {
+      window.__zpFakeHidden = true;
+      Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return Boolean(window.__zpFakeHidden); } });
+      var conv = document.createElement('div');
+      conv.setAttribute('data-testid', 'conversation');
+      conv.innerHTML = '<p>See https://hidden-wake.example/docs</p>';
+      document.body.appendChild(conv);
+      var trig = document.createElement('div');
+      trig.setAttribute('data-slot', 'collapsible-trigger');
+      var st = document.createElement('span');
+      st.setAttribute('data-reasoning-streaming-text', '');
+      st.textContent = 'Analyzing hidden-tab throttling behavior in detail.';
+      trig.appendChild(st);
+      conv.appendChild(trig);
+    })()`);
+    await cH.evalJson(BOOT_SRC);
+    await new Promise((r) => setTimeout(r, 700)); // > TH_TICK_MS (350ms), while document.hidden === true
+    const hHidden = (await cH.evalJson('({ thought: window.__zprism.thought.get(), omni: window.__zprism.omni.stats() })')).value;
+    ok(hHidden && hHidden.thought.active === false && hHidden.omni.urls === 0,
+      'H1: thoughtTick & omniScan skip polling while document.hidden is true', hHidden);
+    const hWake = (await cH.evalJson(`(function () {
+      window.__zpFakeHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      return { thought: window.__zprism.thought.get(), omni: window.__zprism.omni.stats() };
+    })()`)).value;
+    ok(hWake && hWake.thought.active === true && hWake.omni.urls >= 1,
+      'H2: visibilitychange to visible triggers immediate catch-up scans', hWake);
+    cH.close();
   } finally {
     try { chrome.kill('SIGKILL'); } catch {}
     await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);

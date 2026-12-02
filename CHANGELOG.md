@@ -14,6 +14,25 @@
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
 
+## [0.14.0] - 2026-12-02
+
+### 新增与加固 — Phase A：思考翻译引擎质变 + 热升级指纹 / WebGL 显式释放 / 原子写盘 / 隐藏态降耗
+
+- **思考翻译引擎（[app/translate.mjs](app/translate.mjs)，`TRANSLATE_VERSION = '0.14.0'`）**：
+  1. 新增 4 遍防冲突技术 Markdown 掩码 `maskTechnicalMarkdown()` / `unmaskTechnicalMarkdown()`：预扫描既有 `{{n}}` 避免撞号，依次掩码围栏代码块（` ``` ` / `~~~`，保留 `\r\n`）与独立分隔线、行内反引号、括号配平的 HTTP/HTTPS URL、POSIX 绝对/相对路径与常见项目文件名；还原容忍 `{ { 0 } }` / `｛｛0｝｝` 漂移并返回 `{ text, ok, missing }` 审计结果。
+  2. 主路 Google GTX 改为 `POST`（`application/x-www-form-urlencoded;charset=UTF-8`）解除 GET 长度上限；新增 Microsoft Edge 免费端点回退（`translateWithEdge` / `parseEdgeResponse`），维护 10 分钟粘性通道 `TRANSPORT_STICKY_MS`；丢占位符时自动回退且不写入缓存，全部免费通道失败绝不静默切换 GLM。
+  3. 新增 `shouldSkipTranslation()`（`isMostlyCjk()` 复用）：掩码并剔除 `{{n}}` 与 2–6 位大写缩写后仅统计 `\p{Script=Han}` 占比，中文目标下识别日文假名/韩文谚文不跳过。
+  4. `sentenceCut()` 与新增 `splitSafeChunks()` 保护围栏代码块和 `{{n}}` 不被劈断；`translateWithGlm()` / `cacheKey()` 支持可选 `contextPrev`（截取末尾 `<= 400` 字注入 system 提示词）。
+- **内容指纹与原子落盘（[app/daemon.mjs](app/daemon.mjs)）**：
+  - 计算 `BOOT_HASH` / `SANDBOX_HASH`（16 位 SHA-256）并在注入时写入载荷，`attachToPages` / `attachToSandboxes` 同时校验 `version` 与 `hash`，同版本热改载荷自动卸载重注。
+  - 新增 `atomicWriteFile()`（同目录 `wx` + `0o600` + `renameSync` + `finally unlinkSync`），替换 `saveState()` / `markCooldown()` 的裸 `writeFileSync`。
+- **渲染层生命周期与降耗（[app/payload/boot.js](app/payload/boot.js) `PRISM_VERSION = '0.14.0'`、[app/payload/sandbox.js](app/payload/sandbox.js)）**：
+  - `boot.js` 与 `sandbox.js` 入口守卫校验 `hash` 并暴露 `window.__zprism.hash` / `window.__zprismSandbox.hash`。
+  - `vialGlSetup()` 记录 `buf`，`vialInitGl()` 注册 `vialDisposeGl()` 至 `zpAddDisposer`（按 `deleteBuffer` → `deleteProgram` → `WEBGL_lose_context.loseContext()` 显式释放），`vialPhys()` 监听 `prefers-reduced-motion` 动态变化。
+  - `zpAddInterval(fn, ms, { pauseWhenHidden: true })` 接入 `effortRowSync`（2s）、`omniScan`（2.5s）、`thoughtTick`（350ms）、`peakBuild`（30s），`omniInitTimer`/`thInitTimer` 同步跳过隐藏态，恢复可见时通过 `visibilitychange` 立即补扫。
+- **验证与测试**：
+  - 扩展 [thought-gateway-test.mjs](app/tools/thought-gateway-test.mjs)（`96/96`）、[persist-orphan-test.mjs](app/tools/persist-orphan-test.mjs)（`57/57`）并适配 [uitest-v06.mjs](app/tools/uitest-v06.mjs) GTX POST stub；`CI=true` 离线 12 套全绿；活体 `launchctl kickstart` 零重启热升级（含同版本跨指纹热更新 `0.14.0#745168d4 → 0.14.0#9380e917`）及 `uitest-v10` `17/17 PASS` 验收通过。
+
 ## [0.13.1] - 2026-12-02
 
 ### 优化与修复 — 资源占用审计五项落地（稳态 CPU ~6–7% 降至 ~0.55% 个核）
