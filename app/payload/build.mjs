@@ -22,7 +22,7 @@
 // Usage:
 //   node app/payload/build.mjs            # rebuild boot.js if stale (atomic write)
 //   node app/payload/build.mjs --check    # verify boot.js is fresh; exit 1 on drift
-import { readFileSync, readdirSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, statSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,4 +128,18 @@ function main() {
   console.log(`\nwrote boot.js: ${before} → ${st.size} bytes #${fingerprint(bundle)} (atomic)`);
 }
 
-main();
+// CLI entry guard: payload-build-test.mjs imports buildBundle()/readModules()
+// and must NOT trigger a rebuild as an import side effect — otherwise a stale
+// boot.js would be silently refreshed before the suite's freshness assertion
+// runs, vacating it (and dirtying the real tree during tests). Both sides are
+// realpathed so symlinked invocation paths (e.g. macOS tmpdir /var/… →
+// /private/var/…) still match the ESM loader's realpathed import.meta.url.
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (isCliEntry()) main();

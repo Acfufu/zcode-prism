@@ -115,7 +115,9 @@ function startDaemon(env) {
   return child;
 }
 const readLog = (env) => { try { return readFileSync(env.logFile, 'utf8'); } catch { return ''; } };
-const killTree = async (pid) => { try { process.kill(pid, 'SIGKILL'); } catch {} };
+// Guard pid > 0: process.kill(0, …) signals the caller's whole process group
+// (a failed scenario reading pid 0 would otherwise kill the test suite itself).
+const killTree = async (pid) => { if (Number(pid) > 0) { try { process.kill(pid, 'SIGKILL'); } catch {} } };
 
 /* ---- S1: confirmed flagged instance must survive a stalled endpoint ------ */
 
@@ -190,8 +192,9 @@ async function scenario2() {
 
   console.log('S2 cleanup');
   await killTree(daemon.pid);
-  try { process.kill(Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8')), 'SIGKILL'); } catch {}
-  try { process.kill(srv.pid, 'SIGKILL'); } catch {}
+  const relaunchedPid = Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8'));
+  if (relaunchedPid > 0) { try { process.kill(relaunchedPid, 'SIGKILL'); } catch {} }
+  if (srv.pid > 0) { try { process.kill(srv.pid, 'SIGKILL'); } catch {} }
 }
 
 /* ---- main ----------------------------------------------------------------- */
