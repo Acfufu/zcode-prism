@@ -235,7 +235,30 @@ try {
       return hit ? (hit.closest('#zprism-vial-pop') ? 'pop' : (hit.id || hit.tagName)) : 'none';
     })()`)).value;
     ok(popHit === 'pop', 'normal mode: summoned vial pop still floats above the host overlay', popHit);
-    await ev('document.getElementById("zprism-vial-pop").style.display = "none"');
+
+    // floating settings panel opened from popover ⚙ sits above both overlay & popover while HUD stays demoted at 42
+    await ev('document.getElementById("zp-vc-gear").click()');
+    const floatHit = (await ev(`(function(){
+      var hud = document.getElementById('zprism-hud');
+      var panel = document.getElementById('zp-panel');
+      var hr = hud.getBoundingClientRect();
+      var pr = panel.getBoundingClientRect();
+      var hudEl = document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2);
+      var panelEl = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
+      return {
+        hudZ: Number(getComputedStyle(hud).zIndex),
+        panelZ: Number(getComputedStyle(panel).zIndex),
+        hudCovered: !!(hudEl && !hudEl.closest('#zprism-hud')),
+        panelHit: !!(panelEl && panel.contains(panelEl))
+      };
+    })()`)).value;
+    ok(
+      floatHit.hudZ === 42 && floatHit.hudCovered &&
+      floatHit.panelZ === 2147483647 && floatHit.panelHit,
+      'normal mode: floating popover settings panel paints above host overlay & popover while HUD stays demoted at 42',
+      floatHit,
+    );
+    await ev('window.__zprism.vial.close()');
 
     // pebble (hidden HUD) follows the same demotion — one element, one tier
     await ev('window.__zprism.hide()');

@@ -831,6 +831,8 @@
       if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.classList.contains('zp-panel-float') && typeof zpDockPanel === 'function') zpDockPanel();
   }
 
   function vialHostCapFallback() {
@@ -873,6 +875,7 @@
     top = Math.round(Math.max(8, Math.min(top, vh - ph - 8)));
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
+    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
   }
 
   /* ---- popover data renderer ------------------------------------------- */

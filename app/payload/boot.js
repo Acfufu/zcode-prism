@@ -108,7 +108,7 @@ var zpBootMain = function () {
   function zpSweepStale() {
     try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
     try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
-    ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
+    ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zp-panel', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam'].forEach(function (id) {
@@ -1207,6 +1207,9 @@ var zpBootMain = function () {
     top = Math.max(8, Math.min(top, vh - th - 8));
     resetTipEl.style.left = Math.round(left) + 'px';
     resetTipEl.style.top = Math.round(top) + 'px';
+    if (resetTipEl.parentNode !== document.documentElement || document.documentElement.lastElementChild !== resetTipEl) {
+      document.documentElement.appendChild(resetTipEl);
+    }
     resetTipEl.style.visibility = 'visible';
   }
 
@@ -1375,46 +1378,64 @@ var zpBootMain = function () {
     });
   }
 
+  var zpFloatAnchor = null;
+
   function zpDockPanel(keepOpen) {
     var hud = document.getElementById('zprism-hud');
     var panel = document.getElementById('zp-panel');
+    zpFloatAnchor = null;
     if (hud) hud.classList.remove('zp-panel-float');
     if (panel) {
+      panel.classList.remove('zp-panel-float');
       panel.style.top = '';
       panel.style.left = '';
       panel.style.right = '';
       panel.style.bottom = '';
+      if (hud && panel.parentNode !== hud) hud.appendChild(panel);
       if (!keepOpen) panel.style.display = 'none';
     }
   }
 
-  function zpFloatPanelNear(anchorEl) {
-    var hud = document.getElementById('zprism-hud');
+  function zpPlaceFloatPanel(anchorEl) {
     var panel = document.getElementById('zp-panel');
-    if (!hud || !panel) return;
-    if (hud.classList.contains('zp-panel-float') && panel.style.display !== 'none') {
-      zpDockPanel();
-      return;
-    }
-    renderPanel();
-    hud.classList.add('zp-panel-float');
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-    panel.style.display = 'grid';
+    if (!panel || !panel.classList.contains('zp-panel-float') || panel.style.display === 'none') return;
+    var target = anchorEl || zpFloatAnchor;
     var pw = panel.offsetWidth || 220;
     var ph = panel.offsetHeight || 220;
     var vw = window.innerWidth || 1024;
     var vh = window.innerHeight || 768;
     var left = vw - pw - 16;
     var top = 48;
-    if (anchorEl && anchorEl.getBoundingClientRect) {
-      var r = anchorEl.getBoundingClientRect();
-      left = r.right - pw;
-      top = r.bottom + 8;
-      if (top + ph > vh - 8) top = r.top - ph - 8;
+    if (target && target.isConnected && target.getBoundingClientRect) {
+      var r = target.getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) {
+        left = r.right - pw;
+        top = r.bottom + 8;
+        if (top + ph > vh - 8) top = r.top - ph - 8;
+      }
     }
     panel.style.left = Math.round(Math.max(8, Math.min(left, vw - pw - 8))) + 'px';
     panel.style.top = Math.round(Math.max(8, Math.min(top, vh - ph - 8))) + 'px';
+  }
+
+  function zpFloatPanelNear(anchorEl) {
+    var hud = document.getElementById('zprism-hud');
+    var panel = document.getElementById('zp-panel');
+    if (!hud || !panel) return;
+    if (panel.classList.contains('zp-panel-float') && panel.style.display !== 'none') {
+      zpDockPanel();
+      return;
+    }
+    zpFloatAnchor = anchorEl || null;
+    renderPanel();
+    panel.classList.add('zp-panel-float');
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.display = 'grid';
+    if (panel.parentNode !== document.documentElement || document.documentElement.lastElementChild !== panel) {
+      document.documentElement.appendChild(panel);
+    }
+    zpPlaceFloatPanel(zpFloatAnchor);
   }
 
   function renderHudChrome() {
@@ -1425,8 +1446,11 @@ var zpBootMain = function () {
     if (gear) gear.title = uiT('settingsTitle');
     var tog = hud.querySelector('#zp-toggle');
     if (tog) tog.title = hud.classList.contains('zp-collapsed') ? uiT('expandTitle') : uiT('collapseTitle');
-    var panel = hud.querySelector('#zp-panel');
-    if (panel && panel.style.display !== 'none') renderPanel();
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.style.display !== 'none') {
+      renderPanel();
+      if (panel.classList.contains('zp-panel-float')) zpPlaceFloatPanel();
+    }
   }
 
   function setUiLang(lang) {
@@ -1573,22 +1597,24 @@ var zpBootMain = function () {
       '#zprism-hud .zp-eff:hover .zp-eff-val{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}' +
       '#zprism-hud .zp-eff-val{font-weight:700}' +
-      '#zprism-hud .zp-panel{position:absolute;left:8px;top:26px;min-width:150px;width:max-content;padding:6px 8px;' +
-      'display:grid;gap:4px;border-radius:8px;font-weight:400;letter-spacing:normal;' +
+      '#zp-panel{position:absolute;left:8px;top:26px;min-width:150px;width:max-content;max-width:calc(100vw - 16px);' +
+      'padding:6px 8px;box-sizing:border-box;display:grid;gap:4px;border-radius:8px;' +
+      'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:400;letter-spacing:normal;' +
+      'color:var(--color-foreground,#e5e5e5);pointer-events:auto;user-select:none;-webkit-user-select:none;cursor:default;' +
       'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
       'box-shadow:0 8px 24px rgba(0,0,0,.5)}' +
-      '#zprism-hud .zp-panel .zp-th{all:unset;cursor:pointer;padding:2px 6px;border-radius:5px;white-space:nowrap;flex:none;' +
+      '#zp-panel .zp-th{all:unset;cursor:pointer;padding:2px 6px;border-radius:5px;white-space:nowrap;flex:none;' +
       'font:10px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.04em;color:inherit}' +
-      '#zprism-hud .zp-panel .zp-th:hover{background:rgba(255,255,255,.08)}' +
-      '#zprism-hud .zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-hud .zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center;flex-wrap:nowrap}' +
-      '#zprism-hud .zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;min-width:42px;flex:none;white-space:nowrap;text-transform:uppercase}' +
-      '#zprism-hud .zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;white-space:nowrap;' +
+      '#zp-panel .zp-th:hover{background:rgba(255,255,255,.08)}' +
+      '#zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
+      '#zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center;flex-wrap:nowrap}' +
+      '#zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;min-width:42px;flex:none;white-space:nowrap;text-transform:uppercase}' +
+      '#zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;white-space:nowrap;' +
       'min-width:44px;text-align:center;font-variant-numeric:tabular-nums}' +
-      '#zprism-hud .zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 0;border-radius:5px;white-space:nowrap;text-align:left;' +
+      '#zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 0;border-radius:5px;white-space:nowrap;text-align:left;' +
       'font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.6;color:inherit}' +
-      '#zprism-hud .zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}' +
+      '#zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}' +
       /* hidden state: the hud itself shrinks to a gem pebble (◆ + sync dot) —
        * a visible way back that drags like the hud and restores on click. The
        * hint animation plays on every class attach (hide + boot restore) so the
@@ -1604,11 +1630,9 @@ var zpBootMain = function () {
       '#zprism-hud.zp-hidden .zp-body,#zprism-hud.zp-hidden .zp-panel{display:none}' +
       '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
       /* tier-C: floating settings panel opened from the vial popover gear —
-       * drop backdrop-filter/opacity containment so position:fixed anchors to
-       * the viewport even while HUD is collapsed to the pebble */
-      '#zprism-hud.zp-panel-float{backdrop-filter:none;-webkit-backdrop-filter:none;opacity:1;z-index:2147483647}' +
-      '#zprism-hud.zp-panel-float .zp-panel{position:fixed;z-index:2147483647}' +
-      '#zprism-hud.zp-hidden.zp-panel-float .zp-panel{display:grid}' +
+       * portaled onto documentElement so it escapes #zprism-hud's stacking
+       * context and paints above #zprism-vial-pop without mutating the HUD */
+      '#zp-panel.zp-panel-float{position:fixed;z-index:2147483647;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}' +
       '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
@@ -1691,7 +1715,7 @@ var zpBootMain = function () {
     var panel = hud.querySelector('#zp-panel');
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
-      var wasFloat = hud.classList.contains('zp-panel-float');
+      var wasFloat = panel.classList.contains('zp-panel-float');
       var open = wasFloat || panel.style.display === 'none';
       zpDockPanel(open);
       if (open) renderPanel();
@@ -1706,7 +1730,7 @@ var zpBootMain = function () {
     });
     zpAddListener(document, 'pointerdown', function (e) {
       if (panel.style.display === 'none') return;
-      if (hud.contains(e.target)) return;
+      if (hud.contains(e.target) || panel.contains(e.target)) return;
       var vcGear = document.getElementById('zp-vc-gear');
       if (vcGear && vcGear.contains(e.target)) return;
       zpDockPanel();
@@ -1722,6 +1746,7 @@ var zpBootMain = function () {
     } catch (e) {}
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
+      zpDockPanel();
       hideResetTip();
     });
     /* "sync Ns ago" & effort-row tickers: started at mount time and cleared on cleanup */
@@ -3232,6 +3257,8 @@ var zpBootMain = function () {
       if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
+    var panel = document.getElementById('zp-panel');
+    if (panel && panel.classList.contains('zp-panel-float') && typeof zpDockPanel === 'function') zpDockPanel();
   }
 
   function vialHostCapFallback() {
@@ -3274,6 +3301,7 @@ var zpBootMain = function () {
     top = Math.round(Math.max(8, Math.min(top, vh - ph - 8)));
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
+    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
   }
 
   /* ---- popover data renderer ------------------------------------------- */

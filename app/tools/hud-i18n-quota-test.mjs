@@ -461,28 +461,90 @@ try {
       shown,
     );
 
-    // Tier-C: while HUD is pebbled, popover ⚙ floats the settings panel cleanly
-    await ev('window.__zprism.hide(); document.getElementById("zprism-vial-pop").style.display = "block"; document.getElementById("zp-vc-gear").click();');
+    // Tier-C: while HUD is pebbled, popover ⚙ floats the settings panel cleanly ABOVE the popover
+    await ev('window.__zprism.hide(); window.__zprism.vial.open(); document.getElementById("zp-vc-gear").click();');
     const floatSet = (await ev(`(function(){
       var hud = document.getElementById('zprism-hud');
+      var pop = document.getElementById('zprism-vial-pop');
       var panel = document.getElementById('zp-panel');
       var cs = getComputedStyle(panel);
+      var pr = panel.getBoundingClientRect();
+      var popR = pop.getBoundingClientRect();
+      var qm = panel.querySelector('#zp-qm-used');
+      var qmr = qm.getBoundingClientRect();
+      var centerHit = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
+      var btnHit = document.elementFromPoint(qmr.left + qmr.width / 2, qmr.top + qmr.height / 2);
+      var overlapsPop = pr.left < popR.right && pr.right > popR.left && pr.top < popR.bottom && pr.bottom > popR.top;
       return {
         hudHidden: hud.classList.contains('zp-hidden'),
         hudFloat: hud.classList.contains('zp-panel-float'),
+        hudBlur: getComputedStyle(hud).backdropFilter !== 'none',
+        panelFloat: panel.classList.contains('zp-panel-float'),
+        panelParentIsRoot: panel.parentNode === document.documentElement,
         panelDisplay: cs.display,
         panelPos: cs.position,
-        hudOpacity: Number(getComputedStyle(hud).opacity),
-        rectW: Math.round(panel.getBoundingClientRect().width)
+        panelOpacity: Number(cs.opacity),
+        rectW: Math.round(pr.width),
+        overlapsPop: overlapsPop,
+        centerHitPanel: !!(centerHit && panel.contains(centerHit)),
+        btnHitSelf: btnHit === qm
       };
     })()`)).value;
     ok(
-      floatSet.hudHidden && floatSet.hudFloat && floatSet.panelDisplay === 'grid' &&
-      floatSet.panelPos === 'fixed' && floatSet.hudOpacity === 1 && floatSet.rectW > 120,
-      'tier-C popover gear floats settings panel visibly while HUD is pebbled',
+      floatSet.hudHidden && !floatSet.hudFloat && floatSet.hudBlur &&
+      floatSet.panelFloat && floatSet.panelParentIsRoot &&
+      floatSet.panelDisplay === 'grid' && floatSet.panelPos === 'fixed' &&
+      floatSet.panelOpacity === 1 && floatSet.rectW > 120 &&
+      floatSet.overlapsPop && floatSet.centerHitPanel && floatSet.btnHitSelf,
+      'tier-C popover gear portals floating settings panel visibly above overlapping popover without disturbing pebble HUD',
       floatSet,
     );
-    await ev('document.getElementById("zp-vc-gear").click(); document.getElementById("zprism-vial-pop").style.display = "none";');
+    // Clicking a setting button inside the floated panel works and keeps panel open above popover
+    const floatClick = (await ev(`(function(){
+      var panel = document.getElementById('zp-panel');
+      var qm = panel.querySelector('#zp-qm-used');
+      var r = qm.getBoundingClientRect();
+      var opts = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0,
+        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      qm.dispatchEvent(new PointerEvent('pointerdown', opts));
+      qm.dispatchEvent(new PointerEvent('pointerup', opts));
+      qm.click();
+      var pr = panel.getBoundingClientRect();
+      var hit = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
+      return {
+        qmode: window.__zprism.getQuotaMode(),
+        panelOpen: panel.style.display === 'grid',
+        stillOnTop: !!(hit && panel.contains(hit))
+      };
+    })()`)).value;
+    ok(
+      floatClick.qmode === 'used' && floatClick.panelOpen && floatClick.stillOnTop,
+      'clicking controls inside floating settings panel updates state and stays above popover',
+      floatClick,
+    );
+    await ev('window.__zprism.setQuotaMode("remaining")');
+    // Second gear click closes and docks panel back into HUD; closing popover also closes floating panel
+    const dockCheck = (await ev(`(function(){
+      var hud = document.getElementById('zprism-hud');
+      var panel = document.getElementById('zp-panel');
+      document.getElementById('zp-vc-gear').click();
+      var afterToggle = { parentIsHud: panel.parentNode === hud, display: panel.style.display, floatCls: panel.classList.contains('zp-panel-float') };
+      document.getElementById('zp-vc-gear').click();
+      var reopened = panel.style.display === 'grid' && panel.parentNode === document.documentElement;
+      window.__zprism.vial.close();
+      return {
+        afterToggle: afterToggle,
+        reopened: reopened,
+        afterPopClose: { parentIsHud: panel.parentNode === hud, display: panel.style.display, floatCls: panel.classList.contains('zp-panel-float') }
+      };
+    })()`)).value;
+    ok(
+      dockCheck.afterToggle.parentIsHud && dockCheck.afterToggle.display === 'none' && !dockCheck.afterToggle.floatCls &&
+      dockCheck.reopened &&
+      dockCheck.afterPopClose.parentIsHud && dockCheck.afterPopClose.display === 'none' && !dockCheck.afterPopClose.floatCls,
+      'gear toggle and vial.close() cleanly dock and hide the floating settings panel',
+      dockCheck,
+    );
 
     // Boot-time restore: LS='1' survives a fresh boot as the pebble (not display:none).
     // Unmount first — re-evaling the same version would short-circuit at touch().

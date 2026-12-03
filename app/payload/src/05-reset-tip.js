@@ -162,6 +162,9 @@
     top = Math.max(8, Math.min(top, vh - th - 8));
     resetTipEl.style.left = Math.round(left) + 'px';
     resetTipEl.style.top = Math.round(top) + 'px';
+    if (resetTipEl.parentNode !== document.documentElement || document.documentElement.lastElementChild !== resetTipEl) {
+      document.documentElement.appendChild(resetTipEl);
+    }
     resetTipEl.style.visibility = 'visible';
   }
 

@@ -64,7 +64,7 @@
   function zpSweepStale() {
     try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
     try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
-    ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
+    ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zp-panel', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam'].forEach(function (id) {
