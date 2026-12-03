@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+// third-party-provider-test.mjs — offline Headless Chrome verification for
+// B+ fusion third-party provider adaptation (Placement 1):
+//   • Non-plan sessions (third-party / API key): hide header ↻, badge provider +
+//     keep full routed model name, swap bottom panel to [provider · badge] +
+//     [trend | provider] tabs (trend active by default), calibrate 200K capacity.
+//   • Floating background quota card (#zprism-bgquota-card): low-weight footer
+//     trigger visible across both tabs when account quota exists, hidden when
+//     no Coding Plan quota exists; mutually exclusive with #zprism-subagent-card.
+//   • Plan sessions: zero regression back to Coding Plan [quota | trend] + header ↻.
+//   • Symmetric UNMOUNT cleanup removes #zprism-bgquota-card & style cleanly.
+// Usage: node app/tools/third-party-provider-test.mjs
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CdpClient, listTargets } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+
+const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
+const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+const DAEMON_SRC = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+const UNMOUNT_MATCH = DAEMON_SRC.match(/const UNMOUNT_SNIPPET =\s*([\s\S]*?);\nconst PORT_FILE/);
+if (!UNMOUNT_MATCH) throw new Error('failed to extract UNMOUNT_SNIPPET from daemon.mjs');
+const UNMOUNT_SNIPPET = Function(`return (${UNMOUNT_MATCH[1]});`)();
+
+let pass = 0;
+let fail = 0;
+function ok(cond, name, detail = '') {
+  if (cond) { pass++; console.log(`  PASS ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, timeoutMs = 10_000, stepMs = 80) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await sleep(stepMs);
+  }
+  return false;
+}
+
+const chromePath = findChrome();
+if (!chromePath) {
+  if (isCiEnvironment()) {
+    ok(false, 'headless Chrome binary must exist in CI (silent skip forbidden)');
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+  }
+  console.log('SKIP: headless Chrome binary not found');
+  process.exit(0);
+}
+
+console.log('Third-party provider B+ fusion & floating bg-quota card (headless Chrome):');
+
+const SID = 'sess_thirdp01-1111-2222-3333-444444444444';
+const profile = mkdtempSync(join(tmpdir(), 'zprism-thirdp-chrome-'));
+let portHttp = 0;
+const srv = createServer((req, res) => {
+  const html = `<!doctype html><html class="dark">
+<head><meta charset="utf-8"><style>
+:root{--color-foreground:#e5e5e5;--color-popover:#161616;--color-sidebar:#0a0a0a;--color-brand:#2dd4bf;--color-info:#60a5fa;--color-warning:#f59e0b;--color-destructive:#ef4444;--color-error:#ef4444;--color-success:#22c55e}
+body{margin:0;height:100vh;background:#0f0f10}
+</style></head>
+<body>
+<div id="root"></div>
+<div data-workspace-shell="true">
+  <section data-workspace-conversation-frame="true">
+    <div data-testid="v4-session-pane-workspace-main" data-session-id="${SID}" data-session-lifecycle="ready">
+      <div data-testid="v4-timeline"></div>
+      <div data-testid="v4-composer" style="position:fixed;left:40px;right:40px;bottom:20px;height:60px"></div>
+    </div>
+  </section>
+</div>
+</body></html>`;
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(html);
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', () => { portHttp = srv.address().port; r(); }));
+
+const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
+  `http://127.0.0.1:${portHttp}/index.html`,
+]), { stdio: ['ignore', 'ignore', 'pipe'] });
+let stderr = '';
+chrome.stderr.on('data', (chunk) => { stderr += chunk; });
+
+const now = Date.now();
+const QUOTA_DATA = {
+  quota: {
+    fiveHour: { used: 100, limit: 100, resetAt: now + 90 * 60_000, forecast: { status: 'exhaust', exhaustInMs: 0, projectedUsedPct: 100, willExhaust: true } },
+    weekly: { used: 8500, limit: 10000, resetAt: now + 5 * 86_400_000, forecast: { status: 'exhaust', exhaustInMs: 26_760_000, projectedUsedPct: 180, willExhaust: true } },
+    mcp: { used: 0, limit: 4000, refreshAt: now + 19 * 3_600_000, forecast: { status: 'idle', exhaustInMs: null, projectedUsedPct: 0, willExhaust: false } },
+  },
+  reset: {
+    fiveHour: 0,
+    weekly: 4,
+    nearestExpireAt: now + 8 * 86_400_000,
+    weeklyNearestExpireAt: now + 8 * 86_400_000,
+    weeklyExpireAts: [now + 8 * 86_400_000],
+  },
+  usage: { requests: 12, tokensIn: 400000, tokensOut: 20000, cacheRead: 360000, models: [] },
+};
+
+const SPEED_DATA = {
+  sessionId: SID,
+  sampleCount: 6,
+  sessionAvgTps: 76.4,
+  lastTps: 81.7,
+  peakTps: 112.5,
+  lastTtftMs: 14700,
+  recent: [
+    { idx: 1, tps: 62, ttftMs: 12000 },
+    { idx: 2, tps: 74, ttftMs: 11000 },
+    { idx: 3, tps: 88, ttftMs: 13000 },
+    { idx: 4, tps: 82, ttftMs: 14700 },
+  ],
+  subagentCount: 2,
+  subagentTokens: 420000,
+  subagentActive: false,
+  subagentAvgTps: 72.1,
+  subPeakTps: 96.4,
+  subCtxMaxPct: 38.2,
+  subagentTypes: [{ agent: 'Explore', count: 2 }],
+  subagents: [
+    { sessionId: 'sub-1', agent: 'Explore', title: 'Inspect data.mjs', turns: 4, tokens: 240000, avgTps: 96.4, lastTps: 90, peakTps: 110, lastTtftMs: 1200, lastAt: now - 60000, running: false, ctx: { usedPct: 38.2 } },
+    { sessionId: 'sub-2', agent: 'Explore', title: 'Check 08b popover', turns: 3, tokens: 180000, avgTps: 61.5, lastTps: 60, peakTps: 70, lastTtftMs: 1400, lastAt: now - 90000, running: false, ctx: { usedPct: 22.0 } },
+  ],
+};
+
+let cdpPort = 0;
+let cdp = null;
+try {
+  const ready = await waitFor(() => {
+    const m = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+    if (m) { cdpPort = Number(m[1]); return true; }
+    return false;
+  }, 15_000, 100);
+  if (!ready) throw new Error(`Chrome CDP failed to start: ${stderr.slice(0, 300)}`);
+
+  let page = null;
+  await waitFor(async () => {
+    try {
+      const list = await listTargets(cdpPort);
+      page = list.find((t) => t.type === 'page' && t.url.includes(`127.0.0.1:${portHttp}`));
+      return Boolean(page);
+    } catch { return false; }
+  }, 10_000, 100);
+  if (!page) throw new Error('page target not found');
+
+  cdp = new CdpClient(page.webSocketDebuggerUrl);
+  await cdp.connect();
+  const ev = async (expr) => {
+    const r = await cdp.evalJson(expr);
+    if (r?.error) throw new Error(`eval error: ${r.error}`);
+    return r?.value;
+  };
+
+  await waitFor(() => ev(`document.readyState === 'complete' && Boolean(document.querySelector('[data-session-id="${SID}"]'))`), 10_000, 80);
+  await ev(BOOT_SRC);
+  const booted = await waitFor(() => ev(`Boolean(window.__zprism && window.__zprism.setContext)`), 10_000, 80);
+  ok(booted, 'boot.js mounted cleanly');
+
+  await ev(`(function(){
+    window.__zprism.setLang('zh');
+    window.__zprism.setData(${JSON.stringify(QUOTA_DATA)});
+    window.__zprism.setSpeed(${JSON.stringify(SPEED_DATA)});
+    window.__zprism.setContext({
+      sessionId: ${JSON.stringify(SID)},
+      providerId: 'magpie',
+      providerKind: 'third',
+      providerName: 'magpie',
+      protocol: 'anthropic',
+      model: 'workbuddy/glm-5.3-flash',
+      input: 37800, output: 500, cacheRead: 37300, cacheWrite: 0,
+      tokens: 38300, capacity: 1000000, capacitySource: 'config',
+      at: ${now},
+      sessionUsage: { turns: 14, tokensIn: 412000, tokensOut: 18400, cacheRead: 396000 },
+      compacted: false
+    });
+    var ring = document.getElementById('zp-vd-ring');
+    if (ring) ring.click();
+  })()`);
+  await sleep(120);
+
+  /* ---- 1. Third-party magpie session (B+ default trend tab + footer trigger) ---- */
+  const s1 = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var rebtn = document.getElementById('zp-vc-refresh');
+    var provTag = pop.querySelector('[data-zp-prov-tag]');
+    var mname = pop.querySelector('.zp-vc-mname');
+    var planName = pop.querySelector('.zp-vc-planname');
+    var badge = pop.querySelector('.zp-vc-badge');
+    var tq = pop.querySelector('.zp-vc-tab[data-vtab="quota"]');
+    var tt = pop.querySelector('.zp-vc-tab[data-vtab="trend"]');
+    var trig = document.getElementById('zp-bgq-trigger');
+    return {
+      open: pop.style.display === 'block',
+      rebtnHidden: Boolean(rebtn && rebtn.hidden),
+      provTagKind: provTag ? provTag.getAttribute('data-zp-prov-tag') : null,
+      provTagText: provTag ? provTag.textContent : null,
+      modelText: mname ? mname.textContent : null,
+      planName: planName ? planName.textContent : null,
+      badgeText: badge ? badge.textContent : null,
+      badgeMuted: Boolean(badge && badge.classList.contains('muted')),
+      tabTrendOn: Boolean(tt && tt.classList.contains('on')),
+      tabTrendText: tt ? tt.textContent : null,
+      tabQuotaText: tq ? tq.textContent : null,
+      tabTrendOrder: tt ? tt.style.order : null,
+      trendVisible: pop.querySelector('.zp-vc-trend').style.display === 'grid',
+      usageLinkInTrend: Boolean(pop.querySelector('.zp-vc-trend #zp-v-usage')),
+      qRowsInMain: pop.querySelectorAll('.zp-vc-quota .zp-vc-qrow').length,
+      trigText: trig ? trig.textContent : null
+    };
+  })())`));
+  ok(s1.open && s1.rebtnHidden, 'third-party popover opens and hides top-bar ↻ refresh button', s1);
+  ok(s1.provTagKind === 'third' && s1.provTagText === 'magpie' && s1.modelText === 'workbuddy/glm-5.3-flash',
+    'model row shows provider badge and keeps full routed model name', s1);
+  ok(s1.planName === 'magpie' && s1.badgeMuted && s1.tabTrendOn && s1.tabTrendText === '趋势' && s1.tabQuotaText === '提供商' && s1.tabTrendOrder === '-1',
+    'bottom header switches to provider + muted badge with [趋势 | 提供商] and defaults to trend', s1);
+  ok(s1.trendVisible && !s1.usageLinkInTrend && s1.qRowsInMain === 0,
+    'trend panel omits BigModel usage link and main quota panel has zero BigModel meter rows', s1);
+  ok(s1.trigText && s1.trigText.includes('BigModel 套餐') && s1.trigText.includes('5h 100%') && s1.trigText.includes('周 85%'),
+    'Placement 1 footer trigger renders compact 5h/weekly summary', s1);
+
+  /* ---- 2. Provider details tab + footer trigger stays visible across tabs ---- */
+  const s2 = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    pop.querySelector('.zp-vc-tab[data-vtab="quota"]').click();
+    var qBox = pop.querySelector('.zp-vc-quota');
+    var trig = document.getElementById('zp-bgq-trigger');
+    return {
+      providerVisible: qBox.style.display === 'grid',
+      text: qBox.textContent,
+      hasNote: Boolean(qBox.querySelector('.zp-vc-pnote')),
+      trigStillVisible: Boolean(trig && trig.offsetParent !== null)
+    };
+  })())`));
+  ok(s2.providerVisible && s2.hasNote && s2.text.includes('anthropic') && s2.text.includes('1.0m') && s2.text.includes('412.0K') && s2.trigStillVisible,
+    'provider tab shows protocol, calibrated capacity, session totals, no-plan note & keeps footer trigger', s2);
+
+  /* ---- 3. Floating bg-quota card open, content, mutual exclusion with 08d ---- */
+  const s3 = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    pop.querySelector('.zp-vc-tab[data-vtab="trend"]').click();
+    document.getElementById('zp-bgq-trigger').click();
+    var bgCard = document.getElementById('zprism-bgquota-card');
+    var opened = Boolean(bgCard && bgCard.classList.contains('open'));
+    var qRows = bgCard ? bgCard.querySelectorAll('.zp-vc-qrow').length : 0;
+    var hasRefresh = Boolean(bgCard && bgCard.querySelector('#zp-bgq-refresh'));
+    var hasUsage = Boolean(bgCard && bgCard.querySelector('#zp-bgq-usage'));
+    var hasForecast = Boolean(bgCard && bgCard.querySelector('[data-zp-forecast="exhaust"]'));
+    var hasResetPill = Boolean(bgCard && bgCard.querySelector('.zp-reset-pill'));
+    var noteHasProv = Boolean(bgCard && bgCard.querySelector('.zp-bq-sub') && bgCard.querySelector('.zp-bq-sub').textContent.includes('magpie'));
+    // click subagent trigger → must mutually close bgquota card
+    document.getElementById('zp-v-subtrigger').click();
+    var subCard = document.getElementById('zprism-subagent-card');
+    var subOpenedBgClosed = Boolean(subCard && subCard.classList.contains('open') && !bgCard.classList.contains('open'));
+    // click bgquota trigger again → must mutually close subagent card
+    document.getElementById('zp-bgq-trigger').click();
+    var bgReopenedSubClosed = Boolean(bgCard.classList.contains('open') && !subCard.classList.contains('open'));
+    // close via close button
+    bgCard.querySelector('#zp-bgq-close').click();
+    var closedByBtn = !bgCard.classList.contains('open');
+    return { opened, qRows, hasRefresh, hasUsage, hasForecast, hasResetPill, noteHasProv, subOpenedBgClosed, bgReopenedSubClosed, closedByBtn };
+  })())`));
+  ok(s3.opened && s3.qRows === 3 && s3.hasRefresh && s3.hasUsage && s3.hasForecast && s3.hasResetPill && s3.noteHasProv,
+    'floating #zprism-bgquota-card renders 3 quota rows, reset pill, forecast, refresh & usage link', s3);
+  ok(s3.subOpenedBgClosed && s3.bgReopenedSubClosed && s3.closedByBtn,
+    '#zprism-bgquota-card and #zprism-subagent-card close mutually and close button dismisses card', s3);
+
+  /* ---- 4. Pure third-party user (no Coding Plan quota) hides footer trigger ---- */
+  const s4 = JSON.parse(await ev(`JSON.stringify((function(){
+    window.__zprism.setData({ quota: null, reset: null, usage: { requests: 2, tokensIn: 1000, tokensOut: 200, cacheRead: 0, models: [] } });
+    var slot = document.querySelector('#zprism-vial-pop .zp-vc-bgslot');
+    return {
+      slotOn: Boolean(slot && slot.classList.contains('on')),
+      trigExists: Boolean(document.getElementById('zp-bgq-trigger')),
+      cardOpen: Boolean(document.getElementById('zprism-bgquota-card')?.classList.contains('open'))
+    };
+  })())`));
+  ok(!s4.slotOn && !s4.trigExists && !s4.cardOpen,
+    'pure third-party user without Coding Plan quota sees zero footer trigger or floating card', s4);
+
+  /* ---- 5. 200K minimax calibration + official API key badge ---- */
+  const s5 = JSON.parse(await ev(`JSON.stringify((function(){
+    window.__zprism.setData(${JSON.stringify(QUOTA_DATA)});
+    window.__zprism.setContext({
+      sessionId: ${JSON.stringify(SID)},
+      providerId: 'aaaa0000-0000-4000-8000-000000000001',
+      providerKind: 'third',
+      providerName: 'minimax',
+      protocol: 'openai-compatible',
+      model: 'minimax-m2.7',
+      input: 62000, output: 2100, cacheRead: 45000, cacheWrite: 0,
+      tokens: 64100, capacity: 200000, capacitySource: 'config',
+      at: ${now}, sessionUsage: { turns: 5, tokensIn: 200000, tokensOut: 10000, cacheRead: 120000 },
+      compacted: false
+    });
+    var pop = document.getElementById('zprism-vial-pop');
+    var mmBig = pop.querySelector('.zp-vc-big').textContent;
+    var mmSub = pop.querySelector('.zp-vc-sub').textContent;
+    window.__zprism.setContext({
+      sessionId: ${JSON.stringify(SID)},
+      providerId: 'builtin:bigmodel',
+      providerKind: 'apikey',
+      providerName: 'BigModel API',
+      protocol: 'anthropic',
+      model: 'GLM-5.3',
+      input: 100000, output: 2000, cacheRead: 90000, cacheWrite: 0,
+      tokens: 102000, capacity: 1000000, capacitySource: 'config',
+      at: ${now}, sessionUsage: { turns: 3, tokensIn: 250000, tokensOut: 8000, cacheRead: 200000 },
+      compacted: false
+    });
+    var akTag = pop.querySelector('[data-zp-prov-tag="apikey"]');
+    var akBadge = pop.querySelector('.zp-vc-badge').textContent;
+    return { mmBig, mmSub, akTagText: akTag ? akTag.textContent : null, akBadge };
+  })())`));
+  ok((s5.mmBig.includes('32.0%') || s5.mmBig.includes('32.1%')) && s5.mmSub.includes('200k'),
+    'minimax 200K capacity renders accurate ~32% fill instead of 1M distortion', s5);
+  ok(s5.akTagText === 'BigModel API' && s5.akBadge === '按量直连',
+    'official direct API Key session renders apikey badge and avoids Coding Plan panel', s5);
+
+  /* ---- 6. Switching back to official Coding Plan restores full native layout ---- */
+  const s6 = JSON.parse(await ev(`JSON.stringify((function(){
+    window.__zprism.setContext({
+      sessionId: ${JSON.stringify(SID)},
+      providerId: 'account:bigmodel-individual-coding-plan',
+      providerKind: 'plan',
+      providerName: 'Coding Plan',
+      protocol: 'anthropic',
+      model: 'GLM-5.3-Flash',
+      input: 37800, output: 500, cacheRead: 37300, cacheWrite: 0,
+      tokens: 38300, capacity: 1000000, capacitySource: 'config',
+      at: ${now}, compacted: false
+    });
+    var pop = document.getElementById('zprism-vial-pop');
+    var rebtn = document.getElementById('zp-vc-refresh');
+    var tq = pop.querySelector('.zp-vc-tab[data-vtab="quota"]');
+    return {
+      planName: pop.querySelector('.zp-vc-planname').textContent,
+      rebtnVisible: Boolean(rebtn && !rebtn.hidden),
+      tabQuotaOn: Boolean(tq && tq.classList.contains('on')),
+      tabQuotaText: tq ? tq.textContent : null,
+      mainQuotaRows: pop.querySelectorAll('.zp-vc-quota .zp-vc-qrow').length,
+      bgTrigExists: Boolean(document.getElementById('zp-bgq-trigger')),
+      provTagExists: Boolean(pop.querySelector('[data-zp-prov-tag]'))
+    };
+  })())`));
+  ok(s6.planName === 'Coding Plan' && s6.rebtnVisible && s6.tabQuotaOn && s6.tabQuotaText === '额度' &&
+     s6.mainQuotaRows === 3 && !s6.bgTrigExists && !s6.provTagExists,
+    'switching back to official Coding Plan restores 3 main quota rows, header ↻ & hides bg trigger', s6);
+
+  /* ---- 7. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */
+  await ev(UNMOUNT_SNIPPET);
+  const s7 = JSON.parse(await ev(`JSON.stringify({
+    card: Boolean(document.getElementById('zprism-bgquota-card')),
+    style: Boolean(document.getElementById('zprism-bgquota-style'))
+  })`));
+  ok(!s7.card && !s7.style, 'UNMOUNT_SNIPPET removes #zprism-bgquota-card and #zprism-bgquota-style cleanly', s7);
+} catch (err) {
+  ok(false, `unexpected test error: ${err && err.stack ? err.stack : err}`);
+} finally {
+  try { cdp?.close(); } catch {}
+  try { chrome.kill('SIGKILL'); } catch {}
+  try { srv.close(); } catch {}
+  await sleep(150);
+  rmRf(profile);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail === 0 ? 0 : 1);

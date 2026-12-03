@@ -94,7 +94,7 @@
 
   function peakProviderEligible(provider) {
     if (!provider) return true;
-    return /coding[-_]?plan/i.test(provider);
+    return /(?:coding|start|offpeak[-_]?idle)[-_]?plan/i.test(provider);
   }
 
   function peakNormalizeRules(override) {

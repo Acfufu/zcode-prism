@@ -91,6 +91,7 @@ export function getDataPlaneStats() {
 export function resetDataPlaneForTest() {
   closeUsageDb();
   _credsCache = { path: null, mtimeMs: -1, size: -1, region: null, value: null };
+  _providerCatalogCache = { path: null, mtimeMs: -1, size: -1, map: null };
   _authFrozen.clear();
   _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
   _wmState = { dbPath: null, lastMaxRowid: 0, fullCompletedAt: 0, lastFullAt: 0 };
@@ -972,22 +973,162 @@ function readLiveSessionIds(db) {
   }
 }
 
+/* ---- provider catalog & classification (read-only v2/config.json) ----- */
+
+// Pure metadata projection of ~/.zcode/v2/config.json: provider display name,
+// protocol kind, and per-model context window limit. Credentials/baseURL are
+// never stored or returned. Keyed by (path, mtimeMs, size) so config edits
+// hot-reload on the next tick without extra I/O in steady state.
+let _providerCatalogCache = { path: null, mtimeMs: -1, size: -1, map: null };
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function readProviderCatalog() {
+  const cfgPath = v2ConfigPath();
+  let st;
+  try {
+    st = statSync(cfgPath);
+  } catch {
+    return null;
+  }
+  if (
+    _providerCatalogCache.map &&
+    _providerCatalogCache.path === cfgPath &&
+    _providerCatalogCache.mtimeMs === st.mtimeMs &&
+    _providerCatalogCache.size === st.size
+  ) {
+    return _providerCatalogCache.map;
+  }
+  const map = new Map();
+  try {
+    const raw = JSON.parse(readFileSync(cfgPath, 'utf8'));
+    const prov = raw && typeof raw.provider === 'object' ? raw.provider : null;
+    if (prov) {
+      for (const [id, entry] of Object.entries(prov)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const modelsExact = new Map();
+        const modelsLower = new Map();
+        if (entry.models && typeof entry.models === 'object') {
+          for (const [mid, m] of Object.entries(entry.models)) {
+            const ctx = Number(m?.limit?.context);
+            if (Number.isFinite(ctx) && ctx > 0) {
+              modelsExact.set(mid, ctx);
+              modelsLower.set(mid.toLowerCase(), ctx);
+            }
+          }
+        }
+        map.set(id, {
+          id,
+          name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : null,
+          protocol: typeof entry.kind === 'string' && entry.kind.trim() ? entry.kind.trim() : null,
+          modelsExact,
+          modelsLower,
+        });
+      }
+    }
+  } catch { /* garbled v2 config → empty catalog, fail open to defaults */ }
+  _providerCatalogCache = { path: cfgPath, mtimeMs: st.mtimeMs, size: st.size, map };
+  return map;
+}
+
+export function classifyProvider(providerId) {
+  const raw = typeof providerId === 'string' ? providerId.trim() : '';
+  if (!raw) return null;
+  if (/^(?:account|builtin):(?:bigmodel|zai)-.*plan\b/i.test(raw)) return 'plan';
+  if (/^(?:account|builtin):(?:bigmodel|zai)$/i.test(raw)) return 'apikey';
+  return 'third';
+}
+
+function catalogEntryFor(catalog, providerId) {
+  if (!catalog || !providerId) return null;
+  if (catalog.has(providerId)) return catalog.get(providerId);
+  // account:bigmodel-* / account:zai-* mirror builtin:*-coding-plan / start-plan in config.json
+  if (/^account:bigmodel-.*plan\b/i.test(providerId)) {
+    return catalog.get('builtin:bigmodel-coding-plan') || catalog.get('builtin:bigmodel-start-plan') || null;
+  }
+  if (/^account:zai-.*plan\b/i.test(providerId)) {
+    return catalog.get('builtin:zai-coding-plan') || catalog.get('builtin:zai-start-plan') || null;
+  }
+  return null;
+}
+
+function modelContextFromEntry(entry, modelId) {
+  if (!entry || !modelId) return 0;
+  const raw = String(modelId).trim();
+  if (!raw) return 0;
+  return entry.modelsExact.get(raw) || entry.modelsLower.get(raw.toLowerCase()) || 0;
+}
+
+export function resolveProviderInfo(providerId, modelId = null) {
+  const id = typeof providerId === 'string' && providerId.trim() ? providerId.trim() : null;
+  const kind = classifyProvider(id);
+  const catalog = readProviderCatalog();
+  const entry = id ? catalogEntryFor(catalog, id) : null;
+  let name = entry?.name || null;
+  if (kind === 'plan') {
+    name = 'Coding Plan';
+  } else if (kind === 'apikey') {
+    name = /^[^:]+:zai$/i.test(id || '') ? 'Z.ai API' : 'BigModel API';
+  } else if (!name && id) {
+    const stripped = id.replace(/^(?:account|builtin):/i, '');
+    name = UUID_RE.test(stripped) ? 'custom' : stripped;
+  }
+  return {
+    providerId: id,
+    providerKind: kind,
+    providerName: name,
+    protocol: entry?.protocol || null,
+    modelContext: modelContextFromEntry(entry, modelId),
+  };
+}
+
 /* ---- context: live conversation fill (context "vial") ---------------- */
 
 /* Context-window capacity. 5.x family runs a 1M-token config limit
  * (zcode docs: GLM-5.4 "1M 上下文"; GLM-5.3-Flash config limit 1,048,576).
  * The upstream project's "512K" label belongs to Antigravity/Claude — not
- * adopted. Override per model prefix via config.json `contextCapacity`. */
+ * adopted. Precedence: explicit config.json `contextCapacity` override >
+ * ~/.zcode/v2/config.json provider model `limit.context` > 1M default. */
 const CAPACITY_DEFAULT = 1_048_576;
 let capacityOverride = null;
 export function setCapacityOverride(map) {
   capacityOverride = map && typeof map === 'object' ? map : null;
 }
-function capacityFor(model) {
+function resolveCapacity(model, providerInfo = null) {
+  const m = String(model || '');
   for (const [prefix, cap] of Object.entries(capacityOverride || {})) {
-    if (model.startsWith(prefix) && cap > 0) return cap;
+    if (m.startsWith(prefix) && cap > 0) return { capacity: cap, source: 'override' };
   }
-  return CAPACITY_DEFAULT;
+  if (providerInfo && providerInfo.modelContext > 0) {
+    return { capacity: providerInfo.modelContext, source: 'config' };
+  }
+  return { capacity: CAPACITY_DEFAULT, source: 'default' };
+}
+function capacityFor(model, providerInfo = null) {
+  return resolveCapacity(model, providerInfo).capacity;
+}
+
+function querySessionTotals(db, sessionId) {
+  if (!sessionId) return null;
+  try {
+    const r = db.prepare(
+      `SELECT COUNT(*) AS turns,
+              COALESCE(SUM(input_tokens), 0) AS tokensIn,
+              COALESCE(SUM(output_tokens), 0) AS tokensOut,
+              COALESCE(SUM(cache_read_input_tokens), 0) AS cacheRead
+         FROM model_usage
+        WHERE status = 'completed' AND session_id = ?
+          AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')`,
+    ).get(sessionId);
+    if (!r || !(Number(r.turns) > 0)) return null;
+    return {
+      turns: Number(r.turns || 0),
+      tokensIn: Number(r.tokensIn || 0),
+      tokensOut: Number(r.tokensOut || 0),
+      cacheRead: Number(r.cacheRead || 0),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /* Best available approximation of a conversation's context fill:
@@ -1022,12 +1163,14 @@ export function fetchContext(sessionId = null) {
 
 function fetchContextQuery(sessionId) {
   const db = usageDb();
+  const hasProviderCol = tableColumns(db, 'model_usage').has('provider_id');
+  const provSel = hasProviderCol ? 'provider_id AS providerId,' : 'NULL AS providerId,';
   const SRC = `AND (query_source = 'main_turn' OR query_source IS NULL OR query_source = '')`;
   if (sessionId) {
     // single scan: latest completed fill-source row, compact included as a
     // candidate so "compacted with no turn since" is one query, not two
     const row = db.prepare(
-      `SELECT session_id AS sessionId, model_id AS model,
+      `SELECT session_id AS sessionId, ${provSel} model_id AS model,
               query_source AS src,
               input_tokens AS input, output_tokens AS output,
               cache_creation_input_tokens AS cacheWrite,
@@ -1040,36 +1183,51 @@ function fetchContextQuery(sessionId) {
     ).get(sessionId);
     if (!row) {
       return {
-        sessionId, model: null, input: 0, output: 0,
-        cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, at: null,
-        compacted: false, empty: true,
+        sessionId, providerId: null, providerKind: null, providerName: null, protocol: null,
+        model: null, input: 0, output: 0,
+        cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, capacitySource: null, at: null,
+        sessionUsage: null, compacted: false, empty: true,
       };
     }
+    const pinfo = resolveProviderInfo(row.providerId, row.model);
+    const cap = resolveCapacity(row.model || '', pinfo);
     if (row.src === 'compact') {
       return {
-        sessionId, model: row.model, input: 0, output: 0,
+        sessionId,
+        providerId: pinfo.providerId,
+        providerKind: pinfo.providerKind,
+        providerName: pinfo.providerName,
+        protocol: pinfo.protocol,
+        model: row.model, input: 0, output: 0,
         cacheRead: 0, cacheWrite: 0, tokens: 0,
-        capacity: capacityFor(row.model || ''),
-        at: row.at, compacted: true, empty: true,
+        capacity: cap.capacity, capacitySource: cap.source,
+        at: row.at, sessionUsage: querySessionTotals(db, sessionId),
+        compacted: true, empty: true,
       };
     }
     const input = Number(row.input || 0);
     const output = Number(row.output || 0);
     return {
       sessionId: row.sessionId,
+      providerId: pinfo.providerId,
+      providerKind: pinfo.providerKind,
+      providerName: pinfo.providerName,
+      protocol: pinfo.protocol,
       model: row.model,
       input,
       output,
       cacheRead: Number(row.cacheRead || 0),
       cacheWrite: Number(row.cacheWrite || 0),
       tokens: input + output,
-      capacity: capacityFor(row.model || ''),
+      capacity: cap.capacity,
+      capacitySource: cap.source,
       at: row.at,
+      sessionUsage: querySessionTotals(db, row.sessionId),
       compacted: false,
     };
   }
   const pick = (live) => db.prepare(
-    `SELECT session_id AS sessionId, model_id AS model,
+    `SELECT session_id AS sessionId, ${provSel} model_id AS model,
             input_tokens AS input, output_tokens AS output,
             cache_creation_input_tokens AS cacheWrite,
             cache_read_input_tokens AS cacheRead,
@@ -1081,19 +1239,27 @@ function fetchContextQuery(sessionId) {
   const live = readLiveSessionIds(db);
   const row = pick(live?.length ? live : null) || pick(null);
   if (!row) return null;
+  const pinfo = resolveProviderInfo(row.providerId, row.model);
+  const cap = resolveCapacity(row.model || '', pinfo);
   const input = Number(row.input || 0);
   const output = Number(row.output || 0);
   const tokens = input + output;
   return {
     sessionId: row.sessionId,
+    providerId: pinfo.providerId,
+    providerKind: pinfo.providerKind,
+    providerName: pinfo.providerName,
+    protocol: pinfo.protocol,
     model: row.model,
     input,
     output,
     cacheRead: Number(row.cacheRead || 0),
     cacheWrite: Number(row.cacheWrite || 0),
     tokens,
-    capacity: capacityFor(row.model || ''),
+    capacity: cap.capacity,
+    capacitySource: cap.source,
     at: row.at,
+    sessionUsage: querySessionTotals(db, row.sessionId),
     compacted: false,
   };
 }

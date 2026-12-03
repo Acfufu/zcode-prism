@@ -48,6 +48,7 @@ export const MODULES = [
   '08d-subagent-card.js', // subagent floating detail card (Option C) & trend summary
   '08e-ctx-break.js', // cbar hover telemetry line + transcript composition card
   '08f-vial-refresh.js', // popover quota refresh: manual ↻ + open-time access pull
+  '08g-bgquota-card.js', // third-party provider adaptation & floating background quota card
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu

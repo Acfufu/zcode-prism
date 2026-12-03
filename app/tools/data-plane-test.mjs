@@ -51,6 +51,9 @@ const {
   resetDataPlaneForTest,
   resolveRegion,
   usageConsoleUrl,
+  classifyProvider,
+  resolveProviderInfo,
+  setCapacityOverride,
 } = data;
 
 let pass = 0;
@@ -1493,6 +1496,76 @@ try {
     "today's totals gain a subagent split over the same scan (error rows excluded)", u17);
   ok(u17.models.length === 1 && u17.models[0].subagentOutput === 500 && u17.models[0].count === 3,
     'per-model breakdown carries subagentOutput', u17.models);
+
+  /* ---- 18. Provider classification, v2 config context limit & totals ---- */
+  console.log('18. Provider classification, v2 config context limit & session totals:');
+  resetDataPlaneForTest();
+  ok(classifyProvider('account:bigmodel-individual-coding-plan') === 'plan' &&
+     classifyProvider('account:bigmodel-offpeak-idle-plan') === 'plan' &&
+     classifyProvider('builtin:zai-start-plan') === 'plan',
+    'official coding/start/offpeak plans classify as plan');
+  ok(classifyProvider('builtin:bigmodel') === 'apikey' && classifyProvider('builtin:zai') === 'apikey',
+    'direct official API key providers classify as apikey');
+  ok(classifyProvider('magpie') === 'third' &&
+     classifyProvider('aaaa0000-0000-4000-8000-000000000001') === 'third' &&
+     classifyProvider('opencode-go-chat') === 'third',
+    'custom / third-party providers classify as third');
+  ok(classifyProvider(null) === null && classifyProvider('') === null,
+    'missing provider_id stays null for backward compatibility');
+
+  const uuidProv = 'aaaa0000-0000-4000-8000-000000000001';
+  writeFileSync(cfgPath, JSON.stringify({
+    provider: {
+      'builtin:bigmodel-coding-plan': {
+        name: 'BigModel - Coding Plan',
+        kind: 'anthropic',
+        options: { apiKey: 'SECRET-PLAN-KEY', baseURL: 'https://open.bigmodel.cn/api/anthropic' },
+        models: { 'GLM-5.3-Flash': { limit: { context: 1_000_000 } } },
+      },
+      magpie: {
+        name: 'magpie',
+        kind: 'anthropic',
+        options: { apiKey: 'SECRET-MAGPIE-KEY', baseURL: 'https://magpie.invalid' },
+        models: { 'workbuddy/glm-5.3-flash': { limit: { context: 1_000_000 } } },
+      },
+      [uuidProv]: {
+        name: 'minimax',
+        kind: 'openai-compatible',
+        options: { apiKey: 'SECRET-MINIMAX-KEY', baseURL: 'https://minimax.invalid' },
+        models: { 'minimax-m2.7': { limit: { context: 200_000 } } },
+      },
+    },
+  }));
+  // bump mtime so catalog cache reloads cleanly
+  const bump = new Date(Date.now() + 5000);
+  utimesSync(cfgPath, bump, bump);
+  const mmInfo = resolveProviderInfo(uuidProv, 'minimax-m2.7');
+  ok(mmInfo.providerKind === 'third' && mmInfo.providerName === 'minimax' &&
+     mmInfo.protocol === 'openai-compatible' && mmInfo.modelContext === 200_000 &&
+     !JSON.stringify(mmInfo).includes('SECRET') && !JSON.stringify(mmInfo).includes('minimax.invalid'),
+    'resolveProviderInfo maps UUID->name, protocol, 200K context without leaking secrets/URLs', mmInfo);
+  const unmappedUuid = resolveProviderInfo('11111111-2222-3333-4444-555555555555', 'foo');
+  ok(unmappedUuid.providerKind === 'third' && unmappedUuid.providerName === 'custom',
+    'unknown UUID provider falls back cleanly to custom label', unmappedUuid);
+
+  const T18 = fakeNow + 50_000;
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run('s_mm200', null, '/tmp/ws', T18);
+  insertUsage({ id: 'u18_1', session_id: 's_mm200', provider_id: uuidProv, model_id: 'minimax-m2.7', started_at: T18 - 20_000, completed_at: T18 - 18_000, input_tokens: 40_000, output_tokens: 2000, cache_read_input_tokens: 30_000 });
+  insertUsage({ id: 'u18_2', session_id: 's_mm200', provider_id: uuidProv, model_id: 'minimax-m2.7', started_at: T18 - 10_000, completed_at: T18 - 8000, input_tokens: 60_000, output_tokens: 4000, cache_read_input_tokens: 45_000 });
+  const ctx18 = fetchContext('s_mm200');
+  ok(ctx18.providerId === uuidProv && ctx18.providerKind === 'third' && ctx18.providerName === 'minimax' &&
+     ctx18.protocol === 'openai-compatible' && ctx18.capacity === 200_000 && ctx18.capacitySource === 'config' &&
+     ctx18.tokens === 64_000,
+    'fetchContext(sid) attaches provider metadata and calibrates 200K capacity from v2 config', ctx18);
+  ok(ctx18.sessionUsage && ctx18.sessionUsage.turns === 2 &&
+     ctx18.sessionUsage.tokensIn === 100_000 && ctx18.sessionUsage.tokensOut === 6000 &&
+     ctx18.sessionUsage.cacheRead === 75_000,
+    'fetchContext(sid) aggregates per-session main_turn totals for provider details tab', ctx18.sessionUsage);
+  setCapacityOverride({ 'minimax-m2.7': 128_000 });
+  const ctx18Ov = fetchContext('s_mm200');
+  ok(ctx18Ov.capacity === 128_000 && ctx18Ov.capacitySource === 'override',
+    'explicit contextCapacity override takes precedence over v2 config limit', ctx18Ov);
+  setCapacityOverride(null);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

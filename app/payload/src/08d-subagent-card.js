@@ -290,6 +290,7 @@
   }
 
   function subCardOpen(anchorEl) {
+    if (typeof bgqCardClose === 'function') bgqCardClose();
     var ok = subCardRender();
     if (!ok) return;
     var card = document.getElementById('zprism-subagent-card');

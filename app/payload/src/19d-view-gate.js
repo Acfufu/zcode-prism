@@ -43,6 +43,7 @@
       'html[data-zp-view="cover"] #zprism-rim,' +
       'html[data-zp-view="cover"] #zprism-thought-sub,' +
       'html[data-zp-view="cover"] #zprism-subagent-card,' +
+      'html[data-zp-view="cover"] #zprism-bgquota-card,' +
       'html[data-zp-view="cover"] #zprism-reset-tip,' +
       'html[data-zp-view="cover"] #zprism-omni-panel,' +
       'html[data-zp-view="cover"] #zprism-omni-menu,' +

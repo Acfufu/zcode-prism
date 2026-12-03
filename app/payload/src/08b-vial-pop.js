@@ -36,6 +36,7 @@
   var vialBigGl = null; // big-vial WebGL2 context state (lazy)
   var vialPopAnchor = null; // element the popover is currently anchored to
   var vialPopTab = 'quota'; // 'quota' | 'trend'
+  var vialLastNonPlan = false; // tracks plan ↔ non-plan flip to auto-default tab
   var vialDockLastPos = null; // { x, y, w } — skip redundant dock writes
 
   var VIAL_POP_CSS =
@@ -778,6 +779,7 @@
           '</div>' +
           '<div class="zp-vc-quota"></div>' +
           '<div class="zp-vc-trend"></div>' +
+          '<div class="zp-vc-bgslot"></div>' +
         '</div>' +
       '</div>';
 
@@ -803,11 +805,13 @@
       telR: pop.querySelector('.zp-vc-tel-r'),
       mlab: pop.querySelector('.zp-vc-mlab'),
       mval: pop.querySelector('.zp-vc-mval'),
+      planName: pop.querySelector('.zp-vc-planname'),
       badge: pop.querySelector('.zp-vc-badge'),
       tabQuota: pop.querySelector('.zp-vc-tab[data-vtab="quota"]'),
       tabTrend: pop.querySelector('.zp-vc-tab[data-vtab="trend"]'),
       quotaBox: pop.querySelector('.zp-vc-quota'),
-      trendBox: pop.querySelector('.zp-vc-trend')
+      trendBox: pop.querySelector('.zp-vc-trend'),
+      bgSlot: pop.querySelector('.zp-vc-bgslot')
     };
     pop._zpvc = refs;
 
@@ -892,7 +896,9 @@
     pop.style.display = 'block';
     renderVialPop();
     placeVialPop();
-    vialQuotaRefresh('access', false); // daemon pulls when its snapshot is >60s old (08f)
+    if (!(typeof vialIsNonPlan === 'function' && vialIsNonPlan(ctxData))) {
+      vialQuotaRefresh('access', false); // daemon pulls when its snapshot is >60s old (08f)
+    }
     if (mode === 'vial') {
       var p = vialBigPhys();
       vialBigEnsureGl(pop._zpvc.stage);
@@ -915,6 +921,7 @@
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
     if (typeof subCardClose === 'function') subCardClose();
+    if (typeof bgqCardClose === 'function') bgqCardClose();
   }
 
   function vialHostCapFallback() {
@@ -973,17 +980,25 @@
     var isEmpty = !c || !!c.empty;
     var colCss = vialColCss(pct);
 
+    var nonPlan = (typeof vialIsNonPlan === 'function') && vialIsNonPlan(c);
+    if (nonPlan !== vialLastNonPlan) {
+      vialLastNonPlan = nonPlan;
+      vialPopTab = nonPlan ? 'trend' : 'quota';
+    }
+
     /* chrome labels */
     r.title.textContent = uiT('vialCtxTitle');
     r.gear.title = uiT('vialGearTip');
     r.mark80.title = uiT('vialMark80');
     r.mlab.textContent = uiT('vialModelLab');
-    r.tabQuota.textContent = uiT('vialTabQuota');
+    r.tabQuota.textContent = nonPlan ? uiT('vialTabProvider') : uiT('vialTabQuota');
     r.tabTrend.textContent = uiT('vialTabTrend');
+    r.tabTrend.style.order = nonPlan ? '-1' : '';
+    r.tabQuota.style.order = nonPlan ? '1' : '';
     pop.setAttribute('data-zp-vial-mode', vialCardMode());
     vialSyncModeToggle(r);
     vialSetTab(r, vialPopTab);
-    vialRefreshSyncBtn(); // ↻ visibility/labels follow config + flash state (08f)
+    vialRefreshSyncBtn(); // ↻ visibility/labels follow config + provider + flash state (08f)
 
     /* left column: pct, fallback fill, capacity ticks, live tok/s */
     r.ctxPct.textContent = isEmpty ? '–' : (Math.round(pct) + '%');
@@ -1076,83 +1091,42 @@
 
     /* model + effort row */
     var eff = typeof effortRead === 'function' ? effortRead() : null;
-    var modelName = (c && c.model) ? String(c.model).replace(/^.*\//, '') : (eff && eff.model ? eff.model : '–');
-    var effSuffix = (eff && eff.label) ? (' <small>· ' + wbEsc(eff.label) + '</small>') : '';
-    r.mval.innerHTML = wbEsc(modelName) + effSuffix;
+    if (typeof vialModelRowHtml === 'function') {
+      r.mval.innerHTML = vialModelRowHtml(c, eff);
+    } else {
+      var modelName = (c && c.model) ? String(c.model).replace(/^.*\//, '') : (eff && eff.model ? eff.model : '–');
+      var effSuffix = (eff && eff.label) ? (' <small>· ' + wbEsc(eff.label) + '</small>') : '';
+      r.mval.innerHTML = wbEsc(modelName) + effSuffix;
+    }
 
-    /* quota tab + health badge */
+    /* bottom panel: Coding Plan quota (plan) OR provider header + details (non-plan) */
     var d = (__zpApi && __zpApi.data) ? __zpApi.data : null;
     var q = (d && d.quota) ? d.quota : null;
     var rst = (d && 'reset' in d) ? d.reset : resetData;
-    var worstUsed = 0;
-    var anyExhaust = false;
-    var qRows = [];
-    var isRem = quotaMode === 'remaining';
-
-    function quotaForecastHtml(fc) {
-      if (!fc || !fc.status || fc.status === 'reset') return '';
-      var cls = 'zp-vc-qfc';
-      var txt = '';
-      if (fc.status === 'exhaust') {
-        cls += ' bad';
-        txt = uiT('quotaFcExhaustPrefix') + fmtDurHuman(fc.exhaustInMs) + uiT('quotaFcExhaustSuffix');
-      } else if (fc.status === 'tight' || fc.status === 'ok') {
-        if (fc.status === 'tight') cls += ' warn';
-        txt = uiT('quotaFcPacePrefix') + Math.round(Number(fc.projectedUsedPct) || 0) + uiT('quotaFcPaceSuffix');
-      } else if (fc.status === 'idle') {
-        txt = uiT('quotaFcIdle');
-      } else {
-        return '';
-      }
-      return '<div class="' + cls + '" data-zp-forecast="' + wbEsc(fc.status) + '">' + wbEsc(txt) + '</div>';
-    }
-
-    function pushQuotaRow(labelHtml, item, kind) {
-      if (!item) return;
-      var st = quotaStats(item.used, item.limit);
-      if (kind !== 'mcp' && st.usedPct > worstUsed) worstUsed = st.usedPct;
-      if (item.forecast && item.forecast.status === 'exhaust') anyExhaust = true;
-      var barPct = isRem ? st.remPct : st.usedPct;
-      var numTxt = barPct + '%';
-      var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
-      var title = (isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle')) +
-        ' · ' + fmt(isRem ? st.rem : st.used) + '/' + fmt(st.limit);
-      qRows.push(
-        '<div class="zp-vc-qrow" title="' + wbEsc(title) + '">' +
-          '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
-          '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
-          '<span class="zp-vc-qval">' + numTxt + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
-          quotaForecastHtml(item.forecast) +
-        '</div>'
-      );
-    }
-
-    if (q) {
-      var pill5h = (rst && rst.fiveHour > 0)
-        ? resetPillHtml(rst.fiveHour, rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt, 'zp-vc-reset-5h', '5h')
-        : '';
-      var pillWeek = (rst && rst.weekly > 0)
-        ? resetPillHtml(rst.weekly, rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-vc-reset-week', 'week')
-        : '';
-      pushQuotaRow(uiT('row5h') + pill5h, q.fiveHour, '5h');
-      pushQuotaRow(uiT('rowWeek') + pillWeek, q.weekly, 'week');
-      pushQuotaRow(uiT('rowMcp'), q.mcp, 'mcp');
-    }
-    r.quotaBox.innerHTML = qRows.length
-      ? qRows.join('')
-      : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
-
-    if (q && qRows.length) {
+    r.badge.classList.remove('mid', 'bad', 'muted');
+    if (nonPlan) {
+      if (r.planName) r.planName.textContent = vialProviderLabel(c);
       r.badge.style.display = '';
-      r.badge.classList.remove('mid', 'bad');
-      if (anyExhaust || worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
-      else if (worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }
-      else { r.badge.textContent = uiT('vialBadgeOk'); }
+      r.badge.classList.add('muted');
+      r.badge.textContent = c.providerKind === 'apikey' ? uiT('provBadgeApiKey') : uiT('provBadgeThird');
+      r.quotaBox.innerHTML = vialProviderTabHtml(c);
     } else {
-      r.badge.style.display = 'none';
+      if (r.planName) r.planName.textContent = 'Coding Plan';
+      var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset');
+      r.quotaBox.innerHTML = built.count
+        ? built.html
+        : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
+      if (q && built.count) {
+        r.badge.style.display = '';
+        if (built.anyExhaust || built.worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
+        else if (built.worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }
+        else { r.badge.textContent = uiT('vialBadgeOk'); }
+      } else {
+        r.badge.style.display = 'none';
+      }
     }
 
-    /* trend tab: speed rows + Bezier sparkline + console link */
+    /* trend tab: speed rows + Bezier sparkline (+ console link on Coding Plan) */
     var tHtml = [];
     var sparkSpec = null;
     if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentCount > 0 || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
@@ -1174,12 +1148,14 @@
     } else {
       tHtml.push('<div class="zp-vc-nodata">' + uiT('noData') + '</div>');
     }
-    tHtml.push('<button type="button" class="zp-vc-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</button>');
+    if (!nonPlan) tHtml.push('<button type="button" class="zp-vc-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</button>');
     r.trendBox.innerHTML = tHtml.join('');
 
     if (sparkSpec) vialWireSpark(r.trendBox, sparkSpec);
     if (typeof subWireTrigger === 'function') subWireTrigger(r.trendBox);
     if (typeof subCardRefreshIfOpen === 'function') subCardRefreshIfOpen();
+    if (typeof bgqRenderTriggerSlot === 'function') bgqRenderTriggerSlot(r.bgSlot, c, q);
+    if (typeof bgqCardRefreshIfOpen === 'function') bgqCardRefreshIfOpen();
     var usageBtn = r.trendBox.querySelector('#zp-v-usage');
     if (usageBtn) {
       usageBtn.addEventListener('click', function (e) {

@@ -40,11 +40,9 @@
     return true;
   }
 
-  function vialRefreshSyncBtn() {
-    var pop = document.getElementById('zprism-vial-pop');
-    var btn = pop && pop._zpvc && pop._zpvc.rebtn;
+  function vialRefreshApplyBtn(btn, hideBtn) {
     if (!btn) return;
-    btn.hidden = !vialRefEnabled();
+    btn.hidden = Boolean(hideBtn);
     var now = Date.now();
     var ok = !vialRefBusy && now < vialRefOkUntil;
     var fail = !vialRefBusy && !ok && now < vialRefFailUntil;
@@ -56,6 +54,16 @@
       : ok ? uiT('vialQuotaRefreshDone')
         : fail ? uiT('vialQuotaRefreshFail')
           : uiT('vialQuotaRefreshTip');
+  }
+
+  function vialRefreshSyncBtn() {
+    var enabled = vialRefEnabled();
+    var nonPlan = (typeof vialIsNonPlan === 'function') && vialIsNonPlan(ctxData);
+    var pop = document.getElementById('zprism-vial-pop');
+    var btn = pop && pop._zpvc && pop._zpvc.rebtn;
+    vialRefreshApplyBtn(btn, !enabled || nonPlan);
+    var bgBtn = document.getElementById('zp-bgq-refresh');
+    vialRefreshApplyBtn(bgBtn, !enabled);
   }
 
   /* re-sync the button when a flash/cooldown expires (no polling ticker) */

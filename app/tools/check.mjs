@@ -51,6 +51,7 @@ export const SUITES = [
   { id: 'settings-center',    file: 'settings-center-test.mjs',    platform: 'all',         fast: false, label: 'Settings center (tabs/presets/dim/export-import/reset)' },
   { id: 'motion-axis',        file: 'motion-axis-test.mjs',        platform: 'all',         fast: false, label: 'P2 motion level & optical intensity axes (beam/rim/vial parking)' },
   { id: 'subagent-telemetry', file: 'subagent-telemetry-test.mjs', platform: 'all',         fast: false, label: 'Subagent telemetry card (Option C), quota forecast & HUD today' },
+  { id: 'third-party-provider', file: 'third-party-provider-test.mjs', platform: 'all',     fast: false, label: 'Third-party provider B+ fusion & floating bg-quota card' },
   { id: 'outline-virtual',    file: 'outline-virtual-test.mjs',    platform: 'all',         fast: false, label: 'Outline virtual-scroll breakthrough' },
   { id: 'launcher',        file: 'launcher-test.mjs',        platform: 'macos',       fast: false, label: 'macOS launcher wrapper & safe uninstall' },
   { id: 'relaunch-guard',  file: 'relaunch-guard-test.mjs',  platform: 'macos',       fast: false, label: 'macOS relaunch guard (lsof/ps/osascript)' },
