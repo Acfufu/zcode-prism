@@ -46,6 +46,7 @@ export const SUITES = [
   { id: 'custom-css',      file: 'custom-css-test.mjs',      platform: 'all',         fast: false, label: 'User custom.css TOCTOU & hot-reload' },
   { id: 'phase-c-ui',      file: 'phase-c-ui-test.mjs',      platform: 'all',         fast: false, label: 'Phase C UI (draft guard / beam / unread)' },
   { id: 'cursor-rim',      file: 'cursor-rim-test.mjs',      platform: 'all',         fast: false, label: 'Composer cursor-following prism rim' },
+  { id: 'view-gate',       file: 'view-gate-test.mjs',       platform: 'all',         fast: false, label: 'Host view gate (settings/automations overlay residue)' },
   { id: 'settings-center',    file: 'settings-center-test.mjs',    platform: 'all',         fast: false, label: 'Settings center (tabs/presets/dim/export-import/reset)' },
   { id: 'subagent-telemetry', file: 'subagent-telemetry-test.mjs', platform: 'all',         fast: false, label: 'Subagent telemetry card (Option C), quota forecast & HUD today' },
   { id: 'outline-virtual',    file: 'outline-virtual-test.mjs',    platform: 'all',         fast: false, label: 'Outline virtual-scroll breakthrough' },

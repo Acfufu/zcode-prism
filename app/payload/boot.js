@@ -113,7 +113,7 @@ var zpBootMain = function () {
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
-     'zprism-settings-style', 'zprism-settings-card'].forEach(function (id) {
+     'zprism-settings-style', 'zprism-settings-card', 'zprism-view-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -140,6 +140,7 @@ var zpBootMain = function () {
     document.documentElement.style.removeProperty('--zprism-sync');
     document.documentElement.removeAttribute('data-zprism-theme');
     document.documentElement.removeAttribute('data-zp-layer');
+    document.documentElement.removeAttribute('data-zp-view');
     document.documentElement.removeAttribute('data-zprism');
   }
   var LS_THEME_KEY = '__zprism-theme'; // legacy v0.2 single-preset key (migrated)
@@ -7684,7 +7685,7 @@ var zpBootMain = function () {
     beamDraws++;
   }
   function beamScheduleNext() {
-    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     if (!beamActive && beamFade <= 0.001) {
       beamFade = 0;
       beamParkTimers();
@@ -7696,7 +7697,7 @@ var zpBootMain = function () {
     if (unfocused) {
       beamThrottleTimer = setTimeout(function () {
         beamThrottleTimer = 0;
-        if (zpStale() || document.hidden) return;
+        if (zpStale() || document.hidden || zpViewCovered()) return;
         beamRaf = requestAnimationFrame(beamFrame);
       }, 50);
     } else {
@@ -7705,7 +7706,7 @@ var zpBootMain = function () {
   }
   function beamFrame(ts) {
     beamRaf = 0;
-    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     var dt = beamLastTs ? Math.max(0.001, Math.min(0.12, (ts - beamLastTs) / 1000)) : 0.016;
     beamLastTs = ts;
     beamClock += dt;
@@ -7735,7 +7736,7 @@ var zpBootMain = function () {
     }
     if (!beamEl && (beamActive || beamFade > 0)) beamEnsureDom();
     if (beamEl) beamSampleColor();
-    if (document.hidden) {
+    if (document.hidden || zpViewCovered()) {
       beamParkTimers();
       return;
     }
@@ -8130,7 +8131,7 @@ var zpBootMain = function () {
   }
 
   function rimRenderFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden) {
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -8282,7 +8283,7 @@ var zpBootMain = function () {
   }
 
   function rimScheduleFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || rimRaf) return;
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered() || rimRaf) return;
     rimRaf = requestAnimationFrame(function () {
       rimRaf = 0;
       rimRenderFrame();
@@ -8291,7 +8292,7 @@ var zpBootMain = function () {
 
   function rimSync(force) {
     if (zpStale()) return;
-    if (rimMode === 'off' || document.hidden) {
+    if (rimMode === 'off' || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -8304,7 +8305,7 @@ var zpBootMain = function () {
   }
 
   function rimOnPointerMove(e) {
-    if (zpStale() || rimMode === 'off' || document.hidden) return;
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) return;
     var x = Number(e.clientX);
     var y = Number(e.clientY);
     if (!isFinite(x) || !isFinite(y)) return;
@@ -8741,6 +8742,12 @@ var zpBootMain = function () {
       set: function (m) { return setRimMode(m); },
       state: function () { return rimDiagnostics(); },
       refresh: function () { rimSync(true); return rimDiagnostics(); }
+    },
+    view: {
+      /* host view gate (19d): covered() = full-page settings/automations route
+       * active; sync() forces the poll body so tests skip the 1 s interval */
+      covered: function () { return viewCovered; },
+      sync: function () { viewGateSync(); return viewCovered; }
     },
     unread: {
       configure: function (p) { return unreadConfigure(p); },
@@ -9985,6 +9992,99 @@ var zpBootMain = function () {
     return { ok: true, reset: SP_PREFS.length };
   }
 
+  /* ---- HostViewGate (full-page host routes hide every overlay) ----------
+   * Settings and Automations are same-document full-page routes with no hash
+   * change (HOST_FACTS #27); the conversation stays mounted UNDER them, so
+   * the fixed-position floats on documentElement keep hovering above those
+   * pages, beam/rim keep re-drawing around the buried composer, and the
+   * telemetry dock falls back next to the HUD (12-04 user report: PRISM
+   * residue on settings/workflow pages). Two cover shapes:
+   *   - settings route: [data-testid="settings-page"] + settings-back-button
+   *     (the back button is what the real route ships and the five offline
+   *     card fixtures don't, keeping the chat-view state for those suites);
+   *   - automations route: its own tab strip / status filter / list /
+   *     drag-region markers — live probe 12-04: BOTH automations tabs mount
+   *     a lighter page WITHOUT the settings shell (the settings-shell variant
+   *     seen once is not stable), and "automations-open" also exists on chat
+   *     so the sidebar entry must not be a marker.
+   * Cover state = html[data-zp-view="cover"]: one !important rule hides
+   * every persistent/summoned overlay; transitions also park rim/beam rAF
+   * and close composer-anchored popovers so nothing animates unseen. The
+   * PRISM settings card (19b) lives inside the host page flow and is
+   * intentionally not gated. */
+
+  var VIEW_COVER_PAGE_SEL = '[data-testid="settings-page"]';
+  var VIEW_COVER_BACK_SEL = '[data-testid="settings-back-button"]';
+  var VIEW_COVER_AUTO_SEL = '[data-testid="automations-page-tab-automation"],[data-testid="automations-page-tab-workflow"],[data-testid="automations-status-filter"],[data-testid="automations-list"],[data-testid="automations-main-drag-region"]';
+  var viewCovered = false;
+
+  function zpViewCovered() {
+    return viewCovered;
+  }
+
+  function viewGateEnsureStyle() {
+    var st = document.getElementById('zprism-view-style');
+    if (st) return;
+    st = document.createElement('style');
+    st.id = 'zprism-view-style';
+    st.textContent =
+      'html[data-zp-view="cover"] #zprism-hud,' +
+      'html[data-zp-view="cover"] #zprism-vial-dock,' +
+      'html[data-zp-view="cover"] #zprism-wb-trigger,' +
+      'html[data-zp-view="cover"] #zprism-wb-outline,' +
+      'html[data-zp-view="cover"] #zprism-vial-pop,' +
+      'html[data-zp-view="cover"] #zprism-beam,' +
+      'html[data-zp-view="cover"] #zprism-rim,' +
+      'html[data-zp-view="cover"] #zprism-thought-sub,' +
+      'html[data-zp-view="cover"] #zprism-subagent-card,' +
+      'html[data-zp-view="cover"] #zprism-reset-tip,' +
+      'html[data-zp-view="cover"] #zprism-omni-panel,' +
+      'html[data-zp-view="cover"] #zprism-omni-menu,' +
+      'html[data-zp-view="cover"] #zprism-omni-toast' +
+      '{display:none!important}';
+    document.documentElement.appendChild(st);
+  }
+
+  function viewGateSync() {
+    var pg = null, auto = null;
+    try { pg = document.querySelector(VIEW_COVER_PAGE_SEL); } catch (e) {}
+    try { auto = document.querySelector(VIEW_COVER_AUTO_SEL); } catch (e) {}
+    var covered = Boolean(auto) || Boolean(pg && document.querySelector(VIEW_COVER_BACK_SEL));
+    var want = covered ? 'cover' : 'chat';
+    var attr = null;
+    try { attr = document.documentElement.getAttribute('data-zp-view'); } catch (e) {}
+    /* write the attr even when the state is unchanged (sweep/UNMOUNT strips
+     * it; a re-boot on a covered document must restore it) — but only run the
+     * transition actions on a real flip */
+    if (covered === viewCovered && attr === want) return;
+    var was = viewCovered;
+    viewCovered = covered;
+    try {
+      document.documentElement.setAttribute('data-zp-view', want);
+    } catch (e) {}
+    if (covered && !was) {
+      /* park the composer-followers and close anchored popovers so no hidden
+       * rAF/GL keeps burning frames while the host page covers the chat */
+      rimPark(true);
+      beamParkTimers();
+      beamFade = 0;
+      if (beamEl) beamEl.style.display = 'none';
+      vialPopClose();
+      wbCloseOutline();
+      hideResetTip();
+    } else if (!covered && was) {
+      beamSync(true);
+      rimSync(true);
+      vialDockSync(); // re-anchor the pill into the composer toolbar
+    }
+  }
+
+  function viewGateBuild() {
+    viewGateEnsureStyle();
+    viewGateSync();
+    zpAddInterval(viewGateSync, 1000, { pauseWhenHidden: true });
+  }
+
   /* ---- mount --------------------------------------------------------- */
   /* One boot = guard → gen bump → API → DOM mount. Persist-scripts evaluate
    * at document start, before <body> exists — the wb/omni init observe
@@ -10023,6 +10123,7 @@ var zpBootMain = function () {
     rimBuild();
     settingsCardBuild(); // native settings page card (upstream-aligned)
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
+    viewGateBuild(); // hide every overlay while a full-page host route covers the chat
     // session following (v0.11): seed the focused session, then watch the
     // pane's data-session-id. Attribute-filtered subtree observer — only
     // writes to that attribute wake it; the debounce folds render bursts.

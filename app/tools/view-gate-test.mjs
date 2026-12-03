@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// view-gate-test.mjs — Headless Chrome offline verification for HostViewGate
+// (19d-view-gate.js): full-page host routes (settings + automations share the
+// settings-page shell, composer stays mounted UNDER the grid) must hide every
+// persistent/summoned overlay and park the composer-followers, then restore
+// everything on return.
+//   1. Chat default: data-zp-view="chat", HUD visible, gate style mounted
+//   2. Rim baseline: pointer near composer draws (gate must not idle it)
+//   3. Bare settings-page fixture (the 5 offline card suites' shape, no back
+//      button) never covers — fixture-compat contract
+//   4. Real-route shape (settings-page + settings-back-button): manual sync
+//      covers -> html attr, HUD display:none, open vial-pop closed, rim
+//      frozen, PRISM settings card still mounts visible inside the page
+//   5. Disengage restores: attr back to chat, HUD visible, rim redraws
+//   6. Poll-driven transition works without manual sync (1 s interval)
+//   7. UNMOUNT_SNIPPET removes #zprism-view-style + data-zp-view live
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import { CdpClient, listTargets } from '../cdp.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+
+const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+const DAEMON_SRC = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+const UNMOUNT_SNIPPET = vm.runInNewContext(/const UNMOUNT_SNIPPET =([\s\S]*?);\s*const PORT_FILE/.exec(DAEMON_SRC)[1]);
+
+let pass = 0;
+let fail = 0;
+function ok(cond, label, detail = '') {
+  if (cond) { pass++; console.log(`  PASS ${label}`); }
+  else { fail++; console.log(`  FAIL ${label}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, timeoutMs = 10_000, stepMs = 60) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v; } catch {}
+    await sleep(stepMs);
+  }
+  return false;
+}
+
+const chromePath = findChrome();
+if (!chromePath) {
+  if (isCiEnvironment()) {
+    ok(false, 'headless Chrome binary must exist in CI (silent skip forbidden)');
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(1);
+  }
+  console.log('SKIP headless Chrome view-gate checks (Chrome not found)');
+  process.exit(0);
+}
+
+const profile = mkdtempSync(join(tmpdir(), 'zprism-viewgate-chrome-'));
+let httpPort = 0;
+const srv = createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`<!doctype html><html class="dark"><head><title>ZCode View Gate Test</title><style>
+    :root { --color-brand:#2dd4bf; --color-foreground:#f2f2f5; }
+    [data-testid="v4-composer"] { position: fixed; left: 100px; top: 120px; width: 520px; }
+    .chat-composer-input-surface { position: relative; width: 100%; border-radius: 0px; }
+    #form-card { width: 100%; height: 105px; border-radius: 32px; border: 0.5px solid rgba(255,255,255,0.1); background: #2b2b2b; }
+  </style></head><body>
+    <div data-testid="v4-session-pane-workspace-main" data-session-id="sess_viewgate1-1111-2222-3333-444444444444">
+      <div data-testid="v4-timeline"></div>
+      <div data-testid="v4-composer">
+        <div class="chat-composer-input-surface">
+          <form>
+            <div style="position:absolute;inset-inline:0;bottom:100%"></div>
+            <div id="form-card">
+              <div data-testid="v4-composer-input" contenteditable="true" role="textbox"></div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </body></html>`);
+});
+await new Promise((r) => srv.listen(0, '127.0.0.1', () => { httpPort = srv.address().port; r(); }));
+
+const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [`http://127.0.0.1:${httpPort}/index.html`]), {
+  stdio: ['ignore', 'ignore', 'pipe'],
+});
+let stderr = '';
+chrome.stderr.on('data', (c) => { stderr += c; });
+
+/* settings-page fixture: withBack=true adds settings-back-button — the shape
+ * that only the REAL host route ships (HOST_FACTS #27). The bare variant is
+ * exactly what the five offline card suites mount, and must NOT cover.
+ * (withBack interpolates here on the Node side — keep it that way.) */
+const SETTINGS_FIXTURE = (withBack) => {
+  const backBtn = withBack ? '<button data-testid="settings-back-button">Back</button>' : '';
+  const kind = withBack ? 'route' : 'bare';
+  return `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-settings-page';
+    pg.setAttribute('data-testid', 'settings-page');
+    pg.innerHTML =
+      '<aside><nav>' +
+      '<button data-testid="settings-section-nav-general">General</button>' +
+      '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+      '</nav></aside>' +
+      '${backBtn}' +
+      '<section><main><div class="mx-auto"><div data-slot="card">host card</div></div></main></section>';
+    document.body.appendChild(pg);
+    return 'fixture-${kind}';
+  })()`;
+};
+const SETTINGS_FIXTURE_OFF = `(function(){
+  var old = document.getElementById('fixture-settings-page');
+  if (old) old.remove();
+  ['zprism-settings-card', 'zprism-settings-style'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.remove();
+  });
+  return 'fixture-off';
+})()`;
+/* automations fixture: the workflow page ships its OWN markers, not the
+ * settings shell (live probe 12-04, both tabs). tabIdx picks which tab
+ * strip testid to mount so the selector alternation is exercised. */
+const AUTOMATIONS_FIXTURE = (tabIdx) => {
+  const tab = tabIdx ? 'automations-page-tab-workflow' : 'automations-page-tab-automation';
+  return `(function(){
+    var old = document.getElementById('fixture-automations-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-automations-page';
+    pg.innerHTML =
+      '<button data-testid="desktop-top-nav-back">Back</button>' +
+      '<button data-testid="${tab}" aria-selected="true">Tab</button>' +
+      '<div data-testid="automations-main-drag-region"></div>' +
+      '<div data-testid="automations-list"></div>';
+    document.body.appendChild(pg);
+    return 'automations-${tabIdx ? 'workflow' : 'core'}';
+  })()`;
+};
+const AUTOMATIONS_FIXTURE_OFF = `(function(){
+  var old = document.getElementById('fixture-automations-page');
+  if (old) old.remove();
+  return 'automations-off';
+})()`;
+const poke = 'document.dispatchEvent(new PointerEvent("pointermove", { clientX: 300, clientY: 160, bubbles: true }))';
+
+try {
+  let cdpPort = 0;
+  const booted = await until(() => {
+    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    if (m) { cdpPort = Number(m[1]); return true; }
+    return false;
+  });
+  ok(booted, 'headless Chrome booted');
+
+  const target = (await listTargets(cdpPort)).find((t) => t.type === 'page');
+  const c = new CdpClient(target.webSocketDebuggerUrl);
+  await c.connect();
+  await c.send('Page.enable');
+  const ev = (expr) => c.evalJson(expr);
+
+  /* wait until navigation left about:blank AND the fixture DOM is real
+   * (about:blank reports readyState complete before the real page commits) */
+  await until(async () => (await ev(`location.href.indexOf('/index.html') !== -1 && !!document.getElementById('form-card')`)).value === true);
+  await ev(BOOT_SRC);
+  await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true);
+
+  /* ---- 1. chat default --------------------------------------------------- */
+  console.log('1. chat default state:');
+  {
+    const s0 = (await ev(`({
+      covered: window.__zprism.view.covered(),
+      attr: document.documentElement.getAttribute('data-zp-view'),
+      style: !!document.getElementById('zprism-view-style'),
+      hud: getComputedStyle(document.getElementById('zprism-hud')).display
+    })`)).value;
+    ok(s0.covered === false && s0.attr === 'chat' && s0.style && s0.hud === 'block',
+      'chat view: gate off, data-zp-view=chat, HUD visible', s0);
+  }
+
+  /* ---- 2. rim baseline on chat ------------------------------------------- */
+  console.log('2. rim baseline on chat:');
+  {
+    await ev(poke);
+    await sleep(120);
+    const st = (await ev(`window.__zprism.rim.state()`)).value;
+    ok(st.visible && st.draws > 0, 'pointer near composer wakes rim (gate idles nothing on chat)', st);
+    /* seed quota data so the telemetry dock + vial pop actually exist */
+    await ev(`window.__zprism.setContext({ tokens: 60000, capacity: 200000, input: 100000, cacheRead: 90000, empty: false, compacted: false })`);
+    await ev(`window.__zprism.setSpeed({ lastTps: 42.5, sessionAvgTps: 40, sampleCount: 5 })`);
+    await sleep(120);
+    const dock = (await ev(`document.getElementById('zprism-vial-dock') ? getComputedStyle(document.getElementById('zprism-vial-dock')).display : 'absent'`)).value;
+    ok(dock === 'flex', 'telemetry dock mounted and visible on chat with data', dock);
+  }
+
+  /* ---- 3. bare settings-page fixture never covers ------------------------ */
+  console.log('3. bare fixture (card-suite shape, no back button) never covers:');
+  {
+    const fxb = (await ev(SETTINGS_FIXTURE(false))).value;
+    ok(fxb === 'fixture-bare', 'bare fixture actually mounted (returns fixture-bare)', fxb);
+    const cov = (await ev(`window.__zprism.view.sync()`)).value;
+    const hud = (await ev(`getComputedStyle(document.getElementById('zprism-hud')).display`)).value;
+    ok(cov === false && hud === 'block', 'bare settings-page keeps chat state and HUD visible', { cov, hud });
+    await ev(SETTINGS_FIXTURE_OFF);
+    await ev(`window.__zprism.view.sync()`);
+  }
+
+  /* ---- 4. real-route shape covers ---------------------------------------- */
+  console.log('4. settings-page + back button covers (manual sync):');
+  {
+    await ev(`window.__zprism.vial.open()`);
+    const popOpen = (await ev(`document.getElementById('zprism-vial-pop').style.display`)).value;
+    ok(popOpen === 'block', 'vial pop opens on chat (pre-cover state)', popOpen);
+
+    const fxr = (await ev(SETTINGS_FIXTURE(true))).value;
+    ok(fxr === 'fixture-route', 'route fixture actually mounted (returns fixture-route)', fxr);
+    const cov = (await ev(`window.__zprism.view.sync()`)).value;
+    const s1 = (await ev(`({
+      attr: document.documentElement.getAttribute('data-zp-view'),
+      hud: getComputedStyle(document.getElementById('zprism-hud')).display,
+      rimEl: document.getElementById('zprism-rim') ? getComputedStyle(document.getElementById('zprism-rim')).display : 'absent',
+      dock: document.getElementById('zprism-vial-dock') ? getComputedStyle(document.getElementById('zprism-vial-dock')).display : 'absent',
+      pop: document.getElementById('zprism-vial-pop') ? document.getElementById('zprism-vial-pop').style.display : 'absent'
+    })`)).value;
+    const d0 = (await ev(`window.__zprism.rim.state().draws`)).value;
+    await ev(poke);
+    await sleep(120);
+    const st1 = (await ev(`window.__zprism.rim.state()`)).value;
+    ok(cov === true && s1.attr === 'cover', 'sync() covers with html[data-zp-view=cover]', { cov, attr: s1.attr });
+    ok(s1.hud === 'none', 'HUD hidden by gate while covered (!important wins)', s1.hud);
+    ok(s1.rimEl === 'none' && !st1.visible && st1.draws === d0,
+      'rim parked and pointer moves draw nothing while covered', { rimEl: s1.rimEl, d0, d1: st1.draws });
+    ok(s1.pop === 'none', 'open vial pop closed by the cover transition', s1.pop);
+    ok(s1.dock !== 'flex', 'telemetry dock not visible while covered', s1.dock);
+
+    const card = await until(async () => (await ev(`(() => {
+      var el = document.getElementById('zprism-settings-card');
+      return el && el.offsetWidth > 0 && getComputedStyle(el).display !== 'none' ? 'visible' : 'no';
+    })()`)).value === 'visible', 4000, 100);
+    ok(card, 'PRISM settings card still mounts visible inside the covered page');
+  }
+
+  /* ---- 5. disengage restores ---------------------------------------------- */
+  console.log('5. disengage restores:');
+  {
+    await ev(SETTINGS_FIXTURE_OFF);
+    const cov = (await ev(`window.__zprism.view.sync()`)).value;
+    const s2 = (await ev(`({
+      attr: document.documentElement.getAttribute('data-zp-view'),
+      hud: getComputedStyle(document.getElementById('zprism-hud')).display
+    })`)).value;
+    ok(cov === false && s2.attr === 'chat' && s2.hud === 'block', 'return to chat: attr + HUD restored', { cov, ...s2 });
+    await ev(poke);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    const st2 = (await ev(`window.__zprism.rim.state()`)).value;
+    ok(st2.visible, 'rim wakes again on pointer move after return', st2);
+  }
+
+  /* ---- 6. poll-driven transitions (no manual sync) ------------------------ */
+  console.log('6. poll-driven transitions:');
+  {
+    const fxp1 = (await ev(SETTINGS_FIXTURE(true))).value;
+    ok(fxp1 === 'fixture-route', 'poll-cover fixture mounted', fxp1);
+    const on = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    ok(on, 'interval poll covers within ~1 s of navigation');
+    await ev(SETTINGS_FIXTURE_OFF);
+    const off = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+    ok(off, 'interval poll uncovers within ~1 s of return');
+  }
+
+  /* ---- 6b. automations route (own markers, both tab strips) ---------------- */
+  console.log('6b. automations route via own markers:');
+  {
+    const fxa1 = (await ev(AUTOMATIONS_FIXTURE(0))).value;
+    ok(fxa1 === 'automations-core', 'automations core fixture mounted', fxa1);
+    const onA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    const hudA = (await ev(`getComputedStyle(document.getElementById('zprism-hud')).display`)).value;
+    ok(onA && hudA === 'none', 'automations core tab covers and hides HUD', { onA, hudA });
+
+    await ev(AUTOMATIONS_FIXTURE_OFF);
+    const offA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+    ok(offA, 'automations removal uncovers');
+
+    const fxa2 = (await ev(AUTOMATIONS_FIXTURE(1))).value;
+    ok(fxa2 === 'automations-workflow', 'automations workflow fixture mounted', fxa2);
+    const onW = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    const hudW = (await ev(`getComputedStyle(document.getElementById('zprism-hud')).display`)).value;
+    ok(onW && hudW === 'none', 'automations workflow tab covers and hides HUD', { onW, hudW });
+    await ev(AUTOMATIONS_FIXTURE_OFF);
+    await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+  }
+
+  /* ---- 7. UNMOUNT_SNIPPET live symmetry ----------------------------------- */
+  console.log('7. unmount closure:');
+  {
+    const fxp2 = (await ev(SETTINGS_FIXTURE(true))).value;
+    ok(fxp2 === 'fixture-route', 'unmount fixture mounted', fxp2);
+    await ev(`window.__zprism.view.sync()`);
+    await ev(UNMOUNT_SNIPPET);
+    await sleep(60);
+    const after = (await ev(`({
+      api: !!window.__zprism,
+      style: !!document.getElementById('zprism-view-style'),
+      attr: document.documentElement.getAttribute('data-zp-view')
+    })`)).value;
+    ok(!after.api && !after.style && after.attr === null,
+      'UNMOUNT_SNIPPET removes gate style + data-zp-view with the rest', after);
+  }
+
+  c.close();
+} finally {
+  try { chrome.kill('SIGKILL'); } catch {}
+  try { srv.close(); } catch {}
+  await rmRf(profile);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

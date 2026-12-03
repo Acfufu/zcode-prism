@@ -69,7 +69,7 @@
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
-     'zprism-settings-style', 'zprism-settings-card'].forEach(function (id) {
+     'zprism-settings-style', 'zprism-settings-card', 'zprism-view-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -96,5 +96,6 @@
     document.documentElement.style.removeProperty('--zprism-sync');
     document.documentElement.removeAttribute('data-zprism-theme');
     document.documentElement.removeAttribute('data-zp-layer');
+    document.documentElement.removeAttribute('data-zp-view');
     document.documentElement.removeAttribute('data-zprism');
   }

@@ -302,7 +302,7 @@
   }
 
   function rimRenderFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden) {
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -454,7 +454,7 @@
   }
 
   function rimScheduleFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || rimRaf) return;
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered() || rimRaf) return;
     rimRaf = requestAnimationFrame(function () {
       rimRaf = 0;
       rimRenderFrame();
@@ -463,7 +463,7 @@
 
   function rimSync(force) {
     if (zpStale()) return;
-    if (rimMode === 'off' || document.hidden) {
+    if (rimMode === 'off' || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -476,7 +476,7 @@
   }
 
   function rimOnPointerMove(e) {
-    if (zpStale() || rimMode === 'off' || document.hidden) return;
+    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) return;
     var x = Number(e.clientX);
     var y = Number(e.clientY);
     if (!isFinite(x) || !isFinite(y)) return;

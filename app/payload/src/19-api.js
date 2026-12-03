@@ -295,6 +295,12 @@
       state: function () { return rimDiagnostics(); },
       refresh: function () { rimSync(true); return rimDiagnostics(); }
     },
+    view: {
+      /* host view gate (19d): covered() = full-page settings/automations route
+       * active; sync() forces the poll body so tests skip the 1 s interval */
+      covered: function () { return viewCovered; },
+      sync: function () { viewGateSync(); return viewCovered; }
+    },
     unread: {
       configure: function (p) { return unreadConfigure(p); },
       state: function () { return { enabled: unreadEnabled, count: unreadCount, title: document.title }; },

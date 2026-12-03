@@ -406,7 +406,7 @@
     beamDraws++;
   }
   function beamScheduleNext() {
-    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     if (!beamActive && beamFade <= 0.001) {
       beamFade = 0;
       beamParkTimers();
@@ -418,7 +418,7 @@
     if (unfocused) {
       beamThrottleTimer = setTimeout(function () {
         beamThrottleTimer = 0;
-        if (zpStale() || document.hidden) return;
+        if (zpStale() || document.hidden || zpViewCovered()) return;
         beamRaf = requestAnimationFrame(beamFrame);
       }, 50);
     } else {
@@ -427,7 +427,7 @@
   }
   function beamFrame(ts) {
     beamRaf = 0;
-    if (zpStale() || document.hidden) { beamParkTimers(); return; }
+    if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     var dt = beamLastTs ? Math.max(0.001, Math.min(0.12, (ts - beamLastTs) / 1000)) : 0.016;
     beamLastTs = ts;
     beamClock += dt;
@@ -457,7 +457,7 @@
     }
     if (!beamEl && (beamActive || beamFade > 0)) beamEnsureDom();
     if (beamEl) beamSampleColor();
-    if (document.hidden) {
+    if (document.hidden || zpViewCovered()) {
       beamParkTimers();
       return;
     }

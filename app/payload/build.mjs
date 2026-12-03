@@ -60,6 +60,7 @@ export const MODULES = [
   '19-api.js', // window.__zprism control API
   '19b-settings-page.js', // native settings page PRISM card + gear jump flow
   '19c-settings-schema.js', // settings center schema: tabs/rows/presets/export-import whitelist
+  '19d-view-gate.js', // host view gate: hide overlays on full-page settings/automations routes
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 
