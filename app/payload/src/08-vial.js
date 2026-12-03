@@ -42,17 +42,24 @@
   var vialPlaceRaf = 0;
   var vialRo = null;
   var vialObsComp = null;
+  var vialObsParent = null;
   var vialObsHud = null;
   var vialLastPos = null; // { x, y } — skip redundant style writes when unchanged
 
   function vialSyncResizeTargets() {
     if (!vialRo) return;
     var comp = document.querySelector('[data-testid="v4-composer"]');
+    var parent = comp ? comp.parentElement : null;
     var hud = document.getElementById('zprism-hud');
     if (vialObsComp !== comp) {
       if (vialObsComp) { try { vialRo.unobserve(vialObsComp); } catch (e) {} }
       if (comp) { try { vialRo.observe(comp); } catch (e) {} }
       vialObsComp = comp;
+    }
+    if (vialObsParent !== parent) {
+      if (vialObsParent) { try { vialRo.unobserve(vialObsParent); } catch (e) {} }
+      if (parent) { try { vialRo.observe(parent); } catch (e) {} }
+      vialObsParent = parent;
     }
     if (vialObsHud !== hud) {
       if (vialObsHud) { try { vialRo.unobserve(vialObsHud); } catch (e) {} }
@@ -652,6 +659,7 @@
         if (vialPlaceRaf) { cancelAnimationFrame(vialPlaceRaf); vialPlaceRaf = 0; }
         if (VP && VP.raf) { cancelAnimationFrame(VP.raf); VP.raf = 0; }
         vialObsComp = null;
+        vialObsParent = null;
         vialObsHud = null;
         vialRo = null;
       });
@@ -707,7 +715,7 @@
       var cr = comp.getBoundingClientRect();
       if (cr.width > 0 && cr.height > 0) compR = cr;
     }
-    var dockW = vialDockPlace(compR);
+    var dockW = vialDockPlace(comp, compR);
     var v = document.getElementById('zprism-vial');
     if (!v || !ctxData) return;
     vialSyncResizeTargets();

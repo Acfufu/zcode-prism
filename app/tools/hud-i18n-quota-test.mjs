@@ -623,13 +623,29 @@ try {
       // Tier-C: composer telemetry dock + external vial dock/undock toggle
       await ev(`(function(){
         var c = document.querySelector('[data-testid="v4-composer"]');
-        if (c) c.style.cssText = 'position:fixed;left:80px;bottom:40px;width:460px;height:64px';
+        if (c) {
+          c.style.cssText = 'position:fixed;left:80px;bottom:40px;width:560px;height:64px;display:flex;align-items:flex-end;padding:8px;box-sizing:border-box';
+          c.innerHTML =
+            '<div class="group/toolbar" style="display:flex;align-items:center;width:100%;height:28px">' +
+              '<div style="flex:1;display:flex;align-items:center"><div style="width:120px;height:28px"></div></div>' +
+              '<div style="display:flex;align-items:center;gap:6px">' +
+                '<button data-testid="chat-context-usage-trigger" aria-label="上下文已用 10,000 / 总量 272,000" style="width:28px;height:28px"></button>' +
+                '<button data-testid="chat-model-select-trigger" style="width:100px;height:28px">GLM</button>' +
+              '</div>' +
+            '</div>';
+        }
         window.__zprism.vial.place();
       })()`);
       const dockInfo = (await ev(`(function(){
+        var comp = document.querySelector('[data-testid="v4-composer"]');
+        var trig = comp.querySelector('[data-testid="chat-context-usage-trigger"]');
         var dock = document.getElementById('zprism-vial-dock');
         var ring = document.getElementById('zp-vd-ring');
         var v = document.getElementById('zprism-vial');
+        var cr = comp.getBoundingClientRect();
+        var tr = trig.getBoundingClientRect();
+        var dr = dock.getBoundingClientRect();
+        var vr = v.getBoundingClientRect();
         var beforeVis = v && v.style.display !== 'none';
         document.getElementById('zp-vc-docktoggle').click();
         var afterDocked = window.__zprism.vial.docked() && v.style.display === 'none' && localStorage.getItem('__zprism-vial-docked') === '1';
@@ -637,6 +653,10 @@ try {
         var afterRestore = !window.__zprism.vial.docked() && v.style.display !== 'none' && localStorage.getItem('__zprism-vial-docked') === null;
         return {
           dockShown: dock && getComputedStyle(dock).display === 'flex',
+          inBar: dock && dock.classList.contains('zp-vd-inbar'),
+          noDupSvg: ring ? !ring.querySelector('svg') : false,
+          leftOfNative: dr.right <= tr.left && dr.left >= cr.left,
+          vialFlushRight: Math.abs(vr.left - (cr.right + 10)) <= 2,
           ringText: ring ? ring.textContent.trim() : null,
           beforeVis: beforeVis,
           afterDocked: afterDocked,
@@ -644,9 +664,10 @@ try {
         };
       })()`)).value;
       ok(
-        dockInfo.dockShown && /^\d+%$/.test(dockInfo.ringText || '') &&
+        dockInfo.dockShown && dockInfo.inBar && dockInfo.noDupSvg && dockInfo.leftOfNative &&
+        dockInfo.vialFlushRight && /^\d+%$/.test(dockInfo.ringText || '') &&
         dockInfo.beforeVis && dockInfo.afterDocked && dockInfo.afterRestore,
-        'tier-C composer telemetry dock renders ring pill and dock-toggle hides/restores external vial',
+        'tier-C composer telemetry dock anchors inside toolbar left of native ring (no duplicate ring) and keeps external vial flush right',
         dockInfo,
       );
 

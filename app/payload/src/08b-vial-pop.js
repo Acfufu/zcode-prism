@@ -18,7 +18,6 @@
   var VIAL_BIG_W = 46, VIAL_BIG_H = 176;
   var VIAL_BIG_R_IN = 18.6, VIAL_BIG_CH_TOP = 18, VIAL_BIG_CH_BOT = 158;
   var VIAL_BIG_BUB = 14;
-  var VIAL_RING_CIRC = 40.84; // 2 * PI * 6.5 (18x18 ring pill)
   var VIAL_TICK_LEVELS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
   var VIAL_SPARK_W = 240, VIAL_SPARK_H = 48;
 
@@ -175,30 +174,31 @@
     '#zprism-vial-pop .zp-vc-link{all:unset;cursor:pointer;margin-top:4px;font-size:11px;font-weight:600;width:fit-content;' +
     'color:var(--color-brand,#2dd4bf)}' +
     '#zprism-vial-pop .zp-vc-link:hover{text-decoration:underline}' +
-    /* ---- composer-right telemetry dock ---- */
-    '#zprism-vial-dock{position:fixed;z-index:2147483644;display:none;align-items:center;gap:8px;' +
+    /* ---- composer telemetry dock (in-toolbar left of native ring, fallback outside) ---- */
+    '#zprism-vial-dock{position:fixed;z-index:2147483644;display:none;align-items:center;gap:8px;height:26px;' +
     'font:12px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
-    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent);' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
     'user-select:none;-webkit-user-select:none;pointer-events:auto}' +
-    '[data-zp-layer="normal"] #zprism-vial-dock{z-index:' + (ZP_LAYER_NORMAL_Z - 1) + '}' +
-    '#zprism-vial-dock .zp-vd-meta{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}' +
-    '#zprism-vial-dock .zp-vd-meta b{font-weight:700;color:var(--color-foreground,#e5e5e5)}' +
-    '#zprism-vial-dock .zp-vd-meta .dim{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent)}' +
-    '#zprism-vial-dock.zp-vd-stack{flex-direction:column;align-items:flex-end;gap:3px}' +
-    '#zprism-vial-dock.zp-vd-stack .zp-vd-meta{flex-direction:column;align-items:flex-end;gap:1px;font-size:10px;line-height:1.2}' +
-    '#zprism-vial-dock.zp-vd-stack .zp-vd-meta .dim{display:none}' +
-    '#zprism-vial-dock .zp-vd-ring{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;' +
-    'height:30px;padding:0 10px 0 8px;border-radius:11px;cursor:pointer;flex:none;' +
-    'color:var(--color-foreground,#e5e5e5);font-weight:700;font-size:12.5px;font-variant-numeric:tabular-nums;' +
-    'background:color-mix(in srgb,var(--color-popover,#161616) 84%,transparent);' +
-    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);' +
+    '#zprism-vial-dock.zp-vd-inbar{z-index:30}' +
+    '[data-zp-layer="normal"] #zprism-vial-dock:not(.zp-vd-inbar){z-index:' + (ZP_LAYER_NORMAL_Z - 1) + '}' +
+    '#zprism-vial-dock .zp-vd-ring{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;' +
+    'height:24px;padding:0 8px 0 7px;border-radius:8px;cursor:pointer;flex:none;' +
+    'color:var(--color-foreground,#e5e5e5);font-weight:700;font-size:12px;font-variant-numeric:tabular-nums;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 6%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent);' +
+    'transition:border-color .15s ease,background .15s ease}' +
+    '#zprism-vial-dock:not(.zp-vd-inbar) .zp-vd-ring{background:color-mix(in srgb,var(--color-popover,#161616) 86%,transparent);' +
     'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}' +
-    '#zprism-vial-dock .zp-vd-ring:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 58%,transparent)}' +
-    '#zprism-vial-dock .zp-vd-ring svg{display:block;flex:none}' +
-    '#zprism-vial-dock .zp-vd-ring circle{fill:none;stroke-width:2.6}' +
-    '#zprism-vial-dock .zp-vd-tr{stroke:color-mix(in srgb,var(--color-foreground,#e5e5e5) 15%,transparent)}' +
-    '#zprism-vial-dock .zp-vd-pr{stroke:var(--color-brand,#2dd4bf);stroke-linecap:round;' +
-    'transform:scale(1,-1) rotate(-90deg);transform-origin:9px 9px;transition:stroke-dasharray .45s ease}';
+    '#zprism-vial-dock .zp-vd-ring:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 58%,transparent);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 10%,transparent)}' +
+    '#zprism-vial-dock .zp-vd-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--color-brand,#2dd4bf);' +
+    'box-shadow:0 0 6px color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
+    '#zprism-vial-dock .zp-vd-dot.empty{opacity:.45;box-shadow:none}' +
+    '#zprism-vial-dock .zp-vd-meta{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;' +
+    'font-size:11.5px;font-variant-numeric:tabular-nums}' +
+    '#zprism-vial-dock .zp-vd-meta:hover{color:var(--color-foreground,#e5e5e5)}' +
+    '#zprism-vial-dock .zp-vd-meta b{font-weight:600;color:var(--color-foreground,#e5e5e5)}' +
+    '#zprism-vial-dock .zp-vd-meta .dim{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 38%,transparent)}';
 
   /* ---- helpers --------------------------------------------------------- */
 
@@ -804,6 +804,15 @@
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
   }
 
+  function vialHostCapFallback() {
+    var trig = document.querySelector('[data-testid="chat-context-usage-trigger"]');
+    if (!trig) return 0;
+    var m = (trig.getAttribute('aria-label') || '').match(/\/\s*(?:总量\s*|total\s*)?([\d,]+)/i);
+    if (!m) return 0;
+    var n = parseInt(m[1].replace(/,/g, ''), 10);
+    return (isFinite(n) && n > 0) ? n : 0;
+  }
+
   function placeVialPop() {
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || pop.style.display !== 'block') return;
@@ -823,9 +832,10 @@
     var left, top;
     if (anchor) {
       var r = anchor.getBoundingClientRect();
-      left = r.right - pw;
-      top = r.top - ph - 10;
-      if (top < 8) top = r.bottom + 10;
+      var center = anchor.id === 'zp-vd-ring' || anchor.id === 'zprism-vial-dock';
+      left = center ? (r.left + r.width / 2 - pw * 0.5) : (r.right - pw);
+      top = r.top - ph - 14;
+      if (top < 8) top = r.bottom + 14;
     } else {
       left = vw - pw - 16;
       top = vh - ph - 80;
@@ -866,7 +876,7 @@
     r.fbFill.style.height = isEmpty ? '0%' : (Math.max(2, pct) + '%');
     r.fbFill.style.background = colCss;
 
-    var cap = (c && c.capacity > 0) ? c.capacity : 0;
+    var cap = (c && c.capacity > 0) ? c.capacity : vialHostCapFallback();
     var bestIdx = -1, bestDist = 1;
     if (!isEmpty && cap > 0) {
       var frac = pct / 100;
@@ -885,7 +895,7 @@
     }
 
     var liveTps = (sp && sp.sampleCount > 0) ? (sp.lastTps != null ? sp.lastTps : sp.sessionAvgTps) : null;
-    r.tps.textContent = vialFmtTpsFull(liveTps) || '–';
+    r.tps.textContent = vialFmtTpsFull(liveTps) || '— tok/s';
 
     /* right column: summary + segmented bar */
     if (!c) {
@@ -939,9 +949,11 @@
         ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
       anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(aTip) + '">' + wbEsc(aLabel) + '</span>';
     }
-    r.telL.innerHTML = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : '') + anomHtml;
+    r.telL.innerHTML = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
     var ttftStr = (sp && sp.lastTtftMs != null) ? fmtMs(sp.lastTtftMs) : null;
-    r.telR.textContent = ttftStr ? (uiT('ttft') + ttftStr) : '';
+    r.telR.textContent = ttftStr
+      ? (uiT('ttft') + ttftStr)
+      : (isEmpty && cap > 0 ? ('0 / ' + vialFmtK1(cap) + ' tok') : '');
 
     /* model + effort row */
     var eff = typeof effortRead === 'function' ? effortRead() : null;
@@ -1042,118 +1054,4 @@
       placeVialPop();
     }
     vialDockSync();
-  }
-
-  /* ---- composer-right telemetry dock (tok/s · cache% + ring pill) ------ */
-
-  function vialDockBuild() {
-    var dock = document.getElementById('zprism-vial-dock');
-    if (dock) return dock;
-    dock = document.createElement('div');
-    dock.id = 'zprism-vial-dock';
-    dock.innerHTML =
-      '<span class="zp-vd-meta"></span>' +
-      '<button type="button" class="zp-vd-ring" id="zp-vd-ring">' +
-        '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">' +
-          '<circle class="zp-vd-tr" cx="9" cy="9" r="6.5"></circle>' +
-          '<circle class="zp-vd-pr" cx="9" cy="9" r="6.5" stroke-dasharray="0 ' + VIAL_RING_CIRC + '"></circle>' +
-        '</svg>' +
-        '<span class="zp-vd-pct">–</span>' +
-      '</button>';
-    document.documentElement.appendChild(dock);
-    var ring = dock.querySelector('#zp-vd-ring');
-    ring.addEventListener('click', function (e) {
-      e.stopPropagation();
-      var pop = document.getElementById('zprism-vial-pop');
-      if (pop && pop.style.display === 'block') vialPopClose();
-      else vialPopOpen(ring);
-    });
-    return dock;
-  }
-
-  function vialDockSync() {
-    var hasAny = !!(ctxData || (speedData && speedData.sampleCount > 0));
-    var dock = document.getElementById('zprism-vial-dock');
-    if (!hasAny) {
-      if (dock) dock.style.display = 'none';
-      return;
-    }
-    if (!dock) {
-      if (!document.getElementById('zprism-vial-style')) buildVial();
-      dock = vialDockBuild();
-    }
-    var metaEl = dock.querySelector('.zp-vd-meta');
-    var prEl = dock.querySelector('.zp-vd-pr');
-    var pctEl = dock.querySelector('.zp-vd-pct');
-    var ringEl = dock.querySelector('#zp-vd-ring');
-
-    var parts = [];
-    var liveTps = (speedData && speedData.sampleCount > 0)
-      ? (speedData.lastTps != null ? speedData.lastTps : speedData.sessionAvgTps)
-      : null;
-    if (liveTps != null && isFinite(liveTps) && liveTps > 0) {
-      parts.push('<span><b>' + Number(liveTps).toFixed(1) + '</b> tok/s</span>');
-    }
-    if (ctxData && !ctxData.empty && ctxData.input > 0 && ctxData.cacheRead != null) {
-      var hitPct = Math.max(0, Math.min(100, (ctxData.cacheRead / ctxData.input) * 100));
-      parts.push('<span>' + uiT('vialCacheHit') + ' <b>' + hitPct.toFixed(1) + '%</b></span>');
-    }
-    metaEl.innerHTML = parts.join(' <span class="dim">·</span> ');
-
-    var pct = (ctxData && !ctxData.empty) ? ctxPct(ctxData) : 0;
-    var frac = Math.max(0, Math.min(1, pct / 100));
-    var dash = (ctxData && !ctxData.empty) ? (VIAL_RING_CIRC * frac).toFixed(2) : '0';
-    if (prEl) {
-      prEl.setAttribute('stroke-dasharray', dash + ' ' + VIAL_RING_CIRC);
-      prEl.style.stroke = (ctxData && !ctxData.empty) ? vialColCss(pct) : 'var(--color-brand,#2dd4bf)';
-    }
-    if (pctEl) pctEl.textContent = (ctxData && !ctxData.empty) ? (Math.round(pct) + '%') : '–';
-    if (ringEl) ringEl.title = uiT('vialDockRingTip');
-    placeVial();
-  }
-
-  function vialDockPlace(compRect) {
-    var dock = document.getElementById('zprism-vial-dock');
-    var hasAny = !!(ctxData || (speedData && speedData.sampleCount > 0));
-    if (!compRect || !hasAny) {
-      if (dock) dock.style.display = 'none';
-      vialDockLastPos = null;
-      return 0;
-    }
-    if (!dock) dock = vialDockBuild();
-    if (dock.style.display !== 'flex') dock.style.display = 'flex';
-    var w = dock.offsetWidth || 0;
-    var h = dock.offsetHeight || 30;
-    var vw = window.innerWidth || 1024;
-    var vh = window.innerHeight || 768;
-    // adapt meta layout to the available right gutter: single row → stacked 2-line → ring only
-    var metaEl = dock.querySelector('.zp-vd-meta');
-    if (metaEl) {
-      var avail = vw - compRect.right - 16 - (vialDocked() ? 0 : VIAL_W + 10);
-      dock.classList.remove('zp-vd-stack');
-      metaEl.style.display = '';
-      var fullW = dock.offsetWidth || 0;
-      if (fullW > avail) {
-        dock.classList.add('zp-vd-stack');
-        var stackW = dock.offsetWidth || 0;
-        if (stackW > avail) {
-          dock.classList.remove('zp-vd-stack');
-          metaEl.style.display = 'none';
-          w = dock.offsetWidth || 0;
-        } else {
-          w = stackW;
-        }
-      } else {
-        w = fullW;
-      }
-      h = dock.offsetHeight || 30;
-    }
-    var x = Math.round(Math.max(4, Math.min(compRect.right + 10, vw - w - 4)));
-    var y = Math.round(Math.max(4, Math.min(compRect.bottom - h - 4, vh - h - 4)));
-    if (!vialDockLastPos || vialDockLastPos.x !== x || vialDockLastPos.y !== y) {
-      vialDockLastPos = { x: x, y: y, w: w };
-      dock.style.left = x + 'px';
-      dock.style.top = y + 'px';
-    }
-    return w > 0 ? (w + 8) : 0;
   }

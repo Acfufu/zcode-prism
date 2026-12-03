@@ -43,7 +43,8 @@ export const MODULES = [
   '06-hud.js', // HUD chrome, settings panel, buildHud, renderBody
   '07-effort.js', // effort row bridging the host thought-slider
   '08-vial.js', // context vial: WebGL2 optical stage + physics
-  '08b-vial-pop.js', // tier-C two-column vial popover + big optical stage + composer dock
+  '08b-vial-pop.js', // tier-C two-column vial popover + big optical stage
+  '08c-vial-dock.js', // composer toolbar telemetry dock (in-bar pill + meta)
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu
