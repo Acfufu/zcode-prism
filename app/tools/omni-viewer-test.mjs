@@ -6,10 +6,10 @@
 // Usage: node tools/omni-viewer-test.mjs [--keep] [--evidence <dir>]
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { CdpClient, listTargets } from '../cdp.mjs';
+import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
 import { findChrome, chromeHeadlessArgs, rmRf } from './find-chrome.mjs';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -115,6 +115,20 @@ const page = targets.find((t) => t.type === 'page');
 if (!page) { console.error('no page target'); chrome.kill('SIGKILL'); process.exit(1); }
 const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();
+
+// The 存帧PNG button synthesizes an <a download> click; without a download
+// policy headless Chrome falls back to the user's ~/Downloads (seen live
+// 2026-12-04 as frame-00-00-3xx.png litter). Pin downloads to the fixture
+// temp dir via a browser-level session (page-level needs a browser ws).
+const downloadsDir = join(root, 'downloads');
+mkdirSync(downloadsDir, { recursive: true });
+const browser = new CdpClient(await getBrowserWsUrl(cdpPort));
+await browser.connect();
+await browser.send('Browser.setDownloadBehavior', {
+  behavior: 'allow',
+  downloadPath: downloadsDir,
+  eventsEnabled: false,
+});
 
 async function ev(expr, label) {
   const res = await c.evalJson(`JSON.stringify((${expr})||null)`);
@@ -323,7 +337,17 @@ try {
     const t = await ev('document.getElementById("wb-toast").textContent');
     return t && t.indexOf('已保存帧') === 0 ? t : null;
   }, { ms: 4000, label: 'save-frame toast' }).catch(() => null);
-  ok(saveFrame === 'clicked' && Boolean(toastTxt), 'frame capture → PNG saved', toastTxt);
+  // Real-surface check: the PNG must land in the pinned temp download dir
+  // (redirected away from the user's ~/Downloads), not just toast.
+  const landed = await until(async () => {
+    const names = readdirSync(downloadsDir).filter((n) => /^frame-.*\.png$/.test(n));
+    if (!names.length) return null;
+    const p = join(downloadsDir, names[0]);
+    const buf = readFileSync(p);
+    return { name: names[0], bytes: buf.length, png: buf[0] === 0x89 && buf[1] === 0x50 };
+  }, { ms: 4000, label: 'frame PNG on disk' }).catch(() => null);
+  ok(saveFrame === 'clicked' && Boolean(toastTxt) && Boolean(landed?.png),
+    'frame capture → PNG saved to pinned dir', { toast: toastTxt, file: landed });
   await shot('v08-video-deck.png');
 
   /* ---- font stage ---------------------------------------------------------- */
@@ -404,6 +428,7 @@ try {
   console.log(`\n${pass} pass, ${fail} fail (fixtures ${keep ? 'kept at ' + root : ''})`);
 } finally {
   try { c.close(); } catch {}
+  try { browser.close(); } catch {}
   chrome.kill('SIGTERM');
   const exited = await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);
   if (exited === undefined) chrome.kill('SIGKILL');
