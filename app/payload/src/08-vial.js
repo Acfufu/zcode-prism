@@ -10,6 +10,8 @@
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded
   var zpSetBeamMode = null; // set by beamBuild; HUD settings panel calls it
+  var zpRimRefresh = null; // set by rimBuild; theme & customCss hooks call it guarded
+  var zpSetRimMode = null; // set by rimBuild; HUD settings panel calls it
   var zpDraftCheckRestore = null; // set by draftBuild; session observer calls it
   var zpWorkSync = null; // set by workBuild; session observer calls it
   var vialWired = false;

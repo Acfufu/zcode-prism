@@ -44,6 +44,7 @@ export const SUITES = [
   { id: 'hud-layer',       file: 'hud-layer-test.mjs',       platform: 'all',         fast: false, label: 'HUD floating-layer z-index switch' },
   { id: 'custom-css',      file: 'custom-css-test.mjs',      platform: 'all',         fast: false, label: 'User custom.css TOCTOU & hot-reload' },
   { id: 'phase-c-ui',      file: 'phase-c-ui-test.mjs',      platform: 'all',         fast: false, label: 'Phase C UI (draft guard / beam / unread)' },
+  { id: 'cursor-rim',      file: 'cursor-rim-test.mjs',      platform: 'all',         fast: false, label: 'Composer cursor-following prism rim' },
   { id: 'outline-virtual', file: 'outline-virtual-test.mjs', platform: 'all',         fast: false, label: 'Outline virtual-scroll breakthrough' },
   { id: 'launcher',        file: 'launcher-test.mjs',        platform: 'macos',       fast: false, label: 'macOS launcher wrapper & safe uninstall' },
   { id: 'relaunch-guard',  file: 'relaunch-guard-test.mjs',  platform: 'macos',       fast: false, label: 'macOS relaunch guard (lsof/ps/osascript)' },

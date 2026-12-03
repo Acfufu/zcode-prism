@@ -377,11 +377,15 @@
     };
   }
 
+  function notifyThemeSubscribers() {
+    if (typeof zpVialWake === 'function') zpVialWake(); // vial tint follows the scope
+    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+    if (typeof zpRimRefresh === 'function') zpRimRefresh();
+  }
+
   /* Re-render the theme <style> from the active scope. name === 'none' or a
    * preset without a map for this scope → app stock (style emptied). */
   function applyTheme(name, opts) {
-    if (typeof zpVialWake === 'function') zpVialWake(); // vial tint follows the scope
-    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     if (name && name !== 'none') {
       // explicit set: apply to BOTH scopes (v0.2 "one preset" behavior)
       if (!THEMES[name]) name = 'prism';
@@ -400,6 +404,7 @@
       style.textContent = '';
       document.documentElement.removeAttribute('data-zprism-theme');
       nudgeHostThemeObservers(true);
+      notifyThemeSubscribers();
       return 'none';
     }
     var preset = THEMES[cur];
@@ -409,6 +414,7 @@
       // this scope has no calibrated map for the preset: leave app stock
       style.textContent = '';
       nudgeHostThemeObservers(true);
+      notifyThemeSubscribers();
       return cur;
     }
     // scope: dark root keeps high specificity (html.dark[...]); light root
@@ -420,12 +426,11 @@
     lines.push('}');
     style.textContent = lines.join('');
     nudgeHostThemeObservers(false);
+    notifyThemeSubscribers();
     return cur;
   }
 
   function clearTheme() {
-    if (typeof zpVialWake === 'function') zpVialWake();
-    if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     scopes.dark = 'none';
     scopes.light = 'none';
     saveScopes();
@@ -433,6 +438,7 @@
     if (style) style.textContent = '';
     document.documentElement.removeAttribute('data-zprism-theme');
     nudgeHostThemeObservers(true);
+    notifyThemeSubscribers();
   }
 
   function setScopeTheme(scopeName, name) {
@@ -454,6 +460,7 @@
       applyTheme(null, { noSave: true });
       if (typeof zpVialWake === 'function') zpVialWake();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      if (typeof zpRimRefresh === 'function') zpRimRefresh();
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     zpAddObserver(obs);

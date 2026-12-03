@@ -43,6 +43,10 @@
       '<button class="zp-th' + (beamMode === 'off' ? ' cur' : '') + '" id="zp-beam-off" data-beam="off" title="' + uiT('beamOffTitle') + '">' + uiT('beamOff') + '</button>' +
       '<button class="zp-th' + (beamMode === 'theme' ? ' cur' : '') + '" id="zp-beam-theme" data-beam="theme" title="' + uiT('beamThemeTitle') + '">' + uiT('beamTheme') + '</button>' +
       '<button class="zp-th' + (beamMode === 'quota' ? ' cur' : '') + '" id="zp-beam-quota" data-beam="quota" title="' + uiT('beamQuotaTitle') + '">' + uiT('beamQuota') + '</button></div>' +
+      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('rimTitle') + '">' + uiT('rimLabel') + '</span>' +
+      '<button class="zp-th' + (rimMode === 'off' ? ' cur' : '') + '" id="zp-rim-off" data-rim="off" title="' + uiT('rimOffTitle') + '">' + uiT('rimOff') + '</button>' +
+      '<button class="zp-th' + (rimMode === 'prism' ? ' cur' : '') + '" id="zp-rim-prism" data-rim="prism" title="' + uiT('rimPrismTitle') + '">' + uiT('rimPrism') + '</button>' +
+      '<button class="zp-th' + (rimMode === 'theme' ? ' cur' : '') + '" id="zp-rim-theme" data-rim="theme" title="' + uiT('rimThemeTitle') + '">' + uiT('rimTheme') + '</button></div>' +
       '<button class="zp-hide" id="zp-hidebtn">' + uiT('hideHud') + '</button>';
     var kids = panel.querySelectorAll('.zp-th[data-scope]');
     for (var i = 0; i < kids.length; i++) {
@@ -95,6 +99,11 @@
     panel.querySelectorAll('.zp-th[data-beam]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (typeof zpSetBeamMode === 'function') zpSetBeamMode(b.getAttribute('data-beam'));
+      });
+    });
+    panel.querySelectorAll('.zp-th[data-rim]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (typeof zpSetRimMode === 'function') zpSetRimMode(b.getAttribute('data-rim'));
       });
     });
   }

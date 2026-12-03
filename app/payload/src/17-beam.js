@@ -34,19 +34,29 @@
     'uniform vec2 u_size;',
     'uniform float u_pad;',
     'uniform float u_rad;',
+    'uniform float u_exp;',
     'uniform float u_time;',
     'uniform float u_alpha;',
     'uniform vec3 u_color;',
-    'float sdRoundBox(vec2 p, vec2 b, float r) {',
+    'float sdRoundBox(vec2 p, vec2 b, float r, float e) {',
     '  vec2 q = abs(p) - b + vec2(r);',
-    '  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;',
+    '  vec2 a = max(q, vec2(0.0));',
+    '  float dOut = 0.0;',
+    '  if (a.x > 0.0 && a.y > 0.0 && abs(e - 2.0) > 0.05) {',
+    '    float m = max(a.x, a.y);',
+    '    vec2 n = a / m;',
+    '    dOut = m * pow(pow(n.x, e) + pow(n.y, e), 1.0 / e);',
+    '  } else {',
+    '    dOut = length(a);',
+    '  }',
+    '  return dOut + min(max(q.x, q.y), 0.0) - r;',
     '}',
     'void main() {',
     '  vec2 px = vec2(v_uv.x, 1.0 - v_uv.y) * u_size;',
     '  vec2 center = u_size * 0.5;',
     '  vec2 halfBox = max(vec2(1.0), center - vec2(u_pad));',
     '  float rad = clamp(u_rad, 0.0, min(halfBox.x, halfBox.y));',
-    '  float d = sdRoundBox(px - center, halfBox, rad);',
+    '  float d = sdRoundBox(px - center, halfBox, rad, u_exp);',
     '  float rim = exp(-abs(d) * 1.45) * smoothstep(-1.4, 0.05, d);',
     '  float halo = exp(-max(d, 0.0) * 0.48) * smoothstep(-0.6, 0.5, d) * 0.42;',
     '  float ang = atan(px.y - center.y, px.x - center.x);',
@@ -170,6 +180,7 @@
       size: gl.getUniformLocation(prog, 'u_size'),
       pad: gl.getUniformLocation(prog, 'u_pad'),
       rad: gl.getUniformLocation(prog, 'u_rad'),
+      exp: gl.getUniformLocation(prog, 'u_exp'),
       time: gl.getUniformLocation(prog, 'u_time'),
       alpha: gl.getUniformLocation(prog, 'u_alpha'),
       color: gl.getUniformLocation(prog, 'u_color')
@@ -271,10 +282,56 @@
     beamSampleColor();
     return el;
   }
-  function beamTargetNode() {
-    var comp = document.querySelector('[data-testid="v4-composer"]');
+  function zpComposerCardTarget() {
+    var comps = document.querySelectorAll('[data-testid="v4-composer"]');
+    var comp = null;
+    for (var i = 0; i < comps.length; i++) {
+      var cr0 = comps[i].getBoundingClientRect();
+      if (cr0 && cr0.width > 10 && cr0.height > 10) { comp = comps[i]; break; }
+    }
+    if (!comp) comp = comps[0] || null;
     if (!comp) return null;
-    return comp.querySelector('.chat-composer-input-surface') || comp;
+    var surf = comp.querySelector('.chat-composer-input-surface');
+    var formCard = (surf || comp).querySelector('form > div:last-child');
+    if (formCard) {
+      var fr = formCard.getBoundingClientRect();
+      if (fr && fr.width > 10 && fr.height > 10) {
+        try {
+          var fbr = parseFloat(getComputedStyle(formCard).borderTopLeftRadius);
+          if (isFinite(fbr) && fbr > 0) return formCard;
+        } catch (e) {}
+      }
+    }
+    return surf || comp;
+  }
+  function zpComposerCardRadius(target) {
+    var rad = 16;
+    if (!target) return rad;
+    try {
+      var cs = getComputedStyle(target);
+      var br = parseFloat(cs.borderTopLeftRadius || cs.borderRadius);
+      if (isFinite(br) && br > 0) rad = br;
+    } catch (e) {}
+    return rad;
+  }
+  function zpComposerCardCornerExp(target) {
+    if (!target) return 2;
+    try {
+      var cs = getComputedStyle(target);
+      var raw = String(cs.cornerTopLeftShape || cs.cornerShape || '').trim().toLowerCase();
+      if (!raw || raw === 'round' || raw === 'normal') return 2;
+      if (raw === 'squircle') return 4;
+      if (raw === 'bevel') return 1;
+      var m = /^superellipse\(\s*([+-]?\d*\.?\d+)\s*\)/.exec(raw);
+      if (m) {
+        var k = Number(m[1]);
+        if (isFinite(k)) return Math.max(0.5, Math.min(16, Math.pow(2, k)));
+      }
+    } catch (e) {}
+    return 2;
+  }
+  function beamTargetNode() {
+    return zpComposerCardTarget();
   }
   function beamSyncObserver(target) {
     if (!beamRo) return;
@@ -290,16 +347,13 @@
     if (!target || !target.isConnected) { beamRect = null; return null; }
     var r = target.getBoundingClientRect();
     if (!r || r.width <= 0 || r.height <= 0) { beamRect = null; return null; }
-    var rad = 16;
-    try {
-      var br = parseFloat(getComputedStyle(target).borderRadius);
-      if (isFinite(br) && br > 0) rad = br;
-    } catch (e) {}
+    var rad = zpComposerCardRadius(target);
+    var exp = zpComposerCardCornerExp(target);
     var w = Math.round(r.width + BEAM_PAD * 2);
     var h = Math.round(r.height + BEAM_PAD * 2);
     var left = Math.round(r.left - BEAM_PAD);
     var top = Math.round(r.top - BEAM_PAD);
-    beamRect = { left: left, top: top, width: w, height: h, radius: rad };
+    beamRect = { left: left, top: top, width: w, height: h, radius: rad, exp: exp };
     if (beamEl) {
       beamEl.style.left = left + 'px';
       beamEl.style.top = top + 'px';
@@ -340,6 +394,7 @@
       gl.uniform2f(u.size, beamRect.width, beamRect.height);
       gl.uniform1f(u.pad, BEAM_PAD);
       gl.uniform1f(u.rad, beamRect.radius);
+      if (u.exp) gl.uniform1f(u.exp, beamRect.exp || 2);
       gl.uniform1f(u.time, beamClock);
       gl.uniform1f(u.alpha, beamFade);
       gl.uniform3fv(u.color, beamRgb);
@@ -499,5 +554,3 @@
     if (beamMode !== 'off') beamEnsureDom();
     beamSync(false);
   }
-
-  function workSync() {

@@ -85,6 +85,14 @@
       beamOffTitle: 'disable composer working beam (0 GPU)',
       beamThemeTitle: 'use active theme brand color (--color-brand)',
       beamQuotaTitle: 'follow 5H/weekly quota threshold color',
+      rimLabel: 'rim',
+      rimTitle: 'cursor-following composer border glow: prism / theme / off',
+      rimOff: 'off',
+      rimPrism: 'prism',
+      rimTheme: 'theme',
+      rimOffTitle: 'disable cursor border glow (0 GPU)',
+      rimPrismTitle: 'iridescent prism spectrum following cursor',
+      rimThemeTitle: 'follow active theme brand color (--color-brand)',
       hideHud: 'hide HUD',
       showHudTitle: 'show HUD',
       vialTitleInit: 'context usage',
@@ -216,6 +224,14 @@
       beamOffTitle: '关闭工作流光（零 GPU 占用）',
       beamThemeTitle: '跟随当前主题品牌色（--color-brand）',
       beamQuotaTitle: '按 5H / 周配额阈值自动切换状态色',
+      rimLabel: '边框',
+      rimTitle: '跟随鼠标的对话框棱镜边框高光：棱镜 / 主题色 / 关',
+      rimOff: '关',
+      rimPrism: '棱镜',
+      rimTheme: '主题色',
+      rimOffTitle: '关闭鼠标跟随边框高光（零 GPU 占用）',
+      rimPrismTitle: '跟随鼠标的彩虹棱镜光谱边框',
+      rimThemeTitle: '跟随当前主题品牌色（--color-brand）',
       hideHud: '隐藏面板',
       showHudTitle: '唤回面板',
       vialTitleInit: '上下文水位',
@@ -298,6 +314,11 @@
     var savedBeam = localStorage.getItem(LS_BEAM_KEY);
     if (savedBeam === 'off' || savedBeam === 'theme' || savedBeam === 'quota') beamMode = savedBeam;
   } catch (e) {}
+  var rimMode = 'prism';
+  try {
+    var savedRim = localStorage.getItem(LS_RIM_KEY);
+    if (savedRim === 'off' || savedRim === 'prism' || savedRim === 'theme') rimMode = savedRim;
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -329,6 +350,14 @@
     if (s === 'off' || s === 'none' || s === '关') return 'off';
     if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
     if (s === 'quota' || s === '配额' || s === '配额色') return 'quota';
+    return null;
+  };
+  var normRimMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'off' || s === 'none' || s === '关') return 'off';
+    if (s === 'prism' || s === 'rainbow' || s === '棱镜' || s === '彩虹') return 'prism';
+    if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
     return null;
   };
 

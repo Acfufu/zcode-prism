@@ -1,3 +1,4 @@
+  function workSync() {
     if (zpStale()) return false;
     draftBindInputObserver();
     draftCheckRestore();
@@ -12,6 +13,7 @@
     workActive = nowWorking;
     workLastSid = curSid;
     beamSync(false);
+    rimSync(false);
     return nowWorking;
   }
   function workSchedule() {

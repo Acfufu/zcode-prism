@@ -35,6 +35,7 @@
     if (!enabled || !css) {
       if (existing) existing.remove();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      if (typeof zpRimRefresh === 'function') zpRimRefresh();
       return getCustomCssState();
     }
     var style = existing || document.createElement('style');
@@ -45,6 +46,7 @@
       parent.appendChild(style);
     }
     if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+    if (typeof zpRimRefresh === 'function') zpRimRefresh();
     return getCustomCssState();
   }
 

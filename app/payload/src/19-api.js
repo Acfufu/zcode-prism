@@ -268,6 +268,12 @@
       state: function () { return beamDiagnostics(); },
       refresh: function () { beamSync(true); return beamDiagnostics(); }
     },
+    rim: {
+      get: function () { return rimMode; },
+      set: function (m) { return setRimMode(m); },
+      state: function () { return rimDiagnostics(); },
+      refresh: function () { rimSync(true); return rimDiagnostics(); }
+    },
     unread: {
       configure: function (p) { return unreadConfigure(p); },
       state: function () { return { enabled: unreadEnabled, count: unreadCount, title: document.title }; },

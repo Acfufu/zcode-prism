@@ -8,6 +8,7 @@
   var LS_QUOTA_MODE_KEY = '__zprism-quota-mode'; // quota counter: 'used' | 'remaining' (v0.12.0)
   var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
   var LS_BEAM_KEY = '__zprism-beam'; // composer working beam: 'off' | 'theme' | 'quota' (v0.15.0)
+  var LS_RIM_KEY = '__zprism-rim'; // composer cursor prism rim: 'prism' | 'theme' | 'off'
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
   var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
   var DRAFT_TTL_MS = 15 * 60 * 1000;

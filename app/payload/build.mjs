@@ -54,6 +54,7 @@ export const MODULES = [
   '15-drafts.js', // composer draft guard across gentle restarts
   '16-unread.js', // unread (N) title badge
   '17-beam.js', // ComposerWorkingBeam (WebGL2 SDF + SVG fallback)
+  '17b-rim.js', // ComposerPrismRim (cursor-following prismatic border spotlight)
   '18-work-sync.js', // working-state sync wiring
   '19-api.js', // window.__zprism control API
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
