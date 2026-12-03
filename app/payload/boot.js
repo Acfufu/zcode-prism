@@ -109,7 +109,8 @@ var zpBootMain = function () {
     try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
     try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zp-panel', 'zprism-vial-style',
-     'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-wb-style', 'zprism-wb-trigger',
+     'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-subagent-style', 'zprism-subagent-card',
+     'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
      'zprism-settings-style', 'zprism-settings-card'].forEach(function (id) {
@@ -653,6 +654,41 @@ var zpBootMain = function () {
     if (ms == null || !isFinite(ms) || ms < 0) return null;
     return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms';
   };
+  var fmtDurHuman = function (ms) {
+    if (ms == null || !isFinite(ms) || ms <= 0) return uiLang === 'zh' ? '不足 1 分钟' : '<1m';
+    var s = Math.round(ms / 1000);
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (uiLang === 'zh') {
+      if (d > 0) return d + ' 天 ' + h + ' 小时';
+      if (h > 0) return h + ' 小时 ' + m + ' 分';
+      if (m > 0) return m + ' 分钟';
+      return '不足 1 分钟';
+    }
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm';
+    return '<1m';
+  };
+  var fmtAgoHuman = function (ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return '–';
+    var s = Math.floor(ms / 1000);
+    if (uiLang === 'zh') {
+      if (s < 60) return s + ' 秒前';
+      var m = Math.floor(s / 60);
+      if (m < 60) return m + ' 分钟前';
+      var h = Math.floor(m / 60);
+      if (h < 24) return h + ' 小时前';
+      return Math.floor(h / 24) + ' 天前';
+    }
+    if (s < 60) return s + 's ago';
+    var me = Math.floor(s / 60);
+    if (me < 60) return me + 'm ago';
+    var he = Math.floor(me / 60);
+    if (he < 24) return he + 'h ago';
+    return Math.floor(he / 24) + 'd ago';
+  };
   /* ---- UI i18n & quota counter mode (v0.12.0) ------------------------- */
   var UI_I18N = {
     en: {
@@ -861,7 +897,35 @@ var zpBootMain = function () {
       resetNoExpiry: 'no expiry',
       resetAllCards: 'all cards',
       resetMoreSuffix: ' more',
-      resetNoExpiryCountSuffix: ' no expiry'
+      resetNoExpiryCountSuffix: ' no expiry',
+      quotaFcExhaustPrefix: 'exhausts in ~',
+      quotaFcExhaustSuffix: '',
+      quotaFcPacePrefix: 'at current pace, ~',
+      quotaFcPaceSuffix: '% by reset',
+      quotaFcIdle: 'no usage in this window',
+      hudSubToday: 'subagents ',
+      subCardTitle: 'SUBAGENTS',
+      subSortTokens: 'tokens',
+      subSortSpeed: 'speed',
+      subSortCtx: 'ctx',
+      subColType: 'type',
+      subColTask: 'task',
+      subColTurns: 'turns',
+      subColSpeed: 'speed',
+      subColTokens: 'tokens',
+      subColCtx: 'ctx',
+      subAvgLab: 'avg ',
+      subPeakLab: 'peak ',
+      subMaxCtxLab: 'max ctx ',
+      subTruncTip: ' · top 16 by tokens',
+      subTruncFootPrefix: 'top 16 by tokens / ',
+      subTruncFootSuffix: ' total',
+      subUnitCount: '',
+      subTipLast: 'last ',
+      subTipPeak: 'peak ',
+      subTipTtft: 'TTFT ',
+      subTipAgo: 'active ',
+      subAgentGeneral: 'general'
     },
     zh: {
       settingsTitle: '设置',
@@ -1069,7 +1133,35 @@ var zpBootMain = function () {
       resetNoExpiry: '无过期时间',
       resetAllCards: '全部重置卡',
       resetMoreSuffix: ' 张更多',
-      resetNoExpiryCountSuffix: ' 张无期限'
+      resetNoExpiryCountSuffix: ' 张无期限',
+      quotaFcExhaustPrefix: '约 ',
+      quotaFcExhaustSuffix: '后耗尽',
+      quotaFcPacePrefix: '按当前节奏，重置时约用到 ',
+      quotaFcPaceSuffix: '%',
+      quotaFcIdle: '本窗口暂无用量',
+      hudSubToday: '子代理 ',
+      subCardTitle: '子代理明细',
+      subSortTokens: 'token',
+      subSortSpeed: '速度',
+      subSortCtx: '水位',
+      subColType: '类型',
+      subColTask: '任务',
+      subColTurns: '轮数',
+      subColSpeed: '速度',
+      subColTokens: 'token',
+      subColCtx: '水位',
+      subAvgLab: '均速 ',
+      subPeakLab: '峰值 ',
+      subMaxCtxLab: '水位最高 ',
+      subTruncTip: ' · 列表按 token 取前 16',
+      subTruncFootPrefix: '按 token 显示前 16 / 共 ',
+      subTruncFootSuffix: '',
+      subUnitCount: ' 个',
+      subTipLast: '上轮 ',
+      subTipPeak: '稳健峰值 ',
+      subTipTtft: '首字 ',
+      subTipAgo: '最近活跃 ',
+      subAgentGeneral: '通用'
     }
   };
   var uiLang = 'en';
@@ -1781,9 +1873,14 @@ var zpBootMain = function () {
     }
     var u = d.usage;
     if (u) {
+      var subTodayTok = (Number(u.subagentTokensIn) || 0) + (Number(u.subagentTokensOut) || 0);
+      var subTodayHtml = subTodayTok > 0
+        ? '<div class="zp-sub" data-zp-subtoday="1">' + uiT('hudSubToday') + fmt(subTodayTok) + '</div>'
+        : '';
       html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowToday') + '</span><span class="zp-val">' +
         uiT('inTok') + fmt(u.tokensIn) + ' · ' + uiT('outTok') + fmt(u.tokensOut) + '</span></div>' +
-        '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div></div>');
+        '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div>' +
+        subTodayHtml + '</div>');
       if (u.models && u.models.length) {
         var tops = u.models.slice(0, 3).map(function (m) {
           return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
@@ -2341,6 +2438,8 @@ var zpBootMain = function () {
         if (pop2.contains(t)) return;
         var dockEl = document.getElementById('zprism-vial-dock');
         if (dockEl && dockEl.contains(t)) return;
+        var subCardEl = document.getElementById('zprism-subagent-card');
+        if (subCardEl && subCardEl.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
@@ -2566,6 +2665,17 @@ var zpBootMain = function () {
     '#zprism-vial-pop .zp-vc-link{all:unset;cursor:pointer;margin-top:4px;font-size:11px;font-weight:600;width:fit-content;' +
     'color:var(--color-brand,#2dd4bf)}' +
     '#zprism-vial-pop .zp-vc-link:hover{text-decoration:underline}' +
+    /* ---- quota forecast line + trend subagent 2-line summary ---- */
+    '#zprism-vial-pop .zp-vc-qfc{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-vial-pop .zp-vc-subsum{display:grid;gap:2px}' +
+    '#zprism-vial-pop .zp-vc-subline1{cursor:pointer}' +
+    '#zprism-vial-pop .zp-vc-subline1:hover .zp-val{color:var(--color-brand,#2dd4bf)}' +
+    '#zprism-vial-pop .zp-vc-subsum2{font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     /* ---- composer telemetry dock (in-toolbar left of native ring, fallback outside/above HUD) ---- */
     '#zprism-vial-dock{position:fixed;z-index:2147483646;display:none;align-items:center;gap:8px;height:26px;' +
     'font:12px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
@@ -3055,6 +3165,7 @@ var zpBootMain = function () {
     refs.quotaBox.style.display = vialPopTab === 'quota' ? 'grid' : 'none';
     refs.trendBox.style.display = vialPopTab === 'trend' ? 'grid' : 'none';
     if (vialPopTab !== 'quota') hideResetTip();
+    if (vialPopTab !== 'trend' && typeof subCardClose === 'function') subCardClose();
   }
 
   function buildVialPopSkeleton(pop) {
@@ -3218,6 +3329,7 @@ var zpBootMain = function () {
       if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
+    if (typeof subCardClose === 'function') subCardClose();
   }
 
   function vialHostCapFallback() {
@@ -3384,13 +3496,33 @@ var zpBootMain = function () {
     var q = (d && d.quota) ? d.quota : null;
     var rst = (d && 'reset' in d) ? d.reset : resetData;
     var worstUsed = 0;
+    var anyExhaust = false;
     var qRows = [];
     var isRem = quotaMode === 'remaining';
+
+    function quotaForecastHtml(fc) {
+      if (!fc || !fc.status || fc.status === 'reset') return '';
+      var cls = 'zp-vc-qfc';
+      var txt = '';
+      if (fc.status === 'exhaust') {
+        cls += ' bad';
+        txt = uiT('quotaFcExhaustPrefix') + fmtDurHuman(fc.exhaustInMs) + uiT('quotaFcExhaustSuffix');
+      } else if (fc.status === 'tight' || fc.status === 'ok') {
+        if (fc.status === 'tight') cls += ' warn';
+        txt = uiT('quotaFcPacePrefix') + Math.round(Number(fc.projectedUsedPct) || 0) + uiT('quotaFcPaceSuffix');
+      } else if (fc.status === 'idle') {
+        txt = uiT('quotaFcIdle');
+      } else {
+        return '';
+      }
+      return '<div class="' + cls + '" data-zp-forecast="' + wbEsc(fc.status) + '">' + wbEsc(txt) + '</div>';
+    }
 
     function pushQuotaRow(labelHtml, item, kind) {
       if (!item) return;
       var st = quotaStats(item.used, item.limit);
       if (kind !== 'mcp' && st.usedPct > worstUsed) worstUsed = st.usedPct;
+      if (item.forecast && item.forecast.status === 'exhaust') anyExhaust = true;
       var barPct = isRem ? st.remPct : st.usedPct;
       var numTxt = barPct + '%';
       var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
@@ -3401,6 +3533,7 @@ var zpBootMain = function () {
           '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
           '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
           '<span class="zp-vc-qval">' + numTxt + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
+          quotaForecastHtml(item.forecast) +
         '</div>'
       );
     }
@@ -3423,7 +3556,7 @@ var zpBootMain = function () {
     if (q && qRows.length) {
       r.badge.style.display = '';
       r.badge.classList.remove('mid', 'bad');
-      if (worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
+      if (anyExhaust || worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
       else if (worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }
       else { r.badge.textContent = uiT('vialBadgeOk'); }
     } else {
@@ -3433,7 +3566,7 @@ var zpBootMain = function () {
     /* trend tab: speed rows + Bezier sparkline + console link */
     var tHtml = [];
     var sparkSpec = null;
-    if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
+    if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentCount > 0 || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
       if (sp.sampleCount > 0 && sp.sessionAvgTps != null) {
         var avgT = fmtTps(sp.sessionAvgTps);
         if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
@@ -3443,9 +3576,9 @@ var zpBootMain = function () {
         if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
         if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
       }
-      if (sp.subagentTokens > 0) {
-        var dotHtml = sp.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
-        tHtml.push('<div class="zp-vc-trow" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(sp.subagentTokens) + '</span></div>');
+      if (typeof subSummaryHtml === 'function') {
+        var subHtml = subSummaryHtml(sp);
+        if (subHtml) tHtml.push(subHtml);
       }
       sparkSpec = vialSparkSpec(sp);
       if (sparkSpec) tHtml.push(sparkSpec.html);
@@ -3456,6 +3589,8 @@ var zpBootMain = function () {
     r.trendBox.innerHTML = tHtml.join('');
 
     if (sparkSpec) vialWireSpark(r.trendBox, sparkSpec);
+    if (typeof subWireTrigger === 'function') subWireTrigger(r.trendBox);
+    if (typeof subCardRefreshIfOpen === 'function') subCardRefreshIfOpen();
     var usageBtn = r.trendBox.querySelector('#zp-v-usage');
     if (usageBtn) {
       usageBtn.addEventListener('click', function (e) {
@@ -3660,6 +3795,351 @@ var zpBootMain = function () {
       dock.style.top = y + 'px';
     }
     return 0;
+  }
+  /* ---- subagent floating detail card (Option C) -----------------------
+   * Trend tab renders a 2-line subagent summary (omitted completely when a
+   * session has no subagents). Hovering (160ms) or clicking the first line
+   * opens #zprism-subagent-card: sortable by tokens / speed / ctx (desc,
+   * nulls last), fixed-positioned aligned to the trigger's right edge and
+   * flipping above when viewport bottom space is insufficient.
+   *
+   * Key invariants:
+   *   • Pure declarations at top level (document-start safe).
+   *   • Listeners & hover timer registered via zpAddListener / zpAddDisposer.
+   *   • Zero bare color literals outside var(--color-*, fallback).
+   *   • Narrow-viewport @media clamp placed AFTER base #zprism-subagent-card. */
+
+  var SUBC_STATE = { sort: 'tokens', dir: 'desc', hoverTimer: 0, wired: false };
+
+  var SUBC_CSS =
+    '#zprism-subagent-card{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;' +
+    'width:min(404px,calc(100vw - 20px));padding:10px 12px 11px;border-radius:12px;' +
+    'font:11.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
+    'font-variant-numeric:tabular-nums;color:var(--color-foreground,#e5e5e5);' +
+    'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);' +
+    'box-shadow:var(--zp-pop-shadow,0 18px 48px rgba(0,0,0,.48));' +
+    'backdrop-filter:blur(18px) saturate(1.2);-webkit-backdrop-filter:blur(18px) saturate(1.2);' +
+    'user-select:none;-webkit-user-select:none}' +
+    '#zprism-subagent-card.open{display:grid;gap:7px}' +
+    '#zprism-subagent-card .zp-sc-head{display:flex;align-items:center;justify-content:space-between;gap:10px}' +
+    '#zprism-subagent-card .zp-sc-title{font-size:10px;font-weight:800;letter-spacing:.1em;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-sort{display:inline-flex;gap:3px}' +
+    '#zprism-subagent-card .zp-sc-sort button,#zprism-subagent-card .zp-sc-headrow button{' +
+    'all:unset;box-sizing:border-box;cursor:pointer;font-size:10px;padding:1px 7px;border-radius:999px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 6%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-headrow button{border:none;background:none;padding:1px 2px;text-align:right;border-radius:4px}' +
+    '#zprism-subagent-card .zp-sc-sort button.on{color:var(--color-brand,#2dd4bf);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 42%,transparent);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-headrow button:hover{color:var(--color-foreground,#e5e5e5)}' +
+    '#zprism-subagent-card .zp-sc-headrow button.on{color:var(--color-brand,#2dd4bf);font-weight:700}' +
+    '#zprism-subagent-card .zp-sc-sum{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 78%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-sum b{color:var(--color-foreground,#e5e5e5);font-weight:700}' +
+    '#zprism-subagent-card .zp-sc-types{font-size:11px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#zprism-subagent-card .zp-sc-grid{display:grid;grid-template-columns:58px minmax(0,1fr) 30px 52px 44px 40px;gap:0 6px;align-items:center}' +
+    '#zprism-subagent-card .zp-sc-headrow{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'font-size:10px;padding:3px 0 4px;border-bottom:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-list{display:grid;gap:3px;align-content:start;max-height:236px;overflow-y:auto;padding-right:2px}' +
+    '#zprism-subagent-card .zp-sc-row{display:grid;grid-template-columns:58px minmax(0,1fr) 30px 52px 44px 40px;gap:0 6px;align-items:center;' +
+    'font-size:11px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 82%,transparent);padding:2px 2px;border-radius:6px}' +
+    '#zprism-subagent-card .zp-sc-row.running{background:color-mix(in srgb,var(--color-success,#22c55e) 10%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-badge{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
+    'padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;text-align:center;' +
+    'color:var(--color-brand,#2dd4bf);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 34%,transparent);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-row.running .zp-sc-badge{color:var(--color-success,#22c55e);' +
+    'border-color:color-mix(in srgb,var(--color-success,#22c55e) 50%,transparent);' +
+    'background:color-mix(in srgb,var(--color-success,#22c55e) 14%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-stitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-subagent-card .zp-sc-num{text-align:right;font-variant-numeric:tabular-nums}' +
+    '#zprism-subagent-card .zp-sc-num.best{color:var(--color-brand,#2dd4bf);font-weight:700}' +
+    '#zprism-subagent-card .zp-sc-num.hot{color:var(--color-error,#ef4444);font-weight:700}' +
+    '#zprism-subagent-card .zp-sc-foot{font-size:10.5px;text-align:center;padding-top:4px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'border-top:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent)}' +
+    '#zprism-subagent-card .zp-sc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;' +
+    'vertical-align:1px;margin-right:3px;background:var(--color-success,#22c55e);' +
+    'box-shadow:0 0 6px color-mix(in srgb,var(--color-success,#22c55e) 75%,transparent)}' +
+    '@media (max-width:440px){#zprism-subagent-card{width:calc(100vw - 20px);padding:9px 10px}}';
+
+  function subAgentShort(agent) {
+    var a = String(agent || '');
+    if (a === 'general-purpose') return uiT('subAgentGeneral');
+    var head = a.split(':')[0];
+    return head || '—';
+  }
+
+  function subTypeLine(sp) {
+    var types = sp && Array.isArray(sp.subagentTypes) ? sp.subagentTypes : [];
+    if (!types.length) return '';
+    return types.slice(0, 5).map(function (t) {
+      return String(t.agent || '') + ' ×' + Number(t.count || 0);
+    }).join(' · ');
+  }
+
+  function subFmtTpsShort(v) {
+    return (v != null && isFinite(v) && v > 0) ? (Number(v).toFixed(1) + ' t/s') : '—';
+  }
+
+  function subSummaryHtml(sp) {
+    if (!sp) return '';
+    var dot = sp.subagentActive
+      ? '<span class="zp-v-dot" title="' + wbEsc(uiT('vialSubActive')) + '">●</span>'
+      : '';
+    if (!(sp.subagentCount > 0)) {
+      if (sp.subagentTokens > 0) {
+        return '<div class="zp-vc-trow" data-zp-metric="subagent"><span>' + wbEsc(uiT('vialSubagents')) + '</span><span class="zp-val">' + dot + wbEsc(fmt(sp.subagentTokens)) + '</span></div>';
+      }
+      return '';
+    }
+    var valTxt = sp.subagentsTruncated
+      ? String(sp.subagentCount)
+      : (sp.subagentCount + ' · ' + fmt(sp.subagentTokens) + ' tok');
+    var tipTxt = sp.subagentCount + uiT('subUnitCount') + ' · ' + fmt(sp.subagentTokens) + ' tok' +
+      (sp.subagentsTruncated ? uiT('subTruncTip') : '');
+    var typeStr = subTypeLine(sp) || '—';
+    var smallParts = [
+      uiT('subAvgLab') + subFmtTpsShort(sp.subagentAvgTps),
+      uiT('subPeakLab') + (sp.subPeakTps != null && isFinite(sp.subPeakTps) ? Number(sp.subPeakTps).toFixed(1) : '—'),
+      uiT('subMaxCtxLab') + (sp.subCtxMaxPct != null && isFinite(sp.subCtxMaxPct) ? Math.round(sp.subCtxMaxPct * 10) / 10 + '%' : '—'),
+      typeStr
+    ];
+    var smallTxt = smallParts.join(' · ');
+    return '<div class="zp-vc-subsum" data-zp-subsum="1">' +
+      '<div class="zp-vc-trow zp-vc-subline1" id="zp-v-subtrigger" data-zp-metric="subagent" title="' + wbEsc(tipTxt) + '">' +
+        '<span>' + wbEsc(uiT('vialSubagents')) + '</span>' +
+        '<span class="zp-val">' + dot + wbEsc(valTxt) + '</span>' +
+      '</div>' +
+      '<div class="zp-vc-subsum2" title="' + wbEsc(smallTxt) + '">' + wbEsc(smallTxt) + '</div>' +
+    '</div>';
+  }
+
+  function subCardEnsure() {
+    var st = document.getElementById('zprism-subagent-style');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'zprism-subagent-style';
+      st.textContent = SUBC_CSS;
+      document.documentElement.appendChild(st);
+    }
+    var card = document.getElementById('zprism-subagent-card');
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'zprism-subagent-card';
+      document.documentElement.appendChild(card);
+    }
+    if (!SUBC_STATE.wired) {
+      SUBC_STATE.wired = true;
+      zpAddListener(document, 'pointerdown', function (e) {
+        var el = document.getElementById('zprism-subagent-card');
+        if (!el || !el.classList.contains('open')) return;
+        if (el.contains(e.target)) return;
+        var trig = document.getElementById('zp-v-subtrigger');
+        if (trig && trig.contains(e.target)) return;
+        subCardClose();
+      }, true);
+      zpAddListener(window, 'resize', function () {
+        var el = document.getElementById('zprism-subagent-card');
+        if (!el || !el.classList.contains('open')) return;
+        var trig = document.getElementById('zp-v-subtrigger');
+        if (trig) subCardPlace(trig);
+      });
+      zpAddDisposer(function () {
+        if (SUBC_STATE.hoverTimer) { clearTimeout(SUBC_STATE.hoverTimer); SUBC_STATE.hoverTimer = 0; }
+        SUBC_STATE.wired = false;
+      });
+    }
+    return card;
+  }
+
+  function subSortVal(s, k) {
+    if (k === 'tps') return (s.avgTps != null && isFinite(s.avgTps)) ? s.avgTps : null;
+    if (k === 'ctx') return (s.ctx && s.ctx.usedPct != null && isFinite(s.ctx.usedPct)) ? s.ctx.usedPct : null;
+    return (s.tokens != null && isFinite(s.tokens)) ? s.tokens : null;
+  }
+
+  function subCardRowHtml(s, maxTps) {
+    var tpsTxt = (s.avgTps != null && isFinite(s.avgTps)) ? Number(s.avgTps).toFixed(1) : '—';
+    var ctxPctVal = (s.ctx && s.ctx.usedPct != null && isFinite(s.ctx.usedPct))
+      ? (Math.round(s.ctx.usedPct * 10) / 10)
+      : null;
+    var tip = [String(s.title || '')];
+    if (s.lastTps != null && isFinite(s.lastTps)) tip.push(uiT('subTipLast') + Number(s.lastTps).toFixed(1) + ' t/s');
+    if (s.peakTps != null && isFinite(s.peakTps)) tip.push(uiT('subTipPeak') + Number(s.peakTps).toFixed(1) + ' t/s');
+    if (s.lastTtftMs != null && fmtMs(s.lastTtftMs)) tip.push(uiT('subTipTtft') + fmtMs(s.lastTtftMs));
+    if (s.lastAt != null && isFinite(s.lastAt)) tip.push(uiT('subTipAgo') + fmtAgoHuman(Date.now() - s.lastAt));
+    var isBest = s.avgTps != null && maxTps > 0 && s.avgTps >= maxTps * 0.999;
+    var isHot = ctxPctVal != null && ctxPctVal >= 80;
+    return '<div class="zp-sc-row' + (s.running ? ' running' : '') + '" data-zp-sub-id="' + wbEsc(s.sessionId || '') + '" title="' + wbEsc(tip.join(' · ')) + '">' +
+      '<span class="zp-sc-badge" title="' + wbEsc(s.agent || '') + '">' + wbEsc(subAgentShort(s.agent)) + '</span>' +
+      '<span class="zp-sc-stitle">' + wbEsc(s.title || '—') + '</span>' +
+      '<span class="zp-sc-num">' + Number(s.turns || 0) + '</span>' +
+      '<span class="zp-sc-num' + (isBest ? ' best' : '') + '">' + wbEsc(tpsTxt) + '</span>' +
+      '<span class="zp-sc-num">' + wbEsc(fmt(s.tokens)) + '</span>' +
+      '<span class="zp-sc-num' + (isHot ? ' hot' : '') + '">' + wbEsc(ctxPctVal != null ? (ctxPctVal + '%') : '—') + '</span>' +
+    '</div>';
+  }
+
+  function subCardRender() {
+    var card = subCardEnsure();
+    var sp = speedData;
+    var items = (sp && Array.isArray(sp.subagents)) ? sp.subagents : [];
+    if (!sp || !(sp.subagentCount > 0) || !items.length) {
+      subCardClose();
+      return false;
+    }
+    var sortKey = SUBC_STATE.sort;
+    var sortDir = SUBC_STATE.dir === 'asc' ? 'asc' : 'desc';
+    var list = items.slice().sort(function (a, b) {
+      var va = subSortVal(a, sortKey), vb = subSortVal(b, sortKey);
+      if (va == null && vb == null) return (b.tokens || 0) - (a.tokens || 0);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      return sortDir === 'asc' ? (va - vb) : (vb - va);
+    });
+    var maxTps = 0;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].avgTps != null && items[i].avgTps > maxTps) maxTps = items[i].avgTps;
+    }
+    var sortDefs = [
+      { k: 'tokens', label: uiT('subSortTokens') },
+      { k: 'tps', label: uiT('subSortSpeed') },
+      { k: 'ctx', label: uiT('subSortCtx') }
+    ];
+    var arrow = sortDir === 'asc' ? ' ↑' : ' ↓';
+    var sortHtml = sortDefs.map(function (sd) {
+      var on = sd.k === sortKey;
+      return '<button type="button" class="' + (on ? 'on' : '') + '" data-zp-sort="' + sd.k + '">' +
+        wbEsc(sd.label) + (on ? arrow : '') + '</button>';
+    }).join('');
+    var dotHtml = sp.subagentActive
+      ? '<span class="zp-sc-dot" title="' + wbEsc(uiT('vialSubActive')) + '"></span>'
+      : '';
+    var rowsHtml = list.map(function (s) { return subCardRowHtml(s, maxTps); }).join('');
+    var footHtml = sp.subagentsTruncated
+      ? '<div class="zp-sc-foot">' + wbEsc(uiT('subTruncFootPrefix') + sp.subagentCount + uiT('subTruncFootSuffix')) + '</div>'
+      : '';
+    card.innerHTML =
+      '<div class="zp-sc-head"><span class="zp-sc-title">' + wbEsc(uiT('subCardTitle')) + '</span>' +
+        '<span class="zp-sc-sort">' + sortHtml + '</span></div>' +
+      '<div class="zp-sc-sum"><b>' + Number(sp.subagentCount) + '</b>' + wbEsc(uiT('subUnitCount')) + ' · ' +
+        wbEsc(fmt(sp.subagentTokens)) + ' tok ' + dotHtml +
+        ' · ' + wbEsc(uiT('subAvgLab') + subFmtTpsShort(sp.subagentAvgTps)) +
+        ' · ' + wbEsc(uiT('subPeakLab') + (sp.subPeakTps != null && isFinite(sp.subPeakTps) ? Number(sp.subPeakTps).toFixed(1) : '—')) +
+        ' · ' + wbEsc(uiT('subMaxCtxLab') + (sp.subCtxMaxPct != null && isFinite(sp.subCtxMaxPct) ? Math.round(sp.subCtxMaxPct * 10) / 10 + '%' : '—')) +
+      '</div>' +
+      '<div class="zp-sc-types">' + wbEsc(subTypeLine(sp) || '—') + '</div>' +
+      '<div class="zp-sc-grid zp-sc-headrow">' +
+        '<span>' + wbEsc(uiT('subColType')) + '</span>' +
+        '<span>' + wbEsc(uiT('subColTask')) + '</span>' +
+        '<span class="zp-sc-num">' + wbEsc(uiT('subColTurns')) + '</span>' +
+        '<button type="button" class="zp-sc-num' + (sortKey === 'tps' ? ' on' : '') + '" data-zp-sort="tps">' + wbEsc(uiT('subColSpeed')) + '</button>' +
+        '<button type="button" class="zp-sc-num' + (sortKey === 'tokens' ? ' on' : '') + '" data-zp-sort="tokens">' + wbEsc(uiT('subColTokens')) + '</button>' +
+        '<button type="button" class="zp-sc-num' + (sortKey === 'ctx' ? ' on' : '') + '" data-zp-sort="ctx">' + wbEsc(uiT('subColCtx')) + '</button>' +
+      '</div>' +
+      '<div class="zp-sc-list">' + rowsHtml + '</div>' +
+      footHtml;
+
+    var btns = card.querySelectorAll('[data-zp-sort]');
+    for (var b = 0; b < btns.length; b++) {
+      btns[b].addEventListener('click', function (e) {
+        if (zpStale()) return;
+        e.stopPropagation();
+        var next = this.getAttribute('data-zp-sort');
+        if (next === 'tokens' || next === 'tps' || next === 'ctx') {
+          if (SUBC_STATE.sort === next) {
+            SUBC_STATE.dir = SUBC_STATE.dir === 'asc' ? 'desc' : 'asc';
+          } else {
+            SUBC_STATE.sort = next;
+            SUBC_STATE.dir = 'desc';
+          }
+          subCardRender();
+          var trig = document.getElementById('zp-v-subtrigger');
+          if (trig) subCardPlace(trig);
+        }
+      });
+    }
+    var listEl = card.querySelector('.zp-sc-list');
+    if (listEl && list.some(function (s) { return s.running; })) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+    return true;
+  }
+
+  function subCardPlace(anchorEl) {
+    var card = document.getElementById('zprism-subagent-card');
+    if (!card || !anchorEl) return;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var sw = card.offsetWidth || Math.min(404, vw - 20);
+    var sh = card.offsetHeight || 300;
+    var ar = anchorEl.getBoundingClientRect();
+    var x = Math.max(10, Math.min(ar.right - sw, vw - sw - 10));
+    var y = ar.bottom + 10;
+    if (y + sh > vh - 10) y = Math.max(10, ar.top - sh - 10);
+    card.style.left = Math.round(x) + 'px';
+    card.style.top = Math.round(y) + 'px';
+  }
+
+  function subCardOpen(anchorEl) {
+    var ok = subCardRender();
+    if (!ok) return;
+    var card = document.getElementById('zprism-subagent-card');
+    if (!card) return;
+    card.classList.add('open');
+    if (anchorEl) subCardPlace(anchorEl);
+  }
+
+  function subCardClose() {
+    if (SUBC_STATE.hoverTimer) { clearTimeout(SUBC_STATE.hoverTimer); SUBC_STATE.hoverTimer = 0; }
+    var card = document.getElementById('zprism-subagent-card');
+    if (card) card.classList.remove('open');
+  }
+
+  function subCardToggle(anchorEl) {
+    var card = document.getElementById('zprism-subagent-card');
+    if (card && card.classList.contains('open')) subCardClose();
+    else subCardOpen(anchorEl);
+  }
+
+  function subCardRefreshIfOpen() {
+    var card = document.getElementById('zprism-subagent-card');
+    if (!card || !card.classList.contains('open')) return;
+    if (subCardRender()) {
+      var trig = document.getElementById('zp-v-subtrigger');
+      if (trig) subCardPlace(trig);
+    }
+  }
+
+  function subWireTrigger(trendBox) {
+    if (!trendBox) return;
+    var trig = trendBox.querySelector('#zp-v-subtrigger');
+    if (!trig) {
+      subCardClose();
+      return;
+    }
+    trig.addEventListener('mouseenter', function () {
+      if (zpStale()) return;
+      if (SUBC_STATE.hoverTimer) clearTimeout(SUBC_STATE.hoverTimer);
+      SUBC_STATE.hoverTimer = setTimeout(function () {
+        SUBC_STATE.hoverTimer = 0;
+        if (!zpStale()) subCardOpen(trig);
+      }, 160);
+    });
+    trig.addEventListener('mouseleave', function () {
+      if (SUBC_STATE.hoverTimer) { clearTimeout(SUBC_STATE.hoverTimer); SUBC_STATE.hoverTimer = 0; }
+    });
+    trig.addEventListener('click', function (e) {
+      if (zpStale()) return;
+      e.stopPropagation();
+      subCardToggle(trig);
+    });
   }
   /* ---- session following (v0.11) ---------------------------------------
    * The host's main pane carries data-session-id (probe-verified 2026-12-02:

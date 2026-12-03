@@ -4,8 +4,10 @@
 // detection, max(rowid) watermark caching & invalidation, three-class speed
 // windowing + OLS first-chunk-immediate provider detection, weighted session
 // avg TPS (vs arithmetic mean), subagent parent_id aggregation (no double-count
-// of reasoning/cache), 30s subagentActive window, credentials mtime hot-reload,
-// and per-source 401/403 credential-fingerprint freeze/unfreeze.
+// of reasoning/cache), 30s subagentActive window, per-subagent rollup (speed /
+// fill / types / truncation), straight-line quota forecast + today's usage
+// main/subagent split, credentials mtime hot-reload, and per-source 401/403
+// credential-fingerprint freeze/unfreeze.
 // Pure Node (temp dir only; zero touch on live ~/.zcode).
 // Usage: node app/tools/data-plane-test.mjs
 import { DatabaseSync } from 'node:sqlite';
@@ -34,6 +36,8 @@ const {
   fetchUsage,
   fetchContext,
   fetchSpeed,
+  forecastPool,
+  withQuotaForecast,
   isBufferedTailFlush,
   fetchWorkspaceRoot,
   dbStamp,
@@ -1247,6 +1251,214 @@ try {
 
   const caOverlap = runCachePair('sess_ca_ovl', { prevCache: 82_000, curCache: 0, gapMs: -500 });
   ok(caOverlap === null, 'cacheAnomaly exempt when gapMs < 0 (overlapping turns)', caOverlap);
+
+  /* ---- 15. Per-subagent rollup: speed / fill / types / truncation -------- */
+  console.log('15. Per-subagent rollup (speed / fill / types / truncation):');
+  resetDataPlaneForTest();
+  const T15 = new Date('2026-12-01T13:00:00Z').getTime();
+  fakeNow = T15;
+  const insSession15 = (id, parent) => writer.prepare(
+    'INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(id, parent, '/tmp/ws-15', T15);
+  insSession15('s_p15', null);
+  insSession15('s_k15_slow', 's_p15');
+  insSession15('s_k15_fast', 's_p15');
+  insSession15('s_k15_err', 's_p15');
+  insSession15('s_k15_fork', 's_p15'); // child with no usage: not a subagent
+  insSession15('s_g15', 's_k15_fast'); // grandchild, still a descendant
+  // own: one timed turn + one compact row count; the session_title row does not
+  insertUsage({ id: 'u15_own', session_id: 's_p15', started_at: T15 - 60_000, first_token_at: T15 - 59_000, completed_at: T15 - 57_000, time_to_first_token_ms: 1000, input_tokens: 5000, output_tokens: 300 });
+  insertUsage({ id: 'u15_cmp', session_id: 's_p15', query_source: 'compact', started_at: T15 - 120_000, completed_at: T15 - 118_000, input_tokens: 90_000, output_tokens: 800 });
+  insertUsage({ id: 'u15_ttl', session_id: 's_p15', query_source: 'session_title', started_at: T15 - 130_000, completed_at: T15 - 129_500, input_tokens: 235, output_tokens: 12 });
+  // slow: 50 tok / 1000ms = 50 t/s, 4050 tok (heaviest completed turn set)
+  insertUsage({ id: 'u15_slow', session_id: 's_k15_slow', query_source: 'subagent', started_at: T15 - 80_000, first_token_at: T15 - 79_000, completed_at: T15 - 78_000, time_to_first_token_ms: 1000, input_tokens: 4000, output_tokens: 50 });
+  // fast: 100/1000ms + 300/3000ms = 100 t/s weighted, 2200 tok
+  insertUsage({ id: 'u15_fast1', session_id: 's_k15_fast', query_source: 'subagent', started_at: T15 - 100_000, first_token_at: T15 - 99_000, completed_at: T15 - 98_000, time_to_first_token_ms: 1000, input_tokens: 1000, output_tokens: 100 });
+  insertUsage({ id: 'u15_fast2', session_id: 's_k15_fast', query_source: 'subagent', started_at: T15 - 90_000, first_token_at: T15 - 89_000, completed_at: T15 - 86_000, time_to_first_token_ms: 1000, input_tokens: 1000, output_tokens: 300 });
+  // error-only child: counted as an agent, contributes nothing
+  insertUsage({ id: 'u15_err', session_id: 's_k15_err', query_source: 'subagent', status: 'error', started_at: T15 - 70_000, completed_at: T15 - 69_500, input_tokens: 999, output_tokens: 999 });
+  // grandchild: 100/500ms = 200 t/s
+  insertUsage({ id: 'u15_g', session_id: 's_g15', query_source: 'subagent', started_at: T15 - 50_000, first_token_at: T15 - 49_500, completed_at: T15 - 49_000, input_tokens: 500, output_tokens: 100 });
+
+  // (a) fixture has neither session.title nor model_usage.agent yet: the
+  // rollup must degrade to untyped / untitled instead of throwing
+  const sa15 = fetchSpeed('s_p15');
+  ok(sa15.ownTokens === 96_100 && sa15.sampleCount === 1,
+    'ownTokens = completed own input+output incl. compact, excl. auxiliary rows', sa15);
+  ok(sa15.subagentTokens === 7050 && sa15.subagentCount === 4 && sa15.subagentActive === false,
+    'subagentCount counts descendants with usage (error-only yes, empty fork no)', sa15);
+  ok(sa15.subagents.map((a) => a.sessionId).join() === 's_k15_slow,s_k15_fast,s_g15,s_k15_err' &&
+     sa15.subagentsTruncated === false && getDataPlaneStats().subagentDetailErrors === 0,
+    'subagents sorted by tokens desc with the error-only child last', sa15.subagents);
+  const slow15 = sa15.subagents[0], fast15 = sa15.subagents[1];
+  ok(slow15.avgTps === 50 && slow15.lastTps === 50 && slow15.peakTps === 50 && slow15.lastTtftMs === 1000 &&
+     slow15.turns === 1 && slow15.tokens === 4050 && slow15.running === false &&
+     slow15.ctx && slow15.ctx.tokens === 4050 && slow15.ctx.capacity === 1_048_576 && slow15.ctx.usedPct === 0.4,
+    'per-agent speed / turns / tokens / context fill', slow15);
+  ok(fast15.avgTps === 100 && fast15.turns === 2 && fast15.tokens === 2400 && fast15.peakTps === 100 &&
+     fast15.ctx.tokens === 1300 && fast15.ctx.usedPct === 0.1,
+    'weighted avg over several turns; fill = latest completed turn', fast15);
+  ok(sa15.subagents[3].tokens === 0 && sa15.subagents[3].turns === 0 && sa15.subagents[3].avgTps === null &&
+     sa15.subagents[3].ctx === null,
+    'error-only child lists with null speed and fill', sa15.subagents[3]);
+  ok(sa15.subagentAvgTps === 100, 'subagentAvgTps is token-weighted over listed agents (550 tok / 5.5s)', sa15.subagentAvgTps);
+  ok(sa15.subPeakTps === 200 && sa15.subCtxMaxPct === 0.4,
+    'swarm extremes: the fastest listed agent peak and the fullest context', { peak: sa15.subPeakTps, ctx: sa15.subCtxMaxPct });
+  ok(slow15.agent === '' && fast15.title === '' &&
+     JSON.stringify(sa15.subagentTypes) === JSON.stringify([{ agent: '', count: 4, tokens: 7050 }]),
+    'missing agent/title columns degrade to untyped / untitled', sa15.subagentTypes);
+  // snapshot clones are independent: mutating one never leaks into the cache
+  const sa15b = fetchSpeed('s_p15');
+  sa15b.subagents[0].tokens = 1;
+  sa15b.subagents[1].ctx.usedPct = 99;
+  sa15b.subagentTypes[0].count = 0;
+  ok(getDataPlaneStats().speedCacheHits === 1 && fetchSpeed('s_p15').subagents[0].tokens === 4050 &&
+     fetchSpeed('s_p15').subagents[1].ctx.usedPct === 0.1 && fetchSpeed('s_p15').subagentTypes[0].count === 4 &&
+     fetchSpeed('s_p15').subCtxMaxPct === 0.4,
+    'cached snapshot hands out deep copies of agents / types / ctx');
+
+  // (b) host schema with the two optional columns
+  writer.exec('ALTER TABLE session ADD COLUMN title TEXT; ALTER TABLE model_usage ADD COLUMN agent TEXT;');
+  writer.prepare(`UPDATE model_usage SET agent = 'zcode-general-purpose' WHERE id = 'u15_slow'`).run();
+  writer.prepare(`UPDATE model_usage SET agent = 'zcode-Explore' WHERE id IN ('u15_fast1', 'u15_fast2')`).run();
+  writer.prepare(`UPDATE model_usage SET agent = 'zcode-documents:visual-judge' WHERE id = 'u15_g'`).run();
+  writer.prepare(`UPDATE session SET title = ? WHERE id = 's_k15_fast'`).run('梳理 08b 弹卡定位逻辑');
+  closeUsageDb(); // column cache is per connection: force a fresh PRAGMA pass
+  resetDataPlaneForTest(); // and drop the speed cache, whose watermark an ALTER does not move
+  const sb15 = fetchSpeed('s_p15');
+  ok(sb15.subagents[0].agent === 'general-purpose' && sb15.subagents[1].agent === 'Explore' &&
+     sb15.subagents[1].title === '梳理 08b 弹卡定位逻辑' && sb15.subagents[3].agent === '',
+    'agent type comes from model_usage.agent with the product namespace stripped', sb15.subagents);
+  ok(JSON.stringify(sb15.subagentTypes) === JSON.stringify([
+    { agent: 'general-purpose', count: 1, tokens: 4050 },
+    { agent: 'Explore', count: 1, tokens: 2400 },
+    { agent: 'documents:visual-judge', count: 1, tokens: 600 },
+    { agent: '', count: 1, tokens: 0 },
+  ]), 'subagentTypes groups every descendant by type, heaviest first (untagged last)', sb15.subagentTypes);
+
+  // (c) in-flight request -> running flag + active dot
+  insertUsage({ id: 'u15_run', session_id: 's_k15_slow', query_source: 'subagent', status: 'running', started_at: T15 - 1000, completed_at: null, input_tokens: 0, output_tokens: 0 });
+  const sc15 = fetchSpeed('s_p15');
+  ok(sc15.subagents[0].running === true && sc15.subagentActive === true && sc15.subagentTokens === 7050 &&
+     sc15.subagents[0].agent === 'general-purpose',
+    'a non-terminal row marks the agent running and the swarm active without adding tokens or erasing its type', sc15.subagents[0]);
+
+  // (d) a compact row newer than every turn: fill unknowable until next turn
+  insSession15('s_k15_cmp', 's_p15');
+  insertUsage({ id: 'u15_cmp1', session_id: 's_k15_cmp', query_source: 'subagent', started_at: T15 - 70_000, first_token_at: T15 - 69_000, completed_at: T15 - 68_000, input_tokens: 2000, output_tokens: 100 });
+  insertUsage({ id: 'u15_cmp2', session_id: 's_k15_cmp', query_source: 'compact', started_at: T15 - 40_000, completed_at: T15 - 39_000, input_tokens: 50_000, output_tokens: 600 });
+  const sd15 = fetchSpeed('s_p15');
+  ok(sd15.subagents[0].sessionId === 's_k15_cmp' && sd15.subagents[0].tokens === 52_700 &&
+     sd15.subagents[0].avgTps === 100 && sd15.subagents[0].ctx.compacted === true && sd15.subagents[0].ctx.tokens === 0 &&
+     sd15.subagentCount === 5 && sd15.subagentTokens === 59_750,
+    'compacted child: fill reported as compacted, compact row still counts as consumption', sd15.subagents[0]);
+
+  // (e) truncation: 20 more agents -> heaviest 16 listed, rest only in totals
+  for (let n = 1; n <= 20; n++) {
+    const id = `s_t15_${String(n).padStart(2, '0')}`;
+    insSession15(id, 's_p15');
+    insertUsage({ id: `u15_t${n}`, session_id: id, query_source: 'subagent', started_at: T15 - 30_000, first_token_at: T15 - 29_500, completed_at: T15 - 29_000, input_tokens: 1000 * n, output_tokens: 10 });
+  }
+  // equal tokens + equal lastAt: id breaks the tie so the list never reshuffles
+  for (const id of ['s_tie_b', 's_tie_a']) {
+    insSession15(id, 's_p15');
+    insertUsage({ id: `u15_${id}`, session_id: id, query_source: 'subagent', started_at: T15 - 30_000, first_token_at: T15 - 29_500, completed_at: T15 - 29_000, input_tokens: 15_000, output_tokens: 15 });
+  }
+  const se15 = fetchSpeed('s_p15');
+  const ids15 = se15.subagents.map((a) => a.sessionId);
+  ok(se15.subagents.length === 16 && se15.subagentsTruncated === true && se15.subagentCount === 27 &&
+     ids15[0] === 's_k15_cmp' && ids15[1] === 's_t15_20' && ids15.includes('s_tie_a') && ids15.includes('s_tie_b') &&
+     ids15.indexOf('s_tie_a') < ids15.indexOf('s_tie_b') && !ids15.includes('s_k15_fast'),
+    'heaviest 16 listed in stable order; the rest stay in count / tokens', ids15);
+  ok(se15.subagents.every((a, i, arr) => i === 0 || arr[i - 1].tokens >= a.tokens),
+    'subagents never break tokens-desc order across a 27-agent swarm', se15.subagents.map((a) => a.tokens));
+  ok(se15.subagentTokens === 59_750 + 210_200 + 2 * 15_015 && se15.subagentTypes[0].count === 24 &&
+     getDataPlaneStats().subagentDetailErrors === 0,
+    'totals and type counts cover all 27 agents, not just the listed 16', { tokens: se15.subagentTokens, types: se15.subagentTypes });
+  ok(se15.subPeakTps === 100 && se15.subCtxMaxPct === 1.9,
+    'extremes are taken over the listed agents only (the 200 t/s grandchild fell past the cut)', { peak: se15.subPeakTps, ctx: se15.subCtxMaxPct });
+
+  /* ---- 16. Straight-line quota depletion forecast ------------------------ */
+  console.log('16. Straight-line quota depletion forecast:');
+  resetDataPlaneForTest();
+  const F_NOW = new Date('2026-12-03T12:00:00Z').getTime();
+  fakeNow = F_NOW;
+  const HR = 3600_000;
+  ok(forecastPool(null, 'fiveHour', F_NOW) === null &&
+     forecastPool({ used: 1, limit: 0, resetAt: F_NOW + HR }, 'fiveHour', F_NOW) === null &&
+     forecastPool({ used: NaN, limit: 100, resetAt: F_NOW + HR }, 'fiveHour', F_NOW) === null &&
+     forecastPool({ used: 1, limit: 100 }, 'fiveHour', F_NOW) === null &&
+     forecastPool({ used: 1, limit: 100, resetAt: F_NOW + HR }, 'yearly', F_NOW) === null,
+    'forecastPool returns null for missing limit / resetAt / unknown kind');
+  const fReset = forecastPool({ used: 40, limit: 100, resetAt: F_NOW - 1 }, 'fiveHour', F_NOW);
+  ok(fReset && fReset.status === 'reset' && fReset.willExhaust === false && fReset.leftMs === 0 && fReset.projectedUsedPct === 40,
+    'a reset time already past reads as reset, never as an alarm', fReset);
+  const fIdle = forecastPool({ used: 0, limit: 100, resetAt: F_NOW + HR }, 'fiveHour', F_NOW);
+  ok(fIdle && fIdle.status === 'idle' && fIdle.projectedUsedPct === 0 && fIdle.leftMs === HR && fIdle.exhaustInMs === null,
+    'an untouched window is idle', fIdle);
+  // 20% burned over the first 2h of a 5h window -> 10%/h -> 50% at reset
+  const fOk = forecastPool({ used: 20, limit: 100, resetAt: F_NOW + 3 * HR }, 'fiveHour', F_NOW);
+  ok(fOk && fOk.status === 'ok' && fOk.projectedUsedPct === 50 && fOk.willExhaust === false && fOk.exhaustInMs === null,
+    'steady pace that fits the window is ok with the projected reset-time usage', fOk);
+  // 70% over 4h -> 17.5%/h -> 87.5% at reset: tight, not exhaust
+  const fTight = forecastPool({ used: 70, limit: 100, resetAt: F_NOW + HR }, 'fiveHour', F_NOW);
+  ok(fTight && fTight.status === 'tight' && fTight.projectedUsedPct === 87.5 && fTight.willExhaust === false,
+    'pace crossing the 80% line before reset is tight', fTight);
+  // 50% over 2h -> 25%/h -> empty in 2h with 3h left
+  const fExh = forecastPool({ used: 50, limit: 100, resetAt: F_NOW + 3 * HR }, 'fiveHour', F_NOW);
+  ok(fExh && fExh.status === 'exhaust' && fExh.willExhaust === true && fExh.exhaustInMs === 2 * HR && fExh.projectedUsedPct === 125,
+    'a pace that empties the pool before reset reports when', fExh);
+  // 5 minutes into the window: elapsed is floored at 15min (120%/h, not 360%/h)
+  const fEarly = forecastPool({ used: 30, limit: 100, resetAt: F_NOW + (4 * HR + 55 * 60_000) }, 'fiveHour', F_NOW);
+  ok(fEarly && fEarly.status === 'exhaust' && fEarly.exhaustInMs === 2_100_000 && fEarly.projectedUsedPct === 620,
+    'early-window burn rate is floored so one request cannot read as infinite', fEarly);
+  // weekly, exactly at its 2h floor: 4% used cannot alarm, 5% can
+  const fGuard = forecastPool({ used: 4, limit: 100, resetAt: F_NOW + 166 * HR }, 'weekly', F_NOW);
+  const fAlarm = forecastPool({ used: 5, limit: 100, resetAt: F_NOW + 166 * HR }, 'weekly', F_NOW);
+  ok(fGuard && fGuard.status === 'tight' && fGuard.willExhaust === false && fGuard.projectedUsedPct === 336 &&
+     fAlarm && fAlarm.status === 'exhaust' && fAlarm.willExhaust === true,
+    'below 5% used a straight line is capped at tight; from 5% it may alarm', { fGuard, fAlarm });
+  const fEmpty = forecastPool({ used: 120, limit: 100, resetAt: F_NOW + HR }, 'weekly', F_NOW);
+  ok(fEmpty && fEmpty.status === 'exhaust' && fEmpty.exhaustInMs === 0 && fEmpty.willExhaust === true && fEmpty.projectedUsedPct > 120,
+    'an already-empty (or over) pool is a fact, independent of the guard', fEmpty);
+  // mcp pool carries its reset as refreshAt; 30% over 12h of a 24h window -> 60% at refresh
+  const fMcp = forecastPool({ used: 30, limit: 100, refreshAt: F_NOW + 12 * HR }, 'mcp', F_NOW);
+  ok(fMcp && fMcp.status === 'ok' && fMcp.projectedUsedPct === 60 && fMcp.exhaustInMs === null,
+    'mcp pool reads refreshAt and a 24h window', fMcp);
+  const quotaIn = {
+    fiveHour: { used: 20, limit: 100, resetAt: F_NOW + 3 * HR },
+    weekly: { used: 10, limit: 100, resetAt: F_NOW + 24 * HR },
+    mcp: { used: 1, limit: 10, refreshAt: F_NOW + HR },
+    limitType: 'CREDIT_LIMIT',
+    errors: { mcp: 'x' },
+  };
+  const quotaOut = withQuotaForecast(quotaIn, F_NOW);
+  ok(quotaOut !== quotaIn && !('forecast' in quotaIn.fiveHour) && !('forecast' in quotaIn.mcp) &&
+     quotaOut.fiveHour.forecast.status === 'ok' && quotaOut.fiveHour.forecast.projectedUsedPct === 50 &&
+     quotaOut.weekly.forecast.status === 'ok' && quotaOut.mcp.forecast &&
+     quotaOut.limitType === 'CREDIT_LIMIT' && quotaOut.errors.mcp === 'x' && quotaOut.fiveHour.used === 20,
+    'withQuotaForecast decorates every pool without touching the cached poll result', quotaOut);
+  ok(withQuotaForecast(null, F_NOW) === null && withQuotaForecast(undefined, F_NOW) === null &&
+     withQuotaForecast({ errors: { monitor: 'HTTP 401' } }, F_NOW).errors.monitor === 'HTTP 401',
+    'withQuotaForecast passes through null / error-only snapshots');
+  const fDefaultNow = forecastPool({ used: 20, limit: 100, resetAt: F_NOW + 3 * HR }, 'fiveHour');
+  ok(fDefaultNow && fDefaultNow.status === 'ok' && fDefaultNow.projectedUsedPct === 50,
+    'forecastPool without an explicit clock uses the data-plane now()', fDefaultNow);
+
+  /* ---- 17. Today's usage: main / subagent split -------------------------- */
+  console.log("17. Today's usage main / subagent split:");
+  resetDataPlaneForTest();
+  fakeNow = new Date(2026, 11, 3, 12, 0, 0).getTime(); // local noon: rows below are all "today"
+  const T17 = fakeNow;
+  insertUsage({ id: 'u17_main', session_id: 's_u17', started_at: T17 - 60_000, completed_at: T17 - 59_000, input_tokens: 1000, output_tokens: 100 });
+  insertUsage({ id: 'u17_sub', session_id: 's_u17_kid', query_source: 'subagent', started_at: T17 - 50_000, completed_at: T17 - 49_000, input_tokens: 5000, output_tokens: 500 });
+  insertUsage({ id: 'u17_suberr', session_id: 's_u17_kid', query_source: 'subagent', status: 'error', started_at: T17 - 40_000, completed_at: T17 - 39_500, input_tokens: 7000, output_tokens: 700 });
+  insertUsage({ id: 'u17_title', session_id: 's_u17', query_source: 'session_title', started_at: T17 - 30_000, completed_at: T17 - 29_500, input_tokens: 235, output_tokens: 12 });
+  const u17 = fetchUsage();
+  ok(u17.requests === 3 && u17.tokensIn === 6235 && u17.tokensOut === 612 &&
+     u17.subagentRequests === 1 && u17.subagentTokensIn === 5000 && u17.subagentTokensOut === 500,
+    "today's totals gain a subagent split over the same scan (error rows excluded)", u17);
+  ok(u17.models.length === 1 && u17.models[0].subagentOutput === 500 && u17.models[0].count === 3,
+    'per-model breakdown carries subagentOutput', u17.models);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

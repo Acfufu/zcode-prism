@@ -32,6 +32,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 5. **战略备忘预案（Phase 4：ZCode 4.0 原生扩展壳 Spike）**：已拍板延后（[docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) §Phase 4），仅当官方释放封堵 `--remote-debugging-port=0` 信号或需要零 CDP 只读入口时再立项。
 6. **上游对齐与观察窗**：持续关注 ZCode 更新是否改动 `DevToolsActivePort` / renderer 路径 / `v4-composer` / `diffs-container` / `composer-model-panel`；优雅降级 3 连败挂起路径上线后至今零触发。
 7. **`zai` 账号家族活体实证**（`v0.13.0` 遗留，待外部账号）：`REGION_FAMILIES` 的 `zai` 腿（`https://z.ai`）目前由桩断言覆盖，拿到首个 entitled `zai` 账号后用 `ZPRISM_REGION=zai` 单腿实测，失败由 401/403 指纹冻结 fail-closed 兜底。
+8. **子代理遥测展示（C 案悬浮明细卡）**（2026-12-03 已拍板，渲染层未实现）：数据面已就绪（`fetchSpeed()` 子代理汇总 / 前 16 明细 / 蜂群极值、`forecastPool()` 配额耗尽预测、今日用量主/子拆分；当日尚未提交），按 [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md) §5 落地；明细卡走新模块 `08d`，不塞进已 1088 行的 `08b-vial-pop.js`。
 
 ## 开放技术债
 
@@ -52,6 +53,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 | [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md) | 用户 `custom.css` 稳定选择器、语义变量与配方 |
 | [docs/resource-usage-audit.md](docs/resource-usage-audit.md) | 资源占用审计与 `v0.13.1` 五项优化前后实测对照 |
 | [docs/design-context-vial-session-following.md](docs/design-context-vial-session-following.md) | 上下文试管会话跟随设计方案 |
+| [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md) | 子代理遥测展示设计：C 案悬浮明细卡 + 配额耗尽预测 + 今日子代理小字（已拍板，数据面就绪、渲染层待实现） |
 | [docs/absorption-plan-agy-powertools.md](docs/absorption-plan-agy-powertools.md) | `agy-powertools` 净室吸收计划（Phase A–C + Q6 拆仓） |
 | [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) | `zcode-token-usage-statusbar` 净室吸收计划（Phase 1–3 + Phase 4 预案） |
 | [CHANGELOG.md](CHANGELOG.md) | 完整版本更新日志 |

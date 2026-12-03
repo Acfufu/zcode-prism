@@ -179,6 +179,17 @@
     '#zprism-vial-pop .zp-vc-link{all:unset;cursor:pointer;margin-top:4px;font-size:11px;font-weight:600;width:fit-content;' +
     'color:var(--color-brand,#2dd4bf)}' +
     '#zprism-vial-pop .zp-vc-link:hover{text-decoration:underline}' +
+    /* ---- quota forecast line + trend subagent 2-line summary ---- */
+    '#zprism-vial-pop .zp-vc-qfc{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-vial-pop .zp-vc-subsum{display:grid;gap:2px}' +
+    '#zprism-vial-pop .zp-vc-subline1{cursor:pointer}' +
+    '#zprism-vial-pop .zp-vc-subline1:hover .zp-val{color:var(--color-brand,#2dd4bf)}' +
+    '#zprism-vial-pop .zp-vc-subsum2{font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     /* ---- composer telemetry dock (in-toolbar left of native ring, fallback outside/above HUD) ---- */
     '#zprism-vial-dock{position:fixed;z-index:2147483646;display:none;align-items:center;gap:8px;height:26px;' +
     'font:12px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
@@ -668,6 +679,7 @@
     refs.quotaBox.style.display = vialPopTab === 'quota' ? 'grid' : 'none';
     refs.trendBox.style.display = vialPopTab === 'trend' ? 'grid' : 'none';
     if (vialPopTab !== 'quota') hideResetTip();
+    if (vialPopTab !== 'trend' && typeof subCardClose === 'function') subCardClose();
   }
 
   function buildVialPopSkeleton(pop) {
@@ -831,6 +843,7 @@
       if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
+    if (typeof subCardClose === 'function') subCardClose();
   }
 
   function vialHostCapFallback() {
@@ -997,13 +1010,33 @@
     var q = (d && d.quota) ? d.quota : null;
     var rst = (d && 'reset' in d) ? d.reset : resetData;
     var worstUsed = 0;
+    var anyExhaust = false;
     var qRows = [];
     var isRem = quotaMode === 'remaining';
+
+    function quotaForecastHtml(fc) {
+      if (!fc || !fc.status || fc.status === 'reset') return '';
+      var cls = 'zp-vc-qfc';
+      var txt = '';
+      if (fc.status === 'exhaust') {
+        cls += ' bad';
+        txt = uiT('quotaFcExhaustPrefix') + fmtDurHuman(fc.exhaustInMs) + uiT('quotaFcExhaustSuffix');
+      } else if (fc.status === 'tight' || fc.status === 'ok') {
+        if (fc.status === 'tight') cls += ' warn';
+        txt = uiT('quotaFcPacePrefix') + Math.round(Number(fc.projectedUsedPct) || 0) + uiT('quotaFcPaceSuffix');
+      } else if (fc.status === 'idle') {
+        txt = uiT('quotaFcIdle');
+      } else {
+        return '';
+      }
+      return '<div class="' + cls + '" data-zp-forecast="' + wbEsc(fc.status) + '">' + wbEsc(txt) + '</div>';
+    }
 
     function pushQuotaRow(labelHtml, item, kind) {
       if (!item) return;
       var st = quotaStats(item.used, item.limit);
       if (kind !== 'mcp' && st.usedPct > worstUsed) worstUsed = st.usedPct;
+      if (item.forecast && item.forecast.status === 'exhaust') anyExhaust = true;
       var barPct = isRem ? st.remPct : st.usedPct;
       var numTxt = barPct + '%';
       var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
@@ -1014,6 +1047,7 @@
           '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
           '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
           '<span class="zp-vc-qval">' + numTxt + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
+          quotaForecastHtml(item.forecast) +
         '</div>'
       );
     }
@@ -1036,7 +1070,7 @@
     if (q && qRows.length) {
       r.badge.style.display = '';
       r.badge.classList.remove('mid', 'bad');
-      if (worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
+      if (anyExhaust || worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
       else if (worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }
       else { r.badge.textContent = uiT('vialBadgeOk'); }
     } else {
@@ -1046,7 +1080,7 @@
     /* trend tab: speed rows + Bezier sparkline + console link */
     var tHtml = [];
     var sparkSpec = null;
-    if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
+    if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentCount > 0 || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
       if (sp.sampleCount > 0 && sp.sessionAvgTps != null) {
         var avgT = fmtTps(sp.sessionAvgTps);
         if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
@@ -1056,9 +1090,9 @@
         if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
         if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
       }
-      if (sp.subagentTokens > 0) {
-        var dotHtml = sp.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
-        tHtml.push('<div class="zp-vc-trow" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(sp.subagentTokens) + '</span></div>');
+      if (typeof subSummaryHtml === 'function') {
+        var subHtml = subSummaryHtml(sp);
+        if (subHtml) tHtml.push(subHtml);
       }
       sparkSpec = vialSparkSpec(sp);
       if (sparkSpec) tHtml.push(sparkSpec.html);
@@ -1069,6 +1103,8 @@
     r.trendBox.innerHTML = tHtml.join('');
 
     if (sparkSpec) vialWireSpark(r.trendBox, sparkSpec);
+    if (typeof subWireTrigger === 'function') subWireTrigger(r.trendBox);
+    if (typeof subCardRefreshIfOpen === 'function') subCardRefreshIfOpen();
     var usageBtn = r.trendBox.querySelector('#zp-v-usage');
     if (usageBtn) {
       usageBtn.addEventListener('click', function (e) {

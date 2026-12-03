@@ -4,7 +4,10 @@
 //        with mtime hot-reload and per-source 401/403 fingerprint freeze.
 // usage / context / speed: read-only sqlite queries over db.sqlite with idle
 //        handle release (60s), WAL mtime stamp detection, and a composite
-//        (rowid, count, completed_at) watermark caching.
+//        (rowid, count, completed_at) watermark caching. Speed carries a
+//        per-subagent rollup (heaviest N by tokens: turns, speed, TTFT, fill).
+// quota forecast: straight-line depletion per pool, recomputed by the daemon
+//        on every push from the cached counters (pure, no extra requests).
 // All functions return plain snapshots; failures are returned, never thrown.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
@@ -37,6 +40,12 @@ const WATERMARK_LOOKBACK_ROWS = 2000;
 const WATERMARK_FULL_RECONCILE_MS = 60_000;
 const PROVIDER_SLOPE_TTL_MS = 10 * 60_000;
 const SUBAGENT_IN_CHUNK = 500;
+const SUBAGENT_DETAIL_MAX = 16; // per-agent rows kept in the snapshot: heaviest by tokens
+const SUBAGENT_ROW_WINDOW = 200; // latest completed turns speed-sampled per listed agent
+const SUBAGENT_TITLE_MAX = 120; // chars; a subagent title is the task prompt it was handed
+const SUBAGENT_TYPES_MAX = 5;
+const POOL_FORECAST_ALARM_MIN_USED = 0.05; // less usage than this is noise, not a trend
+const POOL_FORECAST_TIGHT_USED = 0.8; // same line as the vial's 80% mark
 
 function v2ConfigPath() {
   return process.env.ZPRISM_V2_CONFIG || DEFAULT_V2_CONFIG;
@@ -74,6 +83,7 @@ const _stats = {
   resetCacheHits: 0,
   watermarkFastReads: 0,
   watermarkFullScans: 0,
+  subagentDetailErrors: 0, // a host SQLite that rejects the detail window loses only the list
 };
 export function getDataPlaneStats() {
   return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()] };
@@ -235,6 +245,67 @@ export async function fetchQuota() {
   if (settled[1].status === 'fulfilled') out.mcp = settled[1].value;
   else errors.mcp = String(settled[1].reason?.message || settled[1].reason);
   if (Object.keys(errors).length) out.errors = errors;
+  return out;
+}
+
+/* ---- quota: straight-line depletion forecast -------------------------- */
+
+/* Window length per pool plus the elapsed floor that keeps a fresh window's
+ * first request from reading as an infinite burn rate. */
+const POOL_FORECAST = {
+  fiveHour: { spanMs: 5 * 3600_000, minElapsedMs: 15 * 60_000 },
+  weekly: { spanMs: 7 * 24 * 3600_000, minElapsedMs: 2 * 3600_000 },
+  mcp: { spanMs: 24 * 3600_000, minElapsedMs: 60 * 60_000 },
+};
+
+/* Straight-line read on one quota pool: assume the window keeps burning at its
+ * average rate so far and report where that lands at reset. Fail-quiet by
+ * design — thin data can only cost an alarm, never raise one: null when the
+ * pool has no usable limit or reset time, and no `exhaust` below
+ * POOL_FORECAST_ALARM_MIN_USED (already-empty pools stay a fact, not a guess). */
+export function forecastPool(pool, kind, tsMs = nowMs()) {
+  const span = POOL_FORECAST[kind];
+  const limit = Number(pool?.limit);
+  const used = Math.max(0, Number(pool?.used));
+  const resetAt = Number(pool?.resetAt ?? pool?.refreshAt);
+  if (!span || !(limit > 0) || !Number.isFinite(used) || !(resetAt > 0)) return null;
+  const leftMs = resetAt - tsMs;
+  const usedFrac = used / limit; // may exceed 1 on overage
+  const roundPct = (frac) => round1(frac * 100);
+  if (leftMs <= 0) {
+    return { status: 'reset', willExhaust: false, exhaustInMs: null, projectedUsedPct: roundPct(Math.min(1, usedFrac)), leftMs: 0 };
+  }
+  if (used <= 0) {
+    return { status: 'idle', willExhaust: false, exhaustInMs: null, projectedUsedPct: 0, leftMs };
+  }
+  const elapsedMs = Math.min(span.spanMs, Math.max(0, tsMs - (resetAt - span.spanMs)));
+  const burnPerMs = used / Math.max(elapsedMs, span.minElapsedMs);
+  const projectedFrac = usedFrac + (burnPerMs * leftMs) / limit;
+  const msToEmpty = (limit - used) / burnPerMs;
+  let status = 'ok';
+  let exhaustInMs = null;
+  if (used >= limit) {
+    status = 'exhaust';
+    exhaustInMs = 0;
+  } else if (msToEmpty < leftMs && usedFrac >= POOL_FORECAST_ALARM_MIN_USED) {
+    status = 'exhaust';
+    exhaustInMs = Math.round(msToEmpty);
+  } else if (projectedFrac >= POOL_FORECAST_TIGHT_USED) {
+    status = 'tight';
+  }
+  return { status, willExhaust: exhaustInMs !== null, exhaustInMs, projectedUsedPct: roundPct(projectedFrac), leftMs };
+}
+
+/* Push-time view of a cached quota snapshot with a fresh forecast on every
+ * pool. The 5-min poll result is never mutated, so it stays comparable across
+ * pushes; the forecast itself ages in seconds, not in poll intervals. */
+export function withQuotaForecast(quota, tsMs = nowMs()) {
+  if (!quota || typeof quota !== 'object') return quota ?? null;
+  const out = { ...quota };
+  for (const kind of Object.keys(POOL_FORECAST)) {
+    const pool = quota[kind];
+    if (pool && typeof pool === 'object') out[kind] = { ...pool, forecast: forecastPool(pool, kind, tsMs) };
+  }
   return out;
 }
 
@@ -1103,18 +1174,25 @@ function fetchUsageQuery(opts = null) {
     _stats.usageCacheHits++;
     return { ..._usageCache.value, models: _usageCache.value.models.map((m) => ({ ...m })) };
   }
+  // Subagent requests live in child sessions tagged query_source = 'subagent'
+  // (verified live 2026-12-03: 35,720 rows, zero exceptions), so the split is
+  // a conditional sum over the same scan — no second pass.
   const totals = db.prepare(
     `SELECT COUNT(*) AS requests,
             COALESCE(SUM(input_tokens),0) AS tokensIn,
             COALESCE(SUM(output_tokens),0) AS tokensOut,
             COALESCE(SUM(cache_read_input_tokens),0) AS cacheRead,
-            COALESCE(SUM(cache_creation_input_tokens),0) AS cacheWrite
+            COALESCE(SUM(cache_creation_input_tokens),0) AS cacheWrite,
+            COUNT(CASE WHEN query_source = 'subagent' THEN 1 END) AS subagentRequests,
+            COALESCE(SUM(CASE WHEN query_source = 'subagent' THEN input_tokens END),0) AS subagentTokensIn,
+            COALESCE(SUM(CASE WHEN query_source = 'subagent' THEN output_tokens END),0) AS subagentTokensOut
        FROM model_usage
       WHERE started_at >= ? AND status = 'completed'`,
   ).get(since);
   const models = db.prepare(
     `SELECT model_id AS model, COUNT(*) AS count,
-            COALESCE(SUM(output_tokens),0) AS output
+            COALESCE(SUM(output_tokens),0) AS output,
+            COALESCE(SUM(CASE WHEN query_source = 'subagent' THEN output_tokens END),0) AS subagentOutput
        FROM model_usage
       WHERE started_at >= ? AND status = 'completed'
       GROUP BY model_id ORDER BY output DESC LIMIT 5`,
@@ -1128,6 +1206,26 @@ function fetchUsageQuery(opts = null) {
 
 let _speedCache = null; // { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount }
 let _providerSlopeCache = { dbPath: null, map: new Map() }; // providerId -> { immediate, settled, watermark, at }
+/* PRAGMA table_info per open connection: offline fixtures and older hosts may
+ * lack session.title / model_usage.agent, so those columns are read only when
+ * present. Keyed by the connection — a reopen after a host schema upgrade
+ * sees the new columns. */
+const _columnCache = new WeakMap();
+
+function tableColumns(db, table) {
+  let tables = _columnCache.get(db);
+  if (!tables) _columnCache.set(db, (tables = new Map()));
+  let cols = tables.get(table);
+  if (!cols) {
+    try {
+      cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    } catch {
+      cols = new Set();
+    }
+    tables.set(table, cols);
+  }
+  return cols;
+}
 
 function round1(n) {
   return Math.round(n * 10) / 10;
@@ -1221,6 +1319,14 @@ function emptySpeedSnapshot(sessionId = null) {
     sampleCount: 0,
     subagentTokens: 0,
     subagentActive: false,
+    ownTokens: 0,
+    subagentCount: 0,
+    subagentAvgTps: null,
+    subagentsTruncated: false,
+    subagentTypes: [],
+    subagents: [],
+    subPeakTps: null,
+    subCtxMaxPct: null,
   };
 }
 
@@ -1229,6 +1335,8 @@ function cloneSpeedValue(v, subagentActive) {
     ...v,
     recent: v.recent.map((pt) => ({ ...pt })),
     cacheAnomaly: v.cacheAnomaly ? { ...v.cacheAnomaly } : null,
+    subagentTypes: v.subagentTypes.map((t) => ({ ...t })),
+    subagents: v.subagents.map((a) => ({ ...a, ctx: a.ctx ? { ...a.ctx } : null })),
     subagentActive,
   };
 }
@@ -1305,6 +1413,258 @@ function detectCacheAnomaly(samples) {
   return null;
 }
 
+/* One completed request → speed sample, or null when it cannot be timed.
+ * Generation window: post-first-token when there is no reasoning; with
+ * reasoning, post-first-token only for providers whose first chunk lands
+ * before reasoning ends (OLS-detected), else the full started→completed span.
+ * Buffered tail-flush bursts widen to the full request so a provider dumping
+ * 500 tokens in 100ms cannot fake a multi-thousand TPS spike. Shared by the
+ * main-session pass and the per-subagent pass: both report the same number. */
+function speedSampleFromRow(r, db, dbPath, watermark) {
+  const out = Number(r.outputTokens || 0);
+  if (out <= 0 || r.completedAt == null) return null;
+  const completedAt = Number(r.completedAt);
+  const startedAt = r.startedAt != null ? Number(r.startedAt) : null;
+  const firstTokenAt = r.firstTokenAt != null ? Number(r.firstTokenAt) : null;
+  const reasoning = Number(r.reasoningTokens || 0);
+  let genMs = null;
+  if (reasoning <= 0) {
+    if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
+  } else if (providerFirstChunkImmediate(db, r.providerId, dbPath, watermark)) {
+    if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
+  } else if (startedAt != null) {
+    genMs = completedAt - startedAt;
+  }
+  if (genMs == null || !Number.isFinite(genMs) || genMs < 0) return null;
+  const fullMs = startedAt != null ? completedAt - startedAt : null;
+  if (fullMs != null && isBufferedTailFlush(genMs, fullMs, out)) genMs = fullMs;
+  if (genMs < SPEED_MIN_GEN_MS || genMs >= SPEED_MAX_GEN_MS) return null;
+  let ttftMs = null;
+  if (r.ttftMs != null && Number.isFinite(Number(r.ttftMs)) && Number(r.ttftMs) >= 0) {
+    ttftMs = Math.round(Number(r.ttftMs));
+  } else if (firstTokenAt != null && startedAt != null && firstTokenAt >= startedAt) {
+    ttftMs = Math.round(firstTokenAt - startedAt);
+  }
+  return {
+    out,
+    genMs,
+    ttftMs,
+    tps: round1(out / (genMs / 1000)),
+    startedAt,
+    completedAt,
+    modelId: typeof r.modelId === 'string' ? r.modelId : '',
+    inputTokens: Number(r.inputTokens || 0),
+    cacheRead: Number(r.cacheRead || 0),
+  };
+}
+
+function emptySubagentRollup() {
+  return { tokens: 0, lastAt: null, runningCount: 0, count: 0, avgTps: null, peakTps: null, ctxMaxPct: null, truncated: false, types: [], agents: [] };
+}
+
+/* Host values are namespaced (`zcode-Explore`, `zcode-documents:visual-judge`):
+ * the product namespace is noise in a chip, a plugin namespace is not. */
+function agentLabel(value) {
+  return String(value || '').replace(/^zcode-/, '');
+}
+
+/* Per-subagent rollup over every descendant session, same token accounting as
+ * the historical single total (completed input + output; input already
+ * includes cache read/creation and output already includes reasoning, so
+ * neither is added twice — verified live 2026-12-01).
+ *
+ * Two-step lookup, so a swarm of any size costs a bounded amount:
+ *   1. index — one GROUP BY row per (session, agent type), any status:
+ *      turns / tokens / last activity / in-flight requests. Always computed.
+ *   2. detail — only for the SUBAGENT_DETAIL_MAX heaviest sessions: the
+ *      latest SUBAGENT_ROW_WINDOW completed rows feed the same speed sampler
+ *      as the main session, plus one latest fill row for context. On failure
+ *      (e.g. a host SQLite without window functions) the index still stands
+ *      and the list is simply empty. */
+function subagentRollup(db, dbPath, watermark, kids) {
+  const out = emptySubagentRollup();
+  if (!kids.length) return out;
+  const hasAgent = tableColumns(db, 'model_usage').has('agent');
+  const agentExpr = hasAgent ? `COALESCE(agent, '')` : `''`;
+  const index = new Map();
+  for (let i = 0; i < kids.length; i += SUBAGENT_IN_CHUNK) {
+    const chunk = kids.slice(i, i + SUBAGENT_IN_CHUNK);
+    const marks = chunk.map(() => '?').join(',');
+    const groups = db.prepare(
+      `SELECT session_id AS sessionId, ${agentExpr} AS agent,
+              COUNT(*) AS rows,
+              COUNT(CASE WHEN status = 'completed' THEN 1 END) AS turns,
+              COALESCE(SUM(CASE WHEN status = 'completed'
+                                THEN COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)
+                                ELSE 0 END), 0) AS tokens,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN COALESCE(input_tokens, 0) ELSE 0 END), 0) AS inputTokens,
+              COALESCE(SUM(CASE WHEN status = 'completed' THEN COALESCE(output_tokens, 0) ELSE 0 END), 0) AS outputTokens,
+              MAX(COALESCE(completed_at, started_at)) AS lastAt,
+              SUM(CASE WHEN status NOT IN ('completed', 'error', 'cancelled') THEN 1 ELSE 0 END) AS runningCount
+         FROM model_usage
+        WHERE session_id IN (${marks})
+        GROUP BY session_id${hasAgent ? `, ${agentExpr}` : ''}`,
+    ).all(...chunk);
+    for (const g of groups) {
+      let e = index.get(g.sessionId);
+      if (!e) {
+        e = { sessionId: g.sessionId, agent: '', agentTokens: -1, agentRows: -1, turns: 0, tokens: 0, inputTokens: 0, outputTokens: 0, lastAt: null, running: 0 };
+        index.set(g.sessionId, e);
+      }
+      e.turns += Number(g.turns || 0);
+      e.tokens += Number(g.tokens || 0);
+      e.inputTokens += Number(g.inputTokens || 0);
+      e.outputTokens += Number(g.outputTokens || 0);
+      e.running += Number(g.runningCount || 0);
+      if (g.lastAt != null) {
+        const at = Number(g.lastAt);
+        if (e.lastAt == null || at > e.lastAt) e.lastAt = at;
+      }
+      // one session is one agent in practice; if it ever spans types the one
+      // that consumed the most labels it (an untagged in-flight row is 0)
+      const gTokens = Number(g.tokens || 0);
+      const gRows = Number(g.rows || 0);
+      if (gTokens > e.agentTokens || (gTokens === e.agentTokens && gRows > e.agentRows)) {
+        e.agentTokens = gTokens;
+        e.agentRows = gRows;
+        e.agent = agentLabel(g.agent);
+      }
+    }
+  }
+  // heaviest first; ties break on recency then id so the list never
+  // reshuffles between recomputes
+  const ranked = [...index.values()].sort(
+    (a, b) => b.tokens - a.tokens || (b.lastAt || 0) - (a.lastAt || 0) || (a.sessionId < b.sessionId ? -1 : 1),
+  );
+  out.count = ranked.length;
+  for (const e of ranked) {
+    out.tokens += e.tokens;
+    out.runningCount += e.running;
+    if (e.lastAt != null && (out.lastAt == null || e.lastAt > out.lastAt)) out.lastAt = e.lastAt;
+  }
+  const types = new Map();
+  for (const e of ranked) {
+    let t = types.get(e.agent);
+    if (!t) types.set(e.agent, (t = { agent: e.agent, count: 0, tokens: 0 }));
+    t.count++;
+    t.tokens += e.tokens;
+  }
+  out.types = [...types.values()]
+    .sort((a, b) => b.tokens - a.tokens || (a.agent < b.agent ? -1 : 1))
+    .slice(0, SUBAGENT_TYPES_MAX);
+
+  const detail = ranked.slice(0, SUBAGENT_DETAIL_MAX);
+  out.truncated = ranked.length > detail.length;
+  if (!detail.length) return out;
+  const ids = detail.map((e) => e.sessionId);
+  try {
+    const d = subagentDetail(db, dbPath, watermark, ids, detail);
+    out.agents = d.agents;
+    if (d.totalGenMs > 0) out.avgTps = round1(d.totalOut / (d.totalGenMs / 1000));
+    // swarm extremes cover the listed agents only: both track tokens consumed
+    // (a full context is paid for again on every turn), so the heaviest hold them
+    for (const a of d.agents) {
+      if (a.peakTps != null && (out.peakTps == null || a.peakTps > out.peakTps)) out.peakTps = a.peakTps;
+      if (a.ctx && a.ctx.usedPct > (out.ctxMaxPct ?? 0)) out.ctxMaxPct = a.ctx.usedPct;
+    }
+  } catch {
+    // the index above still stands; only the per-agent list is lost — counted,
+    // never silent
+    _stats.subagentDetailErrors++;
+  }
+  return out;
+}
+
+function subagentDetail(db, dbPath, watermark, ids, detail) {
+  const marks = ids.map(() => '?').join(',');
+  const fillSrc = `status = 'completed' AND (query_source IN ('subagent', 'main_turn', 'compact') OR query_source IS NULL OR query_source = '')`;
+  const latest = `ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY started_at DESC, rowid DESC)`;
+  const rows = db.prepare(
+    `SELECT sessionId, querySource, providerId, modelId, startedAt, firstTokenAt, completedAt, ttftMs,
+            inputTokens, outputTokens, reasoningTokens, cacheRead, rowIdx
+       FROM (
+         SELECT session_id AS sessionId, query_source AS querySource, provider_id AS providerId,
+                model_id AS modelId, started_at AS startedAt, first_token_at AS firstTokenAt,
+                completed_at AS completedAt, time_to_first_token_ms AS ttftMs,
+                input_tokens AS inputTokens, output_tokens AS outputTokens,
+                reasoning_tokens AS reasoningTokens, cache_read_input_tokens AS cacheRead,
+                rowid AS rowIdx, ${latest} AS rn
+           FROM model_usage
+          WHERE session_id IN (${marks}) AND ${fillSrc}
+       )
+      WHERE rn <= ?
+      ORDER BY sessionId ASC, rowIdx ASC`,
+  ).all(...ids, SUBAGENT_ROW_WINDOW);
+  const fills = new Map();
+  for (const f of db.prepare(
+    `SELECT sessionId, modelId, querySource, inputTokens, outputTokens
+       FROM (
+         SELECT session_id AS sessionId, model_id AS modelId, query_source AS querySource,
+                input_tokens AS inputTokens, output_tokens AS outputTokens, ${latest} AS rn
+           FROM model_usage
+          WHERE session_id IN (${marks}) AND ${fillSrc}
+       )
+      WHERE rn = 1`,
+  ).all(...ids)) {
+    fills.set(f.sessionId, f);
+  }
+  const titles = new Map();
+  if (tableColumns(db, 'session').has('title')) {
+    for (const t of db.prepare(`SELECT id, title FROM session WHERE id IN (${marks})`).all(...ids)) {
+      titles.set(t.id, t.title);
+    }
+  }
+  const bySession = new Map(detail.map((e) => [e.sessionId, []]));
+  for (const r of rows) bySession.get(r.sessionId)?.push(r);
+
+  const agents = [];
+  let totalOut = 0;
+  let totalGenMs = 0;
+  for (const e of detail) {
+    const samples = [];
+    for (const r of bySession.get(e.sessionId)) {
+      if (r.querySource === 'compact') continue;
+      const s = speedSampleFromRow(r, db, dbPath, watermark);
+      if (s) samples.push(s);
+    }
+    let tOut = 0;
+    let tGen = 0;
+    for (const s of samples) {
+      tOut += s.out;
+      tGen += s.genMs;
+    }
+    totalOut += tOut;
+    totalGenMs += tGen;
+    const last = samples.length ? samples[samples.length - 1] : null;
+    // context fill mirrors fetchContext: the latest completed own request's
+    // input + output. A compact row newer than every turn means the fill is
+    // unknowable until the next turn.
+    const f = fills.get(e.sessionId);
+    const compacted = f?.querySource === 'compact';
+    const capacity = capacityFor(f?.modelId || '');
+    const ctxTokens = f && !compacted ? Number(f.inputTokens || 0) + Number(f.outputTokens || 0) : 0;
+    agents.push({
+      sessionId: e.sessionId,
+      title: titles.has(e.sessionId) ? String(titles.get(e.sessionId) || '').slice(0, SUBAGENT_TITLE_MAX) : '',
+      agent: e.agent,
+      turns: e.turns,
+      tokens: e.tokens,
+      inputTokens: e.inputTokens,
+      outputTokens: e.outputTokens,
+      avgTps: tGen > 0 ? round1(tOut / (tGen / 1000)) : null,
+      lastTps: last ? last.tps : null,
+      peakTps: computeRobustPeakTps(samples),
+      lastTtftMs: last ? last.ttftMs : null,
+      lastAt: e.lastAt,
+      running: e.running > 0,
+      ctx: f
+        ? { tokens: ctxTokens, capacity, usedPct: capacity > 0 ? round1((ctxTokens / capacity) * 100) : 0, compacted }
+        : null,
+    });
+  }
+  return { agents, totalOut, totalGenMs };
+}
+
 export function fetchSpeed(sessionId = null, opts = null) {
   try {
     return fetchSpeedQuery(sessionId, opts);
@@ -1358,59 +1718,24 @@ function fetchSpeedQuery(sessionId, opts = null) {
 
   let totalOut = 0;
   let totalGenMs = 0;
+  let ownTokens = 0;
   let compactEpoch = 0;
   const samples = [];
 
   for (const r of rows) {
+    // own consumption counts every completed own request, timed or not
+    ownTokens += Number(r.inputTokens || 0) + Number(r.outputTokens || 0);
     if (r.querySource === 'compact') {
       compactEpoch++;
       continue;
     }
-    const out = Number(r.outputTokens || 0);
-    if (out <= 0 || r.completedAt == null) continue;
-    const completedAt = Number(r.completedAt);
-    const startedAt = r.startedAt != null ? Number(r.startedAt) : null;
-    const firstTokenAt = r.firstTokenAt != null ? Number(r.firstTokenAt) : null;
-    const reasoning = Number(r.reasoningTokens || 0);
-    let genMs = null;
-    if (reasoning <= 0) {
-      if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
-    } else if (providerFirstChunkImmediate(db, r.providerId, dbPath, watermark)) {
-      if (firstTokenAt != null) genMs = completedAt - firstTokenAt;
-    } else if (startedAt != null) {
-      genMs = completedAt - startedAt;
-    }
-    if (genMs == null || !Number.isFinite(genMs) || genMs < 0) {
-      continue;
-    }
-    const fullMs = startedAt != null ? completedAt - startedAt : null;
-    if (fullMs != null && isBufferedTailFlush(genMs, fullMs, out)) {
-      genMs = fullMs;
-    }
-    if (genMs < SPEED_MIN_GEN_MS || genMs >= SPEED_MAX_GEN_MS) {
-      continue;
-    }
-    let ttftMs = null;
-    if (r.ttftMs != null && Number.isFinite(Number(r.ttftMs)) && Number(r.ttftMs) >= 0) {
-      ttftMs = Math.round(Number(r.ttftMs));
-    } else if (firstTokenAt != null && startedAt != null && firstTokenAt >= startedAt) {
-      ttftMs = Math.round(firstTokenAt - startedAt);
-    }
-    totalOut += out;
-    totalGenMs += genMs;
-    samples.push({
-      idx: samples.length + 1,
-      out,
-      genMs,
-      ttftMs,
-      tps: round1(out / (genMs / 1000)),
-      startedAt,
-      completedAt,
-      modelId: typeof r.modelId === 'string' ? r.modelId : '',
-      inputTokens: Number(r.inputTokens || 0),
-      cacheRead: Number(r.cacheRead || 0),
-      compactEpoch,
-    });
+    const s = speedSampleFromRow(r, db, dbPath, watermark);
+    if (!s) continue;
+    s.idx = samples.length + 1;
+    s.compactEpoch = compactEpoch;
+    totalOut += s.out;
+    totalGenMs += s.genMs;
+    samples.push(s);
   }
 
   const sampleCount = samples.length;
@@ -1425,18 +1750,13 @@ function fetchSpeedQuery(sessionId, opts = null) {
   }));
   const cacheAnomaly = detectCacheAnomaly(samples);
 
-  let subagentTokens = 0;
-  let lastSubagentAt = null;
-  let runningCount = 0;
+  // Two-step lookup: resolve descendant session IDs first (~0.007ms when
+  // none), then query model_usage by session_id IN (...) so SQLite picks
+  // model_usage_session_turn_idx without scanning all 88K rows or requiring
+  // an INDEXED BY hint (portable across unindexed fixtures).
+  let kids = [];
   try {
-    // output_tokens already includes reasoning_tokens and input_tokens already
-    // includes cache_read/cache_creation (verified live 2026-12-01), so sum
-    // input_tokens + output_tokens without double counting.
-    // Two-step lookup: resolve descendant session IDs via session_parent_idx
-    // first (~0.007ms when none), then query model_usage by session_id IN (...)
-    // so SQLite picks model_usage_session_turn_idx without scanning all 88K
-    // rows or requiring an INDEXED BY hint (portable across unindexed fixtures).
-    const kids = db.prepare(
+    kids = db.prepare(
       `WITH RECURSIVE kids(id) AS (
          SELECT id FROM session WHERE parent_id = ?
          UNION
@@ -1444,33 +1764,13 @@ function fetchSpeedQuery(sessionId, opts = null) {
        )
        SELECT id FROM kids`,
     ).all(sid).map((r) => r.id).filter(Boolean);
-    if (kids.length > 0) {
-      for (let i = 0; i < kids.length; i += SUBAGENT_IN_CHUNK) {
-        const chunk = kids.slice(i, i + SUBAGENT_IN_CHUNK);
-        const marks = chunk.map(() => '?').join(',');
-        const sub = db.prepare(
-          `SELECT COALESCE(SUM(CASE WHEN status = 'completed'
-                                    THEN COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)
-                                    ELSE 0 END), 0) AS totalTokens,
-                  MAX(COALESCE(completed_at, started_at)) AS lastAt,
-                  SUM(CASE WHEN status NOT IN ('completed', 'error', 'cancelled')
-                           THEN 1 ELSE 0 END) AS runningCount
-             FROM model_usage
-            WHERE session_id IN (${marks})`,
-        ).get(...chunk);
-        if (sub) {
-          subagentTokens += Number(sub.totalTokens || 0);
-          if (sub.lastAt != null) {
-            const at = Number(sub.lastAt);
-            if (lastSubagentAt == null || at > lastSubagentAt) lastSubagentAt = at;
-          }
-          runningCount += Number(sub.runningCount || 0);
-        }
-      }
-    }
   } catch { /* session table absent / schema drift */ }
+  let sub = emptySubagentRollup();
+  try {
+    sub = subagentRollup(db, dbPath, watermark, kids);
+  } catch { /* model_usage drift: totals stay at zero */ }
 
-  const subagentActive = computeSubagentActive(lastSubagentAt, runningCount, now);
+  const subagentActive = computeSubagentActive(sub.lastAt, sub.runningCount, now);
   const value = {
     sessionId: sid,
     sessionAvgTps: sampleCount > 0 ? round1(totalOut / (totalGenMs / 1000)) : null,
@@ -1480,9 +1780,17 @@ function fetchSpeedQuery(sessionId, opts = null) {
     recent,
     cacheAnomaly,
     sampleCount,
-    subagentTokens,
+    subagentTokens: sub.tokens,
     subagentActive,
+    ownTokens,
+    subagentCount: sub.count,
+    subagentAvgTps: sub.avgTps,
+    subagentsTruncated: sub.truncated,
+    subagentTypes: sub.types,
+    subagents: sub.agents,
+    subPeakTps: sub.peakTps,
+    subCtxMaxPct: sub.ctxMaxPct,
   };
-  _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt, runningCount };
+  _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt: sub.lastAt, runningCount: sub.runningCount };
   return cloneSpeedValue(value, subagentActive);
 }

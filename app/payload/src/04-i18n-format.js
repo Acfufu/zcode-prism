@@ -14,6 +14,41 @@
     if (ms == null || !isFinite(ms) || ms < 0) return null;
     return ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms) + 'ms';
   };
+  var fmtDurHuman = function (ms) {
+    if (ms == null || !isFinite(ms) || ms <= 0) return uiLang === 'zh' ? '不足 1 分钟' : '<1m';
+    var s = Math.round(ms / 1000);
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (uiLang === 'zh') {
+      if (d > 0) return d + ' 天 ' + h + ' 小时';
+      if (h > 0) return h + ' 小时 ' + m + ' 分';
+      if (m > 0) return m + ' 分钟';
+      return '不足 1 分钟';
+    }
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm';
+    return '<1m';
+  };
+  var fmtAgoHuman = function (ms) {
+    if (ms == null || !isFinite(ms) || ms < 0) return '–';
+    var s = Math.floor(ms / 1000);
+    if (uiLang === 'zh') {
+      if (s < 60) return s + ' 秒前';
+      var m = Math.floor(s / 60);
+      if (m < 60) return m + ' 分钟前';
+      var h = Math.floor(m / 60);
+      if (h < 24) return h + ' 小时前';
+      return Math.floor(h / 24) + ' 天前';
+    }
+    if (s < 60) return s + 's ago';
+    var me = Math.floor(s / 60);
+    if (me < 60) return me + 'm ago';
+    var he = Math.floor(me / 60);
+    if (he < 24) return he + 'h ago';
+    return Math.floor(he / 24) + 'd ago';
+  };
   /* ---- UI i18n & quota counter mode (v0.12.0) ------------------------- */
   var UI_I18N = {
     en: {
@@ -222,7 +257,35 @@
       resetNoExpiry: 'no expiry',
       resetAllCards: 'all cards',
       resetMoreSuffix: ' more',
-      resetNoExpiryCountSuffix: ' no expiry'
+      resetNoExpiryCountSuffix: ' no expiry',
+      quotaFcExhaustPrefix: 'exhausts in ~',
+      quotaFcExhaustSuffix: '',
+      quotaFcPacePrefix: 'at current pace, ~',
+      quotaFcPaceSuffix: '% by reset',
+      quotaFcIdle: 'no usage in this window',
+      hudSubToday: 'subagents ',
+      subCardTitle: 'SUBAGENTS',
+      subSortTokens: 'tokens',
+      subSortSpeed: 'speed',
+      subSortCtx: 'ctx',
+      subColType: 'type',
+      subColTask: 'task',
+      subColTurns: 'turns',
+      subColSpeed: 'speed',
+      subColTokens: 'tokens',
+      subColCtx: 'ctx',
+      subAvgLab: 'avg ',
+      subPeakLab: 'peak ',
+      subMaxCtxLab: 'max ctx ',
+      subTruncTip: ' · top 16 by tokens',
+      subTruncFootPrefix: 'top 16 by tokens / ',
+      subTruncFootSuffix: ' total',
+      subUnitCount: '',
+      subTipLast: 'last ',
+      subTipPeak: 'peak ',
+      subTipTtft: 'TTFT ',
+      subTipAgo: 'active ',
+      subAgentGeneral: 'general'
     },
     zh: {
       settingsTitle: '设置',
@@ -430,7 +493,35 @@
       resetNoExpiry: '无过期时间',
       resetAllCards: '全部重置卡',
       resetMoreSuffix: ' 张更多',
-      resetNoExpiryCountSuffix: ' 张无期限'
+      resetNoExpiryCountSuffix: ' 张无期限',
+      quotaFcExhaustPrefix: '约 ',
+      quotaFcExhaustSuffix: '后耗尽',
+      quotaFcPacePrefix: '按当前节奏，重置时约用到 ',
+      quotaFcPaceSuffix: '%',
+      quotaFcIdle: '本窗口暂无用量',
+      hudSubToday: '子代理 ',
+      subCardTitle: '子代理明细',
+      subSortTokens: 'token',
+      subSortSpeed: '速度',
+      subSortCtx: '水位',
+      subColType: '类型',
+      subColTask: '任务',
+      subColTurns: '轮数',
+      subColSpeed: '速度',
+      subColTokens: 'token',
+      subColCtx: '水位',
+      subAvgLab: '均速 ',
+      subPeakLab: '峰值 ',
+      subMaxCtxLab: '水位最高 ',
+      subTruncTip: ' · 列表按 token 取前 16',
+      subTruncFootPrefix: '按 token 显示前 16 / 共 ',
+      subTruncFootSuffix: '',
+      subUnitCount: ' 个',
+      subTipLast: '上轮 ',
+      subTipPeak: '稳健峰值 ',
+      subTipTtft: '首字 ',
+      subTipAgo: '最近活跃 ',
+      subAgentGeneral: '通用'
     }
   };
   var uiLang = 'en';

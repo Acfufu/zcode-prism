@@ -326,9 +326,14 @@
     }
     var u = d.usage;
     if (u) {
+      var subTodayTok = (Number(u.subagentTokensIn) || 0) + (Number(u.subagentTokensOut) || 0);
+      var subTodayHtml = subTodayTok > 0
+        ? '<div class="zp-sub" data-zp-subtoday="1">' + uiT('hudSubToday') + fmt(subTodayTok) + '</div>'
+        : '';
       html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowToday') + '</span><span class="zp-val">' +
         uiT('inTok') + fmt(u.tokensIn) + ' · ' + uiT('outTok') + fmt(u.tokensOut) + '</span></div>' +
-        '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div></div>');
+        '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div>' +
+        subTodayHtml + '</div>');
       if (u.models && u.models.length) {
         var tops = u.models.slice(0, 3).map(function (m) {
           return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
