@@ -593,20 +593,31 @@
 
   /* ---- mount / tick ------------------------------------------------------ */
 
+  function spUnmountCard() {
+    var card = document.getElementById('zprism-settings-card');
+    if (card) card.remove();
+  }
+
   /* tick body: mount when the host shows Settings → Appearance, sync when
-   * already mounted. React wipes our unmanaged node on section switches, so
-   * a missed mount is retried on the next tick (≤1 s). */
+   * already mounted, and actively unmount whenever the user switches to any
+   * other settings section or leaves Settings. React may reuse main > div.mx-auto
+   * across section switches and leave our unmanaged trailing card behind if we
+   * do not remove it explicitly. */
   function spMountAttempt() {
     if (zpStale()) return;
     var pg = document.querySelector(setCardPageSel);
-    if (!pg) return;
+    if (!pg) { spUnmountCard(); return; }
     var nav = pg.querySelector(setCardNavSel + '[aria-current="page"]');
-    if (!nav) return;
+    if (!nav) { spUnmountCard(); return; }
     var main = pg.querySelector('main');
-    if (!main) return;
+    if (!main) { spUnmountCard(); return; }
     var wrap = main.querySelector('div.mx-auto') || main.firstElementChild || main;
     var card = document.getElementById('zprism-settings-card');
-    if (card && wrap.contains(card)) { spSync(); return; }
+    if (card && wrap.contains(card)) {
+      if (card.parentNode === wrap && wrap.lastElementChild !== card) wrap.appendChild(card);
+      spSync();
+      return;
+    }
     if (card && !wrap.contains(card)) card.remove(); // stale placement
     spEnsureStyle();
     card = document.createElement('div');
@@ -664,8 +675,28 @@
     card.classList.add('zp-sc-flash');
   }
 
+  var spNavTimer = 0;
+
+  function spOnNavInteract(e) {
+    var t = e && e.target;
+    if (!t || !t.closest) return;
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+    if (!t.closest('[data-testid^="settings-section-nav-"],[data-testid="settings-back-button"]')) return;
+    spMountAttempt();
+    if (spNavTimer) clearTimeout(spNavTimer);
+    spNavTimer = setTimeout(function () {
+      spNavTimer = 0;
+      spMountAttempt();
+    }, 60);
+  }
+
   function settingsCardBuild() {
     zpAddInterval(spMountAttempt, SET_TICK_MS, { pauseWhenHidden: true });
+    zpAddListener(document, 'click', spOnNavInteract);
+    zpAddListener(document, 'keydown', spOnNavInteract);
+    zpAddDisposer(function () {
+      if (spNavTimer) { clearTimeout(spNavTimer); spNavTimer = 0; }
+    });
     spMountAttempt();
   }
 

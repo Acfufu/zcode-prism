@@ -681,6 +681,58 @@ try {
     await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
   }
 
+  /* ---- 10. section switch unmounts card when wrapper is reused ---------- */
+  console.log('10. section switch (reused div.mx-auto unmounts on General, remounts on Appearance):');
+  {
+    // Simulate host React reusing main > div.mx-auto across section switches:
+    // clicking nav moves aria-current="page" without wiping the unmanaged card.
+    await ev(`(function(){
+      var pg = document.getElementById('fixture-settings-page');
+      var gen = pg.querySelector('[data-testid="settings-section-nav-general"]');
+      var app = pg.querySelector('[data-testid="settings-section-nav-appearance"]');
+      gen.addEventListener('click', function () {
+        app.removeAttribute('aria-current');
+        gen.setAttribute('aria-current', 'page');
+      });
+      app.addEventListener('click', function () {
+        gen.removeAttribute('aria-current');
+        app.setAttribute('aria-current', 'page');
+      });
+      return 'wired';
+    })()`);
+    await ev(`document.querySelector('[data-testid="settings-section-nav-general"]').click()`);
+    const goneOnClick = await waitFor(async () => (await ev(`!document.getElementById('zprism-settings-card')`)).value === true, 500, 30);
+    await ev(`window.__zprism.settings.mount()`);
+    const staysGone = (await ev(`!document.getElementById('zprism-settings-card')`)).value;
+    ok(
+      goneOnClick && staysGone,
+      'switching to General unmounts the card even when div.mx-auto is reused, and tick keeps it unmounted',
+      { goneOnClick, staysGone },
+    );
+    await ev(`document.querySelector('[data-testid="settings-section-nav-appearance"]').click()`);
+    const backOnApp = await waitFor(async () => (await ev(`!!document.getElementById('zprism-settings-card')`)).value === true, 500, 30);
+    const inTail = (await ev(`(function(){
+      var wrap = document.querySelector('#fixture-settings-page main > div.mx-auto');
+      var card = document.getElementById('zprism-settings-card');
+      return Boolean(wrap && card && wrap.lastElementChild === card);
+    })()`)).value;
+    ok(
+      backOnApp && inTail,
+      'switching back to Appearance remounts the card at the tail of div.mx-auto',
+      { backOnApp, inTail },
+    );
+    // Programmatic section change without click → tick (mount()) still cleans up
+    await ev(`(function(){
+      var pg = document.getElementById('fixture-settings-page');
+      pg.querySelector('[data-testid="settings-section-nav-appearance"]').removeAttribute('aria-current');
+      pg.querySelector('[data-testid="settings-section-nav-general"]').setAttribute('aria-current', 'page');
+      window.__zprism.settings.mount();
+      return !document.getElementById('zprism-settings-card');
+    })()`);
+    const goneOnTick = (await ev(`!document.getElementById('zprism-settings-card')`)).value;
+    ok(goneOnTick, 'programmatic section change without nav click is also cleaned up by spMountAttempt()', { goneOnTick });
+  }
+
   await ev(SETTINGS_FIXTURE_OFF);
   await ev(`window.__zprism.settings.tab('appearance')`);
 
