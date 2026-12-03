@@ -36,6 +36,7 @@ export const SUITES = [
   { id: 'data-plane',      file: 'data-plane-test.mjs',      platform: 'all',         fast: false, label: 'Data plane (SQLite / WAL / speed / region)' },
   { id: 'config-bridge',   file: 'config-bridge-test.mjs',   platform: 'all',         fast: true,  label: 'Settings ↔ config.json bridge validator (pure Node)' },
   { id: 'omni-gateway',    file: 'omni-gateway-test.mjs',    platform: 'all',         fast: false, label: 'Omni streaming gateway & security vetting' },
+  { id: 'omni-linkify',    file: 'omni-linkify-test.mjs',    platform: 'all',         fast: false, label: 'Omni chat linkifier token recognition (ext whitelist gate)' },
   { id: 'thought-gateway', file: 'thought-gateway-test.mjs', platform: 'all',         fast: false, label: 'Thought subtitle translation gateway' },
   { id: 'sandbox',         file: 'sandbox-test.mjs',         platform: 'all',         fast: false, label: 'MCP iframe sandbox injection (OOPIF)' },
   { id: 'window-filter',   file: 'window-filter-test.mjs',   platform: 'all',         fast: false, label: 'Auxiliary window filtering & cleanup' },

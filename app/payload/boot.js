@@ -5627,6 +5627,30 @@ var zpBootMain = function () {
   var OMNI_LINE_SUFFIX_RE = /^(#L(\d+)(?:-L?(\d+))?|:(\d+)(?:(?::(\d+))|-(\d+))?)/;
   var OMNI_TRAILING_PUNCT_RE = /[.,;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\uff09\u3011\u300b"')\]]+$/;
   var OMNI_QUICK_RE = /https?:\/\/|localhost:[0-9]|~\/|\.\.?\//;
+  /* path candidates must end in a KNOWN extension (upstream-parity semantic
+   * gate): shape regexes alone light up model ids like magpie/workbuddy/glm-5.3
+   * (.3 parses as an ext). Union of the upstream hand list and the gateway's
+   * own MIME table + common archives — mirrored by omni-linkify-test.mjs. */
+  var OMNI_PATH_EXTS = ',js,mjs,cjs,jsx,ts,mts,cts,tsx,json,jsonc,yaml,yml,toml,ini,env,conf,' +
+    'md,mdx,txt,log,rst,css,scss,less,vue,svelte,html,htm,' +
+    'py,rb,go,rs,java,kt,swift,c,h,cpp,hpp,cs,php,lua,sh,bash,zsh,ps1,bat,cmd,' +
+    'sql,graphql,proto,xml,lock,dockerfile,' +
+    'csv,tsv,jsonl,ndjson,mmd,srt,vtt,' +
+    'svg,png,jpg,jpeg,webp,gif,ico,avif,bmp,pdf,' +
+    'mp4,m4v,mov,webm,mkv,avi,ogv,mp3,wav,ogg,opus,m4a,aac,flac,' +
+    'ttf,otf,woff,woff2,tar,gz,bz2,xz,zip,7z,3gp,wasm,';
+  function omniPathExt(token) {
+    var base = String(token || '').split('?')[0].split('#')[0];
+    var slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+    if (slash >= 0) base = base.slice(slash + 1);
+    var dot = base.lastIndexOf('.');
+    if (dot <= 0 || dot === base.length - 1) return ''; // no ext / dotfile
+    return base.slice(dot + 1).toLowerCase();
+  }
+  function omniIsKnownPath(token) {
+    var ext = omniPathExt(token);
+    return !!ext && OMNI_PATH_EXTS.indexOf(',' + ext + ',') !== -1;
+  }
 
   var omniCfg = { enabled: true, linkTarget: 'panel' };
   var omni = { _hlUrl: null, _hlPath: null }; // Highlight registry refs
@@ -5837,6 +5861,9 @@ var zpBootMain = function () {
         collect(OMNI_LOCALHOST_RE, 'url');
         collect(OMNI_ABS_PATH_RE, 'path');
         collect(OMNI_REL_PATH_RE, 'path');
+        // semantic gate BEFORE overlap resolution: a rejected path candidate
+        // exits entirely so an overlapping later candidate can still win
+        marks = marks.filter(function (m) { return m[2] !== 'path' || omniIsKnownPath(m[3]); });
         // drop overlaps (earlier start wins; nested duplicates trimmed)
         marks.sort(function (a, b) { return a[0] - b[0] || (b[1] - b[0]) - (a[1] - a[0]); });
         var clean = [];
