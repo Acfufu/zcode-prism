@@ -81,12 +81,13 @@
 
   function renderResetTipContent() {
     if (!resetTipKind) return false;
-    var hud = document.getElementById('zprism-hud');
-    if (!hud || hud.classList.contains('zp-hidden') || hud.classList.contains('zp-collapsed')) {
+    if (!resetTipPill || !resetTipPill.isConnected) {
       hideResetTip();
       return false;
     }
-    if (!resetTipPill || !resetTipPill.isConnected) {
+    var hud = document.getElementById('zprism-hud');
+    if (hud && hud.contains(resetTipPill) &&
+        (hud.classList.contains('zp-hidden') || hud.classList.contains('zp-collapsed'))) {
       hideResetTip();
       return false;
     }
@@ -191,6 +192,8 @@
 
   function syncResetTipAfterRender() {
     if (!resetTipKind) return;
+    var hud = document.getElementById('zprism-hud');
+    if (resetTipPill && resetTipPill.isConnected && hud && !hud.contains(resetTipPill)) return;
     var id = resetTipKind === '5h' ? 'zp-reset-5h' : 'zp-reset-week';
     var nextPill = document.getElementById(id);
     if (!nextPill) {

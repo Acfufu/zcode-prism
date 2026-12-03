@@ -278,7 +278,7 @@ try {
     // Open vial pop directly so both panel and vial pop are visible simultaneously
     await ev('document.getElementById("zprism-vial-pop").style.display = "block"; window.__zprism.setLang("en");');
     const beforePop = (await ev('document.getElementById("zprism-vial-pop").textContent')).value;
-    ok(beforePop.includes('CONTEXT') && beforePop.includes('official usage console ↗'), 'vial popover renders English in EN mode', beforePop);
+    ok(beforePop.includes('Context window') && beforePop.includes('CTX') && beforePop.includes('official usage console ↗'), 'vial popover renders English in EN mode', beforePop);
 
     await ev('document.getElementById("zp-lang-zh").click()');
     const zh = (await ev(`(function(){
@@ -334,11 +334,11 @@ try {
     );
     ok(
       /^上下文 /.test(zh.vialTitle || '') &&
-      zh.popText.includes('上下文') && zh.popText.includes('已用') && zh.popText.includes('输入') &&
-      zh.popText.includes('输出') && zh.popText.includes('缓存 读/写') && zh.popText.includes('平均速度') &&
-      zh.popText.includes('上轮速度') && zh.popText.includes('首字延迟') && zh.popText.includes('子代理') &&
-      zh.popText.includes('当前会话 · 最近一次请求估算') && zh.popText.includes('官方用量控制台 ↗') &&
-      zh.dotTitle === '子代理运行中',
+      zh.popText.includes('上下文窗口') && zh.popText.includes('已用') && zh.popText.includes('剩余') &&
+      zh.popText.includes('缓存') && zh.popText.includes('当前模型') && zh.popText.includes('额度') &&
+      zh.popText.includes('趋势') && zh.popText.includes('平均速度') && zh.popText.includes('上轮速度') &&
+      zh.popText.includes('首字延迟') && zh.popText.includes('子代理') &&
+      zh.popText.includes('官方用量控制台 ↗') && zh.dotTitle === '子代理运行中',
       'ZH mode live-updates open vial popover and vial tooltip completely',
       { vialTitle: zh.vialTitle, popText: zh.popText, dotTitle: zh.dotTitle },
     );
@@ -351,10 +351,10 @@ try {
     const draftZh = (await ev(`({ title: document.getElementById('zprism-vial')?.title, pop: document.getElementById('zprism-vial-pop')?.textContent })`)).value;
     ok(
       draftZh.title === '当前会话暂无已完成轮次' &&
-      draftZh.pop.includes('上下文') && draftZh.pop.includes('会话') && draftZh.pop.includes('草稿') &&
+      draftZh.pop.includes('上下文窗口') && draftZh.pop.includes('会话') && draftZh.pop.includes('草稿') &&
       draftZh.pop.includes('当前会话暂无已完成轮次') && draftZh.pop.includes('跟随当前会话 · 容量可配置') &&
       draftZh.pop.includes('官方用量控制台 ↗'),
-      'empty draft vial popover matches 图3 structure in ZH',
+      'empty draft vial popover matches two-column structure in ZH',
       draftZh,
     );
 
@@ -461,9 +461,32 @@ try {
       shown,
     );
 
+    // Tier-C: while HUD is pebbled, popover ⚙ floats the settings panel cleanly
+    await ev('window.__zprism.hide(); document.getElementById("zprism-vial-pop").style.display = "block"; document.getElementById("zp-vc-gear").click();');
+    const floatSet = (await ev(`(function(){
+      var hud = document.getElementById('zprism-hud');
+      var panel = document.getElementById('zp-panel');
+      var cs = getComputedStyle(panel);
+      return {
+        hudHidden: hud.classList.contains('zp-hidden'),
+        hudFloat: hud.classList.contains('zp-panel-float'),
+        panelDisplay: cs.display,
+        panelPos: cs.position,
+        hudOpacity: Number(getComputedStyle(hud).opacity),
+        rectW: Math.round(panel.getBoundingClientRect().width)
+      };
+    })()`)).value;
+    ok(
+      floatSet.hudHidden && floatSet.hudFloat && floatSet.panelDisplay === 'grid' &&
+      floatSet.panelPos === 'fixed' && floatSet.hudOpacity === 1 && floatSet.rectW > 120,
+      'tier-C popover gear floats settings panel visibly while HUD is pebbled',
+      floatSet,
+    );
+    await ev('document.getElementById("zp-vc-gear").click(); document.getElementById("zprism-vial-pop").style.display = "none";');
+
     // Boot-time restore: LS='1' survives a fresh boot as the pebble (not display:none).
     // Unmount first — re-evaling the same version would short-circuit at touch().
-    await ev('try { delete window.__zprism; } catch (e) {} ["zprism-hud","zprism-hud-style","zprism-vial","zprism-vial-pop","zprism-vial-style"].forEach(function(id){ var el = document.getElementById(id); if (el) el.remove(); }); "unmounted"');
+    await ev('try { delete window.__zprism; } catch (e) {} ["zprism-hud","zprism-hud-style","zprism-vial","zprism-vial-pop","zprism-vial-dock","zprism-vial-style"].forEach(function(id){ var el = document.getElementById(id); if (el) el.remove(); }); "unmounted"');
     await ev('localStorage.setItem("__zprism-hud-hidden", "1")');
     await ev(BOOT_SRC);
     const bootHidden = (await ev(`(function(){
@@ -537,7 +560,7 @@ try {
         subagentTokens: 0,
         subagentActive: false,
       })})`);
-      await ev('window.__zprism.setLang("zh"); document.getElementById("zprism-vial").click();');
+      await ev('window.__zprism.setLang("zh"); document.getElementById("zprism-vial").click(); document.querySelector("#zprism-vial-pop .zp-vc-tab[data-vtab=trend]").click();');
       await sleep(80);
 
       const sparkZh = (await ev(`(function(){
@@ -596,6 +619,36 @@ try {
       })})`);
       const noSpark = (await ev('({ chart: !!document.getElementById("zp-v-spark-svg"), warn: !!document.getElementById("zp-v-cache-warn") })')).value;
       ok(!noSpark.chart && !noSpark.warn, 'sparkline hidden when recent < 3 and warn hidden when cacheAnomaly is null', noSpark);
+
+      // Tier-C: composer telemetry dock + external vial dock/undock toggle
+      await ev(`(function(){
+        var c = document.querySelector('[data-testid="v4-composer"]');
+        if (c) c.style.cssText = 'position:fixed;left:80px;bottom:40px;width:460px;height:64px';
+        window.__zprism.vial.place();
+      })()`);
+      const dockInfo = (await ev(`(function(){
+        var dock = document.getElementById('zprism-vial-dock');
+        var ring = document.getElementById('zp-vd-ring');
+        var v = document.getElementById('zprism-vial');
+        var beforeVis = v && v.style.display !== 'none';
+        document.getElementById('zp-vc-docktoggle').click();
+        var afterDocked = window.__zprism.vial.docked() && v.style.display === 'none' && localStorage.getItem('__zprism-vial-docked') === '1';
+        document.getElementById('zp-vc-docktoggle').click();
+        var afterRestore = !window.__zprism.vial.docked() && v.style.display !== 'none' && localStorage.getItem('__zprism-vial-docked') === null;
+        return {
+          dockShown: dock && getComputedStyle(dock).display === 'flex',
+          ringText: ring ? ring.textContent.trim() : null,
+          beforeVis: beforeVis,
+          afterDocked: afterDocked,
+          afterRestore: afterRestore
+        };
+      })()`)).value;
+      ok(
+        dockInfo.dockShown && /^\d+%$/.test(dockInfo.ringText || '') &&
+        dockInfo.beforeVis && dockInfo.afterDocked && dockInfo.afterRestore,
+        'tier-C composer telemetry dock renders ring pill and dock-toggle hides/restores external vial',
+        dockInfo,
+      );
 
       // Omni external open-with integration in Headless Chrome
       await ev('document.getElementById("zprism-vial-pop").style.display = "none"');

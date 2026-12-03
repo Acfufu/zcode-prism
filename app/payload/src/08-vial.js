@@ -21,6 +21,16 @@
   var resetData = null;
   var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
   var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
+  /* GLSL const table consumed by vialFragSrc() (08b): values are pre-formatted
+   * GLSL float literals so the mini geometry renders byte-identical to the old
+   * inline shader. The popover's big stage (08b-vial-pop.js) passes its own
+   * table shaped the same way. */
+  var VIAL_GEO_MINI = {
+    uw: '22.0', uh: '54.0', cx: '11.0', rOut: '10.0', rIn: '8.85',
+    yMid: '27.0', hOut: '26.0', rcOut: '5.6', hIn: '24.8', rcIn: '4.7',
+    chTop: '6.0', chBot: '48.0', persp: '1.05', nsc: '0.55', ssc: '2.1',
+    thx: '6.2', nb: 6
+  };
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded
@@ -52,7 +62,7 @@
   }
 
   function vialSchedulePlace() {
-    if (zpStale() || !ctxData || vialPlaceRaf) return;
+    if (zpStale() || (!ctxData && !speedData) || vialPlaceRaf) return;
     vialPlaceRaf = requestAnimationFrame(function () {
       vialPlaceRaf = 0;
       if (zpStale()) return;
@@ -201,7 +211,11 @@
     '  gl_Position = vec4(a_pos, 0.0, 1.0);',
     '}'
   ].join('\n');
-  var VIAL_FRAG = [
+  /* v0.17 tier-C: the shader source is now a template (VIAL_FRAG_SRC) that
+   * vialFragSrc(geoTable) instantiates, so the popover's big stage (08b)
+   * reuses the same clean-room GLSL with its own geometry constants. The mini
+   * table renders byte-identical to the previous inline string. */
+  var VIAL_FRAG_SRC = [
     '#version 300 es',
     'precision highp float;',
     'in vec2 v_uv;',
@@ -353,8 +367,36 @@
     '  outColor = vec4(clamp(col + vec3(dith), 0.0, 1.0), clamp(alpha + dith * step(0.01, alpha), 0.0, 1.0));',
     '}'
   ].join('\n');
+  function vialFragSrc(g) {
+    return VIAL_FRAG_SRC
+      .replace('uniform vec4 u_bub[6];', 'uniform vec4 u_bub[' + g.nb + '];')
+      .replace('const float CX = 11.0;', 'const float CX = ' + g.cx + ';')
+      .replace('const float R_OUT = 10.0;', 'const float R_OUT = ' + g.rOut + ';')
+      .replace('const float R_IN = 8.85;', 'const float R_IN = ' + g.rIn + ';')
+      .replace('const float YMID = 27.0;', 'const float YMID = ' + g.yMid + ';')
+      .replace('const float H_OUT = 26.0;', 'const float H_OUT = ' + g.hOut + ';')
+      .replace('const float RC_OUT = 5.6;', 'const float RC_OUT = ' + g.rcOut + ';')
+      .replace('const float H_IN = 24.8;', 'const float H_IN = ' + g.hIn + ';')
+      .replace('const float RC_IN = 4.7;', 'const float RC_IN = ' + g.rcIn + ';')
+      .replace('const float CH_TOP = 6.0;', 'const float CH_TOP = ' + g.chTop + ';')
+      .replace('const float CH_BOT = 48.0;', 'const float CH_BOT = ' + g.chBot + ';')
+      .replace('vec2 px = vec2(v_uv.x * 22.0, (1.0 - v_uv.y) * 54.0);',
+        'vec2 px = vec2(v_uv.x * ' + g.uw + ', (1.0 - v_uv.y) * ' + g.uh + ');')
+      .replace('float persp = 1.05 * nz;', 'float persp = ' + g.persp + ' * nz;')
+      .replace('vnoise(vec2(dx * 0.55, px.y * 0.55 + u_time * 3.0))',
+        'vnoise(vec2(dx * ' + g.nsc + ', px.y * ' + g.nsc + ' + u_time * 3.0))')
+      .replace('hash12(floor(vec2(dx * 2.1, px.y * 2.1 - u_time * 4.0)))',
+        'hash12(floor(vec2(dx * ' + g.ssc + ', px.y * ' + g.ssc + ' - u_time * 4.0)))')
+      .replace('for (int i = 0; i < 6; i++) {', 'for (int i = 0; i < ' + g.nb + '; i++) {')
+      .replace('if (px.y > 4.0 && px.y < 50.0) {',
+        'if (px.y > ' + (g.thA || '4.0') + ' && px.y < ' + (g.thB || '50.0') + ') {')
+      .replace('smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))',
+        g.thWin || 'smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))')
+      .replace('abs(dx + 6.2)', 'abs(dx + ' + g.thx + ')');
+  }
+  var VIAL_FRAG = vialFragSrc(VIAL_GEO_MINI);
 
-  function vialCompile(gl) {
+  function vialCompile(gl, frag) {
     function make(type, src) {
       var sh = gl.createShader(type);
       gl.shaderSource(sh, src);
@@ -367,7 +409,7 @@
       return sh;
     }
     var vs = make(gl.VERTEX_SHADER, VIAL_VERT);
-    var fs = make(gl.FRAGMENT_SHADER, VIAL_FRAG);
+    var fs = make(gl.FRAGMENT_SHADER, frag || VIAL_FRAG);
     var prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
@@ -378,8 +420,8 @@
     return prog;
   }
   /* program + buffer + attribs for one GL context (fresh or restored) */
-  function vialGlSetup(gl) {
-    var prog = vialCompile(gl);
+  function vialGlSetup(gl, frag) {
+    var prog = vialCompile(gl, frag);
     var u = {
       res: gl.getUniformLocation(prog, 'u_res'),
       time: gl.getUniformLocation(prog, 'u_time'),
@@ -532,7 +574,7 @@
     var v = document.getElementById('zprism-vial');
     if (v && VP) return v;
     if (v) {
-      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-style'].forEach(function (id) {
+      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-vial-style'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.remove();
       });
@@ -555,28 +597,7 @@
       'border:none;transition:none}' + // border:none: content box = 22x54 under any box-sizing
       '#zprism-vial.zp-vial-gl .zp-vfill{visibility:hidden}' +
       '#zprism-vial.zp-vial-gl canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
-      '#zprism-vial-pop{position:fixed;z-index:2147483647;min-width:190px;padding:8px 9px;' +
-      'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;gap:4px;' +
-      'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
-      'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);backdrop-filter:blur(8px)}' +
-      '#zprism-vial-pop .zp-v-head{letter-spacing:.09em;font-weight:700;display:flex;gap:6px;align-items:center}' +
-      '#zprism-vial-pop .zp-v-head .zp-gem{color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-vial-pop .zp-v-big{font-size:14px;font-weight:700;margin:3px 0 1px;font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-row{display:flex;justify-content:space-between;gap:12px;opacity:.8}' +
-      '#zprism-vial-pop .zp-v-row .zp-val{font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-sep{margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
-      '#zprism-vial-pop .zp-v-dot{color:var(--color-brand,#2dd4bf);font-size:9px;margin-right:3px}' +
-      '#zprism-vial-pop .zp-v-warn{display:inline-flex;align-items:center;margin-left:5px;padding:0 5px;' +
-      'border-radius:999px;font-size:9px;line-height:1.45;font-weight:600;color:var(--color-warning,#f59e0b);' +
-      'background:color-mix(in srgb,var(--color-warning,#f59e0b) 15%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 38%,transparent);vertical-align:baseline;white-space:nowrap}' +
-      '#zprism-vial-pop .zp-v-chart{margin-top:5px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
-      '#zprism-vial-pop .zp-v-chart-head{display:flex;justify-content:space-between;gap:8px;font-size:10px;opacity:.75;margin-bottom:3px;font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-spark{display:block;width:240px;height:48px;overflow:visible;cursor:crosshair}' +
-      '#zprism-vial-pop .zp-v-sub{opacity:.5;font-size:10px;margin-top:2px}' +
-      '#zprism-vial-pop .zp-v-link{margin-top:5px;cursor:pointer;color:var(--color-brand,#2dd4bf);font-size:10px}' +
-      '#zprism-vial-pop .zp-v-link:hover{text-decoration:underline}';
+      VIAL_POP_CSS;
     document.documentElement.appendChild(style);
     v = document.createElement('div');
     v.id = 'zprism-vial';
@@ -586,19 +607,15 @@
     pop.id = 'zprism-vial-pop';
     document.documentElement.appendChild(v);
     document.documentElement.appendChild(pop);
+    buildVialPopSkeleton(pop);
     v.addEventListener('click', function (e) {
       e.stopPropagation();
       var r = v.getBoundingClientRect();
       vialPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
       var pop2 = document.getElementById('zprism-vial-pop');
       var show = pop2.style.display !== 'block';
-      if (show) {
-        renderVialPop();
-        pop2.style.display = 'block';
-        placeVialPop();
-      } else {
-        pop2.style.display = 'none';
-      }
+      if (show) vialPopOpen(v);
+      else vialPopClose();
     });
     /* optical engine (WebGL2); any failure → the CSS path stays */
     var p = vialPhys();
@@ -608,17 +625,24 @@
       v.appendChild(vialGl.canvas);
       v.classList.add('zp-vial-gl');
     }
-    zpVialWake = vialWake;
+    zpVialWake = function () { vialWake(); vialBigWake(); };
     if (!vialWired) {
       vialWired = true;
       zpAddListener(document, 'pointerdown', function (e) {
         var pop2 = document.getElementById('zprism-vial-pop');
-        if (pop2 && pop2.style.display === 'block' && !pop2.contains(e.target) && e.target.id !== 'zprism-vial') {
-          pop2.style.display = 'none';
-        }
+        if (!pop2 || pop2.style.display !== 'block') return;
+        var t = e.target;
+        if (pop2.contains(t)) return;
+        var vEl = document.getElementById('zprism-vial');
+        if (vEl && vEl.contains(t)) return;
+        var dockEl = document.getElementById('zprism-vial-dock');
+        if (dockEl && dockEl.contains(t)) return;
+        var panelEl = document.getElementById('zp-panel');
+        if (panelEl && panelEl.style.display !== 'none' && panelEl.contains(t)) return;
+        vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
-        if (!document.hidden) vialWake();
+        if (!document.hidden) { vialWake(); vialBigWake(); }
       });
       zpAddListener(window, 'resize', vialSchedulePlace);
       if (typeof ResizeObserver === 'function') {
@@ -638,7 +662,7 @@
   function renderVial() {
     if (!ctxData) return;
     var v = buildVial();
-    v.style.display = '';
+    v.style.display = vialDocked() ? 'none' : '';
     var pct = ctxPct(ctxData);
     var fill = v.querySelector('.zp-vfill');
     var col = ctxColor(pct);
@@ -667,204 +691,31 @@
       }
       vialWake();
     }
+    vialBigSyncTarget();
     placeVial();
-  }
-
-  var VIAL_SPARK_W = 240, VIAL_SPARK_H = 48;
-  function vialClampY(v, lo, hi) {
-    return Math.max(lo, Math.min(hi, v));
-  }
-  function vialBezierPath(coords) {
-    var d = 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2);
-    for (var i = 0; i < coords.length - 1; i++) {
-      var p0 = coords[Math.max(0, i - 1)];
-      var p1 = coords[i];
-      var p2 = coords[i + 1];
-      var p3 = coords[Math.min(coords.length - 1, i + 2)];
-      var minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
-      var cp1x = p1.x + (p2.x - p0.x) / 6;
-      var cp1y = vialClampY(p1.y + (p2.y - p0.y) / 6, minY, maxY);
-      var cp2x = p2.x - (p3.x - p1.x) / 6;
-      var cp2y = vialClampY(p2.y - (p3.y - p1.y) / 6, minY, maxY);
-      d += ' C' + cp1x.toFixed(2) + ',' + cp1y.toFixed(2) + ' ' + cp2x.toFixed(2) + ',' + cp2y.toFixed(2) + ' ' + p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
-    }
-    return d;
-  }
-  function vialSparkSpec(sp) {
-    var raw = sp && Array.isArray(sp.recent) ? sp.recent : [];
-    var pts = [];
-    for (var i = 0; i < raw.length; i++) {
-      var r = raw[i];
-      if (r && typeof r.tps === 'number' && isFinite(r.tps) && r.tps >= 0) pts.push(r);
-    }
-    if (pts.length < 3) return null;
-    var padX = 6, padTop = 6, padBot = 6;
-    var minV = pts[0].tps, maxV = pts[0].tps;
-    for (var j = 1; j < pts.length; j++) {
-      if (pts[j].tps < minV) minV = pts[j].tps;
-      if (pts[j].tps > maxV) maxV = pts[j].tps;
-    }
-    var padV = Math.max(2, (maxV - minV) * 0.18);
-    var lo = Math.max(0, minV - padV);
-    var hi = maxV + padV;
-    var coords = [];
-    for (var k = 0; k < pts.length; k++) {
-      var cx = padX + (k / (pts.length - 1)) * (VIAL_SPARK_W - 2 * padX);
-      var cy = padTop + (1 - (pts[k].tps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot);
-      coords.push({ x: cx, y: cy, pt: pts[k] });
-    }
-    var lineD = vialBezierPath(coords);
-    var botY = (VIAL_SPARK_H - padBot).toFixed(2);
-    var areaD = lineD + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY + ' L' + coords[0].x.toFixed(2) + ',' + botY + ' Z';
-    var avgLine = '';
-    if (typeof sp.sessionAvgTps === 'number' && isFinite(sp.sessionAvgTps) && sp.sessionAvgTps > 0) {
-      var ay = vialClampY(padTop + (1 - (sp.sessionAvgTps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot), padTop, VIAL_SPARK_H - padBot);
-      avgLine = '<line id="zp-v-avg-line" x1="' + padX + '" y1="' + ay.toFixed(2) + '" x2="' + (VIAL_SPARK_W - padX) + '" y2="' + ay.toFixed(2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.55" stroke-dasharray="3 3" stroke-width="1"/>';
-    }
-    var lastC = coords[coords.length - 1];
-    var defLabel = uiT('vialSparkTurnsPrefix') + pts.length + uiT('vialSparkTurnsSuffix');
-    var rightLabel = (sp.peakTps != null && fmtTps(sp.peakTps)) ? ('peak ' + fmtTps(sp.peakTps)) : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
-    var html = '<div class="zp-v-chart" id="zp-v-chart">' +
-      '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
-      '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
-      '<defs><linearGradient id="zp-v-grad" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.28"/>' +
-      '<stop offset="100%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.02"/>' +
-      '</linearGradient></defs>' +
-      avgLine +
-      '<path class="zp-v-area" d="' + areaD + '" fill="url(#zp-v-grad)"/>' +
-      '<path class="zp-v-line" d="' + lineD + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
-      '<circle class="zp-v-glow" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="5" fill="var(--color-brand,#2dd4bf)" fill-opacity="0.24"/>' +
-      '<circle class="zp-v-lastdot" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="2.4" fill="var(--color-brand,#2dd4bf)"/>' +
-      '<line id="zp-v-xhair" x1="0" y1="2" x2="0" y2="' + (VIAL_SPARK_H - 2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.7" stroke-dasharray="2 2" stroke-width="1" style="display:none"/>' +
-      '<circle id="zp-v-xdot" cx="0" cy="0" r="3" fill="var(--color-brand,#2dd4bf)" stroke="var(--color-popover,#161616)" stroke-width="1.2" style="display:none"/>' +
-      '</svg></div>';
-    return { html: html, coords: coords, defLabel: defLabel };
-  }
-  function vialWireSpark(pop, spec) {
-    if (!spec) return;
-    var svg = pop.querySelector('#zp-v-spark-svg');
-    var info = pop.querySelector('#zp-v-spark-info');
-    var xh = pop.querySelector('#zp-v-xhair');
-    var xd = pop.querySelector('#zp-v-xdot');
-    if (!svg || !info || !xh || !xd) return;
-    var coords = spec.coords;
-    svg.addEventListener('mousemove', function (e) {
-      var rect = svg.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
-      // xMidYMid meet coordinate correction
-      var scale = Math.min(rect.width / VIAL_SPARK_W, rect.height / VIAL_SPARK_H);
-      if (!(scale > 0)) return;
-      var offX = (rect.width - VIAL_SPARK_W * scale) * 0.5;
-      var svgX = (e.clientX - rect.left - offX) / scale;
-      var best = coords[0], bestDist = Math.abs(coords[0].x - svgX);
-      for (var i = 1; i < coords.length; i++) {
-        var d = Math.abs(coords[i].x - svgX);
-        if (d < bestDist) { bestDist = d; best = coords[i]; }
-      }
-      var bx = best.x.toFixed(2), by = best.y.toFixed(2);
-      xh.setAttribute('x1', bx);
-      xh.setAttribute('x2', bx);
-      xh.style.display = '';
-      xd.setAttribute('cx', bx);
-      xd.setAttribute('cy', by);
-      xd.style.display = '';
-      var pt = best.pt;
-      var idxStr = pt.idx != null ? ('#' + pt.idx + ' · ') : '';
-      var ttftStr = pt.ttftMs != null && fmtMs(pt.ttftMs) ? (' · ' + uiT('ttft') + fmtMs(pt.ttftMs)) : '';
-      info.textContent = idxStr + Number(pt.tps).toFixed(1) + ' t/s' + ttftStr;
-    });
-    svg.addEventListener('mouseleave', function () {
-      xh.style.display = 'none';
-      xd.style.display = 'none';
-      info.textContent = spec.defLabel;
-    });
-  }
-
-  function renderVialPop() {
-    var pop = document.getElementById('zprism-vial-pop');
-    if (!pop || !ctxData) return;
-    if (ctxData.empty) {
-      pop.innerHTML =
-        '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
-        '<div class="zp-v-big" style="opacity:.45">—</div>' +
-        '<div class="zp-v-row"><span>' + uiT('vialSession') + '</span><span class="zp-val">' + (ctxData.sessionId === 'draft' ? uiT('vialDraft') : (ctxData.sessionId ? wbEsc(ctxData.sessionId.slice(0, 13)) + '…' : '–')) + '</span></div>' +
-        '<div class="zp-v-sub">' + (ctxData.compacted ? uiT('vialCompactedSub') : uiT('vialEmpty')) + '</div>' +
-        '<div class="zp-v-sub">' + uiT('vialFollowSub') + '</div>' +
-        '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
-      pop.querySelector('#zp-v-usage').addEventListener('click', function () {
-        window.__zprism.openUsage();
-        pop.style.display = 'none';
-      });
-      return;
-    }
-    var pct = ctxPct(ctxData);
-    var col = ctxColor(pct);
-    var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
-    var spHtml = '';
-    var sparkSpec = null;
-    if (speedData && ((speedData.sampleCount > 0 && speedData.sessionAvgTps != null) || speedData.subagentTokens > 0 || (Array.isArray(speedData.recent) && speedData.recent.length >= 3))) {
-      var spRows = [];
-      if (speedData.sampleCount > 0 && speedData.sessionAvgTps != null) {
-        var avgT = fmtTps(speedData.sessionAvgTps);
-        if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + avgT + '</span></div>');
-        var lastT = fmtTps(speedData.lastTps);
-        if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + lastT + '</span></div>');
-        var peakT = fmtTps(speedData.peakTps);
-        if (peakT) spRows.push('<div class="zp-v-row" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + peakT + '</span></div>');
-        var ttftT = fmtMs(speedData.lastTtftMs);
-        if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + ttftT + '</span></div>');
-      }
-      if (speedData.subagentTokens > 0) {
-        var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
-        spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
-      }
-      sparkSpec = vialSparkSpec(speedData);
-      if (spRows.length || sparkSpec) {
-        spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + (sparkSpec ? sparkSpec.html : '') + '</div>';
-      }
-    }
-    var cacheWarnHtml = '';
-    if (speedData && speedData.cacheAnomaly) {
-      var ca = speedData.cacheAnomaly;
-      var caTip = (ca.kind === 'cleared' ? uiT('vialCacheClearedTip') : uiT('vialCacheDroppedTip')) +
-        Number(ca.prevHit || 0) + '% → ' + Number(ca.curHit || 0) + '%' +
-        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's';
-      var caBadge = (ca.kind === 'cleared' ? uiT('vialCacheClearedBadge') : uiT('vialCacheDroppedBadge')) +
-        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
-      cacheWarnHtml = '<span class="zp-v-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(caTip) + '">' + wbEsc(caBadge) + '</span>';
-    }
-    pop.innerHTML =
-      '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
-      '<div class="zp-v-big" style="color:' + (col || 'var(--color-brand,#2dd4bf)') + '">' +
-      pct.toFixed(1) + '%</div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialFill') + '</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialInput') + '</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialOutput') + '</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
-      '<div class="zp-v-row" data-zp-metric="cache"><span>' + uiT('vialCacheRw') + '</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + cacheWarnHtml + '</span></div>' +
-      spHtml +
-      '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + uiT('vialLastTurnAt') + when + '</div>' +
-      '<div class="zp-v-sub">' + uiT('vialEstSub') + '</div>' +
-      '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
-    vialWireSpark(pop, sparkSpec);
-    pop.querySelector('#zp-v-usage').addEventListener('click', function () {
-      window.__zprism.openUsage();
-      pop.style.display = 'none';
-    });
+    vialDockSync();
   }
 
   function placeVial() {
     if (zpStale()) return;
+    /* the composer telemetry dock (08b) owns the slot right of the composer;
+     * the vial stacks to its right, so the dock places first and reports the
+     * width it occupied (0 when hidden) */
+    var comp = document.querySelector('[data-testid="v4-composer"]');
+    var compR = null;
+    if (comp) {
+      var cr = comp.getBoundingClientRect();
+      if (cr.width > 0 && cr.height > 0) compR = cr;
+    }
+    var dockW = vialDockPlace(compR);
     var v = document.getElementById('zprism-vial');
     if (!v || !ctxData) return;
     vialSyncResizeTargets();
     var isGl = v.classList.contains('zp-vial-gl');
     var h = isGl ? VIAL_H : 46, w = isGl ? VIAL_W : 8;
     var x = null, y = null;
-    var comp = document.querySelector('[data-testid="v4-composer"]');
-    if (comp) {
-      var r = comp.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) { x = r.right + 10; y = r.bottom - h; }
+    if (compR) {
+      x = compR.right + 10 + dockW; y = compR.bottom - h;
     }
     if (x == null) {
       var hud = document.getElementById('zprism-hud');
@@ -881,29 +732,3 @@
     v.style.left = x + 'px';
     v.style.top = y + 'px';
   }
-
-  function vialRefreshOpenPop() {
-    var pop = document.getElementById('zprism-vial-pop');
-    if (pop && pop.style.display === 'block' && ctxData) {
-      renderVialPop();
-      placeVialPop();
-    }
-  }
-
-  function placeVialPop() {
-    var pop = document.getElementById('zprism-vial-pop');
-    var v = document.getElementById('zprism-vial');
-    if (!pop || !v || v.style.display === 'none') return;
-    var vr = v.getBoundingClientRect();
-    if (vr.width <= 0 && vr.height <= 0) return;
-    pop.style.left = '0px';
-    pop.style.top = '0px';
-    var pw = pop.offsetWidth || 200, ph = pop.offsetHeight || 140;
-    var x = vr.left - pw / 2 + vr.width / 2;
-    x = Math.max(4, Math.min(x, window.innerWidth - pw - 4));
-    var y = vr.top - ph - 10;
-    if (y < 4) y = vr.bottom + 10;
-    pop.style.left = x + 'px';
-    pop.style.top = y + 'px';
-  }
-

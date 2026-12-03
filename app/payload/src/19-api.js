@@ -51,8 +51,8 @@
       else {
         var v = document.getElementById('zprism-vial');
         if (v) v.style.display = 'none';
-        var pop = document.getElementById('zprism-vial-pop');
-        if (pop) pop.style.display = 'none';
+        vialPopClose();
+        vialDockSync();
       }
     },
     getContext: function () { return ctxData; },
@@ -81,6 +81,7 @@
       } else {
         renderBody({ reset: resetData });
       }
+      vialRefreshOpenPop();
     },
     getReset: function () { return resetData; },
     peak: {
@@ -93,6 +94,9 @@
       /* optical engine introspection + manual splash (uitest hooks);
        * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
       mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
+      bigMode: function () { return vialBigGl && !vialBigGl.lost ? 'webgl2' : 'css'; },
+      docked: function () { return vialDocked(); },
+      setDocked: function (on) { return vialSetDocked(on); },
       poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
       place: function () { vialLastPos = null; placeVial(); },
       state: function () {
@@ -282,10 +286,9 @@
      * an invisible state needs a visible way back — the pebble IS the affordance */
     hide: function () {
       hideResetTip();
+      zpDockPanel();
       var hud = document.getElementById('zprism-hud');
       if (hud) hud.classList.add('zp-hidden');
-      var panel = document.getElementById('zp-panel');
-      if (panel) panel.style.display = 'none';
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
       renderHudChrome();
     },

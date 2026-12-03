@@ -99,6 +99,48 @@
     });
   }
 
+  function zpDockPanel(keepOpen) {
+    var hud = document.getElementById('zprism-hud');
+    var panel = document.getElementById('zp-panel');
+    if (hud) hud.classList.remove('zp-panel-float');
+    if (panel) {
+      panel.style.top = '';
+      panel.style.left = '';
+      panel.style.right = '';
+      panel.style.bottom = '';
+      if (!keepOpen) panel.style.display = 'none';
+    }
+  }
+
+  function zpFloatPanelNear(anchorEl) {
+    var hud = document.getElementById('zprism-hud');
+    var panel = document.getElementById('zp-panel');
+    if (!hud || !panel) return;
+    if (hud.classList.contains('zp-panel-float') && panel.style.display !== 'none') {
+      zpDockPanel();
+      return;
+    }
+    renderPanel();
+    hud.classList.add('zp-panel-float');
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.display = 'grid';
+    var pw = panel.offsetWidth || 220;
+    var ph = panel.offsetHeight || 220;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var left = vw - pw - 16;
+    var top = 48;
+    if (anchorEl && anchorEl.getBoundingClientRect) {
+      var r = anchorEl.getBoundingClientRect();
+      left = r.right - pw;
+      top = r.bottom + 8;
+      if (top + ph > vh - 8) top = r.top - ph - 8;
+    }
+    panel.style.left = Math.round(Math.max(8, Math.min(left, vw - pw - 8))) + 'px';
+    panel.style.top = Math.round(Math.max(8, Math.min(top, vh - ph - 8))) + 'px';
+  }
+
   function renderHudChrome() {
     var hud = document.getElementById('zprism-hud');
     if (!hud) return;
@@ -148,6 +190,7 @@
       });
     }
     if (__zpApi && __zpApi.data) renderBody(__zpApi.data);
+    vialRefreshOpenPop();
     return quotaMode;
   }
 
@@ -285,6 +328,12 @@
       '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-btn,' +
       '#zprism-hud.zp-hidden .zp-body,#zprism-hud.zp-hidden .zp-panel{display:none}' +
       '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
+      /* tier-C: floating settings panel opened from the vial popover gear —
+       * drop backdrop-filter/opacity containment so position:fixed anchors to
+       * the viewport even while HUD is collapsed to the pebble */
+      '#zprism-hud.zp-panel-float{backdrop-filter:none;-webkit-backdrop-filter:none;opacity:1;z-index:2147483647}' +
+      '#zprism-hud.zp-panel-float .zp-panel{position:fixed;z-index:2147483647}' +
+      '#zprism-hud.zp-hidden.zp-panel-float .zp-panel{display:grid}' +
       '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
@@ -313,6 +362,7 @@
         var r = hud.getBoundingClientRect();
         try { localStorage.setItem(LS_HUD_POS_KEY, JSON.stringify({ l: r.left, t: r.top })); } catch (e) {}
       } else if (hud.classList.contains('zp-hidden')) {
+        zpDockPanel();
         window.__zprism.show(); // pebble click is the way back from hide
       } else {
         hud.classList.toggle('zp-collapsed');
@@ -366,7 +416,9 @@
     var panel = hud.querySelector('#zp-panel');
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
-      var open = panel.style.display === 'none';
+      var wasFloat = hud.classList.contains('zp-panel-float');
+      var open = wasFloat || panel.style.display === 'none';
+      zpDockPanel(open);
       if (open) renderPanel();
       panel.style.display = open ? 'grid' : 'none';
       if (open) {
@@ -378,7 +430,11 @@
       }
     });
     zpAddListener(document, 'pointerdown', function (e) {
-      if (panel.style.display !== 'none' && !hud.contains(e.target)) panel.style.display = 'none';
+      if (panel.style.display === 'none') return;
+      if (hud.contains(e.target)) return;
+      var vcGear = document.getElementById('zp-vc-gear');
+      if (vcGear && vcGear.contains(e.target)) return;
+      zpDockPanel();
     }, true);
 
     /* restore position / hidden state */

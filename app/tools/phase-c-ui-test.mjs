@@ -102,6 +102,7 @@ try {
   await c.send('Page.enable');
   const ev = (expr) => c.evalJson(expr);
 
+  await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
   await ev(BOOT_SRC);
 
   /* ---- 2. Draft Guard ---------------------------------------------------- */

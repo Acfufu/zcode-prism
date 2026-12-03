@@ -109,7 +109,7 @@ var zpBootMain = function () {
     try { if (typeof window.__zpCleanup === 'function') window.__zpCleanup(); } catch (e) {}
     try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zprism-vial-style',
-     'zprism-vial', 'zprism-vial-pop', 'zprism-wb-style', 'zprism-wb-trigger',
+     'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam'].forEach(function (id) {
       var el = document.getElementById(id);
@@ -151,6 +151,7 @@ var zpBootMain = function () {
   var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
   var LS_BEAM_KEY = '__zprism-beam'; // composer working beam: 'off' | 'theme' | 'quota' (v0.15.0)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
+  var LS_VIAL_DOCKED_KEY = '__zprism-vial-docked'; // external mini vial docked away: '1' (tier C)
   var DRAFT_TTL_MS = 15 * 60 * 1000;
   var DOC_BOOT_ID = window.__zpDocId || (window.__zpDocId = 'doc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8));
   /* demoted z-index for ambient floats in 'normal' layer mode: must sit above
@@ -748,6 +749,25 @@ var zpBootMain = function () {
       vialCacheDroppedBadge: 'cache drop',
       vialLastTurnAt: ' · last turn ',
       vialEstSub: 'current session · last request estimate',
+      vialCtxTitle: 'Context window',
+      vialUsedWord: 'used',
+      vialLeftWord: 'left',
+      vialTabQuota: 'quota',
+      vialTabTrend: 'trend',
+      vialDockLabel: 'vial',
+      vialDockOffLabel: 'docked',
+      vialDockTip: 'toggle external optical vial beside the composer',
+      vialGearTip: 'PRISM settings (works while HUD is minimized)',
+      vialSegCache: 'cache read',
+      vialSegFresh: 'fresh input',
+      vialSegOut: 'output',
+      vialMark80: '80% warning mark',
+      vialBadgeOk: 'healthy',
+      vialBadgeMid: 'moderate',
+      vialBadgeBad: 'tight',
+      vialModelLab: 'model',
+      vialCacheHit: 'cache',
+      vialDockRingTip: 'open context & quota panel',
       resetCard5h: '5H RESET CARD',
       resetCardWeek: 'WEEKLY RESET CARD',
       resetExpiresAt: 'expires at',
@@ -860,6 +880,25 @@ var zpBootMain = function () {
       vialCacheDroppedBadge: '缓存骤降',
       vialLastTurnAt: ' · 上轮 ',
       vialEstSub: '当前会话 · 最近一次请求估算',
+      vialCtxTitle: '上下文窗口',
+      vialUsedWord: '已用',
+      vialLeftWord: '剩余',
+      vialTabQuota: '额度',
+      vialTabTrend: '趋势',
+      vialDockLabel: '实体试管',
+      vialDockOffLabel: '已收纳',
+      vialDockTip: '切换输入框旁的外置光学试管显隐',
+      vialGearTip: 'PRISM 设置（HUD 珠子化时可直接从这里进）',
+      vialSegCache: '缓存读取',
+      vialSegFresh: '新增输入',
+      vialSegOut: '输出',
+      vialMark80: '80% 警戒线',
+      vialBadgeOk: '充裕',
+      vialBadgeMid: '适中',
+      vialBadgeBad: '偏紧',
+      vialModelLab: '当前模型',
+      vialCacheHit: '缓存',
+      vialDockRingTip: '打开上下文与配额面板',
       resetCard5h: '5小时重置卡',
       resetCardWeek: '周重置卡',
       resetExpiresAt: '过期时间',
@@ -1090,12 +1129,13 @@ var zpBootMain = function () {
 
   function renderResetTipContent() {
     if (!resetTipKind) return false;
-    var hud = document.getElementById('zprism-hud');
-    if (!hud || hud.classList.contains('zp-hidden') || hud.classList.contains('zp-collapsed')) {
+    if (!resetTipPill || !resetTipPill.isConnected) {
       hideResetTip();
       return false;
     }
-    if (!resetTipPill || !resetTipPill.isConnected) {
+    var hud = document.getElementById('zprism-hud');
+    if (hud && hud.contains(resetTipPill) &&
+        (hud.classList.contains('zp-hidden') || hud.classList.contains('zp-collapsed'))) {
       hideResetTip();
       return false;
     }
@@ -1200,6 +1240,8 @@ var zpBootMain = function () {
 
   function syncResetTipAfterRender() {
     if (!resetTipKind) return;
+    var hud = document.getElementById('zprism-hud');
+    if (resetTipPill && resetTipPill.isConnected && hud && !hud.contains(resetTipPill)) return;
     var id = resetTipKind === '5h' ? 'zp-reset-5h' : 'zp-reset-week';
     var nextPill = document.getElementById(id);
     if (!nextPill) {
@@ -1336,6 +1378,48 @@ var zpBootMain = function () {
     });
   }
 
+  function zpDockPanel(keepOpen) {
+    var hud = document.getElementById('zprism-hud');
+    var panel = document.getElementById('zp-panel');
+    if (hud) hud.classList.remove('zp-panel-float');
+    if (panel) {
+      panel.style.top = '';
+      panel.style.left = '';
+      panel.style.right = '';
+      panel.style.bottom = '';
+      if (!keepOpen) panel.style.display = 'none';
+    }
+  }
+
+  function zpFloatPanelNear(anchorEl) {
+    var hud = document.getElementById('zprism-hud');
+    var panel = document.getElementById('zp-panel');
+    if (!hud || !panel) return;
+    if (hud.classList.contains('zp-panel-float') && panel.style.display !== 'none') {
+      zpDockPanel();
+      return;
+    }
+    renderPanel();
+    hud.classList.add('zp-panel-float');
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+    panel.style.display = 'grid';
+    var pw = panel.offsetWidth || 220;
+    var ph = panel.offsetHeight || 220;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var left = vw - pw - 16;
+    var top = 48;
+    if (anchorEl && anchorEl.getBoundingClientRect) {
+      var r = anchorEl.getBoundingClientRect();
+      left = r.right - pw;
+      top = r.bottom + 8;
+      if (top + ph > vh - 8) top = r.top - ph - 8;
+    }
+    panel.style.left = Math.round(Math.max(8, Math.min(left, vw - pw - 8))) + 'px';
+    panel.style.top = Math.round(Math.max(8, Math.min(top, vh - ph - 8))) + 'px';
+  }
+
   function renderHudChrome() {
     var hud = document.getElementById('zprism-hud');
     if (!hud) return;
@@ -1385,6 +1469,7 @@ var zpBootMain = function () {
       });
     }
     if (__zpApi && __zpApi.data) renderBody(__zpApi.data);
+    vialRefreshOpenPop();
     return quotaMode;
   }
 
@@ -1522,6 +1607,12 @@ var zpBootMain = function () {
       '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-btn,' +
       '#zprism-hud.zp-hidden .zp-body,#zprism-hud.zp-hidden .zp-panel{display:none}' +
       '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
+      /* tier-C: floating settings panel opened from the vial popover gear —
+       * drop backdrop-filter/opacity containment so position:fixed anchors to
+       * the viewport even while HUD is collapsed to the pebble */
+      '#zprism-hud.zp-panel-float{backdrop-filter:none;-webkit-backdrop-filter:none;opacity:1;z-index:2147483647}' +
+      '#zprism-hud.zp-panel-float .zp-panel{position:fixed;z-index:2147483647}' +
+      '#zprism-hud.zp-hidden.zp-panel-float .zp-panel{display:grid}' +
       '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
@@ -1550,6 +1641,7 @@ var zpBootMain = function () {
         var r = hud.getBoundingClientRect();
         try { localStorage.setItem(LS_HUD_POS_KEY, JSON.stringify({ l: r.left, t: r.top })); } catch (e) {}
       } else if (hud.classList.contains('zp-hidden')) {
+        zpDockPanel();
         window.__zprism.show(); // pebble click is the way back from hide
       } else {
         hud.classList.toggle('zp-collapsed');
@@ -1603,7 +1695,9 @@ var zpBootMain = function () {
     var panel = hud.querySelector('#zp-panel');
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
-      var open = panel.style.display === 'none';
+      var wasFloat = hud.classList.contains('zp-panel-float');
+      var open = wasFloat || panel.style.display === 'none';
+      zpDockPanel(open);
       if (open) renderPanel();
       panel.style.display = open ? 'grid' : 'none';
       if (open) {
@@ -1615,7 +1709,11 @@ var zpBootMain = function () {
       }
     });
     zpAddListener(document, 'pointerdown', function (e) {
-      if (panel.style.display !== 'none' && !hud.contains(e.target)) panel.style.display = 'none';
+      if (panel.style.display === 'none') return;
+      if (hud.contains(e.target)) return;
+      var vcGear = document.getElementById('zp-vc-gear');
+      if (vcGear && vcGear.contains(e.target)) return;
+      zpDockPanel();
     }, true);
 
     /* restore position / hidden state */
@@ -1909,6 +2007,16 @@ var zpBootMain = function () {
   var resetData = null;
   var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
   var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
+  /* GLSL const table consumed by vialFragSrc() (08b): values are pre-formatted
+   * GLSL float literals so the mini geometry renders byte-identical to the old
+   * inline shader. The popover's big stage (08b-vial-pop.js) passes its own
+   * table shaped the same way. */
+  var VIAL_GEO_MINI = {
+    uw: '22.0', uh: '54.0', cx: '11.0', rOut: '10.0', rIn: '8.85',
+    yMid: '27.0', hOut: '26.0', rcOut: '5.6', hIn: '24.8', rcIn: '4.7',
+    chTop: '6.0', chBot: '48.0', persp: '1.05', nsc: '0.55', ssc: '2.1',
+    thx: '6.2', nb: 6
+  };
   var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded
@@ -1940,7 +2048,7 @@ var zpBootMain = function () {
   }
 
   function vialSchedulePlace() {
-    if (zpStale() || !ctxData || vialPlaceRaf) return;
+    if (zpStale() || (!ctxData && !speedData) || vialPlaceRaf) return;
     vialPlaceRaf = requestAnimationFrame(function () {
       vialPlaceRaf = 0;
       if (zpStale()) return;
@@ -2089,7 +2197,11 @@ var zpBootMain = function () {
     '  gl_Position = vec4(a_pos, 0.0, 1.0);',
     '}'
   ].join('\n');
-  var VIAL_FRAG = [
+  /* v0.17 tier-C: the shader source is now a template (VIAL_FRAG_SRC) that
+   * vialFragSrc(geoTable) instantiates, so the popover's big stage (08b)
+   * reuses the same clean-room GLSL with its own geometry constants. The mini
+   * table renders byte-identical to the previous inline string. */
+  var VIAL_FRAG_SRC = [
     '#version 300 es',
     'precision highp float;',
     'in vec2 v_uv;',
@@ -2241,8 +2353,36 @@ var zpBootMain = function () {
     '  outColor = vec4(clamp(col + vec3(dith), 0.0, 1.0), clamp(alpha + dith * step(0.01, alpha), 0.0, 1.0));',
     '}'
   ].join('\n');
+  function vialFragSrc(g) {
+    return VIAL_FRAG_SRC
+      .replace('uniform vec4 u_bub[6];', 'uniform vec4 u_bub[' + g.nb + '];')
+      .replace('const float CX = 11.0;', 'const float CX = ' + g.cx + ';')
+      .replace('const float R_OUT = 10.0;', 'const float R_OUT = ' + g.rOut + ';')
+      .replace('const float R_IN = 8.85;', 'const float R_IN = ' + g.rIn + ';')
+      .replace('const float YMID = 27.0;', 'const float YMID = ' + g.yMid + ';')
+      .replace('const float H_OUT = 26.0;', 'const float H_OUT = ' + g.hOut + ';')
+      .replace('const float RC_OUT = 5.6;', 'const float RC_OUT = ' + g.rcOut + ';')
+      .replace('const float H_IN = 24.8;', 'const float H_IN = ' + g.hIn + ';')
+      .replace('const float RC_IN = 4.7;', 'const float RC_IN = ' + g.rcIn + ';')
+      .replace('const float CH_TOP = 6.0;', 'const float CH_TOP = ' + g.chTop + ';')
+      .replace('const float CH_BOT = 48.0;', 'const float CH_BOT = ' + g.chBot + ';')
+      .replace('vec2 px = vec2(v_uv.x * 22.0, (1.0 - v_uv.y) * 54.0);',
+        'vec2 px = vec2(v_uv.x * ' + g.uw + ', (1.0 - v_uv.y) * ' + g.uh + ');')
+      .replace('float persp = 1.05 * nz;', 'float persp = ' + g.persp + ' * nz;')
+      .replace('vnoise(vec2(dx * 0.55, px.y * 0.55 + u_time * 3.0))',
+        'vnoise(vec2(dx * ' + g.nsc + ', px.y * ' + g.nsc + ' + u_time * 3.0))')
+      .replace('hash12(floor(vec2(dx * 2.1, px.y * 2.1 - u_time * 4.0)))',
+        'hash12(floor(vec2(dx * ' + g.ssc + ', px.y * ' + g.ssc + ' - u_time * 4.0)))')
+      .replace('for (int i = 0; i < 6; i++) {', 'for (int i = 0; i < ' + g.nb + '; i++) {')
+      .replace('if (px.y > 4.0 && px.y < 50.0) {',
+        'if (px.y > ' + (g.thA || '4.0') + ' && px.y < ' + (g.thB || '50.0') + ') {')
+      .replace('smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))',
+        g.thWin || 'smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))')
+      .replace('abs(dx + 6.2)', 'abs(dx + ' + g.thx + ')');
+  }
+  var VIAL_FRAG = vialFragSrc(VIAL_GEO_MINI);
 
-  function vialCompile(gl) {
+  function vialCompile(gl, frag) {
     function make(type, src) {
       var sh = gl.createShader(type);
       gl.shaderSource(sh, src);
@@ -2255,7 +2395,7 @@ var zpBootMain = function () {
       return sh;
     }
     var vs = make(gl.VERTEX_SHADER, VIAL_VERT);
-    var fs = make(gl.FRAGMENT_SHADER, VIAL_FRAG);
+    var fs = make(gl.FRAGMENT_SHADER, frag || VIAL_FRAG);
     var prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
@@ -2266,8 +2406,8 @@ var zpBootMain = function () {
     return prog;
   }
   /* program + buffer + attribs for one GL context (fresh or restored) */
-  function vialGlSetup(gl) {
-    var prog = vialCompile(gl);
+  function vialGlSetup(gl, frag) {
+    var prog = vialCompile(gl, frag);
     var u = {
       res: gl.getUniformLocation(prog, 'u_res'),
       time: gl.getUniformLocation(prog, 'u_time'),
@@ -2420,7 +2560,7 @@ var zpBootMain = function () {
     var v = document.getElementById('zprism-vial');
     if (v && VP) return v;
     if (v) {
-      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-style'].forEach(function (id) {
+      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-vial-style'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.remove();
       });
@@ -2443,28 +2583,7 @@ var zpBootMain = function () {
       'border:none;transition:none}' + // border:none: content box = 22x54 under any box-sizing
       '#zprism-vial.zp-vial-gl .zp-vfill{visibility:hidden}' +
       '#zprism-vial.zp-vial-gl canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
-      '#zprism-vial-pop{position:fixed;z-index:2147483647;min-width:190px;padding:8px 9px;' +
-      'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;display:none;gap:4px;' +
-      'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
-      'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);backdrop-filter:blur(8px)}' +
-      '#zprism-vial-pop .zp-v-head{letter-spacing:.09em;font-weight:700;display:flex;gap:6px;align-items:center}' +
-      '#zprism-vial-pop .zp-v-head .zp-gem{color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-vial-pop .zp-v-big{font-size:14px;font-weight:700;margin:3px 0 1px;font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-row{display:flex;justify-content:space-between;gap:12px;opacity:.8}' +
-      '#zprism-vial-pop .zp-v-row .zp-val{font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-sep{margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
-      '#zprism-vial-pop .zp-v-dot{color:var(--color-brand,#2dd4bf);font-size:9px;margin-right:3px}' +
-      '#zprism-vial-pop .zp-v-warn{display:inline-flex;align-items:center;margin-left:5px;padding:0 5px;' +
-      'border-radius:999px;font-size:9px;line-height:1.45;font-weight:600;color:var(--color-warning,#f59e0b);' +
-      'background:color-mix(in srgb,var(--color-warning,#f59e0b) 15%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 38%,transparent);vertical-align:baseline;white-space:nowrap}' +
-      '#zprism-vial-pop .zp-v-chart{margin-top:5px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
-      '#zprism-vial-pop .zp-v-chart-head{display:flex;justify-content:space-between;gap:8px;font-size:10px;opacity:.75;margin-bottom:3px;font-variant-numeric:tabular-nums}' +
-      '#zprism-vial-pop .zp-v-spark{display:block;width:240px;height:48px;overflow:visible;cursor:crosshair}' +
-      '#zprism-vial-pop .zp-v-sub{opacity:.5;font-size:10px;margin-top:2px}' +
-      '#zprism-vial-pop .zp-v-link{margin-top:5px;cursor:pointer;color:var(--color-brand,#2dd4bf);font-size:10px}' +
-      '#zprism-vial-pop .zp-v-link:hover{text-decoration:underline}';
+      VIAL_POP_CSS;
     document.documentElement.appendChild(style);
     v = document.createElement('div');
     v.id = 'zprism-vial';
@@ -2474,19 +2593,15 @@ var zpBootMain = function () {
     pop.id = 'zprism-vial-pop';
     document.documentElement.appendChild(v);
     document.documentElement.appendChild(pop);
+    buildVialPopSkeleton(pop);
     v.addEventListener('click', function (e) {
       e.stopPropagation();
       var r = v.getBoundingClientRect();
       vialPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
       var pop2 = document.getElementById('zprism-vial-pop');
       var show = pop2.style.display !== 'block';
-      if (show) {
-        renderVialPop();
-        pop2.style.display = 'block';
-        placeVialPop();
-      } else {
-        pop2.style.display = 'none';
-      }
+      if (show) vialPopOpen(v);
+      else vialPopClose();
     });
     /* optical engine (WebGL2); any failure → the CSS path stays */
     var p = vialPhys();
@@ -2496,17 +2611,24 @@ var zpBootMain = function () {
       v.appendChild(vialGl.canvas);
       v.classList.add('zp-vial-gl');
     }
-    zpVialWake = vialWake;
+    zpVialWake = function () { vialWake(); vialBigWake(); };
     if (!vialWired) {
       vialWired = true;
       zpAddListener(document, 'pointerdown', function (e) {
         var pop2 = document.getElementById('zprism-vial-pop');
-        if (pop2 && pop2.style.display === 'block' && !pop2.contains(e.target) && e.target.id !== 'zprism-vial') {
-          pop2.style.display = 'none';
-        }
+        if (!pop2 || pop2.style.display !== 'block') return;
+        var t = e.target;
+        if (pop2.contains(t)) return;
+        var vEl = document.getElementById('zprism-vial');
+        if (vEl && vEl.contains(t)) return;
+        var dockEl = document.getElementById('zprism-vial-dock');
+        if (dockEl && dockEl.contains(t)) return;
+        var panelEl = document.getElementById('zp-panel');
+        if (panelEl && panelEl.style.display !== 'none' && panelEl.contains(t)) return;
+        vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
-        if (!document.hidden) vialWake();
+        if (!document.hidden) { vialWake(); vialBigWake(); }
       });
       zpAddListener(window, 'resize', vialSchedulePlace);
       if (typeof ResizeObserver === 'function') {
@@ -2526,7 +2648,7 @@ var zpBootMain = function () {
   function renderVial() {
     if (!ctxData) return;
     var v = buildVial();
-    v.style.display = '';
+    v.style.display = vialDocked() ? 'none' : '';
     var pct = ctxPct(ctxData);
     var fill = v.querySelector('.zp-vfill');
     var col = ctxColor(pct);
@@ -2555,13 +2677,563 @@ var zpBootMain = function () {
       }
       vialWake();
     }
+    vialBigSyncTarget();
     placeVial();
+    vialDockSync();
   }
 
+  function placeVial() {
+    if (zpStale()) return;
+    /* the composer telemetry dock (08b) owns the slot right of the composer;
+     * the vial stacks to its right, so the dock places first and reports the
+     * width it occupied (0 when hidden) */
+    var comp = document.querySelector('[data-testid="v4-composer"]');
+    var compR = null;
+    if (comp) {
+      var cr = comp.getBoundingClientRect();
+      if (cr.width > 0 && cr.height > 0) compR = cr;
+    }
+    var dockW = vialDockPlace(compR);
+    var v = document.getElementById('zprism-vial');
+    if (!v || !ctxData) return;
+    vialSyncResizeTargets();
+    var isGl = v.classList.contains('zp-vial-gl');
+    var h = isGl ? VIAL_H : 46, w = isGl ? VIAL_W : 8;
+    var x = null, y = null;
+    if (compR) {
+      x = compR.right + 10 + dockW; y = compR.bottom - h;
+    }
+    if (x == null) {
+      var hud = document.getElementById('zprism-hud');
+      if (hud) {
+        var hr = hud.getBoundingClientRect();
+        x = hr.left + 8; y = hr.top - h - 8;
+      }
+    }
+    if (x == null) return;
+    x = Math.round(Math.max(4, Math.min(x, window.innerWidth - w - 4)));
+    y = Math.round(Math.max(4, Math.min(y, window.innerHeight - h - 4)));
+    if (vialLastPos && vialLastPos.x === x && vialLastPos.y === y) return;
+    vialLastPos = { x: x, y: y };
+    v.style.left = x + 'px';
+    v.style.top = y + 'px';
+  }
+  /* ---- context vial popover & composer telemetry dock (tier C) ---------
+   * Two-column context breakdown popover (left: 46×176 WebGL2 optical vial
+   * + capacity tick ruler + live tok/s; right: segmented context bar with
+   * 80% warning mark, cache/TTFT telemetry, model+effort row, and a Quota /
+   * Trend tab panel) paired with a compact composer-right telemetry cluster
+   * (tok/s · cache% + clockwise SVG progress ring pill).
+   *
+   * Key invariants:
+   *   • Pure declarations at top level (document-start safety).
+   *   • #zprism-vial-pop stays display:block when open (inner .zp-vc-grid
+   *     owns the 2-column grid) so legacy display==='block' checks stay valid.
+   *   • Popover skeleton & big-vial canvas are built ONCE; refreshes mutate
+   *     only text/bars/list slots so the WebGL2 context is never torn down.
+   *   • Big-vial GL initializes lazily on first popover open and parks rAF
+   *     whenever the popover closes, the surface settles, or document.hidden.
+   *   • Zero bare color literals outside var(--*, fallback) (color ratchet). */
+
+  var VIAL_BIG_W = 46, VIAL_BIG_H = 176;
+  var VIAL_BIG_R_IN = 18.6, VIAL_BIG_CH_TOP = 18, VIAL_BIG_CH_BOT = 158;
+  var VIAL_BIG_BUB = 14;
+  var VIAL_RING_CIRC = 40.84; // 2 * PI * 6.5 (18x18 ring pill)
+  var VIAL_TICK_LEVELS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
   var VIAL_SPARK_W = 240, VIAL_SPARK_H = 48;
+
+  var VIAL_GEO_BIG = {
+    uw: '46.0', uh: '176.0', cx: '23.0', rOut: '21.0', rIn: '18.6',
+    yMid: '88.0', hOut: '86.0', rcOut: '14.0', hIn: '83.4', rcIn: '12.4',
+    chTop: '18.0', chBot: '158.0', persp: '5.6', nsc: '0.42', ssc: '1.55',
+    thx: '12.0', nb: VIAL_BIG_BUB,
+    thA: '14.0', thB: '162.0',
+    thWin: 'smoothstep(14.0, 30.0, px.y) * (1.0 - smoothstep(146.0, 162.0, px.y))'
+  };
+
+  var VBP = null; // big-vial physics state (lazy)
+  var vialBigGl = null; // big-vial WebGL2 context state (lazy)
+  var vialPopAnchor = null; // element the popover is currently anchored to
+  var vialPopTab = 'quota'; // 'quota' | 'trend'
+  var vialDockLastPos = null; // { x, y, w } — skip redundant dock writes
+
+  var VIAL_POP_CSS =
+    /* ---- two-column popover shell ---- */
+    '#zprism-vial-pop{position:fixed;z-index:2147483647;display:none;width:476px;max-width:calc(100vw - 16px);' +
+    'border-radius:16px;overflow:hidden;' +
+    'font:12px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
+    'color:var(--color-foreground,#e5e5e5);' +
+    'background:color-mix(in srgb,var(--color-popover,#161616) 94%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);' +
+    'box-shadow:var(--zp-pop-shadow,0 18px 48px rgba(0,0,0,.48));' +
+    'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
+    'user-select:none;-webkit-user-select:none}' +
+    '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
+    /* left column: CTX header + 46x176 optical stage + capacity ticks + tok/s */
+    '#zprism-vial-pop .zp-vc-l{display:grid;grid-template-rows:auto 1fr auto;padding:14px 12px 12px;' +
+    'border-right:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-ctxrow{display:flex;justify-content:space-between;align-items:baseline;padding:0 2px}' +
+    '#zprism-vial-pop .zp-vc-ctxlab{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent);' +
+    'font-weight:700;letter-spacing:.12em;font-size:11px}' +
+    '#zprism-vial-pop .zp-vc-ctxpct{font-weight:800;font-size:15px;font-variant-numeric:tabular-nums}' +
+    '#zprism-vial-pop .zp-vc-stagewrap{display:flex;justify-content:center;align-items:center;gap:7px;padding:12px 0 10px}' +
+    '#zprism-vial-pop .zp-vc-stage{position:relative;width:' + VIAL_BIG_W + 'px;height:' + VIAL_BIG_H + 'px;cursor:pointer;flex:none}' +
+    '#zprism-vial-pop .zp-vc-stage.zp-vial-empty{opacity:.5}' +
+    '#zprism-vial-pop .zp-vc-fb{position:absolute;left:2px;right:2px;top:4px;bottom:4px;border-radius:14px;overflow:hidden;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 36%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-fbfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
+    'background:var(--color-brand,#2dd4bf);border-radius:0 0 12px 12px;transition:height .3s ease}' +
+    '#zprism-vial-pop .zp-vc-stage canvas{display:none}' +
+    '#zprism-vial-pop .zp-vc-stage.zp-vial-gl .zp-vc-fb{visibility:hidden}' +
+    '#zprism-vial-pop .zp-vc-stage.zp-vial-gl canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
+    '#zprism-vial-pop .zp-vc-ticks{position:relative;width:42px;height:' + VIAL_BIG_H + 'px;flex:none}' +
+    '#zprism-vial-pop .zp-vc-tick{position:absolute;left:0;height:0;display:flex;align-items:center;gap:5px;' +
+    'transform:translateY(-50%);font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-tick i{display:block;width:5px;height:1.5px;border-radius:1px;background:currentColor;opacity:.75}' +
+    '#zprism-vial-pop .zp-vc-tick.minor i{width:3px;opacity:.42}' +
+    '#zprism-vial-pop .zp-vc-tick.minor span{display:none}' +
+    '#zprism-vial-pop .zp-vc-tick.hot{color:var(--color-brand,#2dd4bf);font-weight:700}' +
+    '#zprism-vial-pop .zp-vc-tps{text-align:center;font-size:12px;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);min-height:17px}' +
+    /* right column: header + summary + segmented bar + telemetry + model + quota/trend */
+    '#zprism-vial-pop .zp-vc-r{padding:14px 16px;display:grid;gap:0;min-width:0;align-content:start}' +
+    '#zprism-vial-pop .zp-vc-hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+    '#zprism-vial-pop .zp-vc-title{font-weight:800;font-size:14px;letter-spacing:.01em}' +
+    '#zprism-vial-pop .zp-vc-tools{display:inline-flex;align-items:center;gap:6px;flex:none}' +
+    '#zprism-vial-pop .zp-vc-pillbtn{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;' +
+    'height:25px;padding:0 10px;border-radius:999px;cursor:pointer;font-size:11.5px;font-weight:600;' +
+    'color:var(--color-foreground,#e5e5e5);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-pillbtn:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-pillbtn i{width:6px;height:6px;border-radius:50%;background:var(--color-brand,#2dd4bf);' +
+    'box-shadow:0 0 6px color-mix(in srgb,var(--color-brand,#2dd4bf) 80%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-pillbtn.off{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-pillbtn.off i{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 42%,transparent);box-shadow:none}' +
+    '#zprism-vial-pop .zp-vc-gearbtn{all:unset;box-sizing:border-box;width:25px;height:25px;border-radius:999px;' +
+    'display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-gearbtn:hover{color:var(--color-foreground,#e5e5e5);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-big{margin-top:9px;font-weight:800;font-size:15.5px;letter-spacing:.01em;font-variant-numeric:tabular-nums}' +
+    '#zprism-vial-pop .zp-vc-sub{margin-top:2px;font-size:12px;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 65%,transparent)}' +
+    /* segmented context bar + 80% warning marker */
+    '#zprism-vial-pop .zp-vc-cbar{position:relative;margin-top:11px;height:7px;border-radius:4px;display:flex;overflow:visible;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 11%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-seg{height:100%;min-width:0;transition:width .35s ease}' +
+    '#zprism-vial-pop .zp-vc-seg:first-child{border-radius:4px 0 0 4px}' +
+    '#zprism-vial-pop .zp-vc-seg+.zp-vc-seg{margin-left:1.5px;border-radius:2px}' +
+    '#zprism-vial-pop .zp-vc-seg.cache{background:linear-gradient(90deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 74%,var(--color-background,#0a0a0a)),var(--color-brand,#2dd4bf))}' +
+    '#zprism-vial-pop .zp-vc-seg.fresh{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 78%,var(--color-foreground,#e5e5e5))}' +
+    '#zprism-vial-pop .zp-vc-seg.out{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,var(--color-foreground,#e5e5e5))}' +
+    '#zprism-vial-pop .zp-vc-mark80{position:absolute;top:-2px;bottom:-2px;left:80%;width:1.5px;border-radius:1px;' +
+    'background:var(--color-warning,#f59e0b);opacity:.85;pointer-events:none}' +
+    '#zprism-vial-pop .zp-vc-tel{margin-top:9px;display:flex;justify-content:space-between;align-items:center;gap:8px;' +
+    'font-size:12px;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);min-height:17px}' +
+    '#zprism-vial-pop .zp-vc-tel-l{display:inline-flex;align-items:center;gap:6px;min-width:0}' +
+    '#zprism-vial-pop .zp-vc-warn{padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;white-space:nowrap;' +
+    'color:var(--color-warning,#f59e0b);background:color-mix(in srgb,var(--color-warning,#f59e0b) 14%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 38%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-div{margin:11px 0;height:1px;background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-mrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px}' +
+    '#zprism-vial-pop .zp-vc-mlab{font-size:12px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);flex:none}' +
+    '#zprism-vial-pop .zp-vc-mval{font-weight:700;font-size:12.5px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-mval small{font-weight:500;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent)}' +
+    /* quota / trend header & tabs */
+    '#zprism-vial-pop .zp-vc-qhead{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+    '#zprism-vial-pop .zp-vc-plan{display:inline-flex;align-items:center;gap:7px;font-weight:800;font-size:13.5px}' +
+    '#zprism-vial-pop .zp-vc-badge{padding:1px 8px;border-radius:999px;font-size:10.5px;font-weight:700;' +
+    'color:var(--color-success,#22c55e);border:1px solid color-mix(in srgb,var(--color-success,#22c55e) 38%,transparent);' +
+    'background:color-mix(in srgb,var(--color-success,#22c55e) 13%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-badge.mid{color:var(--color-warning,#f59e0b);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 38%,transparent);' +
+    'background:color-mix(in srgb,var(--color-warning,#f59e0b) 13%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-badge.bad{color:var(--color-destructive,#ef4444);' +
+    'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 38%,transparent);' +
+    'background:color-mix(in srgb,var(--color-destructive,#ef4444) 13%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-tabs{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-tab{all:unset;cursor:pointer;padding:2px 11px;border-radius:999px;font-size:11px;font-weight:600;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 52%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-tab.on{color:var(--color-foreground,#e5e5e5);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 16%,transparent)}' +
+    /* quota rows */
+    '#zprism-vial-pop .zp-vc-quota{margin-top:11px;display:grid;gap:10px}' +
+    '#zprism-vial-pop .zp-vc-qrow{display:grid;grid-template-columns:80px 1fr auto;align-items:center;gap:9px}' +
+    '#zprism-vial-pop .zp-vc-qlab{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
+    'white-space:nowrap;display:inline-flex;align-items:center;gap:4px}' +
+    '#zprism-vial-pop .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:999px;' +
+    'font-size:9.5px;line-height:1.45;font-weight:700;color:var(--color-brand,#2dd4bf);cursor:default;' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 14%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 34%,transparent)}' +
+    '#zprism-vial-pop .zp-reset-pill:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 60%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qbar{height:6px;border-radius:3px;overflow:hidden;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 11%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qfill{height:100%;border-radius:3px;transition:width .4s ease;' +
+    'background:linear-gradient(90deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 74%,var(--color-background,#0a0a0a)) 0%,' +
+    'var(--color-brand,#2dd4bf) 60%,color-mix(in srgb,var(--color-brand,#2dd4bf) 76%,var(--color-foreground,#e5e5e5)) 100%)}' +
+    '#zprism-vial-pop .zp-vc-qval{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-qval .treset{font-weight:500;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-nodata{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent);padding:4px 0}' +
+    /* trend panel */
+    '#zprism-vial-pop .zp-vc-trend{margin-top:10px;display:none;gap:6px}' +
+    '#zprism-vial-pop .zp-vc-trow{display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-trow .zp-val{color:var(--color-foreground,#e5e5e5);font-weight:600;font-variant-numeric:tabular-nums}' +
+    '#zprism-vial-pop .zp-v-dot{display:inline-block;margin-right:4px;font-size:9px;color:var(--color-brand,#2dd4bf)}' +
+    '#zprism-vial-pop .zp-v-chart{margin-top:4px;display:grid;gap:3px}' +
+    '#zprism-vial-pop .zp-v-chart-head{display:flex;justify-content:space-between;font-size:10.5px;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 50%,transparent)}' +
+    '#zprism-vial-pop .zp-v-spark{display:block;width:100%;height:' + VIAL_SPARK_H + 'px;cursor:crosshair;overflow:visible}' +
+    '#zprism-vial-pop .zp-vc-link{all:unset;cursor:pointer;margin-top:4px;font-size:11px;font-weight:600;width:fit-content;' +
+    'color:var(--color-brand,#2dd4bf)}' +
+    '#zprism-vial-pop .zp-vc-link:hover{text-decoration:underline}' +
+    /* ---- composer-right telemetry dock ---- */
+    '#zprism-vial-dock{position:fixed;z-index:2147483644;display:none;align-items:center;gap:8px;' +
+    'font:12px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent);' +
+    'user-select:none;-webkit-user-select:none;pointer-events:auto}' +
+    '[data-zp-layer="normal"] #zprism-vial-dock{z-index:' + (ZP_LAYER_NORMAL_Z - 1) + '}' +
+    '#zprism-vial-dock .zp-vd-meta{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}' +
+    '#zprism-vial-dock .zp-vd-meta b{font-weight:700;color:var(--color-foreground,#e5e5e5)}' +
+    '#zprism-vial-dock .zp-vd-meta .dim{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent)}' +
+    '#zprism-vial-dock.zp-vd-stack{flex-direction:column;align-items:flex-end;gap:3px}' +
+    '#zprism-vial-dock.zp-vd-stack .zp-vd-meta{flex-direction:column;align-items:flex-end;gap:1px;font-size:10px;line-height:1.2}' +
+    '#zprism-vial-dock.zp-vd-stack .zp-vd-meta .dim{display:none}' +
+    '#zprism-vial-dock .zp-vd-ring{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;' +
+    'height:30px;padding:0 10px 0 8px;border-radius:11px;cursor:pointer;flex:none;' +
+    'color:var(--color-foreground,#e5e5e5);font-weight:700;font-size:12.5px;font-variant-numeric:tabular-nums;' +
+    'background:color-mix(in srgb,var(--color-popover,#161616) 84%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);' +
+    'backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}' +
+    '#zprism-vial-dock .zp-vd-ring:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 58%,transparent)}' +
+    '#zprism-vial-dock .zp-vd-ring svg{display:block;flex:none}' +
+    '#zprism-vial-dock .zp-vd-ring circle{fill:none;stroke-width:2.6}' +
+    '#zprism-vial-dock .zp-vd-tr{stroke:color-mix(in srgb,var(--color-foreground,#e5e5e5) 15%,transparent)}' +
+    '#zprism-vial-dock .zp-vd-pr{stroke:var(--color-brand,#2dd4bf);stroke-linecap:round;' +
+    'transform:scale(1,-1) rotate(-90deg);transform-origin:9px 9px;transition:stroke-dasharray .45s ease}';
+
+  /* ---- helpers --------------------------------------------------------- */
+
+  function vialDocked() {
+    try { return localStorage.getItem(LS_VIAL_DOCKED_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  function vialSetDocked(on) {
+    var val = Boolean(on);
+    try {
+      if (val) localStorage.setItem(LS_VIAL_DOCKED_KEY, '1');
+      else localStorage.removeItem(LS_VIAL_DOCKED_KEY);
+    } catch (e) {}
+    var v = document.getElementById('zprism-vial');
+    if (v) v.style.display = val ? 'none' : (ctxData ? '' : 'none');
+    if (!val && ctxData) {
+      vialLastPos = null;
+      placeVial();
+      vialWake();
+    }
+    var pop = document.getElementById('zprism-vial-pop');
+    if (pop && pop._zpvc) vialSyncDockToggle(pop._zpvc);
+    return val;
+  }
+
+  function vialColCss(pct) {
+    return pct > 80
+      ? 'var(--color-destructive,#ef4444)'
+      : pct > 50
+        ? 'var(--color-warning,#f59e0b)'
+        : 'var(--color-brand,#2dd4bf)';
+  }
+
+  function vialFmtK1(n) {
+    if (n == null || !isFinite(n)) return '–';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'm';
+    if (n >= 1e5) return Math.round(n / 1e3) + 'k';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+    return String(Math.round(n));
+  }
+
+  function vialFmtTick(n) {
+    if (!n || !isFinite(n)) return '';
+    if (n >= 1e6) return (Math.round(n / 1e5) / 10) + 'm';
+    return Math.round(n / 1e3) + 'k';
+  }
+
+  function vialFmtTpsFull(n) {
+    if (n == null || !isFinite(n) || n <= 0) return null;
+    return Number(n).toFixed(1) + ' tok/s';
+  }
+
+  function vialFmtShortReset(ts) {
+    if (!ts) return '';
+    var s = Math.max(0, Math.round((ts - Date.now()) / 1000));
+    if (s <= 0) return uiLang === 'zh' ? '<1m' : 'now';
+    var d = Math.floor(s / 86400);
+    var h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + 'd' + h + 'h';
+    if (h > 0) return h + 'h' + pad2(m) + 'm';
+    if (m > 0) return m + 'm';
+    return s + 's';
+  }
+
+  /* ---- big optical vial engine (46×176, lazy WebGL2) ------------------- */
+
+  function vialBigPhys() {
+    if (VBP) return VBP;
+    VBP = {
+      N: 16,
+      h: new Float32Array(16),
+      v: new Float32Array(16),
+      fill: 0.08,
+      target: 0.08,
+      crit: 0,
+      tint: [0.176, 0.831, 0.749],
+      dark: hostIsDark(),
+      bub: [],
+      still: 0,
+      settled: true,
+      dirty: true,
+      visible: false,
+      clock: 0,
+      raf: 0,
+      last: 0,
+      bubArr: new Float32Array(VIAL_BIG_BUB * 4),
+      reduceMotion: false
+    };
+    try {
+      var mm = window.matchMedia('(prefers-reduced-motion: reduce)');
+      VBP.reduceMotion = mm.matches;
+      zpAddListener(mm, 'change', function (ev) {
+        if (VBP) {
+          VBP.reduceMotion = Boolean(ev.matches);
+          vialBigWake();
+        }
+      });
+    } catch (e) { VBP.reduceMotion = false; }
+    zpAddDisposer(function () {
+      if (VBP && VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
+      if (vialBigGl) { vialDisposeGl(vialBigGl); vialBigGl = null; }
+      VBP = null;
+      vialPopAnchor = null;
+      vialDockLastPos = null;
+    });
+    return VBP;
+  }
+
+  function vialBigSurfaceY(p, dxOff) {
+    return VIAL_BIG_CH_BOT - p.fill * (VIAL_BIG_CH_BOT - VIAL_BIG_CH_TOP) + vialWaveAt(p, dxOff / VIAL_BIG_R_IN);
+  }
+
+  function vialBigSpawnBub(p, xOff) {
+    if (p.bub.length >= VIAL_BIG_BUB) return;
+    var r = 0.9 + Math.random() * 1.5;
+    var bore = Math.max(1.0, VIAL_BIG_R_IN - r - 2.0);
+    p.bub.push({
+      x: xOff == null ? (Math.random() * 2 - 1) * bore : Math.max(-bore, Math.min(bore, xOff)),
+      y: VIAL_BIG_CH_BOT - 3.0,
+      r: r,
+      a: 0.9,
+      vy: 13 + Math.random() * 13,
+      ph: Math.random() * 6.283
+    });
+  }
+
+  function vialBigStep(p, dt) {
+    p.clock += dt;
+    var i, h = p.h, v = p.v, N = p.N;
+    for (var pass = 0; pass < 2; pass++) {
+      for (i = 0; i < N; i++) {
+        v[i] += ((h[(i + N - 1) % N] + h[(i + 1) % N]) * 0.5 - h[i]) * 42.0 * dt;
+      }
+    }
+    var energy = 0;
+    for (i = 0; i < N; i++) {
+      v[i] -= h[i] * 3.0 * dt;
+      v[i] *= Math.max(0, 1 - 3.4 * dt);
+      h[i] += v[i] * dt;
+      if (h[i] > 3.4) h[i] = 3.4; else if (h[i] < -3.4) h[i] = -3.4;
+      energy += Math.abs(h[i]) + Math.abs(v[i]) * 0.35;
+    }
+    var df = p.target - p.fill;
+    p.fill += df * Math.min(1, 5.5 * dt);
+    if (df > 0.0004 && Math.random() < dt * 16) vialBigSpawnBub(p);
+    for (i = p.bub.length - 1; i >= 0; i--) {
+      var b = p.bub[i];
+      b.ph += dt * 4.5;
+      b.y -= b.vy * dt;
+      b.x += Math.sin(b.ph) * 2.2 * dt;
+      if (b.y < vialBigSurfaceY(p, b.x) + 2.0) p.bub.splice(i, 1);
+    }
+    if (Math.abs(p.target - p.fill) < 0.0015 && energy < 0.18 && p.bub.length === 0) {
+      p.still += dt;
+      if (p.still > 0.45) { p.fill = p.target; p.settled = true; }
+    } else {
+      p.still = 0;
+    }
+  }
+
+  function vialBigPoke(u) {
+    var p = vialBigPhys();
+    if (!p || p.reduceMotion) return false;
+    u = Math.max(-0.9, Math.min(0.9, Number(u) || 0));
+    for (var i = 0; i < p.N; i++) {
+      var un = -1 + (2 * i) / (p.N - 1);
+      var g = Math.exp(-((un - u) * (un - u)) / 0.12);
+      p.v[i] += 15.0 * g * (0.75 + Math.random() * 0.5);
+    }
+    vialBigSpawnBub(p, u * 10);
+    vialBigSpawnBub(p, u * 10 + (Math.random() - 0.5) * 9);
+    if (Math.random() < 0.6) vialBigSpawnBub(p, (Math.random() - 0.5) * 16);
+    p.settled = false;
+    p.still = 0;
+    vialBigWake();
+    return true;
+  }
+
+  function vialBigEnsureGl(stageEl) {
+    if (!stageEl) return null;
+    if (vialBigGl && !vialBigGl.disposed) return vialBigGl;
+    var cv = document.createElement('canvas');
+    var gl = null;
+    try { gl = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false }); } catch (e) { gl = null; }
+    if (!gl) return null;
+    var frag = vialFragSrc(VIAL_GEO_BIG);
+    var st;
+    try {
+      st = vialGlSetup(gl, frag);
+    } catch (e) {
+      if (typeof console !== 'undefined') console.warn('[zprism] big vial optical init failed:', e && e.message);
+      return null;
+    }
+    var state = { gl: gl, prog: st.prog, buf: st.buf, u: st.u, canvas: cv, frag: frag, lost: false, disposed: false };
+    zpAddListener(cv, 'webglcontextlost', function (e) {
+      e.preventDefault();
+      state.lost = true;
+      if (state.disposed || zpStale()) return;
+      stageEl.classList.remove('zp-vial-gl');
+      vialBigWake();
+    }, false);
+    zpAddListener(cv, 'webglcontextrestored', function () {
+      if (state.disposed || zpStale()) return;
+      try {
+        var gl2 = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false });
+        var s2 = vialGlSetup(gl2, state.frag);
+        state.gl = gl2;
+        state.prog = s2.prog;
+        state.buf = s2.buf;
+        state.u = s2.u;
+        state.lost = false;
+        stageEl.classList.add('zp-vial-gl');
+      } catch (e) {
+        state.lost = true;
+      }
+      vialBigWake();
+    }, false);
+    stageEl.appendChild(cv);
+    stageEl.classList.add('zp-vial-gl');
+    vialBigGl = state;
+    return state;
+  }
+
+  function vialBigRenderGl(p) {
+    if (!vialBigGl || vialBigGl.lost) { p.dirty = false; return; }
+    var gl = vialBigGl.gl, u = vialBigGl.u, cv = vialBigGl.canvas;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.round(VIAL_BIG_W * dpr), hh = Math.round(VIAL_BIG_H * dpr);
+    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+    gl.viewport(0, 0, w, hh);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(vialBigGl.prog);
+    var bub = p.bubArr;
+    for (var i = 0; i < VIAL_BIG_BUB; i++) {
+      var b = p.bub[i];
+      bub[i * 4] = b ? b.x : 0;
+      bub[i * 4 + 1] = b ? b.y : 0;
+      bub[i * 4 + 2] = b ? b.r : 0;
+      bub[i * 4 + 3] = b ? b.a : 0;
+    }
+    gl.uniform2f(u.res, w, hh);
+    gl.uniform1f(u.time, p.clock);
+    gl.uniform1f(u.dark, p.dark ? 1 : 0);
+    gl.uniform1f(u.fill, p.fill);
+    gl.uniform1f(u.crit, p.crit);
+    gl.uniform3fv(u.tint, p.tint);
+    gl.uniform1fv(u.wave, p.h);
+    gl.uniform4fv(u.bub, bub);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    p.dirty = false;
+  }
+
+  function vialBigLoop(ts) {
+    var p = VBP;
+    if (!p || zpStale() || !p.visible || document.hidden) { if (p) p.raf = 0; return; }
+    var pop = document.getElementById('zprism-vial-pop');
+    if (!pop || !pop.isConnected || pop.style.display !== 'block') { p.raf = 0; p.visible = false; return; }
+    if (!p.last) p.last = ts;
+    var dt = Math.max(0.001, Math.min(0.05, (ts - p.last) / 1000));
+    p.last = ts;
+    if (p.reduceMotion) {
+      p.clock += dt;
+      p.fill += (p.target - p.fill) * Math.min(1, dt * 30);
+      p.settled = Math.abs(p.target - p.fill) < 0.002;
+      if (p.settled) p.fill = p.target;
+    } else {
+      vialBigStep(p, dt);
+    }
+    vialBigRenderGl(p);
+    if (p.settled && !p.dirty) { p.raf = 0; return; }
+    p.raf = requestAnimationFrame(vialBigLoop);
+  }
+
+  function vialBigWake() {
+    var p = VBP;
+    if (!p || zpStale()) return;
+    p.dark = hostIsDark();
+    if (ctxData) {
+      var pct = ctxPct(ctxData);
+      p.tint = vialTintNow(pct);
+      p.crit = pct > 80 ? 1 : 0;
+    }
+    p.dirty = true;
+    if (p.raf || !p.visible || document.hidden) return;
+    var pop = document.getElementById('zprism-vial-pop');
+    if (!pop || pop.style.display !== 'block') return;
+    p.last = 0;
+    p.raf = requestAnimationFrame(vialBigLoop);
+  }
+
+  function vialBigSyncTarget() {
+    var p = VBP;
+    if (!p || !ctxData) return;
+    var pct = ctxPct(ctxData);
+    p.dark = hostIsDark();
+    p.tint = vialTintNow(pct);
+    p.crit = pct > 80 ? 1 : 0;
+    var target = ctxData.empty ? 0 : Math.max(0.001, Math.min(1, pct / 100));
+    if (target !== p.target) {
+      p.target = target;
+      p.settled = false;
+      p.still = 0;
+      if (p.reduceMotion) p.fill = target;
+    }
+    vialBigWake();
+  }
+
+  /* ---- sparkline helpers (moved from 08-vial.js) ----------------------- */
+
   function vialClampY(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
+
   function vialBezierPath(coords) {
     var d = 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2);
     for (var i = 0; i < coords.length - 1; i++) {
@@ -2574,10 +3246,13 @@ var zpBootMain = function () {
       var cp1y = vialClampY(p1.y + (p2.y - p0.y) / 6, minY, maxY);
       var cp2x = p2.x - (p3.x - p1.x) / 6;
       var cp2y = vialClampY(p2.y - (p3.y - p1.y) / 6, minY, maxY);
-      d += ' C' + cp1x.toFixed(2) + ',' + cp1y.toFixed(2) + ' ' + cp2x.toFixed(2) + ',' + cp2y.toFixed(2) + ' ' + p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
+      d += ' C' + cp1x.toFixed(2) + ',' + cp1y.toFixed(2) + ' ' +
+        cp2x.toFixed(2) + ',' + cp2y.toFixed(2) + ' ' +
+        p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
     }
     return d;
   }
+
   function vialSparkSpec(sp) {
     var raw = sp && Array.isArray(sp.recent) ? sp.recent : [];
     var pts = [];
@@ -2603,7 +3278,8 @@ var zpBootMain = function () {
     }
     var lineD = vialBezierPath(coords);
     var botY = (VIAL_SPARK_H - padBot).toFixed(2);
-    var areaD = lineD + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY + ' L' + coords[0].x.toFixed(2) + ',' + botY + ' Z';
+    var areaD = lineD + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY +
+      ' L' + coords[0].x.toFixed(2) + ',' + botY + ' Z';
     var avgLine = '';
     if (typeof sp.sessionAvgTps === 'number' && isFinite(sp.sessionAvgTps) && sp.sessionAvgTps > 0) {
       var ay = vialClampY(padTop + (1 - (sp.sessionAvgTps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot), padTop, VIAL_SPARK_H - padBot);
@@ -2611,7 +3287,9 @@ var zpBootMain = function () {
     }
     var lastC = coords[coords.length - 1];
     var defLabel = uiT('vialSparkTurnsPrefix') + pts.length + uiT('vialSparkTurnsSuffix');
-    var rightLabel = (sp.peakTps != null && fmtTps(sp.peakTps)) ? ('peak ' + fmtTps(sp.peakTps)) : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
+    var rightLabel = (sp.peakTps != null && fmtTps(sp.peakTps))
+      ? ('peak ' + fmtTps(sp.peakTps))
+      : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
     var html = '<div class="zp-v-chart" id="zp-v-chart">' +
       '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
       '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
@@ -2629,12 +3307,13 @@ var zpBootMain = function () {
       '</svg></div>';
     return { html: html, coords: coords, defLabel: defLabel };
   }
-  function vialWireSpark(pop, spec) {
+
+  function vialWireSpark(container, spec) {
     if (!spec) return;
-    var svg = pop.querySelector('#zp-v-spark-svg');
-    var info = pop.querySelector('#zp-v-spark-info');
-    var xh = pop.querySelector('#zp-v-xhair');
-    var xd = pop.querySelector('#zp-v-xdot');
+    var svg = container.querySelector('#zp-v-spark-svg');
+    var info = container.querySelector('#zp-v-spark-info');
+    var xh = container.querySelector('#zp-v-xhair');
+    var xd = container.querySelector('#zp-v-xdot');
     if (!svg || !info || !xh || !xd) return;
     var coords = spec.coords;
     svg.addEventListener('mousemove', function (e) {
@@ -2669,132 +3348,535 @@ var zpBootMain = function () {
     });
   }
 
-  function renderVialPop() {
-    var pop = document.getElementById('zprism-vial-pop');
-    if (!pop || !ctxData) return;
-    if (ctxData.empty) {
-      pop.innerHTML =
-        '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
-        '<div class="zp-v-big" style="opacity:.45">—</div>' +
-        '<div class="zp-v-row"><span>' + uiT('vialSession') + '</span><span class="zp-val">' + (ctxData.sessionId === 'draft' ? uiT('vialDraft') : (ctxData.sessionId ? wbEsc(ctxData.sessionId.slice(0, 13)) + '…' : '–')) + '</span></div>' +
-        '<div class="zp-v-sub">' + (ctxData.compacted ? uiT('vialCompactedSub') : uiT('vialEmpty')) + '</div>' +
-        '<div class="zp-v-sub">' + uiT('vialFollowSub') + '</div>' +
-        '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
-      pop.querySelector('#zp-v-usage').addEventListener('click', function () {
-        window.__zprism.openUsage();
-        pop.style.display = 'none';
-      });
-      return;
-    }
-    var pct = ctxPct(ctxData);
-    var col = ctxColor(pct);
-    var when = ctxData.at ? new Date(ctxData.at).toLocaleTimeString() : '–';
-    var spHtml = '';
-    var sparkSpec = null;
-    if (speedData && ((speedData.sampleCount > 0 && speedData.sessionAvgTps != null) || speedData.subagentTokens > 0 || (Array.isArray(speedData.recent) && speedData.recent.length >= 3))) {
-      var spRows = [];
-      if (speedData.sampleCount > 0 && speedData.sessionAvgTps != null) {
-        var avgT = fmtTps(speedData.sessionAvgTps);
-        if (avgT) spRows.push('<div class="zp-v-row" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + avgT + '</span></div>');
-        var lastT = fmtTps(speedData.lastTps);
-        if (lastT) spRows.push('<div class="zp-v-row" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + lastT + '</span></div>');
-        var peakT = fmtTps(speedData.peakTps);
-        if (peakT) spRows.push('<div class="zp-v-row" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + peakT + '</span></div>');
-        var ttftT = fmtMs(speedData.lastTtftMs);
-        if (ttftT) spRows.push('<div class="zp-v-row" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + ttftT + '</span></div>');
-      }
-      if (speedData.subagentTokens > 0) {
-        var dotHtml = speedData.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
-        spRows.push('<div class="zp-v-row" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(speedData.subagentTokens) + '</span></div>');
-      }
-      sparkSpec = vialSparkSpec(speedData);
-      if (spRows.length || sparkSpec) {
-        spHtml = '<div class="zp-v-sep" id="zp-v-speed">' + spRows.join('') + (sparkSpec ? sparkSpec.html : '') + '</div>';
-      }
-    }
-    var cacheWarnHtml = '';
-    if (speedData && speedData.cacheAnomaly) {
-      var ca = speedData.cacheAnomaly;
-      var caTip = (ca.kind === 'cleared' ? uiT('vialCacheClearedTip') : uiT('vialCacheDroppedTip')) +
-        Number(ca.prevHit || 0) + '% → ' + Number(ca.curHit || 0) + '%' +
-        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's';
-      var caBadge = (ca.kind === 'cleared' ? uiT('vialCacheClearedBadge') : uiT('vialCacheDroppedBadge')) +
-        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
-      cacheWarnHtml = '<span class="zp-v-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(caTip) + '">' + wbEsc(caBadge) + '</span>';
+  /* ---- popover skeleton & open/close/place ----------------------------- */
+
+  function vialSyncDockToggle(refs) {
+    if (!refs || !refs.dockToggle) return;
+    var docked = vialDocked();
+    refs.dockToggle.classList.toggle('off', docked);
+    refs.dockToggle.title = uiT('vialDockTip');
+    var sp = refs.dockToggle.querySelector('span');
+    if (sp) sp.textContent = docked ? uiT('vialDockOffLabel') : uiT('vialDockLabel');
+  }
+
+  function vialSetTab(refs, tab) {
+    vialPopTab = tab === 'trend' ? 'trend' : 'quota';
+    if (!refs) return;
+    refs.tabQuota.classList.toggle('on', vialPopTab === 'quota');
+    refs.tabTrend.classList.toggle('on', vialPopTab === 'trend');
+    refs.quotaBox.style.display = vialPopTab === 'quota' ? 'grid' : 'none';
+    refs.trendBox.style.display = vialPopTab === 'trend' ? 'grid' : 'none';
+    if (vialPopTab !== 'quota') hideResetTip();
+  }
+
+  function buildVialPopSkeleton(pop) {
+    if (!pop || pop._zpvc) return;
+    var ticksHtml = '';
+    for (var i = 0; i < VIAL_TICK_LEVELS.length; i++) {
+      var lv = VIAL_TICK_LEVELS[i];
+      var isMajor = (i % 2 === 1); // 0.25, 0.5, 0.75
+      var y = VIAL_BIG_CH_BOT - lv * (VIAL_BIG_CH_BOT - VIAL_BIG_CH_TOP);
+      ticksHtml += '<div class="zp-vc-tick' + (isMajor ? '' : ' minor') +
+        '" data-lv="' + lv + '" style="top:' + y.toFixed(1) + 'px"><i></i><span></span></div>';
     }
     pop.innerHTML =
-      '<div class="zp-v-head"><span class="zp-gem">◆</span> ' + uiT('vialHead') + '</div>' +
-      '<div class="zp-v-big" style="color:' + (col || 'var(--color-brand,#2dd4bf)') + '">' +
-      pct.toFixed(1) + '%</div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialFill') + '</span><span class="zp-val">' + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + '</span></div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialInput') + '</span><span class="zp-val">' + fmt(ctxData.input) + '</span></div>' +
-      '<div class="zp-v-row"><span>' + uiT('vialOutput') + '</span><span class="zp-val">' + fmt(ctxData.output) + '</span></div>' +
-      '<div class="zp-v-row" data-zp-metric="cache"><span>' + uiT('vialCacheRw') + '</span><span class="zp-val">' + fmt(ctxData.cacheRead) + ' / ' + fmt(ctxData.cacheWrite) + cacheWarnHtml + '</span></div>' +
-      spHtml +
-      '<div class="zp-v-sub">' + wbEsc(String(ctxData.model || '–').replace(/^.*\//, '')) + uiT('vialLastTurnAt') + when + '</div>' +
-      '<div class="zp-v-sub">' + uiT('vialEstSub') + '</div>' +
-      '<div class="zp-v-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</div>';
-    vialWireSpark(pop, sparkSpec);
-    pop.querySelector('#zp-v-usage').addEventListener('click', function () {
-      window.__zprism.openUsage();
-      pop.style.display = 'none';
+      '<div class="zp-vc-grid">' +
+        '<div class="zp-vc-l">' +
+          '<div class="zp-vc-ctxrow"><span class="zp-vc-ctxlab">CTX</span><span class="zp-vc-ctxpct">–</span></div>' +
+          '<div class="zp-vc-stagewrap">' +
+            '<div class="zp-vc-stage" id="zp-vc-stage"><div class="zp-vc-fb"><div class="zp-vc-fbfill"></div></div></div>' +
+            '<div class="zp-vc-ticks">' + ticksHtml + '</div>' +
+          '</div>' +
+          '<div class="zp-vc-tps">–</div>' +
+        '</div>' +
+        '<div class="zp-vc-r">' +
+          '<div class="zp-vc-hrow">' +
+            '<span class="zp-vc-title"></span>' +
+            '<span class="zp-vc-tools">' +
+              '<button type="button" class="zp-vc-pillbtn" id="zp-vc-docktoggle"><i></i><span></span></button>' +
+              '<button type="button" class="zp-vc-gearbtn" id="zp-vc-gear">⚙</button>' +
+            '</span>' +
+          '</div>' +
+          '<div class="zp-vc-big"></div>' +
+          '<div class="zp-vc-sub"></div>' +
+          '<div class="zp-vc-cbar">' +
+            '<div class="zp-vc-seg cache"></div>' +
+            '<div class="zp-vc-seg fresh"></div>' +
+            '<div class="zp-vc-seg out"></div>' +
+            '<div class="zp-vc-mark80"></div>' +
+          '</div>' +
+          '<div class="zp-vc-tel"><span class="zp-vc-tel-l"></span><span class="zp-vc-tel-r"></span></div>' +
+          '<div class="zp-vc-div"></div>' +
+          '<div class="zp-vc-mrow"><span class="zp-vc-mlab"></span><span class="zp-vc-mval"></span></div>' +
+          '<div class="zp-vc-div"></div>' +
+          '<div class="zp-vc-qhead">' +
+            '<span class="zp-vc-plan"><span class="zp-vc-planname">Coding Plan</span><span class="zp-vc-badge"></span></span>' +
+            '<span class="zp-vc-tabs">' +
+              '<button type="button" class="zp-vc-tab on" data-vtab="quota"></button>' +
+              '<button type="button" class="zp-vc-tab" data-vtab="trend"></button>' +
+            '</span>' +
+          '</div>' +
+          '<div class="zp-vc-quota"></div>' +
+          '<div class="zp-vc-trend"></div>' +
+        '</div>' +
+      '</div>';
+
+    var refs = {
+      ctxPct: pop.querySelector('.zp-vc-ctxpct'),
+      stage: pop.querySelector('#zp-vc-stage'),
+      fbFill: pop.querySelector('.zp-vc-fbfill'),
+      ticks: pop.querySelectorAll('.zp-vc-tick'),
+      tps: pop.querySelector('.zp-vc-tps'),
+      title: pop.querySelector('.zp-vc-title'),
+      dockToggle: pop.querySelector('#zp-vc-docktoggle'),
+      gear: pop.querySelector('#zp-vc-gear'),
+      big: pop.querySelector('.zp-vc-big'),
+      sub: pop.querySelector('.zp-vc-sub'),
+      cbar: pop.querySelector('.zp-vc-cbar'),
+      segCache: pop.querySelector('.zp-vc-seg.cache'),
+      segFresh: pop.querySelector('.zp-vc-seg.fresh'),
+      segOut: pop.querySelector('.zp-vc-seg.out'),
+      mark80: pop.querySelector('.zp-vc-mark80'),
+      telL: pop.querySelector('.zp-vc-tel-l'),
+      telR: pop.querySelector('.zp-vc-tel-r'),
+      mlab: pop.querySelector('.zp-vc-mlab'),
+      mval: pop.querySelector('.zp-vc-mval'),
+      badge: pop.querySelector('.zp-vc-badge'),
+      tabQuota: pop.querySelector('.zp-vc-tab[data-vtab="quota"]'),
+      tabTrend: pop.querySelector('.zp-vc-tab[data-vtab="trend"]'),
+      quotaBox: pop.querySelector('.zp-vc-quota'),
+      trendBox: pop.querySelector('.zp-vc-trend')
+    };
+    pop._zpvc = refs;
+
+    refs.stage.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var r = refs.stage.getBoundingClientRect();
+      vialBigPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
+    });
+    refs.dockToggle.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialSetDocked(!vialDocked());
+    });
+    refs.gear.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (typeof zpFloatPanelNear === 'function') zpFloatPanelNear(refs.gear);
+    });
+    refs.tabQuota.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialSetTab(refs, 'quota');
+      placeVialPop();
+    });
+    refs.tabTrend.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialSetTab(refs, 'trend');
+      placeVialPop();
+    });
+
+    /* delegate reset-pill hover inside the popover's quota panel */
+    refs.quotaBox.addEventListener('mouseover', function (e) {
+      if (zpStale()) return;
+      var pill = e.target && e.target.closest ? e.target.closest('.zp-reset-pill') : null;
+      if (pill) {
+        if (pill !== resetTipPill) showResetTip(pill);
+      } else if (resetTipPill && refs.quotaBox.contains(resetTipPill)) {
+        hideResetTip();
+      }
+    });
+    refs.quotaBox.addEventListener('mouseout', function (e) {
+      if (zpStale() || !resetTipPill) return;
+      var fromPill = e.target && e.target.closest ? e.target.closest('.zp-reset-pill') : null;
+      if (!fromPill) return;
+      var toPill = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('.zp-reset-pill') : null;
+      if (toPill !== fromPill) {
+        if (toPill) showResetTip(toPill);
+        else hideResetTip();
+      }
+    });
+    refs.quotaBox.addEventListener('mouseleave', function () {
+      if (!zpStale() && resetTipPill && refs.quotaBox.contains(resetTipPill)) hideResetTip();
     });
   }
 
-  function placeVial() {
-    if (zpStale()) return;
-    var v = document.getElementById('zprism-vial');
-    if (!v || !ctxData) return;
-    vialSyncResizeTargets();
-    var isGl = v.classList.contains('zp-vial-gl');
-    var h = isGl ? VIAL_H : 46, w = isGl ? VIAL_W : 8;
-    var x = null, y = null;
-    var comp = document.querySelector('[data-testid="v4-composer"]');
-    if (comp) {
-      var r = comp.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) { x = r.right + 10; y = r.bottom - h; }
-    }
-    if (x == null) {
-      var hud = document.getElementById('zprism-hud');
-      if (hud) {
-        var hr = hud.getBoundingClientRect();
-        x = hr.left + 8; y = hr.top - h - 8;
-      }
-    }
-    if (x == null) return;
-    x = Math.round(Math.max(4, Math.min(x, window.innerWidth - w - 4)));
-    y = Math.round(Math.max(4, Math.min(y, window.innerHeight - h - 4)));
-    if (vialLastPos && vialLastPos.x === x && vialLastPos.y === y) return;
-    vialLastPos = { x: x, y: y };
-    v.style.left = x + 'px';
-    v.style.top = y + 'px';
+  function vialPopOpen(anchorEl) {
+    var pop = document.getElementById('zprism-vial-pop');
+    if (!pop) return;
+    if (!pop._zpvc) buildVialPopSkeleton(pop);
+    vialPopAnchor = anchorEl || document.getElementById('zp-vd-ring') || document.getElementById('zprism-vial');
+    pop.style.display = 'block';
+    renderVialPop();
+    placeVialPop();
+    var p = vialBigPhys();
+    vialBigEnsureGl(pop._zpvc.stage);
+    p.visible = true;
+    vialBigSyncTarget();
+    if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+    else vialBigWake();
   }
 
-  function vialRefreshOpenPop() {
+  function vialPopClose() {
     var pop = document.getElementById('zprism-vial-pop');
-    if (pop && pop.style.display === 'block' && ctxData) {
-      renderVialPop();
-      placeVialPop();
+    if (pop) pop.style.display = 'none';
+    if (VBP) {
+      VBP.visible = false;
+      if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
+    if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
   }
 
   function placeVialPop() {
     var pop = document.getElementById('zprism-vial-pop');
-    var v = document.getElementById('zprism-vial');
-    if (!pop || !v || v.style.display === 'none') return;
-    var vr = v.getBoundingClientRect();
-    if (vr.width <= 0 && vr.height <= 0) return;
-    pop.style.left = '0px';
-    pop.style.top = '0px';
-    var pw = pop.offsetWidth || 200, ph = pop.offsetHeight || 140;
-    var x = vr.left - pw / 2 + vr.width / 2;
-    x = Math.max(4, Math.min(x, window.innerWidth - pw - 4));
-    var y = vr.top - ph - 10;
-    if (y < 4) y = vr.bottom + 10;
-    pop.style.left = x + 'px';
-    pop.style.top = y + 'px';
+    if (!pop || pop.style.display !== 'block') return;
+    var anchor = vialPopAnchor;
+    if (!anchor || !anchor.isConnected || anchor.offsetWidth === 0) {
+      var ring = document.getElementById('zp-vd-ring');
+      var vial = document.getElementById('zprism-vial');
+      var comp = document.querySelector('[data-testid="v4-composer"]');
+      anchor = (ring && ring.offsetWidth > 0) ? ring
+        : (vial && vial.offsetWidth > 0) ? vial
+          : comp;
+    }
+    var pw = pop.offsetWidth || 476;
+    var ph = pop.offsetHeight || 310;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var left, top;
+    if (anchor) {
+      var r = anchor.getBoundingClientRect();
+      left = r.right - pw;
+      top = r.top - ph - 10;
+      if (top < 8) top = r.bottom + 10;
+    } else {
+      left = vw - pw - 16;
+      top = vh - ph - 80;
+    }
+    left = Math.round(Math.max(8, Math.min(left, vw - pw - 8)));
+    top = Math.round(Math.max(8, Math.min(top, vh - ph - 8)));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
   }
 
+  /* ---- popover data renderer ------------------------------------------- */
+
+  function renderVialPop() {
+    var pop = document.getElementById('zprism-vial-pop');
+    if (!pop) return;
+    if (!pop._zpvc) buildVialPopSkeleton(pop);
+    var r = pop._zpvc;
+    var c = ctxData;
+    var sp = speedData;
+    var pct = c ? ctxPct(c) : 0;
+    var isEmpty = !c || !!c.empty;
+    var colCss = vialColCss(pct);
+
+    /* chrome labels */
+    r.title.textContent = uiT('vialCtxTitle');
+    r.gear.title = uiT('vialGearTip');
+    r.mark80.title = uiT('vialMark80');
+    r.mlab.textContent = uiT('vialModelLab');
+    r.tabQuota.textContent = uiT('vialTabQuota');
+    r.tabTrend.textContent = uiT('vialTabTrend');
+    vialSyncDockToggle(r);
+    vialSetTab(r, vialPopTab);
+
+    /* left column: pct, fallback fill, capacity ticks, live tok/s */
+    r.ctxPct.textContent = isEmpty ? '–' : (Math.round(pct) + '%');
+    r.ctxPct.style.color = (!isEmpty && pct > 50) ? colCss : '';
+    r.stage.classList.toggle('zp-vial-empty', isEmpty);
+    r.fbFill.style.height = isEmpty ? '0%' : (Math.max(2, pct) + '%');
+    r.fbFill.style.background = colCss;
+
+    var cap = (c && c.capacity > 0) ? c.capacity : 0;
+    var bestIdx = -1, bestDist = 1;
+    if (!isEmpty && cap > 0) {
+      var frac = pct / 100;
+      for (var ti = 0; ti < VIAL_TICK_LEVELS.length; ti++) {
+        var dist = Math.abs(VIAL_TICK_LEVELS[ti] - frac);
+        if (dist < bestDist) { bestDist = dist; bestIdx = ti; }
+      }
+      if (bestDist > 0.14) bestIdx = -1;
+    }
+    for (var tk = 0; tk < r.ticks.length; tk++) {
+      var elT = r.ticks[tk];
+      var lv = VIAL_TICK_LEVELS[tk];
+      var spn = elT.querySelector('span');
+      if (spn && tk % 2 === 1) spn.textContent = cap > 0 ? vialFmtTick(cap * lv) : (Math.round(lv * 100) + '%');
+      elT.classList.toggle('hot', tk === bestIdx);
+    }
+
+    var liveTps = (sp && sp.sampleCount > 0) ? (sp.lastTps != null ? sp.lastTps : sp.sessionAvgTps) : null;
+    r.tps.textContent = vialFmtTpsFull(liveTps) || '–';
+
+    /* right column: summary + segmented bar */
+    if (!c) {
+      r.big.textContent = uiT('noData');
+      r.sub.textContent = uiT('vialFollowSub');
+    } else if (c.empty) {
+      var sessTag = c.sessionId === 'draft' ? (uiT('vialSession') + ' ' + uiT('vialDraft') + ' · ') : '';
+      r.big.textContent = c.compacted ? uiT('vialCompacted') : uiT('vialEmpty');
+      r.sub.textContent = sessTag + (c.compacted ? uiT('vialCompactedSub') : uiT('vialFollowSub'));
+    } else {
+      var remPct = Math.max(0, 100 - pct);
+      var remTok = Math.max(0, (c.capacity || 0) - (c.tokens || 0));
+      r.big.textContent = uiT('vialUsedWord') + ' ' + pct.toFixed(1) + '% · ' + uiT('vialLeftWord') + ' ' + remPct.toFixed(1) + '%';
+      r.sub.textContent = vialFmtK1(c.tokens) + ' / ' + vialFmtK1(c.capacity) + ' tokens · ' + uiT('vialLeftWord') + ' ' + vialFmtK1(remTok);
+    }
+
+    var cacheRead = (!isEmpty && c.cacheRead > 0) ? c.cacheRead : 0;
+    var inputTot = (!isEmpty && c.input > 0) ? c.input : 0;
+    var fresh = Math.max(0, inputTot - cacheRead); // input_tokens already includes cache_read (HOST_FACTS #25)
+    var outputTot = (!isEmpty && c.output > 0) ? c.output : 0;
+    if (!isEmpty && cap > 0) {
+      var pCache = Math.min(100, (cacheRead / cap) * 100);
+      var pFresh = Math.min(Math.max(0, 100 - pCache), (fresh / cap) * 100);
+      var pOut = Math.min(Math.max(0, 100 - pCache - pFresh), (outputTot / cap) * 100);
+      r.segCache.style.width = pCache.toFixed(2) + '%';
+      r.segFresh.style.width = pFresh.toFixed(2) + '%';
+      r.segOut.style.width = pOut.toFixed(2) + '%';
+      r.cbar.title = uiT('vialSegCache') + ' ' + fmt(cacheRead) + ' · ' +
+        uiT('vialSegFresh') + ' ' + fmt(fresh) + ' · ' +
+        uiT('vialSegOut') + ' ' + fmt(outputTot);
+    } else {
+      r.segCache.style.width = '0%';
+      r.segFresh.style.width = '0%';
+      r.segOut.style.width = '0%';
+      r.cbar.title = '';
+    }
+
+    /* telemetry line: cache hit + anomaly badge + TTFT */
+    var telLeft = '';
+    if (!isEmpty && inputTot > 0) {
+      var hitPct = Math.max(0, Math.min(100, (cacheRead / inputTot) * 100));
+      telLeft = uiT('vialCacheHit') + ' ' + hitPct.toFixed(1) + '%';
+    }
+    var anomHtml = '';
+    if (sp && sp.cacheAnomaly) {
+      var ca = sp.cacheAnomaly;
+      var aTip = (ca.kind === 'cleared' ? uiT('vialCacheClearedTip') : uiT('vialCacheDroppedTip')) +
+        Number(ca.prevHit || 0) + '% → ' + Number(ca.curHit || 0) + '%' +
+        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's';
+      var aLabel = (ca.kind === 'cleared' ? uiT('vialCacheClearedBadge') : uiT('vialCacheDroppedBadge')) +
+        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
+      anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(aTip) + '">' + wbEsc(aLabel) + '</span>';
+    }
+    r.telL.innerHTML = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : '') + anomHtml;
+    var ttftStr = (sp && sp.lastTtftMs != null) ? fmtMs(sp.lastTtftMs) : null;
+    r.telR.textContent = ttftStr ? (uiT('ttft') + ttftStr) : '';
+
+    /* model + effort row */
+    var eff = typeof effortRead === 'function' ? effortRead() : null;
+    var modelName = (c && c.model) ? String(c.model).replace(/^.*\//, '') : (eff && eff.model ? eff.model : '–');
+    var effSuffix = (eff && eff.label) ? (' <small>· ' + wbEsc(eff.label) + '</small>') : '';
+    r.mval.innerHTML = wbEsc(modelName) + effSuffix;
+
+    /* quota tab + health badge */
+    var d = (__zpApi && __zpApi.data) ? __zpApi.data : null;
+    var q = (d && d.quota) ? d.quota : null;
+    var rst = (d && 'reset' in d) ? d.reset : resetData;
+    var worstUsed = 0;
+    var qRows = [];
+    var isRem = quotaMode === 'remaining';
+
+    function pushQuotaRow(labelHtml, item, kind) {
+      if (!item) return;
+      var st = quotaStats(item.used, item.limit);
+      if (kind !== 'mcp' && st.usedPct > worstUsed) worstUsed = st.usedPct;
+      var barPct = isRem ? st.remPct : st.usedPct;
+      var numTxt = barPct + '%';
+      var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
+      var title = (isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle')) +
+        ' · ' + fmt(isRem ? st.rem : st.used) + '/' + fmt(st.limit);
+      qRows.push(
+        '<div class="zp-vc-qrow" title="' + wbEsc(title) + '">' +
+          '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
+          '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
+          '<span class="zp-vc-qval">' + numTxt + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
+        '</div>'
+      );
+    }
+
+    if (q) {
+      var pill5h = (rst && rst.fiveHour > 0)
+        ? resetPillHtml(rst.fiveHour, rst.fiveHourNearestExpireAt != null ? rst.fiveHourNearestExpireAt : rst.nearestExpireAt, 'zp-vc-reset-5h', '5h')
+        : '';
+      var pillWeek = (rst && rst.weekly > 0)
+        ? resetPillHtml(rst.weekly, rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-vc-reset-week', 'week')
+        : '';
+      pushQuotaRow(uiT('row5h') + pill5h, q.fiveHour, '5h');
+      pushQuotaRow(uiT('rowWeek') + pillWeek, q.weekly, 'week');
+      pushQuotaRow(uiT('rowMcp'), q.mcp, 'mcp');
+    }
+    r.quotaBox.innerHTML = qRows.length
+      ? qRows.join('')
+      : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
+
+    if (q && qRows.length) {
+      r.badge.style.display = '';
+      r.badge.classList.remove('mid', 'bad');
+      if (worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
+      else if (worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }
+      else { r.badge.textContent = uiT('vialBadgeOk'); }
+    } else {
+      r.badge.style.display = 'none';
+    }
+
+    /* trend tab: speed rows + Bezier sparkline + console link */
+    var tHtml = [];
+    var sparkSpec = null;
+    if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
+      if (sp.sampleCount > 0 && sp.sessionAvgTps != null) {
+        var avgT = fmtTps(sp.sessionAvgTps);
+        if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
+        var lastT = fmtTps(sp.lastTps);
+        if (lastT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + wbEsc(lastT) + '</span></div>');
+        var peakT = fmtTps(sp.peakTps);
+        if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
+        if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
+      }
+      if (sp.subagentTokens > 0) {
+        var dotHtml = sp.subagentActive ? '<span class="zp-v-dot" title="' + uiT('vialSubActive') + '">●</span>' : '';
+        tHtml.push('<div class="zp-vc-trow" data-zp-metric="subagent"><span>' + uiT('vialSubagents') + '</span><span class="zp-val">' + dotHtml + fmt(sp.subagentTokens) + '</span></div>');
+      }
+      sparkSpec = vialSparkSpec(sp);
+      if (sparkSpec) tHtml.push(sparkSpec.html);
+    } else {
+      tHtml.push('<div class="zp-vc-nodata">' + uiT('noData') + '</div>');
+    }
+    tHtml.push('<button type="button" class="zp-vc-link" id="zp-v-usage">' + uiT('vialUsageLink') + '</button>');
+    r.trendBox.innerHTML = tHtml.join('');
+
+    if (sparkSpec) vialWireSpark(r.trendBox, sparkSpec);
+    var usageBtn = r.trendBox.querySelector('#zp-v-usage');
+    if (usageBtn) {
+      usageBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (window.__zprism && window.__zprism.openUsage) window.__zprism.openUsage();
+      });
+    }
+  }
+
+  function vialRefreshOpenPop() {
+    var pop = document.getElementById('zprism-vial-pop');
+    if (pop && pop.style.display === 'block') {
+      renderVialPop();
+      placeVialPop();
+    }
+    vialDockSync();
+  }
+
+  /* ---- composer-right telemetry dock (tok/s · cache% + ring pill) ------ */
+
+  function vialDockBuild() {
+    var dock = document.getElementById('zprism-vial-dock');
+    if (dock) return dock;
+    dock = document.createElement('div');
+    dock.id = 'zprism-vial-dock';
+    dock.innerHTML =
+      '<span class="zp-vd-meta"></span>' +
+      '<button type="button" class="zp-vd-ring" id="zp-vd-ring">' +
+        '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">' +
+          '<circle class="zp-vd-tr" cx="9" cy="9" r="6.5"></circle>' +
+          '<circle class="zp-vd-pr" cx="9" cy="9" r="6.5" stroke-dasharray="0 ' + VIAL_RING_CIRC + '"></circle>' +
+        '</svg>' +
+        '<span class="zp-vd-pct">–</span>' +
+      '</button>';
+    document.documentElement.appendChild(dock);
+    var ring = dock.querySelector('#zp-vd-ring');
+    ring.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var pop = document.getElementById('zprism-vial-pop');
+      if (pop && pop.style.display === 'block') vialPopClose();
+      else vialPopOpen(ring);
+    });
+    return dock;
+  }
+
+  function vialDockSync() {
+    var hasAny = !!(ctxData || (speedData && speedData.sampleCount > 0));
+    var dock = document.getElementById('zprism-vial-dock');
+    if (!hasAny) {
+      if (dock) dock.style.display = 'none';
+      return;
+    }
+    if (!dock) {
+      if (!document.getElementById('zprism-vial-style')) buildVial();
+      dock = vialDockBuild();
+    }
+    var metaEl = dock.querySelector('.zp-vd-meta');
+    var prEl = dock.querySelector('.zp-vd-pr');
+    var pctEl = dock.querySelector('.zp-vd-pct');
+    var ringEl = dock.querySelector('#zp-vd-ring');
+
+    var parts = [];
+    var liveTps = (speedData && speedData.sampleCount > 0)
+      ? (speedData.lastTps != null ? speedData.lastTps : speedData.sessionAvgTps)
+      : null;
+    if (liveTps != null && isFinite(liveTps) && liveTps > 0) {
+      parts.push('<span><b>' + Number(liveTps).toFixed(1) + '</b> tok/s</span>');
+    }
+    if (ctxData && !ctxData.empty && ctxData.input > 0 && ctxData.cacheRead != null) {
+      var hitPct = Math.max(0, Math.min(100, (ctxData.cacheRead / ctxData.input) * 100));
+      parts.push('<span>' + uiT('vialCacheHit') + ' <b>' + hitPct.toFixed(1) + '%</b></span>');
+    }
+    metaEl.innerHTML = parts.join(' <span class="dim">·</span> ');
+
+    var pct = (ctxData && !ctxData.empty) ? ctxPct(ctxData) : 0;
+    var frac = Math.max(0, Math.min(1, pct / 100));
+    var dash = (ctxData && !ctxData.empty) ? (VIAL_RING_CIRC * frac).toFixed(2) : '0';
+    if (prEl) {
+      prEl.setAttribute('stroke-dasharray', dash + ' ' + VIAL_RING_CIRC);
+      prEl.style.stroke = (ctxData && !ctxData.empty) ? vialColCss(pct) : 'var(--color-brand,#2dd4bf)';
+    }
+    if (pctEl) pctEl.textContent = (ctxData && !ctxData.empty) ? (Math.round(pct) + '%') : '–';
+    if (ringEl) ringEl.title = uiT('vialDockRingTip');
+    placeVial();
+  }
+
+  function vialDockPlace(compRect) {
+    var dock = document.getElementById('zprism-vial-dock');
+    var hasAny = !!(ctxData || (speedData && speedData.sampleCount > 0));
+    if (!compRect || !hasAny) {
+      if (dock) dock.style.display = 'none';
+      vialDockLastPos = null;
+      return 0;
+    }
+    if (!dock) dock = vialDockBuild();
+    if (dock.style.display !== 'flex') dock.style.display = 'flex';
+    var w = dock.offsetWidth || 0;
+    var h = dock.offsetHeight || 30;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    // adapt meta layout to the available right gutter: single row → stacked 2-line → ring only
+    var metaEl = dock.querySelector('.zp-vd-meta');
+    if (metaEl) {
+      var avail = vw - compRect.right - 16 - (vialDocked() ? 0 : VIAL_W + 10);
+      dock.classList.remove('zp-vd-stack');
+      metaEl.style.display = '';
+      var fullW = dock.offsetWidth || 0;
+      if (fullW > avail) {
+        dock.classList.add('zp-vd-stack');
+        var stackW = dock.offsetWidth || 0;
+        if (stackW > avail) {
+          dock.classList.remove('zp-vd-stack');
+          metaEl.style.display = 'none';
+          w = dock.offsetWidth || 0;
+        } else {
+          w = stackW;
+        }
+      } else {
+        w = fullW;
+      }
+      h = dock.offsetHeight || 30;
+    }
+    var x = Math.round(Math.max(4, Math.min(compRect.right + 10, vw - w - 4)));
+    var y = Math.round(Math.max(4, Math.min(compRect.bottom - h - 4, vh - h - 4)));
+    if (!vialDockLastPos || vialDockLastPos.x !== x || vialDockLastPos.y !== y) {
+      vialDockLastPos = { x: x, y: y, w: w };
+      dock.style.left = x + 'px';
+      dock.style.top = y + 'px';
+    }
+    return w > 0 ? (w + 8) : 0;
+  }
   /* ---- session following (v0.11) ---------------------------------------
    * The host's main pane carries data-session-id (probe-verified 2026-12-02:
    * exactly one live node, wraps composer+timeline, flips on switch; the URL
@@ -6534,8 +7616,8 @@ var zpBootMain = function () {
       else {
         var v = document.getElementById('zprism-vial');
         if (v) v.style.display = 'none';
-        var pop = document.getElementById('zprism-vial-pop');
-        if (pop) pop.style.display = 'none';
+        vialPopClose();
+        vialDockSync();
       }
     },
     getContext: function () { return ctxData; },
@@ -6564,6 +7646,7 @@ var zpBootMain = function () {
       } else {
         renderBody({ reset: resetData });
       }
+      vialRefreshOpenPop();
     },
     getReset: function () { return resetData; },
     peak: {
@@ -6576,6 +7659,9 @@ var zpBootMain = function () {
       /* optical engine introspection + manual splash (uitest hooks);
        * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
       mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
+      bigMode: function () { return vialBigGl && !vialBigGl.lost ? 'webgl2' : 'css'; },
+      docked: function () { return vialDocked(); },
+      setDocked: function (on) { return vialSetDocked(on); },
       poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
       place: function () { vialLastPos = null; placeVial(); },
       state: function () {
@@ -6765,10 +7851,9 @@ var zpBootMain = function () {
      * an invisible state needs a visible way back — the pebble IS the affordance */
     hide: function () {
       hideResetTip();
+      zpDockPanel();
       var hud = document.getElementById('zprism-hud');
       if (hud) hud.classList.add('zp-hidden');
-      var panel = document.getElementById('zp-panel');
-      if (panel) panel.style.display = 'none';
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
       renderHudChrome();
     },
