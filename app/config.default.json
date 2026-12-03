@@ -7,6 +7,7 @@
   "peakBadge": "on",
   "customCss": "off",
   "unreadBadge": "on",
+  "quotaRefresh": "on",
   "_comment": {
     "paused": "true = daemon runs but never touches the app; flip false (prismctl resume) to activate. prismctl suspend = hard stop even when active",
     "theme": "null = follow the HUD theme picker (per light/dark scope, persists) | \"prism\" | \"forest\" | \"ember\" = force on every attach; light-host support: prism applies accents, forest/ember stay stock until calibrated",
@@ -17,6 +18,7 @@
     "peakBadgeRules": "optional overrides for the model selector badge: {\"mode\": \"auto|credits|legacy\", \"schedule\": {\"timeZone\": \"Asia/Shanghai\", \"weekdays\": [1,2,3,4,5], \"startHour\": 14, \"endHour\": 18}, \"models\": {\"<model>\": {\"input\": number, \"cached\": number, \"output\": number} | {\"peak\": number, \"offPeak\": number} | null}} (or flat {\"<model>\": ...})",
     "customCss": "\"off\" (default) | \"on\" = hot-reload ~/Library/Application Support/zcode-prism/custom.css (<=256KB, non-symlink, preserved across uninstall unless --purge)",
     "unreadBadge": "\"on\" (default) = prefix window title with (N) when an agent turn completes while unfocused; clears on focus | \"off\" = disabled",
+    "quotaRefresh": "\"on\" (default) = ↻ button in the context/quota popover force-refreshes the 5h/weekly quota + reset cards, and opening the popover re-checks when the daemon snapshot is older than 60s | \"off\" = button hidden, no open-time refresh",
     "contextCapacity": "optional {\"<model-prefix>\": tokens} overrides for the context vial capacity; default 1048576 (GLM-5.x 1M family config limit)",
     "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>",
     "thoughtModel": "null = glm-5.3-flash (coding-plan endpoint, thinking disabled) for the GLM subtitle engine; override with any coding-plan model id if needed"

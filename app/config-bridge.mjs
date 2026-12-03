@@ -9,9 +9,10 @@
 // Node suites import it directly; the page mirrors the same documented domain
 // in 19c-settings-schema.js (the daemon side stays the hard gate).
 //
-// NOT bridged (deliberately): `paused` (prismctl owns it), `theme`,
-// `peakBadgeRules`, `contextCapacity`, `linkTarget` (demoted to a first-run
-// seed — the page owns it after that), `_comment`.
+// NOT bridged (deliberately): `paused` (prismctl owns it — it rides the
+// pushed snapshot read-only), `theme`, `peakBadgeRules`, `contextCapacity`,
+// `linkTarget` (demoted to a first-run seed — the page owns it after that),
+// `_comment`.
 
 export const CFG_OUTBOX_KEY = '__zprism-cfg-outbox';
 export const CFG_ACK_KEY = '__zprism-cfg-ack';
@@ -46,13 +47,14 @@ function normalizeModelId(v) {
   return s;
 }
 
-/* the six config.json keys exposed on the settings card */
+/* the seven config.json keys exposed on the settings card */
 export const CFG_BRIDGE_SPECS = [
   { key: 'omniModule', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'mcpIframe', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'peakBadge', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'customCss', def: 'off', normalize: normalizeOnOff('off') },
   { key: 'unreadBadge', def: 'on', normalize: normalizeOnOff('on') },
+  { key: 'quotaRefresh', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'thoughtModel', def: null, normalize: normalizeModelId },
 ];
 
@@ -105,12 +107,16 @@ export function parseOutboxBatch(raw) {
   return { ok: true, entries };
 }
 
-/* the snapshot the daemon pushes to the page (normalized from live config) */
+/* the snapshot the daemon pushes to the page (normalized from live config).
+ * `paused` rides along as a READ-ONLY informational flag (never accepted in a
+ * patch — the whitelist above stays the write gate): the vial popover hides
+ * its manual-refresh button while paused. */
 export function pickBridgeSnapshot(configLike) {
   const snap = {};
   for (const s of CFG_BRIDGE_SPECS) {
     const v = configLike && typeof configLike === 'object' ? configLike[s.key] : undefined;
     snap[s.key] = s.normalize(v === undefined ? s.def : v);
   }
+  snap.paused = configLike && typeof configLike === 'object' ? configLike.paused === true : false;
   return snap;
 }

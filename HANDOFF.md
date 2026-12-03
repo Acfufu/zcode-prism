@@ -33,6 +33,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 6. **上游对齐与观察窗**：持续关注 ZCode 更新是否改动 `DevToolsActivePort` / renderer 路径 / `v4-composer` / `diffs-container` / `composer-model-panel`；优雅降级 3 连败挂起路径上线后至今零触发。
 7. **`zai` 账号家族活体实证**（`v0.13.0` 遗留，待外部账号）：`REGION_FAMILIES` 的 `zai` 腿（`https://z.ai`）目前由桩断言覆盖，拿到首个 entitled `zai` 账号后用 `ZPRISM_REGION=zai` 单腿实测，失败由 401/403 指纹冻结 fail-closed 兜底。
 8. **子代理遥测展示（C 案悬浮明细卡）**（2026-12-03 已拍板，渲染层未实现）：数据面已就绪（`fetchSpeed()` 子代理汇总 / 前 16 明细 / 蜂群极值、`forecastPool()` 配额耗尽预测、今日用量主/子拆分；当日尚未提交），按 [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md) §5 落地；明细卡走新模块 `08d`，不塞进已 1088 行的 `08b-vial-pop.js`。
+9. **配额手动刷新 + 按需同步**（2026-12-04 已实现，未提交；热升级后 force/access 两条链路活体实测通过）：试管弹卡 ↻ 按钮（force 绕 TTL+退避，5s 节流 + 失败 15s 冷却）+ 弹卡打开 access 刷新（60s 新鲜度）+ `POST /quota-refresh`（translate 鉴权模式）+ `quotaRefresh: 'on'|'off'` 配置键；落地表与两处实现取舍见 [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) §6。
 
 ## 开放技术债
 
@@ -52,8 +53,10 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 | [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 26 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
 | [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md) | 用户 `custom.css` 稳定选择器、语义变量与配方 |
 | [docs/resource-usage-audit.md](docs/resource-usage-audit.md) | 资源占用审计与 `v0.13.1` 五项优化前后实测对照 |
+| [docs/cpu-starvation-lag-audit.md](docs/cpu-starvation-lag-audit.md) | 宿主机 CPU 饥饿下 ZCode 卡顿审计：`launchd` `PRI=20` 钳制遗传 + 2×2 因子实验 + V8 Profiler 热路径归因 |
 | [docs/design-context-vial-session-following.md](docs/design-context-vial-session-following.md) | 上下文试管会话跟随设计方案 |
 | [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md) | 子代理遥测展示设计：C 案悬浮明细卡 + 配额耗尽预测 + 今日子代理小字（已拍板，数据面就绪、渲染层待实现） |
+| [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) | 配额手动刷新 + 按需同步设计：弹卡 ↻ + access 60s + force 穿透 + 配置键（已实现，§6 为落地表） |
 | [docs/absorption-plan-agy-powertools.md](docs/absorption-plan-agy-powertools.md) | `agy-powertools` 净室吸收计划（Phase A–C + Q6 拆仓） |
 | [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) | `zcode-token-usage-statusbar` 净室吸收计划（Phase 1–3 + Phase 4 预案） |
 | [CHANGELOG.md](CHANGELOG.md) | 完整版本更新日志 |

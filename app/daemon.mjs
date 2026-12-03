@@ -63,7 +63,7 @@ const CFG = {
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
 const CONFIG_FILE = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
-const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on' };
+const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on' };
 function loadConfigFile() {
   try {
     return { ...CONFIG_DEFAULTS, ...JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) };
@@ -284,6 +284,29 @@ function sessionSnapshotProvider(sessionId) {
   return sessionSnapshot(sessionId);
 }
 
+/* OmniGateway quota-refresh provider (POST /quota-refresh, v0.17.x): the
+ * popover's ↻ button forces a remote quota + reset-card fetch; the
+ * popover-open `access` pull only fetches when the daemon snapshot is older
+ * than the official client's 60s freshness window. Both reuse
+ * refreshRemoteQuota's existing quotaFetching mutex (no new concurrency
+ * surface) and re-push setData so an open popover repaints through the
+ * normal render path. A paused/suspended daemon never touches the network:
+ * the renderer's paused check can't fire there (a paused daemon pushes
+ * nothing), so this gate is the authoritative backstop. */
+const QUOTA_ACCESS_FRESH_MS = 60_000;
+async function quotaRefreshProvider(mode) {
+  if (config.paused || suspended) return { ok: true, refreshed: false, reason: 'paused' };
+  if (mode === 'access' && config.quotaRefresh === 'off') return { ok: true, refreshed: false, reason: 'off' };
+  if (mode === 'access' && lastQuotaFetchAt > 0 && Date.now() - lastQuotaFetchAt < QUOTA_ACCESS_FRESH_MS) {
+    return { ok: true, refreshed: false, reason: 'fresh' };
+  }
+  if (quotaFetching) return { ok: true, refreshed: false, reason: 'inflight' };
+  await refreshRemoteQuota(true);
+  log(`quota refresh (${mode}): remote fetch done; re-pushing data`);
+  await deliverDataToPages();
+  return { ok: true, refreshed: true };
+}
+
 function dataPayloadFor(sid, watermark = null) {
   const snap = sessionSnapshot(sid, watermark);
   // forecast is pure math over the cached counters, so every push carries a
@@ -336,7 +359,7 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider });
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, quotaRefresh: quotaRefreshProvider });
 
 /* start/stop the gateway to match config.omniModule; also re-wires the
  * translate opts (thoughtModel hot change — omni.mjs reads this.translate
@@ -1071,10 +1094,12 @@ async function deliverDataToPages(prelistedPages = null, watermark = null) {
   }
 }
 
-/* Single remote quota/reset fetcher shared by startup warmup and the 60s
- * pushData cycle. Quotas are 5h/weekly windows, so fetching every 5 min
- * (CFG.quotaMs) instead of both a 60s pushData pull and a parallel 5-min loop
- * cuts outbound HTTPS from ~174/hr to ~36/hr with zero visible staleness. */
+/* Single remote quota/reset fetcher shared by startup warmup, the 60s
+ * pushData cycle and the popover's manual/access refresh (force=true bypasses
+ * the CFG.quotaMs gate and the reset TTL/backoff). Quotas are 5h/weekly
+ * windows, so fetching every 5 min (CFG.quotaMs) instead of both a 60s
+ * pushData pull and a parallel 5-min loop cuts outbound HTTPS from ~174/hr to
+ * ~36/hr with zero visible staleness. */
 async function refreshRemoteQuota(force = false) {
   if (config.paused || suspended || quotaFetching) return;
   const now = Date.now();
@@ -1087,7 +1112,7 @@ async function refreshRemoteQuota(force = false) {
       log('quota fetch failed:', e.message);
     }
     try {
-      lastReset = await fetchResetStatus();
+      lastReset = await fetchResetStatus(force);
     } catch (e) {
       log('reset status fetch failed:', e.message);
     }

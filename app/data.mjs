@@ -380,7 +380,11 @@ function noteResetFailure(fp, now) {
   _resetCache = { fp, items5h: null, itemsWeek: null, at: 0, failCount: nextCount, retryAt: now + backoff };
 }
 
-export async function fetchResetStatus() {
+/* `force` = a user-initiated refresh (popover ↻ / open-time access pull): it
+ * bypasses BOTH the 2-min TTL and the failure backoff so a just-redeemed card
+ * shows up immediately. The 401/403 credential freeze is NOT bypassable —
+ * hammering a rejecting endpoint cannot succeed, so fail-closed wins. */
+export async function fetchResetStatus(force = false) {
   let creds;
   try {
     creds = credentials();
@@ -402,11 +406,11 @@ export async function fetchResetStatus() {
     return null;
   }
 
-  if (_resetCache.at > 0 && _resetCache.failCount === 0 && now - _resetCache.at < RESET_TTL_MS) {
+  if (!force && _resetCache.at > 0 && _resetCache.failCount === 0 && now - _resetCache.at < RESET_TTL_MS) {
     _stats.resetCacheHits++;
     return summarizeResetCards(_resetCache.items5h, _resetCache.itemsWeek, now);
   }
-  if (_resetCache.retryAt > now) {
+  if (!force && _resetCache.retryAt > now) {
     return null;
   }
 

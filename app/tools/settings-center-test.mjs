@@ -150,7 +150,7 @@ const SNAP = `(function(){
     vals[id] = c ? c.getAttribute('data-value') : null;
   });
   var switches = {};
-  ['zp-sc-hide', 'zp-sc-peak', 'zp-sc-unread', 'zp-sc-sandbox', 'zp-sc-omnimod',
+  ['zp-sc-hide', 'zp-sc-peak', 'zp-sc-unread', 'zp-sc-quotaref', 'zp-sc-sandbox', 'zp-sc-omnimod',
    'zp-sc-customcss'].forEach(function (id) {
     var sw = document.getElementById(id);
     switches[id] = sw ? sw.checked : null;
@@ -289,7 +289,7 @@ try {
     ok(
       s2.tab === 'thought' && s2.groups.thought && !s2.groups.appearance &&
       (await ev(`document.getElementById('zp-sc-quota') !== null`)).value === true &&
-      s2.rowsInDom === 19,
+      s2.rowsInDom === 20,
       'tab switch hides groups but keeps every row mounted (quota still in DOM)',
       { tab: s2.tab, groups: s2.groups, rowsInDom: s2.rowsInDom },
     );
@@ -428,9 +428,9 @@ try {
     })()`)).value;
     ok(
       m.schema === 'zcode-prism-settings-v1' && m.hasExportedAt && typeof m.version === 'string' &&
-      m.keys.length === 18 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
+      m.keys.length === 19 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
       m.keys.indexOf('__zprism-pending-drafts') < 0 && m.keys.indexOf('__zprism-thought-cache') < 0,
-      'export shape {schema, version, exportedAt, settings} with exactly the 18 whitelisted keys (12 prefs + 6 bridge)',
+      'export shape {schema, version, exportedAt, settings} with exactly the 19 whitelisted keys (12 prefs + 7 bridge)',
       { schema: m.schema, keys: m.keys },
     );
     ok(m.leaks === false && !/LEAK-PROBE/.test(exp), 'export contains none of the seeded token/draft/cache probes', m.leaks);
@@ -532,14 +532,15 @@ try {
     const s = (await ev(SNAP)).value;
     const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer') })`)).value;
     ok(
-      r.ok === true && r.reset === 18 &&
+      r.ok === true && r.reset === 19 &&
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
       s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-th-dark'] === 'prism' && s.hideSw === false && s.foldMin === '360px' &&
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
-      s.switches['zp-sc-customcss'] === false && s.vals['zp-sc-tmodel'] === '' &&
+      s.switches['zp-sc-customcss'] === false && s.switches['zp-sc-quotaref'] === true &&
+      s.vals['zp-sc-tmodel'] === '' &&
       ls.lang === 'en' && ls.beam === 'off' && ls.layer === 'top',
       'reset restores every whitelisted preference (controls + LS) to factory defaults',
       { r, vals: s.vals, switches: s.switches, ls },
@@ -550,8 +551,8 @@ try {
     ok(
       Array.isArray(outbox) && outbox.length === 1 &&
       typeof outbox[0].id === 'string' && outbox[0].id.length > 0 &&
-      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }),
-      'reset batches the six bridge defaults into ONE outbox patch (single daemon consumption)',
+      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null }),
+      'reset batches the seven bridge defaults into ONE outbox patch (single daemon consumption)',
       outbox && outbox[0],
     );
     await settleBridge(ev); // no daemon offline: ack the reset patch so §9 starts clean

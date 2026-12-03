@@ -348,6 +348,80 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   }
 }
 
+/* ---- POST /quota-refresh (manual quota refresh) -------------------------- */
+{
+  console.log('POST /quota-refresh:');
+  const qPost = (url, body, headers = {}) => fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+  // main gw has no quotaRefresh provider → feature-off 403 even when authed
+  const rOff = await qPost(`${base}/quota-refresh?token=${tok}`, { mode: 'force' });
+  ok(rOff.status === 403, 'provider absent → 403 feature-off', rOff.status);
+
+  const modes = [];
+  const gwQ = new OmniGateway({
+    quotaRefresh: async (mode) => {
+      modes.push(mode);
+      return mode === 'force' ? { ok: true, refreshed: true } : { ok: true, refreshed: false, reason: 'fresh' };
+    },
+  });
+  const qInfo = await gwQ.start();
+  const qUrl = `${qInfo.baseUrl}/quota-refresh`;
+  try {
+    const noAuth = await qPost(qUrl, { mode: 'force' });
+    ok(noAuth.status === 401, 'unauthed → 401', noAuth.status);
+
+    const qGet = await fetch(`${qUrl}?token=${qInfo.token}`);
+    ok(qGet.status === 405, 'GET → 405', qGet.status);
+
+    const badJson = await qPost(`${qUrl}?token=${qInfo.token}`, '{oops');
+    ok(badJson.status === 400, 'bad JSON → 400', badJson.status);
+
+    const badMode = await qPost(`${qUrl}?token=${qInfo.token}`, { mode: 'wat' });
+    const badModeBody = await badMode.json();
+    ok(badMode.status === 400 && badModeBody.ok === false && modes.length === 0,
+      'unknown mode → 400 before the provider is touched', { status: badMode.status, body: badModeBody, modes });
+
+    const force = await qPost(`${qUrl}?token=${qInfo.token}`, { mode: 'force' });
+    const forceBody = await force.json();
+    ok(force.status === 200 && forceBody.ok === true && forceBody.refreshed === true &&
+       forceBody.reason === null && modes[0] === 'force',
+      'force → 200 { ok, refreshed:true } and provider saw "force"',
+      { status: force.status, body: forceBody, modes });
+
+    const access = await qPost(qUrl, { mode: 'access' }, { 'x-zprism-token': qInfo.token });
+    const accessBody = await access.json();
+    ok(access.status === 200 && accessBody.ok === true && accessBody.refreshed === false &&
+       accessBody.reason === 'fresh' && modes[1] === 'access',
+      'access (header token) → 200 with refreshed:false + reason relayed',
+      { status: access.status, body: accessBody, modes });
+  } finally {
+    await gwQ.stop();
+  }
+
+  // provider throw → 500, and the listener survives for the next request
+  let boom = true;
+  const gwThrow = new OmniGateway({
+    quotaRefresh: async () => {
+      if (boom) { boom = false; throw new Error('upstream exploded'); }
+      return { ok: true, refreshed: true };
+    },
+  });
+  const tInfo = await gwThrow.start();
+  try {
+    const tUrl = `${tInfo.baseUrl}/quota-refresh?token=${tInfo.token}`;
+    const rBoom = await qPost(tUrl, { mode: 'force' });
+    ok(rBoom.status === 500, 'provider throw → 500', rBoom.status);
+    const rAfter = await qPost(tUrl, { mode: 'force' });
+    ok(rAfter.status === 200, 'listener survives provider throw', rAfter.status);
+  } finally {
+    await gwThrow.stop();
+  }
+}
+
 /* ---- /open-with/apps & POST /open-with (v0.14.1) ------------------------ */
 {
   console.log('/open-with (whitelist apps, header-only auth, spawn args):');

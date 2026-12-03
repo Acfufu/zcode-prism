@@ -825,6 +825,8 @@ var zpBootMain = function () {
       peakBadgeTitle: 'Peak/off-peak reference credit & multiplier pills on Coding Plan GLM rows in the model selector.',
       unreadLab: 'unread title badge',
       unreadTitle: 'Prefix the window title with (N) when an agent turn completes while ZCode is unfocused; clears on focus.',
+      quotaRefreshLab: 'manual quota refresh',
+      quotaRefreshTitle: 'Adds a ↻ button to the context/quota popover that force-refreshes the 5h/weekly quota and reset cards; opening the popover also re-checks when the snapshot is older than 60s.',
       sandboxLab: 'sandbox theme sync',
       sandboxTitle: 'Sync active theme tokens into zcode-sandbox:// MCP App / Gen UI iframes.',
       omniModLab: 'Omni links',
@@ -880,6 +882,10 @@ var zpBootMain = function () {
       vialModeBar: 'Bar',
       vialModeTip: 'Toggle optical vial / slim bar view',
       vialGearTip: 'PRISM settings (works while HUD is minimized)',
+      vialQuotaRefreshTip: 'Refresh quota & reset cards now',
+      vialQuotaRefreshBusy: 'Refreshing quota…',
+      vialQuotaRefreshDone: 'Quota refreshed',
+      vialQuotaRefreshFail: 'Refresh failed — try again in a moment',
       brkTitle: 'context sources',
       brkMessages: 'messages',
       brkSystemTools: 'system tools',
@@ -1063,6 +1069,8 @@ var zpBootMain = function () {
       peakBadgeTitle: '模型选择器中 Coding Plan GLM 行的峰谷参考额度与倍率胶囊。',
       unreadLab: '后台未读标题',
       unreadTitle: 'ZCode 失焦期间代理轮次完成时在窗口标题前缀 (N)，聚焦后清除。',
+      quotaRefreshLab: '配额手动刷新',
+      quotaRefreshTitle: '在上下文/配额弹卡标题行加 ↻ 按钮，强制从服务端刷新 5 小时/每周额度与重置卡；弹卡打开时若快照超过 60 秒也会自动拉取。',
       sandboxLab: '沙盒主题同步',
       sandboxTitle: '把当前主题 token 同步进 zcode-sandbox:// 的 MCP App / Gen UI iframe。',
       omniModLab: 'Omni 链接',
@@ -1118,6 +1126,10 @@ var zpBootMain = function () {
       vialModeBar: '极简长条',
       vialModeTip: '切换卡片内实体试管 / 极简长条视图',
       vialGearTip: 'PRISM 设置（HUD 珠子化时可直接从这里进）',
+      vialQuotaRefreshTip: '立即刷新额度与重置卡',
+      vialQuotaRefreshBusy: '正在刷新额度…',
+      vialQuotaRefreshDone: '额度已刷新',
+      vialQuotaRefreshFail: '刷新失败，稍后再试',
       brkTitle: '上下文来源',
       brkMessages: '对话消息',
       brkSystemTools: '系统工具',
@@ -2607,6 +2619,15 @@ var zpBootMain = function () {
     'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
     '#zprism-vial-pop .zp-vc-gearbtn:hover{color:var(--color-foreground,#e5e5e5);' +
     'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
+    /* manual quota refresh (08f): idle ↻ → spinner → ✓ flash / warn tint */
+    '#zprism-vial-pop .zp-vc-rebtn{font-size:13px;line-height:1}' +
+    '#zprism-vial-pop .zp-vc-rebtn[hidden]{display:none}' +
+    '#zprism-vial-pop .zp-vc-rebtn.loading{animation:zp-vc-spin .9s linear infinite;pointer-events:none;opacity:.7}' +
+    '#zprism-vial-pop .zp-vc-rebtn.ok{color:var(--color-success,#22c55e);' +
+    'border-color:color-mix(in srgb,var(--color-success,#22c55e) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-rebtn.fail{color:var(--color-warning,#f59e0b);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 45%,transparent)}' +
+    '@keyframes zp-vc-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}' +
     '#zprism-vial-pop .zp-vc-big{margin-top:9px;font-weight:800;font-size:15.5px;letter-spacing:.01em;font-variant-numeric:tabular-nums}' +
     '#zprism-vial-pop .zp-vc-sub{margin-top:2px;font-size:12px;font-variant-numeric:tabular-nums;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 65%,transparent)}' +
@@ -3227,6 +3248,7 @@ var zpBootMain = function () {
             '<span class="zp-vc-title"></span>' +
             '<span class="zp-vc-tools">' +
               '<button type="button" class="zp-vc-pillbtn" id="zp-vc-vialtoggle"><i></i><span></span></button>' +
+              '<button type="button" class="zp-vc-gearbtn zp-vc-rebtn" id="zp-vc-refresh">↻</button>' +
               '<button type="button" class="zp-vc-gearbtn" id="zp-vc-gear">⚙</button>' +
             '</span>' +
           '</div>' +
@@ -3263,6 +3285,7 @@ var zpBootMain = function () {
       tps: pop.querySelector('.zp-vc-tps'),
       title: pop.querySelector('.zp-vc-title'),
       vialToggle: pop.querySelector('#zp-vc-vialtoggle'),
+      rebtn: pop.querySelector('#zp-vc-refresh'),
       gear: pop.querySelector('#zp-vc-gear'),
       big: pop.querySelector('.zp-vc-big'),
       sub: pop.querySelector('.zp-vc-sub'),
@@ -3315,6 +3338,10 @@ var zpBootMain = function () {
       e.stopPropagation();
       if (typeof spOpenNative === 'function') spOpenNative(); // native settings → PRISM card
     });
+    refs.rebtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialQuotaRefresh('force', true); // manual force refresh (08f)
+    });
     refs.tabQuota.addEventListener('click', function (e) {
       e.stopPropagation();
       vialSetTab(refs, 'quota');
@@ -3361,6 +3388,7 @@ var zpBootMain = function () {
     pop.style.display = 'block';
     renderVialPop();
     placeVialPop();
+    vialQuotaRefresh('access', false); // daemon pulls when its snapshot is >60s old (08f)
     if (mode === 'vial') {
       var p = vialBigPhys();
       vialBigEnsureGl(pop._zpvc.stage);
@@ -3451,6 +3479,7 @@ var zpBootMain = function () {
     pop.setAttribute('data-zp-vial-mode', vialCardMode());
     vialSyncModeToggle(r);
     vialSetTab(r, vialPopTab);
+    vialRefreshSyncBtn(); // ↻ visibility/labels follow config + flash state (08f)
 
     /* left column: pct, fallback fill, capacity ticks, live tok/s */
     r.ctxPct.textContent = isEmpty ? '–' : (Math.round(pct) + '%');
@@ -4340,6 +4369,127 @@ var zpBootMain = function () {
     } else {
       r.brk.innerHTML = '';
       r._brkSig = null;
+    }
+  }
+  /* ---- vial popover quota refresh (manual ↻ + open-time access pull) -----
+   * docs/design-quota-manual-refresh.md: the daemon's 5-min poll is the only
+   * background refresh, so a just-redeemed reset card can read stale in the
+   * popover. Two thin POSTs to the local gateway fix that without a new data
+   * channel:
+   *   • `force`  — the header ↻ click. 5 s throttle, 15 s failure cooldown,
+   *     spinner while in flight, ✓ flash for 1 s, then back to ↻.
+   *   • `access` — fired once when the popover opens. The daemon answers
+   *     `fresh` inside its 60 s window, so reopening the popover cannot
+   *     hammer the upstream endpoints.
+   * The daemon refreshes the remote quota + reset cards, then pushes a fresh
+   * setData; the existing render path (vialRefreshOpenPop) repaints the open
+   * card — zero new data plumbing. Local SQLite metrics are NOT refetched.
+   *
+   * State lives in classes (no data-zp-* attributes → no ratchet symmetry
+   * work); colors reuse existing --color-* vars so the color ratchet holds.
+   * Silent no-op when the gateway meta has not arrived yet or the feature is
+   * switched off in config.json / the daemon is paused. */
+
+  var VIAL_REF_THROTTLE_MS = 5000;       // manual: min gap between accepted clicks
+  var VIAL_REF_FAIL_COOLDOWN_MS = 15000; // any failure: no retry before this
+  var VIAL_REF_OK_FLASH_MS = 1000;       // ✓ visible for one second
+  var vialRefBusy = false;               // manual request in flight (spinner)
+  var vialRefOkUntil = 0;
+  var vialRefFailUntil = 0;
+  var vialRefLastManualAt = 0;
+  var vialRefTimer = 0;
+  zpAddDisposer(function () { if (vialRefTimer) { clearTimeout(vialRefTimer); vialRefTimer = 0; } });
+
+  /* config switch (`quotaRefresh`) and paused flag come from the daemon's
+   * config snapshot via spCfgGet (19c); optimistic local values make the
+   * settings toggle land instantly. Absent snapshot → default on. */
+  function vialRefEnabled() {
+    try {
+      if (typeof spCfgGet === 'function') {
+        if (spCfgGet('quotaRefresh') === 'off') return false;
+        if (spCfgGet('paused') === true) return false;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function vialRefreshSyncBtn() {
+    var pop = document.getElementById('zprism-vial-pop');
+    var btn = pop && pop._zpvc && pop._zpvc.rebtn;
+    if (!btn) return;
+    btn.hidden = !vialRefEnabled();
+    var now = Date.now();
+    var ok = !vialRefBusy && now < vialRefOkUntil;
+    var fail = !vialRefBusy && !ok && now < vialRefFailUntil;
+    btn.classList.toggle('loading', vialRefBusy);
+    btn.classList.toggle('ok', ok);
+    btn.classList.toggle('fail', fail);
+    btn.textContent = ok ? '✓' : '↻';
+    btn.title = vialRefBusy ? uiT('vialQuotaRefreshBusy')
+      : ok ? uiT('vialQuotaRefreshDone')
+        : fail ? uiT('vialQuotaRefreshFail')
+          : uiT('vialQuotaRefreshTip');
+  }
+
+  /* re-sync the button when a flash/cooldown expires (no polling ticker) */
+  function vialRefSchedule(ms) {
+    if (vialRefTimer) { clearTimeout(vialRefTimer); vialRefTimer = 0; }
+    if (!(ms > 0)) return;
+    vialRefTimer = setTimeout(function () {
+      vialRefTimer = 0;
+      if (zpStale()) return;
+      vialRefreshSyncBtn();
+    }, ms);
+  }
+
+  function vialQuotaRefresh(mode, manual) {
+    if (!vialRefEnabled()) return;
+    var m = omniMeta; // { baseUrl, token } pushed by the daemon (11-omni)
+    if (!m || !m.baseUrl || !m.token) return; // gateway not ready: silent skip
+    var now = Date.now();
+    if (vialRefBusy) return;
+    if (now < vialRefFailUntil) return;
+    if (manual) {
+      if (now - vialRefLastManualAt < VIAL_REF_THROTTLE_MS) return;
+      vialRefLastManualAt = now;
+      vialRefBusy = true;
+      vialRefOkUntil = 0;
+      vialRefreshSyncBtn();
+    }
+    /* serverOk = the gateway answered { ok: true }: the daemon either
+     * refreshed or explained why not (fresh / inflight / paused / off) —
+     * both are successes from the user's point of view. Transport errors,
+     * non-2xx and { ok: false } count as failures. */
+    var settle = function (serverOk) {
+      if (zpStale()) return;
+      if (manual) vialRefBusy = false;
+      if (serverOk) {
+        if (!manual) return;
+        vialRefOkUntil = Date.now() + VIAL_REF_OK_FLASH_MS;
+        vialRefFailUntil = 0;
+        vialRefreshSyncBtn();
+        vialRefSchedule(VIAL_REF_OK_FLASH_MS + 30);
+        return;
+      }
+      vialRefFailUntil = Date.now() + VIAL_REF_FAIL_COOLDOWN_MS;
+      if (manual) {
+        vialRefreshSyncBtn();
+        vialRefSchedule(VIAL_REF_FAIL_COOLDOWN_MS + 30);
+      }
+    };
+    try {
+      fetch(m.baseUrl + '/quota-refresh', {
+        method: 'POST',
+        headers: { 'X-ZPrism-Token': m.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: mode }),
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(20000) : undefined,
+      }).then(function (r) {
+        return r.json().catch(function () { return null; });
+      }).then(function (j) {
+        settle(Boolean(j && j.ok === true));
+      }).catch(function () { settle(false); });
+    } catch (e) {
+      settle(false);
     }
   }
   /* ---- session following (v0.11) ---------------------------------------
@@ -9822,6 +9972,9 @@ var zpBootMain = function () {
     { id: 'zp-sc-unread', tab: 'modules', kind: 'switch', lab: 'unreadLab', dsc: 'unreadTitle',
       get: function () { return spCfgGet('unreadBadge') === 'on'; },
       apply: function (v) { spCfgApply('unreadBadge', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-quotaref', tab: 'modules', kind: 'switch', lab: 'quotaRefreshLab', dsc: 'quotaRefreshTitle',
+      get: function () { return spCfgGet('quotaRefresh') === 'on'; },
+      apply: function (v) { spCfgApply('quotaRefresh', v ? 'on' : 'off'); } },
     { id: 'zp-sc-sandbox', tab: 'modules', kind: 'switch', lab: 'sandboxLab', dsc: 'sandboxTitle',
       get: function () { return spCfgGet('mcpIframe') === 'on'; },
       apply: function (v) { spCfgApply('mcpIframe', v ? 'on' : 'off'); } },
@@ -9941,6 +10094,8 @@ var zpBootMain = function () {
     { key: 'customCss', def: 'off', row: 'zp-sc-customcss', dsc: 'customCssTitle',
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'off'); } },
     { key: 'unreadBadge', def: 'on', row: 'zp-sc-unread', dsc: 'unreadTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'quotaRefresh', def: 'on', row: 'zp-sc-quotaref', dsc: 'quotaRefreshTitle',
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
     { key: 'thoughtModel', def: null, row: 'zp-sc-tmodel', dsc: 'tmTitle',
       norm: function (v) {
@@ -10150,6 +10305,10 @@ var zpBootMain = function () {
       read: function () { return spCfgGet('unreadBadge'); },
       normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
       apply: function (n) { var p = {}; p.unreadBadge = n; spCfgEnqueue(p); } },
+    { key: 'quotaRefresh', bridge: true, def: 'on',
+      read: function () { return spCfgGet('quotaRefresh'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
+      apply: function (n) { var p = {}; p.quotaRefresh = n; spCfgEnqueue(p); } },
     { key: 'thoughtModel', bridge: true, def: null,
       read: function () { return spCfgGet('thoughtModel'); },
       normalize: function (v) { return spCfgNorm('thoughtModel', v); },

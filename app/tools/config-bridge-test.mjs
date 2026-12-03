@@ -30,14 +30,14 @@ console.log('1. whitelist shape:');
 {
   ok(
     eq(CFG_BRIDGE_SPECS.map((s) => s.key),
-      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'thoughtModel']),
-    'exactly the six bridged config keys, in schema order',
+      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'quotaRefresh', 'thoughtModel']),
+    'exactly the seven bridged config keys, in schema order',
     CFG_BRIDGE_SPECS.map((s) => s.key),
   );
   const defs = Object.fromEntries(CFG_BRIDGE_SPECS.map((s) => [s.key, s.def]));
   ok(
-    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }),
-    'defaults mirror config.default.json (customCss=off, thoughtModel=null)',
+    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null }),
+    'defaults mirror config.default.json (customCss=off, quotaRefresh=on, thoughtModel=null)',
     defs,
   );
   ok(
@@ -183,14 +183,14 @@ console.log('6. snapshot picker (live config → normalized page snapshot):');
     linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 },
   });
   ok(
-    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', thoughtModel: 'glm-5.3' }),
-    'snapshot carries exactly the six keys, aliases normalized, non-bridge keys excluded',
+    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', thoughtModel: 'glm-5.3', paused: true }),
+    'snapshot carries the seven bridge keys + read-only paused flag, aliases normalized, other non-bridge keys excluded',
     snap,
   );
   const empty = pickBridgeSnapshot({});
   const nul = pickBridgeSnapshot(null);
   ok(
-    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }) && eq(nul, empty),
+    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null, paused: false }) && eq(nul, empty),
     'missing keys / null config fall back to the factory snapshot',
     empty,
   );

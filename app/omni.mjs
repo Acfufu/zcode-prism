@@ -447,7 +447,7 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, translate, sessionProvider, openWith } = {}) {
+  constructor({ workbenchRenderer, translate, sessionProvider, openWith, quotaRefresh } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     this.srv = null;
     this.port = 0;
@@ -459,6 +459,11 @@ export class OmniGateway {
      * daemon-side (fetchContext/fetchSpeed/fetchWorkspaceRoot with an
      * explicit session id). null → GET /session answers 403 (feature off). */
     this.sessionProvider = sessionProvider || null;
+    /* manual quota refresh (v0.17.x): async (mode: 'force'|'access') =>
+     * { ok, refreshed, reason? }, injected daemon-side (it owns the remote
+     * fetchers, the 60s freshness window and the paused gate). null → POST
+     * /quota-refresh answers 403 (feature off). */
+    this.quotaRefresh = typeof quotaRefresh === 'function' ? quotaRefresh : null;
     /* thought-subtitle translation (v0.6): { glmApiKey, glmModel, allowMock,
      * fetchImpl? } — fetchImpl is a test seam (offline suites stub the
      * engines); production omits it and the engines use globalThis.fetch.
@@ -593,6 +598,10 @@ export class OmniGateway {
         if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
         return await this._apiTranslate(req, res);
       }
+      if (route === '/quota-refresh') {
+        if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+        return await this._quotaRefresh(req, res);
+      }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return this._json(res, 405, { ok: false, error: 'Method not allowed' });
       }
@@ -677,6 +686,38 @@ export class OmniGateway {
     } finally {
       this.thoughtInflight--;
     }
+  }
+
+  /* POST /quota-refresh — manual quota/reset refresh from the payload's ↻
+   * button (`mode:"force"`) or the popover-open access pull (`mode:"access"`).
+   * Body ≤32KB JSON. The daemon provider owns every policy decision (5s/15s
+   * throttles live page-side, the 60s freshness window and the paused gate
+   * live daemon-side); the gateway only validates shape and relays the
+   * provider's { ok, refreshed, reason } verdict. */
+  async _quotaRefresh(req, res) {
+    if (!this.quotaRefresh) return this._json(res, 403, { ok: false, error: 'Quota refresh disabled' });
+    let body;
+    try {
+      body = JSON.parse(await this._readBody(req) || '{}');
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: 'Bad JSON body' });
+    }
+    const mode = body && typeof body === 'object' && !Array.isArray(body) ? body.mode : null;
+    if (mode !== 'force' && mode !== 'access') {
+      return this._json(res, 400, { ok: false, error: 'Bad mode' });
+    }
+    let out;
+    try {
+      out = await this.quotaRefresh(mode);
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Quota refresh failed' });
+    }
+    const reason = out && typeof out.reason === 'string' ? out.reason : null;
+    return this._json(res, 200, {
+      ok: true,
+      refreshed: Boolean(out && out.refreshed === true),
+      reason,
+    });
   }
 
   _discoverOpenWithEntries() {

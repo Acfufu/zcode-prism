@@ -1096,6 +1096,130 @@ try {
     await ev(`(function(){ var p = document.querySelector('[data-testid="composer-model-panel"]'); if (p) p.remove(); window.__zprism.peak.configure({ nowMs: null, limitType: null }); })()`);
   }
 
+  // 12. Manual quota refresh (docs/design-quota-manual-refresh.md): header ↻,
+  //     open-time access pull, spinner → ✓ flash, 5s throttle, 15s failure
+  //     cooldown, config switch / paused hiding.
+  {
+    const refHits = [];
+    let refFail = false;
+    const gwRef = new OmniGateway({
+      openWith: false,
+      quotaRefresh: async (mode) => {
+        refHits.push(mode);
+        await sleep(250); // keep the spinner observable
+        if (refFail) throw new Error('boom');
+        return { ok: true, refreshed: true };
+      },
+    });
+    const refInfo = await gwRef.start();
+    try {
+      await ev(`window.__zprism.setLang('en')`);
+      await ev(`window.__zprism.omni.setMeta(${JSON.stringify({ baseUrl: refInfo.baseUrl, token: refInfo.token })})`);
+
+      // open through the API so the access pull fires exactly once
+      await ev('window.__zprism.vial.close()');
+      refHits.length = 0;
+      await ev('window.__zprism.vial.open()');
+      await waitFor(async () => refHits.length === 1, 3000, 50);
+      ok(refHits.length === 1 && refHits[0] === 'access',
+        'opening the popover fires one access pull (the 60s freshness window is the daemon\'s call)', refHits);
+
+      const btn0 = (await ev(`(function(){
+        var btn = document.getElementById('zp-vc-refresh');
+        var gear = document.getElementById('zp-vc-gear');
+        return btn ? {
+          exists: true, text: btn.textContent, title: btn.title, hidden: btn.hidden,
+          inTools: btn.parentElement === gear.parentElement && btn.nextElementSibling === gear,
+          toolCount: btn.parentElement.querySelectorAll('button').length
+        } : { exists: false };
+      })()`)).value;
+      ok(btn0.exists && btn0.text === '↻' && btn0.title === 'Refresh quota & reset cards now' &&
+         !btn0.hidden && btn0.inTools && btn0.toolCount === 3,
+        '↻ sits in the popover header tools next to ⚙ (idle: ↻ + EN tooltip)', btn0);
+
+      await ev(`window.__zprism.setLang('zh')`);
+      const btnZh = (await ev(`(function(){ var b = document.getElementById('zp-vc-refresh'); return { text: b.textContent, title: b.title }; })()`)).value;
+      ok(btnZh.text === '↻' && btnZh.title === '立即刷新额度与重置卡',
+        'the ↻ tooltip follows the language switch', btnZh);
+      await ev(`window.__zprism.setLang('en')`);
+
+      await sleep(350); // let the access request settle
+      refHits.length = 0;
+      const busy = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        b.click();
+        return { loading: b.classList.contains('loading'), text: b.textContent, title: b.title };
+      })()`)).value;
+      ok(busy.loading && busy.title === 'Refreshing quota…',
+        'a click enters the spinner state immediately', busy);
+
+      await waitFor(async () => ((await ev('document.getElementById("zp-vc-refresh").textContent')).value === '✓'), 3000, 40);
+      const done = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        return { text: b.textContent, title: b.title, ok: b.classList.contains('ok') };
+      })()`)).value;
+      ok(done.text === '✓' && done.ok && done.title === 'Quota refreshed' &&
+         refHits.length === 1 && refHits[0] === 'force',
+        'a successful force refresh flashes ✓ for 1s', { done, refHits });
+
+      await sleep(1200);
+      const idle = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        return { text: b.textContent, title: b.title, ok: b.classList.contains('ok'), loading: b.classList.contains('loading') };
+      })()`)).value;
+      ok(idle.text === '↻' && !idle.ok && !idle.loading && idle.title === 'Refresh quota & reset cards now',
+        'the ✓ flash reverts to the idle ↻', idle);
+
+      await ev('document.getElementById("zp-vc-refresh").click()');
+      await sleep(400);
+      ok(refHits.length === 1, 'clicks inside the 5s throttle window never reach the daemon', refHits);
+
+      // failure path after the throttle window expires
+      await sleep(3700);
+      refFail = true;
+      refHits.length = 0;
+      await ev('document.getElementById("zp-vc-refresh").click()');
+      await waitFor(async () => (await ev('document.getElementById("zp-vc-refresh").classList.contains("fail")')).value === true, 3000, 40);
+      const failed = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        return { text: b.textContent, title: b.title, fail: b.classList.contains('fail') };
+      })()`)).value;
+      ok(failed.fail && failed.text === '↻' && failed.title === 'Refresh failed — try again in a moment' &&
+         refHits.length === 1,
+        'a failed force refresh shows the warning-tinted ↻ + failure tooltip (no toast)', { failed, refHits });
+
+      await ev('document.getElementById("zp-vc-refresh").click()');
+      await sleep(400);
+      ok(refHits.length === 1, 'the 15s failure cooldown blocks immediate retries', refHits);
+
+      // config switch + paused snapshot hide the button
+      await ev(`window.__zprism.config.setSnapshot({ quotaRefresh: 'off' })`);
+      await ev(`window.__zprism.setData(window.__zprism.data)`);
+      const offState = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        return { hidden: b.hidden, display: getComputedStyle(b).display };
+      })()`)).value;
+      ok(offState.hidden && offState.display === 'none', 'quotaRefresh=off hides the ↻ button', offState);
+
+      await ev(`window.__zprism.config.setSnapshot({ quotaRefresh: 'on', paused: false })`);
+      await ev(`window.__zprism.setData(window.__zprism.data)`);
+      const onState = (await ev(`(function(){
+        var b = document.getElementById('zp-vc-refresh');
+        return { hidden: b.hidden, display: getComputedStyle(b).display };
+      })()`)).value;
+      ok(!onState.hidden && onState.display !== 'none', 'quotaRefresh=on restores the button', onState);
+
+      await ev(`window.__zprism.config.setSnapshot({ quotaRefresh: 'on', paused: true })`);
+      await ev(`window.__zprism.setData(window.__zprism.data)`);
+      const pausedHidden = (await ev('document.getElementById("zp-vc-refresh").hidden')).value;
+      ok(pausedHidden === true, 'a paused snapshot hides the ↻ button too', pausedHidden);
+      await ev(`window.__zprism.config.setSnapshot({ quotaRefresh: 'on', paused: false })`);
+      await ev(`window.__zprism.setData(window.__zprism.data)`);
+    } finally {
+      await gwRef.stop();
+    }
+  }
+
   c.close();
 } finally {
   try { chrome.kill('SIGKILL'); } catch {}

@@ -613,6 +613,40 @@ try {
     'transient/malformed failure activates backoff without hammering endpoint',
     { callsBeforeBackoff, resetCalls });
 
+  /* ---- 8b. force=true (popover manual refresh) -------------------------- */
+  console.log('8b. force=true manual refresh (TTL/backoff bypass, freeze stays):');
+  // A just-redeemed card must not wait out an unrelated failure backoff
+  resetHandler = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      code: 0,
+      data: { available_five_hour_resets: [{ expire_at: fakeNow + 600_000 }], available_week_resets: [] },
+    }),
+  });
+  const callsBeforeForce = resetCalls;
+  const rsForceBackoff = await fetchResetStatus(true);
+  ok(rsForceBackoff && rsForceBackoff.fiveHour === 1 && resetCalls === callsBeforeForce + 1,
+    'force=true bypasses the failure backoff', { callsBeforeForce, resetCalls, rsForceBackoff });
+
+  // ...and the 2-min TTL (the snapshot that just landed is still "fresh")
+  fakeNow += 1_000;
+  const callsBeforeForceTtl = resetCalls;
+  const rsForceTtl = await fetchResetStatus(true);
+  ok(rsForceTtl && rsForceTtl.total === 1 && resetCalls === callsBeforeForceTtl + 1,
+    'force=true bypasses the 2-min TTL', { callsBeforeForceTtl, resetCalls, rsForceTtl });
+
+  // ...but never the 401/403 credential freeze: fail-closed stays fail-closed
+  writeCreds('key-r1', 'jwt-force-frozen', 40);
+  resetHandler = async () => ({ ok: false, status: 401 });
+  const callsBeforeForceFreeze = resetCalls;
+  const rsForce401a = await fetchResetStatus(true);
+  const rsForce401b = await fetchResetStatus(true);
+  ok(rsForce401a === null && rsForce401b === null && resetCalls === callsBeforeForceFreeze + 1 &&
+     getDataPlaneStats().frozenSources.includes('reset'),
+    'force=true cannot bypass the 401 credential freeze (zero network after the first probe)',
+    { callsBeforeForceFreeze, resetCalls, stats: getDataPlaneStats() });
+
   /* ---- 9. Pure local peak/off-peak model rates (credits + legacy) -------- */
   console.log('9. Peak / off-peak model rates (credits, legacy, promo & overrides):');
   // 2026-12-01 is Tuesday (weekday, inside 11.24-12.24 Flash 50% promo); Asia/Shanghai is UTC+8

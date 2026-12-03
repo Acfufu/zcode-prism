@@ -103,6 +103,15 @@
     'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
     '#zprism-vial-pop .zp-vc-gearbtn:hover{color:var(--color-foreground,#e5e5e5);' +
     'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
+    /* manual quota refresh (08f): idle ↻ → spinner → ✓ flash / warn tint */
+    '#zprism-vial-pop .zp-vc-rebtn{font-size:13px;line-height:1}' +
+    '#zprism-vial-pop .zp-vc-rebtn[hidden]{display:none}' +
+    '#zprism-vial-pop .zp-vc-rebtn.loading{animation:zp-vc-spin .9s linear infinite;pointer-events:none;opacity:.7}' +
+    '#zprism-vial-pop .zp-vc-rebtn.ok{color:var(--color-success,#22c55e);' +
+    'border-color:color-mix(in srgb,var(--color-success,#22c55e) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-rebtn.fail{color:var(--color-warning,#f59e0b);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 45%,transparent)}' +
+    '@keyframes zp-vc-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}' +
     '#zprism-vial-pop .zp-vc-big{margin-top:9px;font-weight:800;font-size:15.5px;letter-spacing:.01em;font-variant-numeric:tabular-nums}' +
     '#zprism-vial-pop .zp-vc-sub{margin-top:2px;font-size:12px;font-variant-numeric:tabular-nums;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 65%,transparent)}' +
@@ -723,6 +732,7 @@
             '<span class="zp-vc-title"></span>' +
             '<span class="zp-vc-tools">' +
               '<button type="button" class="zp-vc-pillbtn" id="zp-vc-vialtoggle"><i></i><span></span></button>' +
+              '<button type="button" class="zp-vc-gearbtn zp-vc-rebtn" id="zp-vc-refresh">↻</button>' +
               '<button type="button" class="zp-vc-gearbtn" id="zp-vc-gear">⚙</button>' +
             '</span>' +
           '</div>' +
@@ -759,6 +769,7 @@
       tps: pop.querySelector('.zp-vc-tps'),
       title: pop.querySelector('.zp-vc-title'),
       vialToggle: pop.querySelector('#zp-vc-vialtoggle'),
+      rebtn: pop.querySelector('#zp-vc-refresh'),
       gear: pop.querySelector('#zp-vc-gear'),
       big: pop.querySelector('.zp-vc-big'),
       sub: pop.querySelector('.zp-vc-sub'),
@@ -811,6 +822,10 @@
       e.stopPropagation();
       if (typeof spOpenNative === 'function') spOpenNative(); // native settings → PRISM card
     });
+    refs.rebtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialQuotaRefresh('force', true); // manual force refresh (08f)
+    });
     refs.tabQuota.addEventListener('click', function (e) {
       e.stopPropagation();
       vialSetTab(refs, 'quota');
@@ -857,6 +872,7 @@
     pop.style.display = 'block';
     renderVialPop();
     placeVialPop();
+    vialQuotaRefresh('access', false); // daemon pulls when its snapshot is >60s old (08f)
     if (mode === 'vial') {
       var p = vialBigPhys();
       vialBigEnsureGl(pop._zpvc.stage);
@@ -947,6 +963,7 @@
     pop.setAttribute('data-zp-vial-mode', vialCardMode());
     vialSyncModeToggle(r);
     vialSetTab(r, vialPopTab);
+    vialRefreshSyncBtn(); // ↻ visibility/labels follow config + flash state (08f)
 
     /* left column: pct, fallback fill, capacity ticks, live tok/s */
     r.ctxPct.textContent = isEmpty ? '–' : (Math.round(pct) + '%');
