@@ -62,13 +62,21 @@
     { id: 'zp-sc-th-light', tab: 'appearance', kind: 'select', lab: 'scopeLight', dsc: 'setThemeLightDesc',
       opts: spThemeOptsList, get: function () { return scopes.light; },
       apply: function (v) { setScopeTheme('light', v); }, hintLightWarn: true },
-    { id: 'zp-sc-lang', tab: 'appearance', kind: 'dual', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
-      opts: function () { return [{ v: 'en', t: 'EN' }, { v: 'zh', t: '中文' }]; },
-      get: function () { return uiLang; }, apply: function (v) { setUiLang(v); } },
+    { id: 'zp-sc-lang', tab: 'appearance', kind: 'seg', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
+      opts: function () { return [{ v: 'auto', t: uiT('langAuto') }, { v: 'zh', t: '中文' }, { v: 'en', t: 'EN' }]; },
+      get: function () { return uiLangPref; }, apply: function (v) { setUiLang(v); } },
     { id: 'zp-sc-customcss', tab: 'appearance', kind: 'switch', lab: 'customCssLab', dsc: 'customCssTitle',
       get: function () { return spCfgGet('customCss') === 'on'; },
       apply: function (v) { spCfgApply('customCss', v ? 'on' : 'off'); } },
     /* fx */
+    { id: 'zp-sc-motion', tab: 'fx', kind: 'seg', lab: 'motionLabel', dsc: 'motionTitle',
+      opts: function () { return [{ v: 'off', t: uiT('motionOff') }, { v: 'subtle', t: uiT('motionSubtle') }, { v: 'full', t: uiT('motionFull') }]; },
+      get: function () { return motionLevel; },
+      apply: function (v) { if (typeof setMotionLevel === 'function') setMotionLevel(v); } },
+    { id: 'zp-sc-ambient', tab: 'fx', kind: 'seg', lab: 'ambientLabel', dsc: 'ambientTitle',
+      opts: function () { return [{ v: '0', t: '0%' }, { v: '35', t: '35%' }, { v: '70', t: '70%' }, { v: '100', t: '100%' }]; },
+      get: function () { return ambientIntensity; },
+      apply: function (v) { if (typeof setAmbientIntensity === 'function') setAmbientIntensity(v); } },
     { id: 'zp-sc-beam', tab: 'fx', kind: 'seg', lab: 'beamLabel', dsc: 'beamTitle',
       opts: function () { return [{ v: 'off', t: uiT('beamOff') }, { v: 'theme', t: uiT('beamTheme') }, { v: 'quota', t: uiT('beamQuota') }]; },
       get: function () { return beamMode; },
@@ -151,17 +159,17 @@
     return null;
   }
 
-  /* Scene presets (P0: existing axes only; P2 extends the patch with the
-   * motion/ambient rows). Highlight rule mirrors upstream: every patched
-   * key must equal its current value (`every`), otherwise no pill lights
-   * up. Presets never touch theme or HUD rows. */
+  /* Scene presets. Highlight rule mirrors upstream: every patched key must
+   * equal its current value (`every`), otherwise no pill lights up. Presets
+   * never touch theme or HUD rows. P2 extends the patch with the motion and
+   * ambient axes (full=100 / subtle=35 / off=0, mirroring upstream). */
   var SP_PRESETS = [
     { id: 'full', lab: 'presetFull',
-      patch: { 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
     { id: 'focus', lab: 'presetFocus',
-      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
     { id: 'silent', lab: 'presetSilent',
-      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
+      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
   ];
 
   function spApplyPreset(pid) {
@@ -176,15 +184,17 @@
     return 'ok';
   }
 
-  /* folded-head summary: 「theme · fx」 — two segments until the P2 motion
-   * axis exists (upstream shows theme · motion · fx). */
+  /* folded-head summary: 「theme · motion · fx」 (upstream shows the same
+   * three-segment digest; P2 added the motion axis). */
   function spSummaryText() {
     var scope = activeScopeName();
     var themeT = scope === 'none' || !THEMES[scope] ? uiT('themeStock')
       : (uiLang === 'zh' && THEMES[scope].zhLabel ? THEMES[scope].zhLabel : THEMES[scope].label.toLowerCase());
+    var motionT = motionLevel === 'off' ? uiT('motionOff')
+      : (motionLevel === 'subtle' ? uiT('motionSubtle') : uiT('motionFull'));
     var fx = beamMode !== 'off' && rimMode !== 'off' ? uiT('sumBeamRim')
       : (beamMode !== 'off' ? uiT('sumBeam') : (rimMode !== 'off' ? uiT('sumRim') : uiT('sumSilent')));
-    return themeT + ' · ' + fx;
+    return themeT + ' · ' + motionT + ' · ' + fx;
   }
 
   /* ---- whitelisted preference export / import / reset ------------------
@@ -364,8 +374,8 @@
       },
       apply: function (n) { setScopeTheme('dark', n.dark); setScopeTheme('light', n.light); } },
     { key: '__zprism-lang', def: 'en',
-      read: function () { return uiLang; },
-      normalize: function (v) { return spOneOf(v, ['en', 'zh'], 'en'); },
+      read: function () { return uiLangPref; },
+      normalize: function (v) { return spOneOf(v, ['auto', 'en', 'zh'], 'en'); },
       apply: function (n) { setUiLang(n); } },
     { key: '__zprism-quota-mode', def: 'used',
       read: function () { return quotaMode; },
@@ -383,6 +393,14 @@
       read: function () { return rimMode; },
       normalize: function (v) { return spOneOf(v, ['prism', 'theme', 'off'], 'prism'); },
       apply: function (n) { if (typeof setRimMode === 'function') setRimMode(n); } },
+    { key: '__zprism-motion', def: 'full',
+      read: function () { return motionLevel; },
+      normalize: function (v) { return normMotionLevel(v) || 'full'; },
+      apply: function (n) { if (typeof setMotionLevel === 'function') setMotionLevel(n); } },
+    { key: '__zprism-ambient', def: 100,
+      read: function () { return ambientIntensity; },
+      normalize: function (v) { var n = normAmbientIntensity(v); return n === null ? 100 : n; },
+      apply: function (n) { if (typeof setAmbientIntensity === 'function') setAmbientIntensity(n); } },
     { key: '__zprism-vial-mode', def: 'vial',
       read: function () { return vialCardMode(); },
       normalize: function (v) { return spOneOf(v, ['vial', 'bar'], 'vial'); },

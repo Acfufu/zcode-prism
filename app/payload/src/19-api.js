@@ -35,6 +35,11 @@
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
     getLang: function () { return uiLang; },
     setLang: function (lang) { return setUiLang(lang); },
+    getLangPref: function () { return uiLangPref; },
+    getMotion: function () { return motionLevel; },
+    setMotion: function (v) { return setMotionLevel(v); },
+    getAmbient: function () { return ambientIntensity; },
+    setAmbient: function (v) { return setAmbientIntensity(v); },
     getQuotaMode: function () { return quotaMode; },
     setQuotaMode: function (mode) { return setQuotaMode(mode); },
     getLayerMode: function () { return layerMode; },
@@ -122,6 +127,8 @@
           bubbles: p.bub.length,
           dark: p.dark,
           reduceMotion: p.reduceMotion,
+          motion: zpFxScale().motion,
+          ambient: zpFxScale().ambient,
           running: !!p.raf
         };
       }

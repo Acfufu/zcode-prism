@@ -5,8 +5,33 @@
 ## [Unreleased]
 
 ### 计划中
-- 子代理遥测展示（C 案悬浮明细卡，数据面就绪，渲染层待实现，见 [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md)）
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
+
+## [0.18.0] - 2026-12-04
+
+### 新增 — 设置中心 P2 新轴：动效档位 / 光效强度 / 语言跟随系统
+
+- **动效档位（`__zprism-motion`，完整 / 克制 / 关闭）**：统一控制流光（17-beam）、光标边框辉光（17b-rim）与光学试管（08b-vial-pop）。关闭档停掉三者 rAF（零 GPU，试管只做一次静态渲染）并经根属性 `data-zp-motion="off"` 移除自有浮件的 CSS 过渡/动画；克制档流光时钟降速 0.4×、边框 alpha 降至 0.55×，试管关气泡与 poke 唤醒。
+- **光效强度（`__zprism-ambient`，0 / 35 / 70 / 100）**：统一乘在流光 alpha、边框 alpha 与试管辉光上；0 档等同零 GPU。根属性 `data-zp-ambient` + CSS 变量 `--zp-ambient` 供纯 CSS 辉光（Spark 圆点、工具条遥测点）跟随缩放。
+- **界面语言跟随系统**：语言行升为三态分段（跟随系统 / 中文 / EN），`__zprism-lang` 新增 `auto` 取值，按 `navigator.language` 解析（zh* → 中文，其余 → 英文），解析结果仍由 `uiLang` 承载，全部渲染面零改动。
+- **设置中心联动**：`fx` 页签新增动效/光效两行；三个场景预设扩键（完整=full/100、专注=subtle/35、静默=off/0，高亮仍按全键精确匹配）；折叠摘要升为三段（主题 · 动效 · 光效）；导入导出白名单增至 21 键（14 偏好 + 7 配置桥）。
+- **API**：`getMotion/setMotion`、`getAmbient/setAmbient`、`getLangPref`；`beam/rim/vial` 诊断新增 `motion`/`ambient`/`alphaScale`/`speedScale`。
+- **卸载闭合**：`zprism-motion-style`、`data-zp-motion`、`data-zp-ambient` 与 `--zp-ambient` 对称登记进 `zpSweepStale` 与 daemon `UNMOUNT_SNIPPET`。
+
+### 同期并入（v0.17.0 之后、本次发版前落地的提交）
+
+- **子代理遥测 C 案明细卡（`e6ce5ac`）**：悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字，新增 `subagent-telemetry-test.mjs`。
+- **全页路由浮层隐身（`180b22a`）**：宿主设置/自动化全页路由期间隐藏全部 PRISM 浮层（19d-view-gate）。
+- **HUD 隐藏双语义（`3987452`）**：– 按钮/点头部收珠子，设置开关完全隐藏（vanish），两者状态解耦。
+- **试管上下文构成段 + 悬浮遥测行 + 来源卡（`f05d285`）**：08e 模块拆分，弹卡构成条按 chars 占比 × 水位语义。
+- **配额手动刷新（`b7139d7`）**：弹卡 ↻ force 绕 TTL/退避 + 打开时 access 60s 拉取 + `POST /quota-refresh` + `quotaRefresh` 配置键。
+- **Omni 路径扩展名白名单（`edcba49`）**：路径候选须命中已知扩展名，熄灭模型 ID 误报。
+- **构建与重启守卫（`758cafd`）**：`build.mjs` CLI 入口守卫、`relaunch-guard-test` killTree。
+
+### 验证
+
+- **27 套离线套件全绿**（`node app/tools/check.mjs`，129.6s）：新增 `motion-axis-test.mjs` 22 断言（默认态 / off 泊车零绘制 / ambient=0 等效 / subtle 缩放与试管静默 / full 恢复 / 卡面与预设 / 卸载对称），`settings-center` 同步扩至 21 键白名单与 22 行、语言三态；`hud-i18n-quota`、`hud-layer`、`phase-c-ui`、`cursor-rim` 全数通过。
+- **活体 10/10**（热升级 `v0.17.0#064bf061 → #35b8973a`，ZCode 零重启）：真实 DOM 断言根属性 `data-zp-motion` / `data-zp-ambient` / `--zp-ambient` 与 `#zprism-motion-style` 的建立与清除、beam/rim/vial 在 off 档 `running=false`、subtle/35 的 `alphaScale≈0.193`/`speedScale=0.4`，恢复 full/100 后根面零残留；全程零合成 Escape。
 
 ## [0.17.0] - 2026-12-03
 

@@ -17,8 +17,9 @@
   function setUiLang(lang) {
     var next = normUiLang(lang);
     if (!next) return uiLang;
-    uiLang = next;
-    try { localStorage.setItem(LS_LANG_KEY, uiLang); } catch (e) {}
+    uiLangPref = next;
+    uiLang = zpResolveLang(next);
+    try { localStorage.setItem(LS_LANG_KEY, uiLangPref); } catch (e) {}
     renderHudChrome();
     if (__zpApi && __zpApi.data) {
       renderBody(__zpApi.data);
@@ -34,6 +35,7 @@
     } else {
       vialDockSync();
     }
+    if (typeof spSync === 'function') spSync(); // card follows the pref (auto included)
     return uiLang;
   }
 
@@ -66,6 +68,80 @@
     applyLayerMode();
     if (typeof spSync === 'function') spSync(); // settings-page card follows
     return layerMode;
+  }
+
+  /* ---- P2 axes: motion level & optical intensity -----------------------
+   * One shared fan-out for every optical surface. The JS renderers read the
+   * state vars through zpFxScale(): motion 'off' or intensity 0 parks all
+   * rAF loops (zero GPU), 'subtle' slows the beam clock and fades the rim,
+   * and the vial drops bubbles/wake. The root attrs serve CSS only:
+   *   html[data-zp-motion="off"] → our own floats drop transitions/animations
+   *   html[data-zp-ambient]      → --zp-ambient scales glow-only CSS */
+  function zpFxScale() {
+    var amb = ambientIntensity / 100;
+    return {
+      motion: motionLevel,
+      ambient: ambientIntensity,
+      enabled: motionLevel !== 'off' && amb > 0,
+      alpha: amb * (motionLevel === 'subtle' ? 0.55 : 1),
+      speed: motionLevel === 'subtle' ? 0.4 : 1,
+    };
+  }
+
+  function zpMotionStyleSync() {
+    var id = 'zprism-motion-style';
+    var el = document.getElementById(id);
+    if (motionLevel !== 'off') {
+      if (el) el.remove();
+      return;
+    }
+    if (el) return;
+    el = document.createElement('style');
+    el.id = id;
+    el.textContent =
+      'html[data-zp-motion="off"] [id^="zprism-"],html[data-zp-motion="off"] [id^="zprism-"] *' +
+      '{transition:none!important;animation:none!important}';
+    document.documentElement.appendChild(el);
+  }
+
+  function applyMotionAxes() {
+    var root = document.documentElement;
+    if (motionLevel === 'off') root.setAttribute('data-zp-motion', 'off');
+    else root.removeAttribute('data-zp-motion');
+    if (ambientIntensity >= 100) root.removeAttribute('data-zp-ambient');
+    else root.setAttribute('data-zp-ambient', String(ambientIntensity));
+    try { root.style.setProperty('--zp-ambient', String(ambientIntensity / 100)); } catch (e) {}
+    zpMotionStyleSync();
+  }
+
+  /* wake every optical surface after an axis change: beam/rim re-evaluate
+   * their gates, the vial re-targets (static frame when parked) */
+  function zpFxRefreshAll() {
+    if (typeof beamSync === 'function') beamSync(true);
+    if (typeof rimSync === 'function') rimSync(true);
+    if (typeof vialBigSyncTarget === 'function') vialBigSyncTarget();
+  }
+
+  function setMotionLevel(level) {
+    var next = normMotionLevel(level);
+    if (!next) return motionLevel;
+    motionLevel = next;
+    try { localStorage.setItem(LS_MOTION_KEY, motionLevel); } catch (e) {}
+    applyMotionAxes();
+    zpFxRefreshAll();
+    if (typeof spSync === 'function') spSync();
+    return motionLevel;
+  }
+
+  function setAmbientIntensity(v) {
+    var next = normAmbientIntensity(v);
+    if (next === null) return ambientIntensity;
+    ambientIntensity = next;
+    try { localStorage.setItem(LS_AMBIENT_KEY, String(ambientIntensity)); } catch (e) {}
+    applyMotionAxes();
+    zpFxRefreshAll();
+    if (typeof spSync === 'function') spSync();
+    return ambientIntensity;
   }
 
   function buildHud() {

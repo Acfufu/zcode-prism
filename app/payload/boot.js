@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.17.0';
+  var PRISM_VERSION = '0.18.0';
   var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
@@ -113,7 +113,7 @@ var zpBootMain = function () {
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
-     'zprism-settings-style', 'zprism-settings-card', 'zprism-view-style'].forEach(function (id) {
+     'zprism-settings-style', 'zprism-settings-card', 'zprism-motion-style', 'zprism-view-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -129,7 +129,7 @@ var zpBootMain = function () {
       sr.querySelectorAll('pre.zp-wfold').forEach(function (p) { p.classList.remove('zp-wfold'); });
       try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(function (s) { return !s.__zprism; }); } catch (e) {}
     });
-    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode'].forEach(function (a) {
+    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient'].forEach(function (a) {
       document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
     });
     try {
@@ -138,6 +138,7 @@ var zpBootMain = function () {
       }
     } catch (e) {}
     document.documentElement.style.removeProperty('--zprism-sync');
+    document.documentElement.style.removeProperty('--zp-ambient');
     document.documentElement.removeAttribute('data-zprism-theme');
     document.documentElement.removeAttribute('data-zp-layer');
     document.documentElement.removeAttribute('data-zp-view');
@@ -150,11 +151,13 @@ var zpBootMain = function () {
   var LS_HUD_GONE_KEY = '__zprism-hud-gone'; // fully hidden (display:none) via the settings switch
   var LS_WB_FOLDMEMO_KEY = '__zprism-wb-foldmemo'; // content-signature fold memory (v0.4.2)
   var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
-  var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)
+  var LS_LANG_KEY = '__zprism-lang'; // UI language pref: 'auto' | 'en' | 'zh' (v0.12.0, auto in v0.18.0)
   var LS_QUOTA_MODE_KEY = '__zprism-quota-mode'; // quota counter: 'used' | 'remaining' (v0.12.0)
   var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
   var LS_BEAM_KEY = '__zprism-beam'; // composer working beam: 'off' | 'theme' | 'quota' (v0.15.0)
   var LS_RIM_KEY = '__zprism-rim'; // composer cursor prism rim: 'prism' | 'theme' | 'off'
+  var LS_MOTION_KEY = '__zprism-motion'; // motion level: 'full' | 'subtle' | 'off' (v0.18.0)
+  var LS_AMBIENT_KEY = '__zprism-ambient'; // fx intensity: 0 | 35 | 70 | 100 (v0.18.0)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
   var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
   var DRAFT_TTL_MS = 15 * 60 * 1000;
@@ -742,7 +745,8 @@ var zpBootMain = function () {
       layerTopTitle: 'always on top: HUD & context vial float above host dialogs/menus',
       layerNormalTitle: 'normal: host dialogs/menus can cover HUD & vial (summoned panels stay on top)',
       langLabel: 'lang',
-      langTitle: 'UI language (HUD, vial capsule & this settings card): EN / 中文',
+      langTitle: 'UI language (HUD, vial capsule & this settings card): follow system / 中文 / EN',
+      langAuto: 'auto',
       subLabel: 'subs',
       subTitle: 'thinking subtitles: bilingual / immersive / off',
       subModeTitle: 'thinking subtitles: click to cycle bilingual → immersive → off',
@@ -777,6 +781,13 @@ var zpBootMain = function () {
       setDesc: 'Theme, HUD, composer beam & rim, thought subtitles — changes apply live.',
       setThemeDarkDesc: 'PRISM theme preset for the host dark appearance ("stock" keeps the host palette).',
       setThemeLightDesc: 'PRISM theme preset for the host light appearance ("stock" keeps the host palette).',
+      motionLabel: 'motion',
+      motionTitle: 'interaction motion: full / subtle (beam slows, rim fades) / off (beam & rim park, vial renders static)',
+      motionFull: 'full',
+      motionSubtle: 'subtle',
+      motionOff: 'off',
+      ambientLabel: 'fx intensity',
+      ambientTitle: 'global optical intensity multiplied into the beam, rim and vial glow; 0 = zero GPU',
       setHideDesc: 'Fully hide the HUD (invisible). Bring it back: turn this switch off in Settings → PRISM.',
       hideHudTitle: 'Hide the HUD (gem pebble); click the pebble to restore.',
       /* settings center: tabs, presets, summary, config footnote, about */
@@ -986,7 +997,8 @@ var zpBootMain = function () {
       layerTopTitle: '置顶：统计面板与水位计浮在宿主弹窗、菜单之上',
       layerNormalTitle: '普通：宿主弹窗/菜单可盖住统计面板与水位计（召唤面板不受影响）',
       langLabel: '语言',
-      langTitle: '界面语言（统计面板、水位胶囊与设置卡）：EN / 中文',
+      langTitle: '界面语言（统计面板、水位胶囊与设置卡）：跟随系统 / 中文 / EN',
+      langAuto: '跟随系统',
       subLabel: '字幕',
       subTitle: '思考字幕：双语 / 沉浸 / 关',
       subModeTitle: '思考字幕：点击切换 双语 → 沉浸 → 关',
@@ -1021,6 +1033,13 @@ var zpBootMain = function () {
       setDesc: '主题、HUD、工作光束与描边、思考字幕等 PRISM 注入层设置，改动即时生效。',
       setThemeDarkDesc: '宿主深色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setThemeLightDesc: '宿主浅色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
+      motionLabel: '动效',
+      motionTitle: '交互动效：完整 / 克制（流光降速、边框减淡）/ 关闭（流光与边框停画、试管静态渲染）',
+      motionFull: '完整',
+      motionSubtle: '克制',
+      motionOff: '关闭',
+      ambientLabel: '光效强度',
+      ambientTitle: '统一乘在流光、边框与试管辉光上的强度；0 档等同零 GPU',
       setHideDesc: '完全隐藏 HUD（不可见）。恢复方式：回设置页关掉本开关。',
       hideHudTitle: '隐藏 HUD（收成 ◆ 珠子），点珠子恢复。',
       /* 设置中心：页签、场景预设、折叠摘要、配置页脚、关于区 */
@@ -1182,12 +1201,22 @@ var zpBootMain = function () {
       subAgentGeneral: '通用'
     }
   };
+  /* uiLangPref keeps the stored choice ('auto' follows the OS/browser
+   * language); uiLang is always the resolved 'en'|'zh' the renderers read. */
+  var uiLangPref = 'en';
   var uiLang = 'en';
-  var quotaMode = 'used';
   try {
     var savedLang = localStorage.getItem(LS_LANG_KEY);
-    if (savedLang === 'en' || savedLang === 'zh') uiLang = savedLang;
+    if (savedLang === 'auto' || savedLang === 'en' || savedLang === 'zh') uiLangPref = savedLang;
   } catch (e) {}
+  var zpResolveLang = function (pref) {
+    if (pref === 'zh' || pref === 'en') return pref;
+    var nav = '';
+    try { nav = String(navigator.language || (navigator.languages && navigator.languages[0]) || ''); } catch (e) {}
+    return /^zh($|[-_])/i.test(nav) ? 'zh' : 'en';
+  };
+  uiLang = zpResolveLang(uiLangPref);
+  var quotaMode = 'used';
   try {
     var savedQM = localStorage.getItem(LS_QUOTA_MODE_KEY);
     if (savedQM === 'used' || savedQM === 'remaining') quotaMode = savedQM;
@@ -1206,6 +1235,19 @@ var zpBootMain = function () {
     var savedRim = localStorage.getItem(LS_RIM_KEY);
     if (savedRim === 'off' || savedRim === 'prism' || savedRim === 'theme') rimMode = savedRim;
   } catch (e) {}
+  /* P2 axes: motionLevel gates animation (off parks every rAF), and
+   * ambientIntensity (0/35/70/100) scales the optical alpha of the beam,
+   * rim and vial glow. Defaults preserve pre-P2 behavior (full / 100). */
+  var motionLevel = 'full';
+  try {
+    var savedMotion = localStorage.getItem(LS_MOTION_KEY);
+    if (savedMotion === 'off' || savedMotion === 'subtle' || savedMotion === 'full') motionLevel = savedMotion;
+  } catch (e) {}
+  var ambientIntensity = 100;
+  try {
+    var savedAmb = parseInt(localStorage.getItem(LS_AMBIENT_KEY), 10);
+    if (savedAmb === 0 || savedAmb === 35 || savedAmb === 70 || savedAmb === 100) ambientIntensity = savedAmb;
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -1213,6 +1255,7 @@ var zpBootMain = function () {
   var normUiLang = function (v) {
     if (typeof v !== 'string') return null;
     var s = v.trim().toLowerCase();
+    if (s === 'auto' || s === 'system' || s === '跟随系统') return 'auto';
     if (s === 'zh' || s === 'zh-cn' || s === 'zh-hans' || s === 'cn' || s === '中文') return 'zh';
     if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
     return null;
@@ -1245,6 +1288,19 @@ var zpBootMain = function () {
     if (s === 'off' || s === 'none' || s === '关') return 'off';
     if (s === 'prism' || s === 'rainbow' || s === '棱镜' || s === '彩虹') return 'prism';
     if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
+    return null;
+  };
+  var normMotionLevel = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'off' || s === 'none' || s === '关闭') return 'off';
+    if (s === 'subtle' || s === 'calm' || s === '克制' || s === '低') return 'subtle';
+    if (s === 'full' || s === 'ultra' || s === 'standard' || s === '完整') return 'full';
+    return null;
+  };
+  var normAmbientIntensity = function (v) {
+    var n = typeof v === 'number' ? v : parseInt(String(v), 10);
+    if (n === 0 || n === 35 || n === 70 || n === 100) return n;
     return null;
   };
 
@@ -1582,8 +1638,9 @@ var zpBootMain = function () {
   function setUiLang(lang) {
     var next = normUiLang(lang);
     if (!next) return uiLang;
-    uiLang = next;
-    try { localStorage.setItem(LS_LANG_KEY, uiLang); } catch (e) {}
+    uiLangPref = next;
+    uiLang = zpResolveLang(next);
+    try { localStorage.setItem(LS_LANG_KEY, uiLangPref); } catch (e) {}
     renderHudChrome();
     if (__zpApi && __zpApi.data) {
       renderBody(__zpApi.data);
@@ -1599,6 +1656,7 @@ var zpBootMain = function () {
     } else {
       vialDockSync();
     }
+    if (typeof spSync === 'function') spSync(); // card follows the pref (auto included)
     return uiLang;
   }
 
@@ -1631,6 +1689,80 @@ var zpBootMain = function () {
     applyLayerMode();
     if (typeof spSync === 'function') spSync(); // settings-page card follows
     return layerMode;
+  }
+
+  /* ---- P2 axes: motion level & optical intensity -----------------------
+   * One shared fan-out for every optical surface. The JS renderers read the
+   * state vars through zpFxScale(): motion 'off' or intensity 0 parks all
+   * rAF loops (zero GPU), 'subtle' slows the beam clock and fades the rim,
+   * and the vial drops bubbles/wake. The root attrs serve CSS only:
+   *   html[data-zp-motion="off"] → our own floats drop transitions/animations
+   *   html[data-zp-ambient]      → --zp-ambient scales glow-only CSS */
+  function zpFxScale() {
+    var amb = ambientIntensity / 100;
+    return {
+      motion: motionLevel,
+      ambient: ambientIntensity,
+      enabled: motionLevel !== 'off' && amb > 0,
+      alpha: amb * (motionLevel === 'subtle' ? 0.55 : 1),
+      speed: motionLevel === 'subtle' ? 0.4 : 1,
+    };
+  }
+
+  function zpMotionStyleSync() {
+    var id = 'zprism-motion-style';
+    var el = document.getElementById(id);
+    if (motionLevel !== 'off') {
+      if (el) el.remove();
+      return;
+    }
+    if (el) return;
+    el = document.createElement('style');
+    el.id = id;
+    el.textContent =
+      'html[data-zp-motion="off"] [id^="zprism-"],html[data-zp-motion="off"] [id^="zprism-"] *' +
+      '{transition:none!important;animation:none!important}';
+    document.documentElement.appendChild(el);
+  }
+
+  function applyMotionAxes() {
+    var root = document.documentElement;
+    if (motionLevel === 'off') root.setAttribute('data-zp-motion', 'off');
+    else root.removeAttribute('data-zp-motion');
+    if (ambientIntensity >= 100) root.removeAttribute('data-zp-ambient');
+    else root.setAttribute('data-zp-ambient', String(ambientIntensity));
+    try { root.style.setProperty('--zp-ambient', String(ambientIntensity / 100)); } catch (e) {}
+    zpMotionStyleSync();
+  }
+
+  /* wake every optical surface after an axis change: beam/rim re-evaluate
+   * their gates, the vial re-targets (static frame when parked) */
+  function zpFxRefreshAll() {
+    if (typeof beamSync === 'function') beamSync(true);
+    if (typeof rimSync === 'function') rimSync(true);
+    if (typeof vialBigSyncTarget === 'function') vialBigSyncTarget();
+  }
+
+  function setMotionLevel(level) {
+    var next = normMotionLevel(level);
+    if (!next) return motionLevel;
+    motionLevel = next;
+    try { localStorage.setItem(LS_MOTION_KEY, motionLevel); } catch (e) {}
+    applyMotionAxes();
+    zpFxRefreshAll();
+    if (typeof spSync === 'function') spSync();
+    return motionLevel;
+  }
+
+  function setAmbientIntensity(v) {
+    var next = normAmbientIntensity(v);
+    if (next === null) return ambientIntensity;
+    ambientIntensity = next;
+    try { localStorage.setItem(LS_AMBIENT_KEY, String(ambientIntensity)); } catch (e) {}
+    applyMotionAxes();
+    zpFxRefreshAll();
+    if (typeof spSync === 'function') spSync();
+    return ambientIntensity;
   }
 
   function buildHud() {
@@ -2566,6 +2698,7 @@ var zpBootMain = function () {
     'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
     'user-select:none;-webkit-user-select:none}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"]{width:344px}' +
+    '#zprism-vial-pop .zp-v-glow{fill-opacity:calc(.24 * var(--zp-ambient,1))}' +
     '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-grid{grid-template-columns:minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-l{display:none}' +
@@ -2748,7 +2881,7 @@ var zpBootMain = function () {
     '#zprism-vial-dock .zp-vd-ring:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 58%,transparent);' +
     'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 10%,transparent)}' +
     '#zprism-vial-dock .zp-vd-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--color-brand,#2dd4bf);' +
-    'box-shadow:0 0 6px color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
+    'box-shadow:0 0 calc(6px * var(--zp-ambient,1)) color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
     '#zprism-vial-dock .zp-vd-dot.empty{opacity:.45;box-shadow:none}' +
     '#zprism-vial-dock .zp-vd-meta{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;' +
     'font-size:11.5px;font-variant-numeric:tabular-nums}' +
@@ -2783,7 +2916,7 @@ var zpBootMain = function () {
         vialBigEnsureGl(pop._zpvc.stage);
         p.visible = true;
         vialBigSyncTarget();
-        if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+        if (ctxData && !ctxData.empty && !p.reduceMotion && zpFxScale().motion === 'full') vialBigPoke(0.16);
         else vialBigWake();
       }
       if (isOpen) placeVialPop();
@@ -2929,7 +3062,7 @@ var zpBootMain = function () {
 
   function vialBigPoke(u) {
     var p = vialBigPhys();
-    if (!p || p.reduceMotion) return false;
+    if (!p || p.reduceMotion || zpFxScale().motion !== 'full') return false;
     u = Math.max(-0.9, Math.min(0.9, Number(u) || 0));
     for (var i = 0; i < p.N; i++) {
       var un = -1 + (2 * i) / (p.N - 1);
@@ -3025,11 +3158,20 @@ var zpBootMain = function () {
     if (!p || zpStale() || !p.visible || document.hidden) { if (p) p.raf = 0; return; }
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || !pop.isConnected || pop.style.display !== 'block') { p.raf = 0; p.visible = false; return; }
+    var fx = zpFxScale();
+    if (!fx.enabled) {
+      p.fill = p.target;
+      p.settled = true;
+      p.dirty = true;
+      vialBigRenderGl(p);
+      p.raf = 0;
+      return;
+    }
     if (!p.last) p.last = ts;
     var dt = Math.max(0.001, Math.min(0.05, (ts - p.last) / 1000));
     p.last = ts;
-    if (p.reduceMotion) {
-      p.clock += dt;
+    if (p.reduceMotion || fx.motion !== 'full') {
+      p.clock += dt * fx.speed;
       p.fill += (p.target - p.fill) * Math.min(1, dt * 30);
       p.settled = Math.abs(p.target - p.fill) < 0.002;
       if (p.settled) p.fill = p.target;
@@ -3050,7 +3192,17 @@ var zpBootMain = function () {
       p.tint = vialTintNow(pct);
       p.crit = pct > 80 ? 1 : 0;
     }
-    p.dirty = true;
+    p.dirty = true; if (zpFxScale().motion !== 'full') p.bub.length = 0;
+    if (!zpFxScale().enabled) {
+      p.fill = p.target;
+      p.settled = true;
+      if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
+      if (!p.visible || document.hidden) return;
+      var popS = document.getElementById('zprism-vial-pop');
+      if (!popS || popS.style.display !== 'block') return;
+      vialBigRenderGl(p);
+      return;
+    }
     if (p.raf || !p.visible || document.hidden) return;
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || pop.style.display !== 'block') return;
@@ -3394,7 +3546,7 @@ var zpBootMain = function () {
       vialBigEnsureGl(pop._zpvc.stage);
       p.visible = true;
       vialBigSyncTarget();
-      if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+      if (ctxData && !ctxData.empty && !p.reduceMotion && zpFxScale().motion === 'full') vialBigPoke(0.16);
       else vialBigWake();
     } else if (VBP) {
       VBP.visible = false;
@@ -8035,6 +8187,7 @@ var zpBootMain = function () {
   }
   function beamRenderFrame() {
     if (!beamEl || !beamRect) return;
+    var fx = zpFxScale();
     if (beamGl && !beamGl.lost && beamGl.gl) {
       var gl = beamGl.gl;
       var u = beamGl.u;
@@ -8052,12 +8205,12 @@ var zpBootMain = function () {
       gl.uniform1f(u.rad, beamRect.radius);
       if (u.exp) gl.uniform1f(u.exp, beamRect.exp || 2);
       gl.uniform1f(u.time, beamClock);
-      gl.uniform1f(u.alpha, beamFade);
+      gl.uniform1f(u.alpha, beamFade * fx.alpha);
       gl.uniform3fv(u.color, beamRgb);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       beamEl.style.opacity = '1';
     } else {
-      beamEl.style.opacity = beamFade.toFixed(3);
+      beamEl.style.opacity = (beamFade * fx.alpha).toFixed(3);
     }
     beamDraws++;
   }
@@ -8086,7 +8239,7 @@ var zpBootMain = function () {
     if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     var dt = beamLastTs ? Math.max(0.001, Math.min(0.12, (ts - beamLastTs) / 1000)) : 0.016;
     beamLastTs = ts;
-    beamClock += dt;
+    beamClock += dt * zpFxScale().speed;
     if (beamActive) beamFade = Math.min(1, beamFade + dt * 4.5);
     else beamFade = Math.max(0, beamFade - dt * 3.0);
 
@@ -8103,8 +8256,9 @@ var zpBootMain = function () {
   }
   function beamSync(immediate) {
     if (zpStale()) return;
-    beamActive = beamMode !== 'off' && workActive && Boolean(beamTargetNode());
-    if (beamMode === 'off') {
+    var fx = zpFxScale();
+    beamActive = beamMode !== 'off' && fx.enabled && workActive && Boolean(beamTargetNode());
+    if (beamMode === 'off' || !fx.enabled) {
       beamActive = false;
       beamFade = 0;
       beamParkTimers();
@@ -8147,8 +8301,13 @@ var zpBootMain = function () {
     return beamMode;
   }
   function beamDiagnostics() {
+    var fx = zpFxScale();
     return {
       mode: beamMode,
+      motion: fx.motion,
+      ambient: fx.ambient,
+      alphaScale: +fx.alpha.toFixed(3),
+      speedScale: fx.speed,
       active: beamActive,
       working: workActive,
       fade: +beamFade.toFixed(3),
@@ -8508,7 +8667,8 @@ var zpBootMain = function () {
   }
 
   function rimRenderFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) {
+    var fx = zpFxScale();
+    if (zpStale() || rimMode === 'off' || !fx.enabled || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -8628,10 +8788,10 @@ var zpBootMain = function () {
         ctx.translate(gx, gy);
         rimRoundedRectPath(ctx, inset - gx, inset - gy, rw, rh, rr, exp);
         ctx.strokeStyle = rimGrad;
-        ctx.globalAlpha = prox * (dark ? 0.22 : 0.14);
+        ctx.globalAlpha = prox * (dark ? 0.22 : 0.14) * fx.alpha;
         ctx.lineWidth = 3.8 * dpr;
         ctx.stroke();
-        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88);
+        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88) * fx.alpha;
         ctx.lineWidth = 1.45 * dpr;
         ctx.stroke();
         ctx.restore();
@@ -8640,7 +8800,7 @@ var zpBootMain = function () {
         for (var j = 0; j < stops.length; j++) gd.addColorStop(stops[j][0], stops[j][1]);
         rimRoundedRectPath(ctx, inset, inset, rw, rh, rr, exp);
         ctx.strokeStyle = gd;
-        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88);
+        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88) * fx.alpha;
         ctx.lineWidth = 1.45 * dpr;
         ctx.stroke();
       }
@@ -8650,7 +8810,7 @@ var zpBootMain = function () {
         return s[1] + ' ' + Math.round(s[0] * 100) + '%';
       }).join(',');
       rimCssEl.style.borderRadius = rad + 'px';
-      rimCssEl.style.opacity = (prox * (dark ? 0.95 : 0.85)).toFixed(3);
+      rimCssEl.style.opacity = (prox * (dark ? 0.95 : 0.85) * fx.alpha).toFixed(3);
       rimCssEl.style.background = 'radial-gradient(' + RIM_GRAD_R + 'px circle at ' + lx.toFixed(1) + 'px ' + ly.toFixed(1) + 'px,' + stopStr + ')';
     }
 
@@ -8660,7 +8820,7 @@ var zpBootMain = function () {
   }
 
   function rimScheduleFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered() || rimRaf) return;
+    if (zpStale() || rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered() || rimRaf) return;
     rimRaf = requestAnimationFrame(function () {
       rimRaf = 0;
       rimRenderFrame();
@@ -8669,7 +8829,7 @@ var zpBootMain = function () {
 
   function rimSync(force) {
     if (zpStale()) return;
-    if (rimMode === 'off' || document.hidden || zpViewCovered()) {
+    if (rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -8682,7 +8842,7 @@ var zpBootMain = function () {
   }
 
   function rimOnPointerMove(e) {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) return;
+    if (zpStale() || rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered()) return;
     var x = Number(e.clientX);
     var y = Number(e.clientY);
     if (!isFinite(x) || !isFinite(y)) return;
@@ -8706,7 +8866,7 @@ var zpBootMain = function () {
     rimMode = next;
     try { localStorage.setItem(LS_RIM_KEY, rimMode); } catch (e) {}
     if (typeof spSync === 'function') spSync(); // settings-page card follows
-    if (rimMode === 'off') {
+    if (rimMode === 'off' || !zpFxScale().enabled) {
       rimPark(true);
     } else {
       rimEnsureDom();
@@ -8716,8 +8876,12 @@ var zpBootMain = function () {
   }
 
   function rimDiagnostics() {
+    var fx = zpFxScale();
     return {
       mode: rimMode,
+      motion: fx.motion,
+      ambient: fx.ambient,
+      alphaScale: +fx.alpha.toFixed(3),
       visible: rimVisible,
       running: Boolean(rimRaf),
       backend: rimFallback ? 'css' : 'canvas2d',
@@ -8736,7 +8900,7 @@ var zpBootMain = function () {
     };
     if (typeof ResizeObserver === 'function') {
       rimRo = zpAddObserver(new ResizeObserver(function () {
-        if (zpStale() || rimMode === 'off') return;
+        if (zpStale() || rimMode === 'off' || !zpFxScale().enabled) return;
         rimTargetAt = 0;
         if (rimVisible || rimPtr.active) rimScheduleFrame();
       }));
@@ -8752,11 +8916,11 @@ var zpBootMain = function () {
     });
     zpAddListener(window, 'resize', function () {
       rimTargetAt = 0;
-      if (rimMode !== 'off' && (rimVisible || rimPtr.active)) rimScheduleFrame();
+      if (rimMode !== 'off' && zpFxScale().enabled && (rimVisible || rimPtr.active)) rimScheduleFrame();
     });
     zpAddListener(document, 'visibilitychange', function () {
       if (document.hidden) rimPark(true);
-      else if (rimMode !== 'off' && rimPtr.active) rimSync(true);
+      else if (rimMode !== 'off' && zpFxScale().enabled && rimPtr.active) rimSync(true);
     });
     zpAddDisposer(function () {
       rimCancelTimers();
@@ -8772,7 +8936,7 @@ var zpBootMain = function () {
       var stEl = document.getElementById('zprism-rim-style');
       if (stEl) stEl.remove();
     });
-    if (rimMode !== 'off') {
+    if (rimMode !== 'off' && zpFxScale().enabled) {
       rimEnsureDom();
       rimResolveTarget(true);
     }
@@ -8860,6 +9024,11 @@ var zpBootMain = function () {
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
     getLang: function () { return uiLang; },
     setLang: function (lang) { return setUiLang(lang); },
+    getLangPref: function () { return uiLangPref; },
+    getMotion: function () { return motionLevel; },
+    setMotion: function (v) { return setMotionLevel(v); },
+    getAmbient: function () { return ambientIntensity; },
+    setAmbient: function (v) { return setAmbientIntensity(v); },
     getQuotaMode: function () { return quotaMode; },
     setQuotaMode: function (mode) { return setQuotaMode(mode); },
     getLayerMode: function () { return layerMode; },
@@ -8947,6 +9116,8 @@ var zpBootMain = function () {
           bubbles: p.bub.length,
           dark: p.dark,
           reduceMotion: p.reduceMotion,
+          motion: zpFxScale().motion,
+          ambient: zpFxScale().ambient,
           running: !!p.raf
         };
       }
@@ -9955,13 +10126,21 @@ var zpBootMain = function () {
     { id: 'zp-sc-th-light', tab: 'appearance', kind: 'select', lab: 'scopeLight', dsc: 'setThemeLightDesc',
       opts: spThemeOptsList, get: function () { return scopes.light; },
       apply: function (v) { setScopeTheme('light', v); }, hintLightWarn: true },
-    { id: 'zp-sc-lang', tab: 'appearance', kind: 'dual', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
-      opts: function () { return [{ v: 'en', t: 'EN' }, { v: 'zh', t: '中文' }]; },
-      get: function () { return uiLang; }, apply: function (v) { setUiLang(v); } },
+    { id: 'zp-sc-lang', tab: 'appearance', kind: 'seg', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
+      opts: function () { return [{ v: 'auto', t: uiT('langAuto') }, { v: 'zh', t: '中文' }, { v: 'en', t: 'EN' }]; },
+      get: function () { return uiLangPref; }, apply: function (v) { setUiLang(v); } },
     { id: 'zp-sc-customcss', tab: 'appearance', kind: 'switch', lab: 'customCssLab', dsc: 'customCssTitle',
       get: function () { return spCfgGet('customCss') === 'on'; },
       apply: function (v) { spCfgApply('customCss', v ? 'on' : 'off'); } },
     /* fx */
+    { id: 'zp-sc-motion', tab: 'fx', kind: 'seg', lab: 'motionLabel', dsc: 'motionTitle',
+      opts: function () { return [{ v: 'off', t: uiT('motionOff') }, { v: 'subtle', t: uiT('motionSubtle') }, { v: 'full', t: uiT('motionFull') }]; },
+      get: function () { return motionLevel; },
+      apply: function (v) { if (typeof setMotionLevel === 'function') setMotionLevel(v); } },
+    { id: 'zp-sc-ambient', tab: 'fx', kind: 'seg', lab: 'ambientLabel', dsc: 'ambientTitle',
+      opts: function () { return [{ v: '0', t: '0%' }, { v: '35', t: '35%' }, { v: '70', t: '70%' }, { v: '100', t: '100%' }]; },
+      get: function () { return ambientIntensity; },
+      apply: function (v) { if (typeof setAmbientIntensity === 'function') setAmbientIntensity(v); } },
     { id: 'zp-sc-beam', tab: 'fx', kind: 'seg', lab: 'beamLabel', dsc: 'beamTitle',
       opts: function () { return [{ v: 'off', t: uiT('beamOff') }, { v: 'theme', t: uiT('beamTheme') }, { v: 'quota', t: uiT('beamQuota') }]; },
       get: function () { return beamMode; },
@@ -10044,17 +10223,17 @@ var zpBootMain = function () {
     return null;
   }
 
-  /* Scene presets (P0: existing axes only; P2 extends the patch with the
-   * motion/ambient rows). Highlight rule mirrors upstream: every patched
-   * key must equal its current value (`every`), otherwise no pill lights
-   * up. Presets never touch theme or HUD rows. */
+  /* Scene presets. Highlight rule mirrors upstream: every patched key must
+   * equal its current value (`every`), otherwise no pill lights up. Presets
+   * never touch theme or HUD rows. P2 extends the patch with the motion and
+   * ambient axes (full=100 / subtle=35 / off=0, mirroring upstream). */
   var SP_PRESETS = [
     { id: 'full', lab: 'presetFull',
-      patch: { 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
     { id: 'focus', lab: 'presetFocus',
-      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
     { id: 'silent', lab: 'presetSilent',
-      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
+      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
   ];
 
   function spApplyPreset(pid) {
@@ -10069,15 +10248,17 @@ var zpBootMain = function () {
     return 'ok';
   }
 
-  /* folded-head summary: 「theme · fx」 — two segments until the P2 motion
-   * axis exists (upstream shows theme · motion · fx). */
+  /* folded-head summary: 「theme · motion · fx」 (upstream shows the same
+   * three-segment digest; P2 added the motion axis). */
   function spSummaryText() {
     var scope = activeScopeName();
     var themeT = scope === 'none' || !THEMES[scope] ? uiT('themeStock')
       : (uiLang === 'zh' && THEMES[scope].zhLabel ? THEMES[scope].zhLabel : THEMES[scope].label.toLowerCase());
+    var motionT = motionLevel === 'off' ? uiT('motionOff')
+      : (motionLevel === 'subtle' ? uiT('motionSubtle') : uiT('motionFull'));
     var fx = beamMode !== 'off' && rimMode !== 'off' ? uiT('sumBeamRim')
       : (beamMode !== 'off' ? uiT('sumBeam') : (rimMode !== 'off' ? uiT('sumRim') : uiT('sumSilent')));
-    return themeT + ' · ' + fx;
+    return themeT + ' · ' + motionT + ' · ' + fx;
   }
 
   /* ---- whitelisted preference export / import / reset ------------------
@@ -10257,8 +10438,8 @@ var zpBootMain = function () {
       },
       apply: function (n) { setScopeTheme('dark', n.dark); setScopeTheme('light', n.light); } },
     { key: '__zprism-lang', def: 'en',
-      read: function () { return uiLang; },
-      normalize: function (v) { return spOneOf(v, ['en', 'zh'], 'en'); },
+      read: function () { return uiLangPref; },
+      normalize: function (v) { return spOneOf(v, ['auto', 'en', 'zh'], 'en'); },
       apply: function (n) { setUiLang(n); } },
     { key: '__zprism-quota-mode', def: 'used',
       read: function () { return quotaMode; },
@@ -10276,6 +10457,14 @@ var zpBootMain = function () {
       read: function () { return rimMode; },
       normalize: function (v) { return spOneOf(v, ['prism', 'theme', 'off'], 'prism'); },
       apply: function (n) { if (typeof setRimMode === 'function') setRimMode(n); } },
+    { key: '__zprism-motion', def: 'full',
+      read: function () { return motionLevel; },
+      normalize: function (v) { return normMotionLevel(v) || 'full'; },
+      apply: function (n) { if (typeof setMotionLevel === 'function') setMotionLevel(n); } },
+    { key: '__zprism-ambient', def: 100,
+      read: function () { return ambientIntensity; },
+      normalize: function (v) { var n = normAmbientIntensity(v); return n === null ? 100 : n; },
+      apply: function (n) { if (typeof setAmbientIntensity === 'function') setAmbientIntensity(n); } },
     { key: '__zprism-vial-mode', def: 'vial',
       read: function () { return vialCardMode(); },
       normalize: function (v) { return spOneOf(v, ['vial', 'bar'], 'vial'); },
@@ -10544,6 +10733,7 @@ var zpBootMain = function () {
     rimBuild();
     settingsCardBuild(); // native settings page card (upstream-aligned)
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
+    applyMotionAxes(); // P2 motion/intensity axes: root attrs + --zp-ambient scale
     viewGateBuild(); // hide every overlay while a full-page host route covers the chat
     // session following (v0.11): seed the focused session, then watch the
     // pane's data-session-id. Attribute-filtered subtree observer — only

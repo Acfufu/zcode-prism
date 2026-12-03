@@ -302,7 +302,8 @@
   }
 
   function rimRenderFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) {
+    var fx = zpFxScale();
+    if (zpStale() || rimMode === 'off' || !fx.enabled || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -422,10 +423,10 @@
         ctx.translate(gx, gy);
         rimRoundedRectPath(ctx, inset - gx, inset - gy, rw, rh, rr, exp);
         ctx.strokeStyle = rimGrad;
-        ctx.globalAlpha = prox * (dark ? 0.22 : 0.14);
+        ctx.globalAlpha = prox * (dark ? 0.22 : 0.14) * fx.alpha;
         ctx.lineWidth = 3.8 * dpr;
         ctx.stroke();
-        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88);
+        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88) * fx.alpha;
         ctx.lineWidth = 1.45 * dpr;
         ctx.stroke();
         ctx.restore();
@@ -434,7 +435,7 @@
         for (var j = 0; j < stops.length; j++) gd.addColorStop(stops[j][0], stops[j][1]);
         rimRoundedRectPath(ctx, inset, inset, rw, rh, rr, exp);
         ctx.strokeStyle = gd;
-        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88);
+        ctx.globalAlpha = prox * (dark ? 0.96 : 0.88) * fx.alpha;
         ctx.lineWidth = 1.45 * dpr;
         ctx.stroke();
       }
@@ -444,7 +445,7 @@
         return s[1] + ' ' + Math.round(s[0] * 100) + '%';
       }).join(',');
       rimCssEl.style.borderRadius = rad + 'px';
-      rimCssEl.style.opacity = (prox * (dark ? 0.95 : 0.85)).toFixed(3);
+      rimCssEl.style.opacity = (prox * (dark ? 0.95 : 0.85) * fx.alpha).toFixed(3);
       rimCssEl.style.background = 'radial-gradient(' + RIM_GRAD_R + 'px circle at ' + lx.toFixed(1) + 'px ' + ly.toFixed(1) + 'px,' + stopStr + ')';
     }
 
@@ -454,7 +455,7 @@
   }
 
   function rimScheduleFrame() {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered() || rimRaf) return;
+    if (zpStale() || rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered() || rimRaf) return;
     rimRaf = requestAnimationFrame(function () {
       rimRaf = 0;
       rimRenderFrame();
@@ -463,7 +464,7 @@
 
   function rimSync(force) {
     if (zpStale()) return;
-    if (rimMode === 'off' || document.hidden || zpViewCovered()) {
+    if (rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered()) {
       rimPark(true);
       return;
     }
@@ -476,7 +477,7 @@
   }
 
   function rimOnPointerMove(e) {
-    if (zpStale() || rimMode === 'off' || document.hidden || zpViewCovered()) return;
+    if (zpStale() || rimMode === 'off' || !zpFxScale().enabled || document.hidden || zpViewCovered()) return;
     var x = Number(e.clientX);
     var y = Number(e.clientY);
     if (!isFinite(x) || !isFinite(y)) return;
@@ -500,7 +501,7 @@
     rimMode = next;
     try { localStorage.setItem(LS_RIM_KEY, rimMode); } catch (e) {}
     if (typeof spSync === 'function') spSync(); // settings-page card follows
-    if (rimMode === 'off') {
+    if (rimMode === 'off' || !zpFxScale().enabled) {
       rimPark(true);
     } else {
       rimEnsureDom();
@@ -510,8 +511,12 @@
   }
 
   function rimDiagnostics() {
+    var fx = zpFxScale();
     return {
       mode: rimMode,
+      motion: fx.motion,
+      ambient: fx.ambient,
+      alphaScale: +fx.alpha.toFixed(3),
       visible: rimVisible,
       running: Boolean(rimRaf),
       backend: rimFallback ? 'css' : 'canvas2d',
@@ -530,7 +535,7 @@
     };
     if (typeof ResizeObserver === 'function') {
       rimRo = zpAddObserver(new ResizeObserver(function () {
-        if (zpStale() || rimMode === 'off') return;
+        if (zpStale() || rimMode === 'off' || !zpFxScale().enabled) return;
         rimTargetAt = 0;
         if (rimVisible || rimPtr.active) rimScheduleFrame();
       }));
@@ -546,11 +551,11 @@
     });
     zpAddListener(window, 'resize', function () {
       rimTargetAt = 0;
-      if (rimMode !== 'off' && (rimVisible || rimPtr.active)) rimScheduleFrame();
+      if (rimMode !== 'off' && zpFxScale().enabled && (rimVisible || rimPtr.active)) rimScheduleFrame();
     });
     zpAddListener(document, 'visibilitychange', function () {
       if (document.hidden) rimPark(true);
-      else if (rimMode !== 'off' && rimPtr.active) rimSync(true);
+      else if (rimMode !== 'off' && zpFxScale().enabled && rimPtr.active) rimSync(true);
     });
     zpAddDisposer(function () {
       rimCancelTimers();
@@ -566,7 +571,7 @@
       var stEl = document.getElementById('zprism-rim-style');
       if (stEl) stEl.remove();
     });
-    if (rimMode !== 'off') {
+    if (rimMode !== 'off' && zpFxScale().enabled) {
       rimEnsureDom();
       rimResolveTarget(true);
     }

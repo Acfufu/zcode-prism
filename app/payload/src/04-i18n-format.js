@@ -100,7 +100,8 @@
       layerTopTitle: 'always on top: HUD & context vial float above host dialogs/menus',
       layerNormalTitle: 'normal: host dialogs/menus can cover HUD & vial (summoned panels stay on top)',
       langLabel: 'lang',
-      langTitle: 'UI language (HUD, vial capsule & this settings card): EN / 中文',
+      langTitle: 'UI language (HUD, vial capsule & this settings card): follow system / 中文 / EN',
+      langAuto: 'auto',
       subLabel: 'subs',
       subTitle: 'thinking subtitles: bilingual / immersive / off',
       subModeTitle: 'thinking subtitles: click to cycle bilingual → immersive → off',
@@ -135,6 +136,13 @@
       setDesc: 'Theme, HUD, composer beam & rim, thought subtitles — changes apply live.',
       setThemeDarkDesc: 'PRISM theme preset for the host dark appearance ("stock" keeps the host palette).',
       setThemeLightDesc: 'PRISM theme preset for the host light appearance ("stock" keeps the host palette).',
+      motionLabel: 'motion',
+      motionTitle: 'interaction motion: full / subtle (beam slows, rim fades) / off (beam & rim park, vial renders static)',
+      motionFull: 'full',
+      motionSubtle: 'subtle',
+      motionOff: 'off',
+      ambientLabel: 'fx intensity',
+      ambientTitle: 'global optical intensity multiplied into the beam, rim and vial glow; 0 = zero GPU',
       setHideDesc: 'Fully hide the HUD (invisible). Bring it back: turn this switch off in Settings → PRISM.',
       hideHudTitle: 'Hide the HUD (gem pebble); click the pebble to restore.',
       /* settings center: tabs, presets, summary, config footnote, about */
@@ -344,7 +352,8 @@
       layerTopTitle: '置顶：统计面板与水位计浮在宿主弹窗、菜单之上',
       layerNormalTitle: '普通：宿主弹窗/菜单可盖住统计面板与水位计（召唤面板不受影响）',
       langLabel: '语言',
-      langTitle: '界面语言（统计面板、水位胶囊与设置卡）：EN / 中文',
+      langTitle: '界面语言（统计面板、水位胶囊与设置卡）：跟随系统 / 中文 / EN',
+      langAuto: '跟随系统',
       subLabel: '字幕',
       subTitle: '思考字幕：双语 / 沉浸 / 关',
       subModeTitle: '思考字幕：点击切换 双语 → 沉浸 → 关',
@@ -379,6 +388,13 @@
       setDesc: '主题、HUD、工作光束与描边、思考字幕等 PRISM 注入层设置，改动即时生效。',
       setThemeDarkDesc: '宿主深色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setThemeLightDesc: '宿主浅色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
+      motionLabel: '动效',
+      motionTitle: '交互动效：完整 / 克制（流光降速、边框减淡）/ 关闭（流光与边框停画、试管静态渲染）',
+      motionFull: '完整',
+      motionSubtle: '克制',
+      motionOff: '关闭',
+      ambientLabel: '光效强度',
+      ambientTitle: '统一乘在流光、边框与试管辉光上的强度；0 档等同零 GPU',
       setHideDesc: '完全隐藏 HUD（不可见）。恢复方式：回设置页关掉本开关。',
       hideHudTitle: '隐藏 HUD（收成 ◆ 珠子），点珠子恢复。',
       /* 设置中心：页签、场景预设、折叠摘要、配置页脚、关于区 */
@@ -540,12 +556,22 @@
       subAgentGeneral: '通用'
     }
   };
+  /* uiLangPref keeps the stored choice ('auto' follows the OS/browser
+   * language); uiLang is always the resolved 'en'|'zh' the renderers read. */
+  var uiLangPref = 'en';
   var uiLang = 'en';
-  var quotaMode = 'used';
   try {
     var savedLang = localStorage.getItem(LS_LANG_KEY);
-    if (savedLang === 'en' || savedLang === 'zh') uiLang = savedLang;
+    if (savedLang === 'auto' || savedLang === 'en' || savedLang === 'zh') uiLangPref = savedLang;
   } catch (e) {}
+  var zpResolveLang = function (pref) {
+    if (pref === 'zh' || pref === 'en') return pref;
+    var nav = '';
+    try { nav = String(navigator.language || (navigator.languages && navigator.languages[0]) || ''); } catch (e) {}
+    return /^zh($|[-_])/i.test(nav) ? 'zh' : 'en';
+  };
+  uiLang = zpResolveLang(uiLangPref);
+  var quotaMode = 'used';
   try {
     var savedQM = localStorage.getItem(LS_QUOTA_MODE_KEY);
     if (savedQM === 'used' || savedQM === 'remaining') quotaMode = savedQM;
@@ -564,6 +590,19 @@
     var savedRim = localStorage.getItem(LS_RIM_KEY);
     if (savedRim === 'off' || savedRim === 'prism' || savedRim === 'theme') rimMode = savedRim;
   } catch (e) {}
+  /* P2 axes: motionLevel gates animation (off parks every rAF), and
+   * ambientIntensity (0/35/70/100) scales the optical alpha of the beam,
+   * rim and vial glow. Defaults preserve pre-P2 behavior (full / 100). */
+  var motionLevel = 'full';
+  try {
+    var savedMotion = localStorage.getItem(LS_MOTION_KEY);
+    if (savedMotion === 'off' || savedMotion === 'subtle' || savedMotion === 'full') motionLevel = savedMotion;
+  } catch (e) {}
+  var ambientIntensity = 100;
+  try {
+    var savedAmb = parseInt(localStorage.getItem(LS_AMBIENT_KEY), 10);
+    if (savedAmb === 0 || savedAmb === 35 || savedAmb === 70 || savedAmb === 100) ambientIntensity = savedAmb;
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -571,6 +610,7 @@
   var normUiLang = function (v) {
     if (typeof v !== 'string') return null;
     var s = v.trim().toLowerCase();
+    if (s === 'auto' || s === 'system' || s === '跟随系统') return 'auto';
     if (s === 'zh' || s === 'zh-cn' || s === 'zh-hans' || s === 'cn' || s === '中文') return 'zh';
     if (s === 'en' || s === 'en-us' || s === 'en-gb') return 'en';
     return null;
@@ -603,6 +643,19 @@
     if (s === 'off' || s === 'none' || s === '关') return 'off';
     if (s === 'prism' || s === 'rainbow' || s === '棱镜' || s === '彩虹') return 'prism';
     if (s === 'theme' || s === 'brand' || s === '主题' || s === '主题色') return 'theme';
+    return null;
+  };
+  var normMotionLevel = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'off' || s === 'none' || s === '关闭') return 'off';
+    if (s === 'subtle' || s === 'calm' || s === '克制' || s === '低') return 'subtle';
+    if (s === 'full' || s === 'ultra' || s === 'standard' || s === '完整') return 'full';
+    return null;
+  };
+  var normAmbientIntensity = function (v) {
+    var n = typeof v === 'number' ? v : parseInt(String(v), 10);
+    if (n === 0 || n === 35 || n === 70 || n === 100) return n;
     return null;
   };
 

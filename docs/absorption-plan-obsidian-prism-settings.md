@@ -1,7 +1,7 @@
 # 外部参考评估与分期吸收计划：RMvdesi/obsidian-prism 设置中心
 
 - **日期**：2026-12-03（调查与拍板同日）
-- **状态**：Decided（2026-12-03 拍板，结论见 §9；方案待实现，`app/` 未改动任何代码）
+- **状态**：Delivered（2026-12-03 拍板，结论见 §9；P0+P1 随 `v0.17.0` 发布，P2 随 `v0.18.0` 发布；P3 按需再议）
 - **评估对象**：[`RMvdesi/obsidian-prism`](https://github.com/RMvdesi/obsidian-prism) 设置中心，审查基线 `v1.0.8`（`c9a3c0f`，GPL-3.0）；另比对 `v1.0.9-beta.2` 的 `settings-panel.js` 增量
 - **本仓基线**：`zcode-prism` `v0.16.0` + `521b525`（`app/payload/src/19b-settings-page.js` 303 行，13 行设置的平铺卡）
 - **法务边界**：延续 [`docs/absorption-plan-zcode-statusbar.md`](./absorption-plan-zcode-statusbar.md) 确立的**净室独立实现纪律**——只研读机制与信息架构，**零代码拷贝**；上游源码仅经 `git show v1.0.8:<path>` 只读导出到仓库外阅读，未进入 `app/`。

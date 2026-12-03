@@ -69,7 +69,7 @@
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
-     'zprism-settings-style', 'zprism-settings-card', 'zprism-view-style'].forEach(function (id) {
+     'zprism-settings-style', 'zprism-settings-card', 'zprism-motion-style', 'zprism-view-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -85,7 +85,7 @@
       sr.querySelectorAll('pre.zp-wfold').forEach(function (p) { p.classList.remove('zp-wfold'); });
       try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(function (s) { return !s.__zprism; }); } catch (e) {}
     });
-    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode'].forEach(function (a) {
+    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient'].forEach(function (a) {
       document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
     });
     try {
@@ -94,6 +94,7 @@
       }
     } catch (e) {}
     document.documentElement.style.removeProperty('--zprism-sync');
+    document.documentElement.style.removeProperty('--zp-ambient');
     document.documentElement.removeAttribute('data-zprism-theme');
     document.documentElement.removeAttribute('data-zp-layer');
     document.documentElement.removeAttribute('data-zp-view');

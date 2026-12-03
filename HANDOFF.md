@@ -1,14 +1,14 @@
 # HANDOFF — zcode-prism
 
-> **活态交接卡**（最后更新：2026-12-03 · 基准版本：`v0.17.0`）。
+> **活态交接卡**（最后更新：2026-12-04 · 基准版本：`v0.18.0`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
 > - 26 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
 
 ## 当前生产与代码状态
 
-- **已发布基线 `v0.17.0`**（2026-12-03）：设置中心 P0+P1 合并发版（宿主原生设置页寄生卡 + schema 驱动 6 页签 / 3 场景预设 / 白名单导入导出 + 真源统一配置桥：六键 `0600` 合并写、就地生效、ack 回执、`linkTarget` 首次种子化），同版归入 Tier-C 试管双列弹卡、composer 光标棱镜边框辉光、峰谷 BigModel 倍率、Outline 虚拟化穿透与项目规范化；详见 [CHANGELOG.md](CHANGELOG.md) `[0.17.0]`。生产已第四十一度零重启热升级。
-- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线测试 20 套（17 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁）；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
+- **已发布基线 `v0.18.0`**（2026-12-04）：设置中心 P2 新轴（动效档位 完整/克制/关闭、光效强度 0/35/70/100、界面语言跟随系统），三轴统一扇出到流光 / 光标边框 / 光学试管并在 off·0 档停 rAF 零 GPU，设置卡扩至 22 行 / 21 键白名单、预设与折叠摘要同步扩键；同版并入 v0.17.0 之后落地的子代理遥测明细卡、全页路由浮层隐身、HUD 隐藏双语义、试管构成段、配额手动刷新与 Omni 扩展名白名单；详见 [CHANGELOG.md](CHANGELOG.md) `[0.18.0]`。生产已零重启热升级（P2 两度：开发态 `#35b8973a` 与 `0.18.0` 定版）。
+- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 24 套（21 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁）；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
 
 ## 快速上手与常用校验
 
@@ -32,8 +32,9 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 5. **战略备忘预案（Phase 4：ZCode 4.0 原生扩展壳 Spike）**：已拍板延后（[docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) §Phase 4），仅当官方释放封堵 `--remote-debugging-port=0` 信号或需要零 CDP 只读入口时再立项。
 6. **上游对齐与观察窗**：持续关注 ZCode 更新是否改动 `DevToolsActivePort` / renderer 路径 / `v4-composer` / `diffs-container` / `composer-model-panel`；优雅降级 3 连败挂起路径上线后至今零触发。
 7. **`zai` 账号家族活体实证**（`v0.13.0` 遗留，待外部账号）：`REGION_FAMILIES` 的 `zai` 腿（`https://z.ai`）目前由桩断言覆盖，拿到首个 entitled `zai` 账号后用 `ZPRISM_REGION=zai` 单腿实测，失败由 401/403 指纹冻结 fail-closed 兜底。
-8. **子代理遥测展示（C 案悬浮明细卡）**（2026-12-03 已拍板，渲染层未实现）：数据面已就绪（`fetchSpeed()` 子代理汇总 / 前 16 明细 / 蜂群极值、`forecastPool()` 配额耗尽预测、今日用量主/子拆分；当日尚未提交），按 [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md) §5 落地；明细卡走新模块 `08d`，不塞进已 1088 行的 `08b-vial-pop.js`。
-9. **配额手动刷新 + 按需同步**（2026-12-04 已实现，未提交；热升级后 force/access 两条链路活体实测通过）：试管弹卡 ↻ 按钮（force 绕 TTL+退避，5s 节流 + 失败 15s 冷却）+ 弹卡打开 access 刷新（60s 新鲜度）+ `POST /quota-refresh`（translate 鉴权模式）+ `quotaRefresh: 'on'|'off'` 配置键；落地表与两处实现取舍见 [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) §6。
+8. **子代理遥测展示（C 案悬浮明细卡）**：已随 `e6ce5ac` 落地（`08d-subagent-card` 悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字，`subagent-telemetry-test` 覆盖），后续按需扩字段。
+9. **配额手动刷新 + 按需同步**：已随 `b7139d7` 落地（弹卡 ↻ force 绕 TTL/退避 + 打开时 access 60s 拉取 + `POST /quota-refresh` + `quotaRefresh` 配置键），落地表与取舍见 [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) §6。
+10. **设置中心 P2 后续（按需）**：可选轴——统计面板三态（显示/珠子/隐藏）、推理档位条开关、强调色倾向、忽略系统减弱动态；P3 候选（字幕通道诊断等）见 [docs/absorption-plan-obsidian-prism-settings.md](docs/absorption-plan-obsidian-prism-settings.md) §7。
 
 ## 开放技术债
 

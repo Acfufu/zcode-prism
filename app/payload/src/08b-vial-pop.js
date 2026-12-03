@@ -50,6 +50,7 @@
     'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
     'user-select:none;-webkit-user-select:none}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"]{width:344px}' +
+    '#zprism-vial-pop .zp-v-glow{fill-opacity:calc(.24 * var(--zp-ambient,1))}' +
     '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-grid{grid-template-columns:minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-l{display:none}' +
@@ -232,7 +233,7 @@
     '#zprism-vial-dock .zp-vd-ring:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 58%,transparent);' +
     'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 10%,transparent)}' +
     '#zprism-vial-dock .zp-vd-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--color-brand,#2dd4bf);' +
-    'box-shadow:0 0 6px color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
+    'box-shadow:0 0 calc(6px * var(--zp-ambient,1)) color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
     '#zprism-vial-dock .zp-vd-dot.empty{opacity:.45;box-shadow:none}' +
     '#zprism-vial-dock .zp-vd-meta{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;' +
     'font-size:11.5px;font-variant-numeric:tabular-nums}' +
@@ -267,7 +268,7 @@
         vialBigEnsureGl(pop._zpvc.stage);
         p.visible = true;
         vialBigSyncTarget();
-        if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+        if (ctxData && !ctxData.empty && !p.reduceMotion && zpFxScale().motion === 'full') vialBigPoke(0.16);
         else vialBigWake();
       }
       if (isOpen) placeVialPop();
@@ -413,7 +414,7 @@
 
   function vialBigPoke(u) {
     var p = vialBigPhys();
-    if (!p || p.reduceMotion) return false;
+    if (!p || p.reduceMotion || zpFxScale().motion !== 'full') return false;
     u = Math.max(-0.9, Math.min(0.9, Number(u) || 0));
     for (var i = 0; i < p.N; i++) {
       var un = -1 + (2 * i) / (p.N - 1);
@@ -509,11 +510,20 @@
     if (!p || zpStale() || !p.visible || document.hidden) { if (p) p.raf = 0; return; }
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || !pop.isConnected || pop.style.display !== 'block') { p.raf = 0; p.visible = false; return; }
+    var fx = zpFxScale();
+    if (!fx.enabled) {
+      p.fill = p.target;
+      p.settled = true;
+      p.dirty = true;
+      vialBigRenderGl(p);
+      p.raf = 0;
+      return;
+    }
     if (!p.last) p.last = ts;
     var dt = Math.max(0.001, Math.min(0.05, (ts - p.last) / 1000));
     p.last = ts;
-    if (p.reduceMotion) {
-      p.clock += dt;
+    if (p.reduceMotion || fx.motion !== 'full') {
+      p.clock += dt * fx.speed;
       p.fill += (p.target - p.fill) * Math.min(1, dt * 30);
       p.settled = Math.abs(p.target - p.fill) < 0.002;
       if (p.settled) p.fill = p.target;
@@ -534,7 +544,17 @@
       p.tint = vialTintNow(pct);
       p.crit = pct > 80 ? 1 : 0;
     }
-    p.dirty = true;
+    p.dirty = true; if (zpFxScale().motion !== 'full') p.bub.length = 0;
+    if (!zpFxScale().enabled) {
+      p.fill = p.target;
+      p.settled = true;
+      if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
+      if (!p.visible || document.hidden) return;
+      var popS = document.getElementById('zprism-vial-pop');
+      if (!popS || popS.style.display !== 'block') return;
+      vialBigRenderGl(p);
+      return;
+    }
     if (p.raf || !p.visible || document.hidden) return;
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop || pop.style.display !== 'block') return;
@@ -878,7 +898,7 @@
       vialBigEnsureGl(pop._zpvc.stage);
       p.visible = true;
       vialBigSyncTarget();
-      if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+      if (ctxData && !ctxData.empty && !p.reduceMotion && zpFxScale().motion === 'full') vialBigPoke(0.16);
       else vialBigWake();
     } else if (VBP) {
       VBP.visible = false;

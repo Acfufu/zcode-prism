@@ -88,7 +88,7 @@ const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-settings-style','zprism-settings-card','zprism-view-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
@@ -96,9 +96,10 @@ const UNMOUNT_SNIPPET =
   'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
-  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover","data-zp-vial-mode"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover","data-zp-vial-mode","data-zp-motion","data-zp-ambient"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'try{if(/^\\(\\d+\\)\\s+/.test(document.title))document.title=document.title.replace(/^\\(\\d+\\)\\s+/,"");}catch(e){}' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
+  'document.documentElement.style.removeProperty("--zp-ambient");' +
   'document.documentElement.removeAttribute("data-zprism-theme");' +
   'document.documentElement.removeAttribute("data-zp-layer");' +
   'document.documentElement.removeAttribute("data-zp-view");' +

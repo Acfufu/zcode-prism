@@ -379,6 +379,7 @@
   }
   function beamRenderFrame() {
     if (!beamEl || !beamRect) return;
+    var fx = zpFxScale();
     if (beamGl && !beamGl.lost && beamGl.gl) {
       var gl = beamGl.gl;
       var u = beamGl.u;
@@ -396,12 +397,12 @@
       gl.uniform1f(u.rad, beamRect.radius);
       if (u.exp) gl.uniform1f(u.exp, beamRect.exp || 2);
       gl.uniform1f(u.time, beamClock);
-      gl.uniform1f(u.alpha, beamFade);
+      gl.uniform1f(u.alpha, beamFade * fx.alpha);
       gl.uniform3fv(u.color, beamRgb);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       beamEl.style.opacity = '1';
     } else {
-      beamEl.style.opacity = beamFade.toFixed(3);
+      beamEl.style.opacity = (beamFade * fx.alpha).toFixed(3);
     }
     beamDraws++;
   }
@@ -430,7 +431,7 @@
     if (zpStale() || document.hidden || zpViewCovered()) { beamParkTimers(); return; }
     var dt = beamLastTs ? Math.max(0.001, Math.min(0.12, (ts - beamLastTs) / 1000)) : 0.016;
     beamLastTs = ts;
-    beamClock += dt;
+    beamClock += dt * zpFxScale().speed;
     if (beamActive) beamFade = Math.min(1, beamFade + dt * 4.5);
     else beamFade = Math.max(0, beamFade - dt * 3.0);
 
@@ -447,8 +448,9 @@
   }
   function beamSync(immediate) {
     if (zpStale()) return;
-    beamActive = beamMode !== 'off' && workActive && Boolean(beamTargetNode());
-    if (beamMode === 'off') {
+    var fx = zpFxScale();
+    beamActive = beamMode !== 'off' && fx.enabled && workActive && Boolean(beamTargetNode());
+    if (beamMode === 'off' || !fx.enabled) {
       beamActive = false;
       beamFade = 0;
       beamParkTimers();
@@ -491,8 +493,13 @@
     return beamMode;
   }
   function beamDiagnostics() {
+    var fx = zpFxScale();
     return {
       mode: beamMode,
+      motion: fx.motion,
+      ambient: fx.ambient,
+      alphaScale: +fx.alpha.toFixed(3),
+      speedScale: fx.speed,
       active: beamActive,
       working: workActive,
       fade: +beamFade.toFixed(3),
