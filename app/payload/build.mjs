@@ -58,6 +58,7 @@ export const MODULES = [
   '18-work-sync.js', // working-state sync wiring
   '19-api.js', // window.__zprism control API
   '19b-settings-page.js', // native settings page PRISM card + gear jump flow
+  '19c-settings-schema.js', // settings center schema: tabs/rows/presets/export-import whitelist
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 

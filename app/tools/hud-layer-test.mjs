@@ -146,13 +146,22 @@ try {
     });
     return 'fixture-off';
   })()`;
-  const fireSelect = (id, v) => `(function(){
-    var sel = document.getElementById('${id}');
-    if (!sel) return 'no-select';
-    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(sel, '${v}');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    return sel.value;
+  /* settings-card control driver (C mixed layout): seg/dual rows are button
+   * groups — click the matching button and return the container's data-value */
+  const fireSetting = (id, v) => `(function(){
+    var c = document.getElementById('${id}');
+    if (!c) return 'no-control';
+    var sel = c.tagName === 'SELECT' ? c : c.querySelector('select');
+    if (sel) {
+      var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '${v}');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return c.getAttribute('data-value');
+    }
+    var btn = c.querySelector('button[data-v="${v}"]');
+    if (!btn) return 'no-option';
+    btn.click();
+    return c.getAttribute('data-value');
   })()`;
 
   // 1. Factory defaults: top tier, no root attr, LS empty
@@ -195,22 +204,22 @@ try {
     await ev(SETTINGS_FIXTURE);
     await ev('window.__zprism.settings.mount()');
     const row = (await ev(`(function(){
-      var sel = document.getElementById('zp-sc-layer');
+      var c = document.getElementById('zp-sc-layer');
       return {
-        present: !!sel,
-        val: sel && sel.value,
-        topText: sel && sel.options[0] && sel.options[0].textContent,
-        normText: sel && sel.options[1] && sel.options[1].textContent,
+        present: !!c,
+        val: c && c.getAttribute('data-value'),
+        topText: c && c.querySelector('button[data-v="top"]') && c.querySelector('button[data-v="top"]').textContent,
+        normText: c && c.querySelector('button[data-v="normal"]') && c.querySelector('button[data-v="normal"]').textContent,
         cardHasLab: document.getElementById('zprism-settings-card').textContent.includes('layer')
       };
     })()`)).value;
     ok(
       row.present && row.val === 'top' && row.topText === 'top' && row.normText === 'normal' && row.cardHasLab,
-      'settings card renders the LAYER row (layer select: top|normal) with top active',
+      'settings card renders the LAYER row (layer dual toggle: top|normal) with top active',
       row,
     );
 
-    await ev(fireSelect('zp-sc-layer', 'normal'));
+    await ev(fireSetting('zp-sc-layer', 'normal'));
     const s = (await ev(SNAP)).value;
     ok(
       s.attr === 'normal' && s.api === 'normal' && s.ls === 'normal' &&
@@ -218,8 +227,8 @@ try {
       'normal mode: root attr set, LS kept, ambient trio demoted to 42/41/40 (order HUD>vial>trigger)',
       s,
     );
-    const cur = (await ev(`document.getElementById('zp-sc-layer').value`)).value;
-    ok(cur === 'normal', 'card layer select follows the switch (normal selected)', cur);
+    const cur = (await ev(`document.getElementById('zp-sc-layer').getAttribute('data-value')`)).value;
+    ok(cur === 'normal', 'card layer toggle follows the switch (normal selected)', cur);
   }
 
   // 4. Summoned surfaces unaffected by the demotion
@@ -307,12 +316,12 @@ try {
   // 7. ZH localization of the LAYER row in the settings card
   {
     await ev('window.__zprism.setLang("zh")');
-    await ev('window.__zprism.settings.refresh()'); // tick sync would also rebuild (≤900ms)
+    await ev('window.__zprism.settings.refresh()'); // tick sync would also rebuild (≤1s)
     const zh = (await ev(`(function(){
-      var sel = document.getElementById('zp-sc-layer');
+      var c = document.getElementById('zp-sc-layer');
       return {
-        topText: sel && sel.options[0] && sel.options[0].textContent,
-        normText: sel && sel.options[1] && sel.options[1].textContent,
+        topText: c && c.querySelector('button[data-v="top"]') && c.querySelector('button[data-v="top"]').textContent,
+        normText: c && c.querySelector('button[data-v="normal"]') && c.querySelector('button[data-v="normal"]').textContent,
         hasLab: document.getElementById('zprism-settings-card').textContent.includes('层级'),
         descHasHostWord: document.getElementById('zprism-settings-card').textContent.includes('宿主')
       };
@@ -341,9 +350,9 @@ try {
     );
     await ev(SETTINGS_FIXTURE);
     await ev('window.__zprism.settings.mount()');
-    await ev(fireSelect('zp-sc-layer', 'top'));
-    const cur = (await ev(`document.getElementById('zp-sc-layer').value`)).value;
-    ok(cur === 'top', 'card layer select reflects the persisted switch to top', cur);
+    await ev(fireSetting('zp-sc-layer', 'top'));
+    const cur = (await ev(`document.getElementById('zp-sc-layer').getAttribute('data-value')`)).value;
+    ok(cur === 'top', 'card layer toggle reflects the persisted switch to top', cur);
     await ev(SETTINGS_FIXTURE_OFF);
   }
 

@@ -213,13 +213,23 @@ try {
     });
     return 'fixture-off';
   })()`;
-  const fireSelect = (id, v) => `(function(){
-    var sel = document.getElementById('${id}');
-    if (!sel) return 'no-select';
-    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(sel, '${v}');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    return sel.value;
+  /* settings-card control driver (C mixed layout): selects keep <select>
+   * inside the container; seg/dual rows are button groups — click the
+   * matching button and return the container's data-value */
+  const fireSetting = (id, v) => `(function(){
+    var c = document.getElementById('${id}');
+    if (!c) return 'no-control';
+    var sel = c.tagName === 'SELECT' ? c : c.querySelector('select');
+    if (sel) {
+      var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '${v}');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return c.getAttribute('data-value');
+    }
+    var btn = c.querySelector('button[data-v="${v}"]');
+    if (!btn) return 'no-option';
+    btn.click();
+    return c.getAttribute('data-value');
   })()`;
   {
     await ev(SETTINGS_FIXTURE);
@@ -233,9 +243,9 @@ try {
         hostCardBefore: !!card.previousElementSibling,
         scopeDarkOpts: document.querySelectorAll('#zp-sc-th-dark option').length,
         expectScopeOpts: window.__zprism.themes.length + 1,
-        scopeDarkVal: document.getElementById('zp-sc-th-dark').value,
-        quotaVal: document.getElementById('zp-sc-quota').value,
-        langVal: document.getElementById('zp-sc-lang').value,
+        scopeDarkVal: document.getElementById('zp-sc-th-dark').getAttribute('data-value'),
+        quotaVal: document.getElementById('zp-sc-quota').getAttribute('data-value'),
+        langVal: document.getElementById('zp-sc-lang').getAttribute('data-value'),
         folded: card.classList.contains('zp-sc-folded'),
         styleAttached: !!document.getElementById('zprism-settings-style')
       };
@@ -249,8 +259,8 @@ try {
       mounted,
     );
 
-    // Switch count-down via the card select; HUD rows must re-render live
-    const selVal = (await ev(fireSelect('zp-sc-quota', 'remaining'))).value;
+    // Switch count-down via the card control; HUD rows must re-render live
+    const selVal = (await ev(fireSetting('zp-sc-quota', 'remaining'))).value;
     const rem = (await ev(`(function(){
       var qRow = function(k){
         var el = document.querySelector('#zp-body [data-zp-quota-kind="' + k + '"]');
@@ -263,7 +273,7 @@ try {
       return {
         api: window.__zprism.getQuotaMode(),
         ls: localStorage.getItem('__zprism-quota-mode'),
-        cardVal: document.getElementById('zp-sc-quota').value,
+        cardVal: document.getElementById('zp-sc-quota').getAttribute('data-value'),
         r5h: qRow('5h'),
         rwk: qRow('week'),
         rmcp: qRow('mcp')
@@ -279,12 +289,12 @@ try {
     );
 
     // Dark-scope theme change must apply the scope without clobbering other controls
-    const themeSet = (await ev(fireSelect('zp-sc-th-dark', 'forest'))).value;
+    const themeSet = (await ev(fireSetting('zp-sc-th-dark', 'forest'))).value;
     const th = (await ev(`({
       scopes: window.__zprism.getScopes(),
       rootAttr: document.documentElement.getAttribute('data-zprism-theme'),
-      quotaVal: document.getElementById('zp-sc-quota').value,
-      langVal: document.getElementById('zp-sc-lang').value
+      quotaVal: document.getElementById('zp-sc-quota').getAttribute('data-value'),
+      langVal: document.getElementById('zp-sc-lang').getAttribute('data-value')
     })`)).value;
     ok(
       themeSet === 'forest' && th.scopes.dark === 'forest' &&
@@ -349,18 +359,18 @@ try {
     const beforePop = (await ev('document.getElementById("zprism-vial-pop").textContent')).value;
     ok(beforePop.includes('Context window') && beforePop.includes('CTX') && beforePop.includes('official usage console ↗'), 'vial popover renders English in EN mode', beforePop);
 
-    await ev(fireSelect('zp-sc-lang', 'zh'));
+    await ev(fireSetting('zp-sc-lang', 'zh'));
     const zh = (await ev(`(function(){
       var pop = document.getElementById('zprism-vial-pop');
       var hud = document.getElementById('zprism-hud');
       var card = document.getElementById('zprism-settings-card');
-      var engSel = document.getElementById('zp-sc-eng');
+      var engBtn = document.querySelector('#zp-sc-eng button[aria-pressed="true"]');
       return {
         lang: window.__zprism.getLang(),
         ls: localStorage.getItem('__zprism-lang'),
         cardText: card ? card.textContent : '',
         cardLang: card ? card._zpLang : null,
-        engLabel: engSel && engSel.selectedOptions[0] ? engSel.selectedOptions[0].textContent : null,
+        engLabel: engBtn ? engBtn.textContent : null,
         gearTitle: document.getElementById('zp-gear')?.title,
         hudText: document.getElementById('zp-body')?.textContent,
         pillWkTitle: document.getElementById('zp-reset-week')?.title,

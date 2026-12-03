@@ -130,13 +130,22 @@ try {
     });
     return 'fixture-off';
   })()`;
-  const fireSelect = (id, v) => `(function(){
-    var sel = document.getElementById('${id}');
-    if (!sel) return 'no-select';
-    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(sel, '${v}');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    return sel.value;
+  /* settings-card control driver (C mixed layout): seg rows are button
+   * groups — click the matching button and return the container's data-value */
+  const fireSetting = (id, v) => `(function(){
+    var c = document.getElementById('${id}');
+    if (!c) return 'no-control';
+    var sel = c.tagName === 'SELECT' ? c : c.querySelector('select');
+    if (sel) {
+      var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '${v}');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return c.getAttribute('data-value');
+    }
+    var btn = c.querySelector('button[data-v="${v}"]');
+    if (!btn) return 'no-option';
+    btn.click();
+    return c.getAttribute('data-value');
   })()`;
 
   /* ---- 2. Draft Guard ---------------------------------------------------- */
@@ -192,13 +201,13 @@ try {
     await ev(SETTINGS_FIXTURE);
     await ev('window.__zprism.settings.mount()');
     const row = (await ev(`(function(){
-      var sel = document.getElementById('zp-sc-beam');
-      return { val: sel && sel.value, hasAll: !!sel && sel.options.length === 3 };
+      var c = document.getElementById('zp-sc-beam');
+      return { val: c && c.getAttribute('data-value'), hasAll: !!c && c.querySelectorAll('button[data-v]').length === 3 };
     })()`)).value;
-    ok(row.hasAll && row.val === 'off', 'settings card renders 1 BEAM row (off/theme/quota select) with off active', row);
+    ok(row.hasAll && row.val === 'off', 'settings card renders 1 BEAM row (off/theme/quota pills) with off active', row);
 
-    // Enable theme beam via the card select while idle → must stay parked (0 GPU)
-    await ev(fireSelect('zp-sc-beam', 'theme'));
+    // Enable theme beam via the card pills while idle → must stay parked (0 GPU)
+    await ev(fireSetting('zp-sc-beam', 'theme'));
     await sleep(100);
     const idleSt = (await ev(`window.__zprism.beam.state()`)).value;
     ok(idleSt.mode === 'theme' && !idleSt.active && !idleSt.running && idleSt.draws === 0, 'idle BEAM stays parked at 0 GPU draws', idleSt);

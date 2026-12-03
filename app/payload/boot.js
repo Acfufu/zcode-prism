@@ -704,7 +704,7 @@ var zpBootMain = function () {
       layerTopTitle: 'always on top: HUD & context vial float above host dialogs/menus',
       layerNormalTitle: 'normal: host dialogs/menus can cover HUD & vial (summoned panels stay on top)',
       langLabel: 'lang',
-      langTitle: 'UI language (HUD & context vial): EN / 中文',
+      langTitle: 'UI language (HUD, vial capsule & this settings card): EN / 中文',
       subLabel: 'subs',
       subTitle: 'thinking subtitles: bilingual / immersive / off',
       subModeTitle: 'thinking subtitles: click to cycle bilingual → immersive → off',
@@ -740,6 +740,47 @@ var zpBootMain = function () {
       setThemeDarkDesc: 'PRISM theme preset for the host dark appearance ("stock" keeps the host palette).',
       setThemeLightDesc: 'PRISM theme preset for the host light appearance ("stock" keeps the host palette).',
       setHideDesc: 'Collapse the HUD into a ◆ pebble; click the pebble to restore.',
+      /* settings center: tabs, presets, summary, config footnote, about */
+      tabAppearance: 'appearance',
+      tabFx: 'effects',
+      tabModules: 'modules',
+      tabThought: 'subtitles',
+      tabConfig: 'config & about',
+      tabAll: 'all',
+      grpAppearance: 'appearance & layout',
+      grpFx: 'optical effects',
+      grpModules: 'function modules',
+      grpThought: 'thought subtitles',
+      grpConfig: 'config & about',
+      presetLab: 'presets',
+      presetFull: 'full effects',
+      presetFocus: 'focus coding',
+      presetSilent: 'silent & save',
+      sumBeam: 'beam',
+      sumRim: 'rim',
+      sumBeamRim: 'beam+rim',
+      sumSilent: 'silent',
+      lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
+      cfgLab: 'config backup & reset',
+      cfgDesc: 'Export covers the whitelisted preference keys only — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
+      cfgExport: 'export JSON',
+      cfgImport: 'import restore',
+      cfgReset: 'restore defaults',
+      cfgCopy: 'copy',
+      cfgApply: 'apply',
+      cfgCopied: 'copied to clipboard',
+      cfgCopyFail: 'copy failed — select the text and copy manually',
+      cfgImportHint: 'paste an exported PRISM settings JSON, then press apply',
+      cfgImportOk: 'applied {n} legal keys',
+      cfgBad: 'invalid PRISM settings JSON',
+      cfgOversize: 'rejected: larger than 64KB',
+      cfgNone: 'no legal keys found in the payload',
+      cfgResetDone: 'preferences restored to defaults',
+      aboutBuilt: 'build',
+      aboutRepoLab: 'repo',
+      aboutDocLab: 'docs',
+      aboutLicense: 'GPL-3.0 · clean-room implementation: upstream studied for mechanism only, zero code copied',
+      aboutCredits: 'credits: the upstream Obsidian Prism settings center for the interaction reference',
       vialModeLabel: 'vial card',
       omniTargetLab: 'link opening',
       omniTargetTitle: 'Where Omni link hits open: in-workbench viewer panel or the system browser.',
@@ -854,7 +895,7 @@ var zpBootMain = function () {
       layerTopTitle: '置顶：统计面板与水位计浮在宿主弹窗、菜单之上',
       layerNormalTitle: '普通：宿主弹窗/菜单可盖住统计面板与水位计（召唤面板不受影响）',
       langLabel: '语言',
-      langTitle: '界面语言（统计面板与水位胶囊）：EN / 中文',
+      langTitle: '界面语言（统计面板、水位胶囊与设置卡）：EN / 中文',
       subLabel: '字幕',
       subTitle: '思考字幕：双语 / 沉浸 / 关',
       subModeTitle: '思考字幕：点击切换 双语 → 沉浸 → 关',
@@ -890,6 +931,47 @@ var zpBootMain = function () {
       setThemeDarkDesc: '宿主深色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setThemeLightDesc: '宿主浅色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setHideDesc: '把 HUD 收成 ◆ 珠子，点珠子恢复。',
+      /* 设置中心：页签、场景预设、折叠摘要、配置页脚、关于区 */
+      tabAppearance: '外观',
+      tabFx: '光效',
+      tabModules: '功能模块',
+      tabThought: '思考字幕',
+      tabConfig: '配置与关于',
+      tabAll: '全部',
+      grpAppearance: '外观与版面',
+      grpFx: '光效',
+      grpModules: '功能模块',
+      grpThought: '思考字幕',
+      grpConfig: '配置与关于',
+      presetLab: '场景预设',
+      presetFull: '完整光效',
+      presetFocus: '专注编码',
+      presetSilent: '静默省电',
+      sumBeam: '流光',
+      sumRim: '边框',
+      sumBeamRim: '流光+边框',
+      sumSilent: '静默',
+      lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
+      cfgLab: '配置备份与重置',
+      cfgDesc: '导出仅含白名单偏好键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
+      cfgExport: '导出配置 JSON',
+      cfgImport: '导入恢复',
+      cfgReset: '恢复默认',
+      cfgCopy: '复制',
+      cfgApply: '应用',
+      cfgCopied: '已复制到剪贴板',
+      cfgCopyFail: '复制失败，请手动全选复制',
+      cfgImportHint: '粘贴导出的 PRISM 设置 JSON 后点「应用」',
+      cfgImportOk: '已应用 {n} 个合法键',
+      cfgBad: 'PRISM 设置 JSON 无效',
+      cfgOversize: '已拒绝：超过 64KB',
+      cfgNone: '没有可导入的合法键',
+      cfgResetDone: '已恢复默认偏好',
+      aboutBuilt: '构建',
+      aboutRepoLab: '仓库',
+      aboutDocLab: '文档',
+      aboutLicense: 'GPL-3.0 · 净室实现：仅研读上游公开机制，不含其任何代码',
+      aboutCredits: '致谢：上游 Obsidian Prism 设置中心提供交互参考',
       vialModeLabel: '试管样式',
       omniTargetLab: '链接打开',
       omniTargetTitle: 'Omni 链接命中后的打开方式：检视台内嵌面板或系统浏览器。',
@@ -5811,12 +5893,6 @@ var zpBootMain = function () {
     thSavePrefs();
     return thEngine;
   }
-  function thSettingsSync() {
-    var m = document.getElementById('zp-th-mode');
-    if (m) m.textContent = thMode === 'off' ? uiT('subOff') : (thMode === 'bilingual' ? uiT('subBi') : uiT('subImm'));
-    var g = document.getElementById('zp-th-eng');
-    if (g) g.textContent = thEngine === 'glm' ? uiT('engGlm') : uiT('engMt');
-  }
   function thSettingsApiGet() {
     return { mode: thMode, engine: thEngine };
   }
@@ -8164,8 +8240,9 @@ var zpBootMain = function () {
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
     },
-    /* native settings page card (19b-settings-page): open the host settings
-     * page steered to the PRISM card, or mount/sync it for tests */
+    /* native settings page card (19b/19c): open the host settings page
+     * steered to the PRISM card, mount/sync it for tests, and drive the
+     * settings-center primitives (tab / preset / export / import / reset) */
     settings: {
       open: function () { return typeof spOpenNative === 'function' ? spOpenNative() : 'missing'; },
       mount: function () {
@@ -8176,6 +8253,20 @@ var zpBootMain = function () {
       refresh: function () {
         if (typeof spSync === 'function') spSync();
         return Boolean(document.getElementById('zprism-settings-card'));
+      },
+      /* tab getter/setter — no arg reads, otherwise sets (invalid → current) */
+      tab: function (t) {
+        if (typeof spGetTab !== 'function') return null;
+        if (t == null) return spGetTab();
+        return spSetTab(t);
+      },
+      preset: function (n) { return typeof spApplyPreset === 'function' ? spApplyPreset(n) : 'missing'; },
+      exportPrefs: function () { return typeof spExportSettings === 'function' ? spExportSettings() : null; },
+      importPrefs: function (s) {
+        return typeof spImportSettings === 'function' ? spImportSettings(s) : { ok: false, error: 'missing' };
+      },
+      resetPrefs: function () {
+        return typeof spResetSettings === 'function' ? spResetSettings() : { ok: false, error: 'missing' };
       }
     }
   };
@@ -8187,8 +8278,18 @@ var zpBootMain = function () {
    * settings-section-nav-appearance, stable across locales) and re-mount
    * idempotently whenever React wipes it. The old HUD float settings panel
    * is retired: both HUD ⚙ and the vial popover gear jump here instead.
-   * All controls reuse the existing module setters, so this card, the CDP
-   * API and any legacy closure stay one source of truth. */
+   *
+   * Row definitions, presets and the export/import whitelist live in
+   * 19c-settings-schema.js; this module keeps mounting, rendering, sync and
+   * the tab/preset/config-footnote interactions. Controls follow the C
+   * mixed layout (upstream §6): native <select> for long enums, segmented
+   * pills for 3–4 short options, two-segment toggles for 2 options, a
+   * slide switch for booleans and a stepper for the numeric row. Each
+   * control container keeps its legacy #zp-sc-* id and carries the current
+   * value in data-value, so readers never depend on the control type.
+   * Tab choice, card fold state, scene presets, dependency dimming, the
+   * dark-host light-theme hint, config export/import/reset and the about
+   * section are all covered here. */
 
   var LS_SET_OPEN_KEY = '__zprism-settings-open'; // card fold state '0'|'1' (default open)
   var SET_TICK_MS = 1000; // placement poll; 700/900ms periods are forbidden by persist-orphan F1
@@ -8221,25 +8322,51 @@ var zpBootMain = function () {
       'background:var(--color-card,#18181b);color:var(--color-foreground,#e5e5e5);overflow:hidden;font-size:13px;line-height:1.5}' +
       '#zprism-settings-card .zp-sc-head{display:flex;align-items:center;gap:7px;padding:12px 16px;cursor:pointer;' +
       'user-select:none;-webkit-user-select:none;border-bottom:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-head:hover{background:var(--color-surface-hover,rgba(255,255,255,.06))}' +
       '#zprism-settings-card.zp-sc-folded .zp-sc-head{border-bottom-color:transparent}' +
       '#zprism-settings-card .zp-sc-gem{color:var(--color-brand,#2dd4bf);font-weight:700}' +
       '#zprism-settings-card .zp-sc-title{font-weight:600;letter-spacing:.02em}' +
       '#zprism-settings-card .zp-sc-ver{font:10px/1.4 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa);' +
       'padding:1px 7px;border:1px solid var(--color-border,#27272a);border-radius:999px}' +
-      '#zprism-settings-card .zp-sc-chev{margin-left:auto;width:14px;height:14px;position:relative;flex:none;transition:transform .18s ease}' +
+      '#zprism-settings-card .zp-sc-sum{margin-left:auto;min-width:0;font-size:12px;color:var(--color-foreground-subtle,#a1a1aa);' +
+      'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#zprism-settings-card .zp-sc-chev{margin-left:2px;width:14px;height:14px;position:relative;flex:none;transition:transform .18s ease}' +
       '#zprism-settings-card .zp-sc-chev::after{content:"";position:absolute;left:3px;top:4px;width:7px;height:7px;' +
       'border-right:1.7px solid var(--color-foreground-subtle,#a1a1aa);border-bottom:1.7px solid var(--color-foreground-subtle,#a1a1aa);' +
       'transform:rotate(45deg)}' +
       '#zprism-settings-card.zp-sc-folded .zp-sc-chev{transform:rotate(-90deg)}' +
-      '#zprism-settings-card .zp-sc-body{display:block}' +
+      '#zprism-settings-card .zp-sc-body{display:block;padding-bottom:6px}' +
       '#zprism-settings-card.zp-sc-folded .zp-sc-body{display:none}' +
-      '#zprism-settings-card .zp-sc-desc{padding:10px 16px 2px;color:var(--color-foreground-subtle,#a1a1aa);font-size:12px}' +
-      '#zprism-settings-card .zp-sc-row{display:grid;grid-template-columns:minmax(0,1fr) 192px;gap:16px;align-items:center;' +
-      'padding:12px 16px;border-top:1px solid var(--color-border,#27272a)}' +
-      '#zprism-settings-card .zp-sc-row:first-of-type{border-top:0}' +
+      '#zprism-settings-card .zp-sc-desc{padding:10px 16px 4px;color:var(--color-foreground-subtle,#a1a1aa);font-size:12px}' +
+      '#zprism-settings-card .zp-sc-presets{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 16px 4px}' +
+      '#zprism-settings-card .zp-sc-plab{margin-right:2px;font-size:11px;font-weight:700;letter-spacing:.08em;' +
+      'color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-pill{appearance:none;-webkit-appearance:none;font:inherit;font-size:12px;padding:4px 12px;' +
+      'border-radius:999px;cursor:pointer;color:var(--color-foreground-subtle,#a1a1aa);background:transparent;' +
+      'border:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-pill:hover{color:var(--color-foreground,#e5e5e5);border-color:var(--color-input-border-hover,#52525b)}' +
+      '#zprism-settings-card .zp-sc-pill.zp-sc-on{color:var(--color-foreground,#e5e5e5);' +
+      'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 52%,transparent);' +
+      'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 15%,transparent)}' +
+      '#zprism-settings-card .zp-sc-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:8px 16px 14px}' +
+      '#zprism-settings-card .zp-sc-tab{appearance:none;-webkit-appearance:none;border:none;background:transparent;cursor:pointer;' +
+      'font:inherit;font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;' +
+      'color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-tab:hover{color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-tab[aria-selected="true"]{background:var(--color-surface-hover,rgba(255,255,255,.06));' +
+      'color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-group{margin:0 16px 12px;border:1px solid var(--color-border,#27272a);border-radius:10px;' +
+      'overflow:hidden;background:color-mix(in srgb,var(--color-input,#1f1f23) 28%,transparent)}' +
+      '#zprism-settings-card .zp-sc-group-t{padding:8px 12px;font-size:11px;font-weight:700;letter-spacing:.08em;' +
+      'color:var(--color-foreground-subtle,#a1a1aa);border-bottom:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;' +
+      'padding:11px 14px}' +
+      '#zprism-settings-card .zp-sc-row + .zp-sc-row{border-top:1px solid var(--color-border,#27272a)}' +
       '#zprism-settings-card .zp-sc-lab{font-weight:500}' +
       '#zprism-settings-card .zp-sc-dsc{margin-top:2px;color:var(--color-foreground-subtle,#a1a1aa);font-size:12px}' +
-      '#zprism-settings-card .zp-sc-selwrap{position:relative;width:100%;max-width:192px;justify-self:end}' +
+      '#zprism-settings-card .zp-sc-dsc.zp-sc-warn{color:var(--color-brand,#2dd4bf);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-row.zp-sc-dim{opacity:.55}' +
+      '#zprism-settings-card .zp-sc-selwrap{position:relative;width:192px;max-width:100%}' +
       '#zprism-settings-card .zp-sc-sel{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:100%;height:32px;' +
       'padding:0 26px 0 10px;border-radius:8px;border:1px solid var(--color-input-border,#3f3f46);' +
       'background:var(--color-input,#1f1f23);color:var(--color-foreground,#e5e5e5);font:inherit;font-size:12px;cursor:pointer;outline:none}' +
@@ -8248,11 +8375,32 @@ var zpBootMain = function () {
       '#zprism-settings-card .zp-sc-selwrap::after{content:"";position:absolute;right:9px;top:50%;width:7px;height:7px;' +
       'pointer-events:none;border-right:1.6px solid var(--color-foreground-subtle,#a1a1aa);' +
       'border-bottom:1.6px solid var(--color-foreground-subtle,#a1a1aa);transform:translateY(-70%) rotate(45deg)}' +
-      '#zprism-settings-card .zp-sc-steps{display:flex;align-items:center;gap:6px;justify-content:flex-end}' +
+      '#zprism-settings-card .zp-sc-seg{display:inline-flex;flex-wrap:wrap;gap:2px;max-width:100%;padding:2px;border-radius:999px;' +
+      'border:1px solid var(--color-border,#27272a);background:color-mix(in srgb,var(--color-input,#1f1f23) 72%,transparent)}' +
+      '#zprism-settings-card .zp-sc-seg button{appearance:none;-webkit-appearance:none;border:none;background:transparent;cursor:pointer;' +
+      'font:inherit;font-size:12px;font-weight:500;padding:4px 11px;border-radius:999px;' +
+      'color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-seg button:hover{color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-seg button[aria-pressed="true"]{color:var(--color-foreground,#e5e5e5);' +
+      'background:linear-gradient(180deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent),' +
+      'color-mix(in srgb,var(--color-brand,#2dd4bf) 13%,transparent));' +
+      'box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
+      '#zprism-settings-card .zp-sc-dual{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;' +
+      'padding:2px;border-radius:999px;border:1px solid var(--color-border,#27272a);background:var(--color-input,#1f1f23)}' +
+      '#zprism-settings-card .zp-sc-dual::before{content:"";position:absolute;top:2px;bottom:2px;left:2px;width:calc(50% - 2px);' +
+      'border-radius:999px;background:var(--color-surface-hover,rgba(255,255,255,.06));transition:transform .16s ease}' +
+      '#zprism-settings-card .zp-sc-dual[data-active="1"]::before{transform:translateX(100%)}' +
+      '#zprism-settings-card .zp-sc-dual button{position:relative;appearance:none;-webkit-appearance:none;border:none;' +
+      'background:transparent;cursor:pointer;font:inherit;font-size:12px;padding:4px 12px;border-radius:999px;' +
+      'color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-dual button:hover{color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-dual button[aria-pressed="true"]{color:var(--color-foreground,#e5e5e5);font-weight:600}' +
+      '#zprism-settings-card .zp-sc-steps{display:flex;align-items:center;gap:6px}' +
       '#zprism-settings-card .zp-sc-step{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:26px;height:26px;' +
       'border-radius:8px;border:1px solid var(--color-input-border,#3f3f46);background:var(--color-input,#1f1f23);' +
       'color:var(--color-foreground,#e5e5e5);cursor:pointer;text-align:center;font:13px/22px ui-monospace,Menlo,monospace;padding:0}' +
       '#zprism-settings-card .zp-sc-step:hover{border-color:var(--color-input-border-hover,#52525b)}' +
+      '#zprism-settings-card .zp-sc-step:disabled{opacity:.4;cursor:default}' +
       '#zprism-settings-card .zp-sc-fmin{min-width:52px;text-align:center;font:12px/22px ui-monospace,Menlo,monospace;' +
       'font-variant-numeric:tabular-nums}' +
       '#zprism-settings-card .zp-sc-sw{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:38px;height:22px;' +
@@ -8263,122 +8411,243 @@ var zpBootMain = function () {
       '#zprism-settings-card .zp-sc-sw:checked{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 75%,transparent);' +
       'border-color:var(--color-brand,#2dd4bf)}' +
       '#zprism-settings-card .zp-sc-sw:checked::after{transform:translateX(16px);background:var(--color-background,#0a0a0a)}' +
+      '#zprism-settings-card .zp-sc-cfg{padding:12px 14px;display:grid;gap:6px}' +
+      '#zprism-settings-card .zp-sc-cfgbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}' +
+      '#zprism-settings-card .zp-sc-pillbtn{appearance:none;-webkit-appearance:none;font:inherit;font-size:12px;padding:4px 12px;' +
+      'border-radius:999px;cursor:pointer;color:var(--color-foreground,#e5e5e5);background:var(--color-input,#1f1f23);' +
+      'border:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-pillbtn:hover{border-color:var(--color-input-border-hover,#52525b)}' +
+      '#zprism-settings-card .zp-sc-cfgstatus{min-height:1em;font-size:12px;color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-settings-card .zp-sc-cfgstatus.zp-sc-cfg-bad{color:var(--color-destructive,#ef4444)}' +
+      '#zprism-settings-card .zp-sc-io{box-sizing:border-box;width:100%;resize:vertical;font:11px/1.6 ui-monospace,Menlo,monospace;' +
+      'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-input,#1f1f23) 70%,transparent);' +
+      'border:1px solid var(--color-border,#27272a);border-radius:8px;padding:8px;min-width:0}' +
+      '#zprism-settings-card .zp-sc-about{padding:12px 14px;display:grid;gap:6px;font-size:12px;' +
+      'color:var(--color-foreground-subtle,#a1a1aa);border-top:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-about b{color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-about code{font-size:11px;color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-settings-card .zp-sc-link{color:var(--color-brand,#2dd4bf);cursor:pointer;' +
+      'border-bottom:1px dashed color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
       '#zprism-settings-card.zp-sc-flash{animation:zp-sc-flash .9s ease-out 2}' +
       '@keyframes zp-sc-flash{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent)}' +
       '70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}' +
       '@media (max-width:860px){#zprism-settings-card .zp-sc-row{grid-template-columns:1fr}' +
-      '#zprism-settings-card .zp-sc-selwrap,#zprism-settings-card .zp-sc-sw{justify-self:start}}';
+      '#zprism-settings-card .zp-sc-selwrap,#zprism-settings-card .zp-sc-sw,#zprism-settings-card .zp-sc-seg,' +
+      '#zprism-settings-card .zp-sc-dual,#zprism-settings-card .zp-sc-steps{justify-self:start}}';
     document.documentElement.appendChild(st);
   }
 
-  function spOpt(v, label, cur) {
-    return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + wbEsc(label) + '</option>';
+  /* ---- HTML assembly (schema-driven) ----------------------------------- */
+
+  function spControlHtml(r) {
+    if (r.kind === 'steps') {
+      return '<span class="zp-sc-steps" id="' + r.id + '" data-value="' + wbFoldMin + '">' +
+        '<button type="button" class="zp-sc-step" data-step="-1" aria-label="' + wbEsc(uiT('foldDecTitle')) + '">&minus;</button>' +
+        '<span class="zp-sc-fmin" id="zp-sc-fmin-val">' + wbFoldMin + 'px</span>' +
+        '<button type="button" class="zp-sc-step" data-step="1" aria-label="' + wbEsc(uiT('foldIncTitle')) + '">+</button></span>';
+    }
+    var labEsc = wbEsc(uiT(r.lab));
+    if (r.kind === 'switch') {
+      return '<input type="checkbox" class="zp-sc-sw" id="' + r.id + '" aria-label="' + labEsc + '"' +
+        (r.get() ? ' checked' : '') + ' />';
+    }
+    if (r.kind === 'select') {
+      var opts = r.opts(), cur = String(r.get());
+      var h = '<span class="zp-sc-selwrap" id="' + r.id + '" data-value="' + cur + '">' +
+        '<select class="zp-sc-sel" aria-label="' + labEsc + '">';
+      for (var i = 0; i < opts.length; i++) {
+        h += '<option value="' + opts[i].v + '"' + (String(opts[i].v) === cur ? ' selected' : '') + '>' +
+          wbEsc(opts[i].t) + '</option>';
+      }
+      return h + '</select></span>';
+    }
+    var cls = r.kind === 'dual' ? 'zp-sc-dual' : 'zp-sc-seg';
+    var opts2 = r.opts(), cur2 = String(r.get()), idx = 0;
+    var h2 = '<span class="' + cls + '" id="' + r.id + '" role="group" aria-label="' + labEsc +
+      '" data-value="' + cur2 + '"';
+    if (r.kind === 'dual') {
+      for (var q = 0; q < opts2.length; q++) if (String(opts2[q].v) === cur2) idx = q;
+      h2 += ' data-active="' + idx + '"';
+    }
+    h2 += '>';
+    for (var j = 0; j < opts2.length; j++) {
+      h2 += '<button type="button" data-v="' + opts2[j].v + '" aria-pressed="' +
+        (String(opts2[j].v) === cur2 ? 'true' : 'false') + '">' + wbEsc(opts2[j].t) + '</button>';
+    }
+    return h2 + '</span>';
   }
 
-  function spThemeOpts(scope) {
-    var cur = scopes[scope];
-    var names = ['none'].concat(__zpApi.themes);
+  function spRowHtml(r) {
+    return '<div class="zp-sc-row" data-row="' + r.id + '">' +
+      '<div><div class="zp-sc-lab">' + wbEsc(uiT(r.lab)) + '</div>' +
+      '<div class="zp-sc-dsc" data-dsc="' + r.id + '">' + wbEsc(uiT(r.dsc)) + '</div></div>' +
+      spControlHtml(r) + '</div>';
+  }
+
+  function spCfgHtml() {
+    return '<div class="zp-sc-cfg">' +
+      '<div class="zp-sc-lab">' + wbEsc(uiT('cfgLab')) + '</div>' +
+      '<div class="zp-sc-dsc">' + wbEsc(uiT('cfgDesc')) + '</div>' +
+      '<div class="zp-sc-cfgbar">' +
+      '<button type="button" class="zp-sc-pillbtn" data-cfg="export">' + wbEsc(uiT('cfgExport')) + '</button>' +
+      '<button type="button" class="zp-sc-pillbtn" data-cfg="import">' + wbEsc(uiT('cfgImport')) + '</button>' +
+      '<button type="button" class="zp-sc-pillbtn" data-cfg="reset">' + wbEsc(uiT('cfgReset')) + '</button>' +
+      '</div>' +
+      '<div class="zp-sc-cfgstatus" id="zp-sc-cfg-status" role="status"></div>' +
+      '<textarea class="zp-sc-io" id="zp-sc-export-text" rows="10" readonly spellcheck="false" hidden aria-label="' +
+      wbEsc(uiT('cfgExport')) + '"></textarea>' +
+      '<div class="zp-sc-cfgbar" id="zp-sc-export-bar" hidden>' +
+      '<button type="button" class="zp-sc-pillbtn" data-cfg="copy">' + wbEsc(uiT('cfgCopy')) + '</button></div>' +
+      '<textarea class="zp-sc-io" id="zp-sc-import-text" rows="6" spellcheck="false" hidden aria-label="' +
+      wbEsc(uiT('cfgImport')) + '" placeholder="' + wbEsc(uiT('cfgImportHint')) + '"></textarea>' +
+      '<div class="zp-sc-cfgbar" id="zp-sc-import-bar" hidden>' +
+      '<button type="button" class="zp-sc-pillbtn" data-cfg="apply">' + wbEsc(uiT('cfgApply')) + '</button></div>' +
+      '</div>';
+  }
+
+  function spAboutHtml() {
+    var hash = PRISM_HASH ? '<code>' + wbEsc(PRISM_HASH) + '</code>' : '';
+    return '<div class="zp-sc-about">' +
+      '<div><b>PRISM v' + PRISM_VERSION + '</b>' + (hash ? ' · ' + wbEsc(uiT('aboutBuilt')) + ' ' + hash : '') +
+      ' · launchd + CDP</div>' +
+      '<div>' + wbEsc(uiT('aboutRepoLab')) + ' <span class="zp-sc-link" role="link" tabindex="0" data-link="repo">github.com/Acfufu/zcode-prism</span>' +
+      ' · ' + wbEsc(uiT('aboutDocLab')) + ' <span class="zp-sc-link" role="link" tabindex="0" data-link="doc">README.md</span></div>' +
+      '<div>' + wbEsc(uiT('aboutLicense')) + '</div>' +
+      '<div>' + wbEsc(uiT('aboutCredits')) + '</div>' +
+      '</div>';
+  }
+
+  function spGroupsHtml() {
     var out = '';
-    for (var i = 0; i < names.length; i++) {
-      var t = names[i];
-      var label = t === 'none' ? uiT('themeStock')
-        : (uiLang === 'zh' && THEMES[t].zhLabel ? THEMES[t].zhLabel : THEMES[t].label.toLowerCase());
-      out += spOpt(t, label, cur);
+    for (var g in SP_GROUPS) {
+      out += '<section class="zp-sc-group" data-group="' + g + '">' +
+        '<div class="zp-sc-group-t">' + wbEsc(uiT(SP_GROUPS[g])) + '</div>';
+      if (g === 'config') {
+        out += spCfgHtml() + spAboutHtml();
+      } else {
+        for (var i = 0; i < SP_ROWS.length; i++) {
+          if (SP_ROWS[i].tab === g) out += spRowHtml(SP_ROWS[i]);
+        }
+      }
+      out += '</section>';
     }
     return out;
   }
 
-  function spRow(label, desc, ctrl) {
-    return '<div class="zp-sc-row"><div><div class="zp-sc-lab">' + label + '</div>' +
-      (desc ? '<div class="zp-sc-dsc">' + desc + '</div>' : '') +
-      '</div>' + ctrl + '</div>';
-  }
-
-  function spSel(id, opts) {
-    return '<span class="zp-sc-selwrap"><select class="zp-sc-sel" id="' + id + '">' + opts + '</select></span>';
-  }
-
   function spBodyHtml() {
-    var hud = document.getElementById('zprism-hud');
-    var hudHidden = !!(hud && hud.classList.contains('zp-hidden'));
-    return '<div class="zp-sc-desc">' + uiT('setDesc') + '</div>' +
-      spRow(uiT('scopeDark'), uiT('setThemeDarkDesc'), spSel('zp-sc-th-dark', spThemeOpts('dark'))) +
-      spRow(uiT('scopeLight'), uiT('setThemeLightDesc'), spSel('zp-sc-th-light', spThemeOpts('light'))) +
-      spRow(uiT('langLabel'), uiT('langTitle'),
-        spSel('zp-sc-lang', spOpt('en', 'EN', uiLang) + spOpt('zh', '中文', uiLang))) +
-      spRow(uiT('quotaLabel'), uiT('quotaTitle'),
-        spSel('zp-sc-quota', spOpt('used', uiT('quotaUsed'), quotaMode) + spOpt('remaining', uiT('quotaRem'), quotaMode))) +
-      spRow(uiT('layerLabel'), uiT('layerTitle'),
-        spSel('zp-sc-layer', spOpt('top', uiT('layerTop'), layerMode) + spOpt('normal', uiT('layerNormal'), layerMode))) +
-      spRow(uiT('beamLabel'), uiT('beamTitle'),
-        spSel('zp-sc-beam', spOpt('off', uiT('beamOff'), beamMode) + spOpt('theme', uiT('beamTheme'), beamMode) + spOpt('quota', uiT('beamQuota'), beamMode))) +
-      spRow(uiT('rimLabel'), uiT('rimTitle'),
-        spSel('zp-sc-rim', spOpt('off', uiT('rimOff'), rimMode) + spOpt('prism', uiT('rimPrism'), rimMode) + spOpt('theme', uiT('rimTheme'), rimMode))) +
-      spRow(uiT('vialModeLabel'), uiT('vialModeTip'),
-        spSel('zp-sc-vial', spOpt('vial', uiT('vialModeVial'), vialCardMode()) + spOpt('bar', uiT('vialModeBar'), vialCardMode()))) +
-      spRow(uiT('omniTargetLab'), uiT('omniTargetTitle'),
-        spSel('zp-sc-omni', spOpt('panel', uiT('omniTargetPanel'), omniCfg.linkTarget) + spOpt('external', uiT('omniTargetExternal'), omniCfg.linkTarget))) +
-      spRow(uiT('subLabel'), uiT('subTitle'),
-        spSel('zp-sc-mode', spOpt('off', uiT('subOff'), thMode) + spOpt('bilingual', uiT('subBi'), thMode) + spOpt('immersive', uiT('subImm'), thMode))) +
-      spRow(uiT('engLabel'), uiT('engTitle'),
-        spSel('zp-sc-eng', spOpt('mt', uiT('engMt'), thEngine) + spOpt('glm', uiT('engGlm'), thEngine))) +
-      spRow(uiT('foldLabel'), uiT('foldTitle'),
-        '<span class="zp-sc-steps"><button type="button" class="zp-sc-step" id="zp-sc-fmin-dec" title="' + uiT('foldDecTitle') + '">&minus;</button>' +
-        '<span class="zp-sc-fmin" id="zp-sc-fmin-val">' + wbFoldMin + 'px</span>' +
-        '<button type="button" class="zp-sc-step" id="zp-sc-fmin-inc" title="' + uiT('foldIncTitle') + '">+</button></span>') +
-      spRow(uiT('hideHud'), uiT('setHideDesc'),
-        '<input type="checkbox" class="zp-sc-sw" id="zp-sc-hide"' + (hudHidden ? ' checked' : '') + ' />');
+    var pills = '';
+    for (var i = 0; i < SP_PRESETS.length; i++) {
+      pills += '<button type="button" class="zp-sc-pill" data-preset="' + SP_PRESETS[i].id + '">' +
+        wbEsc(uiT(SP_PRESETS[i].lab)) + '</button>';
+    }
+    var tabs = '';
+    for (var j = 0; j < SP_TABS.length; j++) {
+      tabs += '<button type="button" class="zp-sc-tab" role="tab" data-tab="' + SP_TABS[j][0] +
+        '" aria-selected="false" tabindex="-1">' + wbEsc(uiT(SP_TABS[j][1])) + '</button>';
+    }
+    return '<div class="zp-sc-desc">' + wbEsc(uiT('setDesc')) + '</div>' +
+      '<div class="zp-sc-presets"><span class="zp-sc-plab">' + wbEsc(uiT('presetLab')) + '</span>' + pills + '</div>' +
+      '<div class="zp-sc-tabs" role="tablist" aria-label="' + wbEsc(uiT('setTitle')) + '">' + tabs + '</div>' +
+      spGroupsHtml();
   }
 
-  function spWire(card) {
-    card.querySelector('.zp-sc-head').addEventListener('click', function () {
-      var folded = card.classList.toggle('zp-sc-folded');
-      try { localStorage.setItem(LS_SET_OPEN_KEY, folded ? '0' : '1'); } catch (e) {}
-    });
-    var bind = function (id, fn) {
-      var el = card.querySelector(id);
-      if (el) el.addEventListener('change', function () { fn(el.value); });
-    };
-    bind('#zp-sc-th-dark', function (v) { setScopeTheme('dark', v); });
-    bind('#zp-sc-th-light', function (v) { setScopeTheme('light', v); });
-    bind('#zp-sc-lang', function (v) { setUiLang(v); spRebuild(); });
-    bind('#zp-sc-quota', function (v) { setQuotaMode(v); });
-    bind('#zp-sc-layer', function (v) { setLayerMode(v); });
-    bind('#zp-sc-beam', function (v) { if (typeof setBeamMode === 'function') setBeamMode(v); });
-    bind('#zp-sc-rim', function (v) { if (typeof setRimMode === 'function') setRimMode(v); });
-    bind('#zp-sc-vial', function (v) { vialSetCardMode(v); });
-    bind('#zp-sc-omni', function (v) { omniConfigure({ linkTarget: v }); });
-    bind('#zp-sc-mode', function (v) { __zpApi.thought.set({ mode: v }); });
-    bind('#zp-sc-eng', function (v) { __zpApi.thought.set({ engine: v }); });
-    var hideSw = card.querySelector('#zp-sc-hide');
-    if (hideSw) hideSw.addEventListener('change', function () {
-      if (hideSw.checked) window.__zprism.hide();
-      else window.__zprism.show();
-    });
-    var fminShow = function () {
-      var el = card.querySelector('#zp-sc-fmin-val');
-      if (el) el.textContent = wbFoldMin + 'px';
-    };
-    var dec = card.querySelector('#zp-sc-fmin-dec');
-    var inc = card.querySelector('#zp-sc-fmin-inc');
-    if (dec) dec.addEventListener('click', function () { wbSetFoldMin(wbFoldMin - 60); fminShow(); });
-    if (inc) inc.addEventListener('click', function () { wbSetFoldMin(wbFoldMin + 60); fminShow(); });
+  /* ---- tabs ------------------------------------------------------------- */
+
+  function spGetTab() {
+    var t = null;
+    try { t = localStorage.getItem(SP_TAB_KEY); } catch (e) {}
+    for (var i = 0; i < SP_TABS.length; i++) if (SP_TABS[i][0] === t) return t;
+    return 'appearance';
   }
 
-  /* full rebuild: keeps the DOM node (React may have re-parented it) but
-   * repaints labels/values — used on language switch and fresh mounts */
-  function spRebuild() {
+  function spSyncTabs() {
     var card = document.getElementById('zprism-settings-card');
     if (!card || !card.isConnected) return;
-    card.innerHTML =
-      '<div class="zp-sc-head" role="button" tabindex="0">' +
-      '<span class="zp-sc-gem">◆</span><span class="zp-sc-title">PRISM</span>' +
-      '<span class="zp-sc-ver">v' + PRISM_VERSION + '</span><span class="zp-sc-chev"></span></div>' +
-      '<div class="zp-sc-body">' + spBodyHtml() + '</div>';
-    var open = localStorage.getItem(LS_SET_OPEN_KEY) !== '0'; // default open
-    card.classList.toggle('zp-sc-folded', !open);
-    card._zpLang = uiLang;
-    spWire(card);
+    var cur = spGetTab();
+    var tabs = card.querySelectorAll('.zp-sc-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      var on = tabs[i].getAttribute('data-tab') === cur;
+      tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+      tabs[i].tabIndex = on ? 0 : -1;
+    }
+    var groups = card.querySelectorAll('.zp-sc-group');
+    for (var j = 0; j < groups.length; j++) {
+      var g = groups[j].getAttribute('data-group');
+      groups[j].hidden = !(cur === 'all' || g === cur);
+    }
+  }
+
+  function spSetTab(t) {
+    for (var i = 0; i < SP_TABS.length; i++) {
+      if (SP_TABS[i][0] !== t) continue;
+      try { localStorage.setItem(SP_TAB_KEY, t); } catch (e) {}
+      spSyncTabs();
+      return t;
+    }
+    return spGetTab();
+  }
+
+  /* ---- per-row / card sync ---------------------------------------------- */
+
+  function spSyncRow(r) {
+    if (r.kind === 'switch') {
+      var sw = document.getElementById(r.id);
+      if (sw) {
+        var on = !!r.get();
+        if (sw.checked !== on) sw.checked = on;
+      }
+      return;
+    }
+    var c = document.getElementById(r.id);
+    if (!c) return;
+    if (r.kind === 'steps') {
+      var val = document.getElementById('zp-sc-fmin-val');
+      if (val && val.textContent !== wbFoldMin + 'px') val.textContent = wbFoldMin + 'px';
+      var dec = c.querySelector('[data-step="-1"]');
+      var inc = c.querySelector('[data-step="1"]');
+      if (dec) dec.disabled = wbFoldMin <= SP_FOLD_MIN;
+      if (inc) inc.disabled = wbFoldMin >= SP_FOLD_MAX;
+      return;
+    }
+    var cur = String(r.get());
+    if (c.getAttribute('data-value') === cur) return;
+    c.setAttribute('data-value', cur);
+    if (r.kind === 'select') {
+      var sel = c.querySelector('select');
+      if (sel && sel.value !== cur) sel.value = cur;
+      return;
+    }
+    var btns = c.querySelectorAll('button[data-v]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-v') === cur ? 'true' : 'false');
+    }
+    if (r.kind === 'dual') {
+      var opts = r.opts(), idx = 0;
+      for (var q = 0; q < opts.length; q++) if (String(opts[q].v) === cur) idx = q;
+      c.setAttribute('data-active', String(idx));
+    }
+  }
+
+  function spSyncLightWarn(card) {
+    var el = card.querySelector('[data-dsc="zp-sc-th-light"]');
+    if (!el) return;
+    var dark = typeof hostIsDark === 'function' && hostIsDark();
+    var txt = dark ? uiT('lightScopeWarn') : uiT('setThemeLightDesc');
+    if (el.textContent !== txt) el.textContent = txt;
+    el.classList.toggle('zp-sc-warn', dark);
+  }
+
+  function spSyncPresets(card) {
+    for (var p = 0; p < SP_PRESETS.length; p++) {
+      var pre = SP_PRESETS[p];
+      var on = true;
+      for (var k in pre.patch) {
+        var r = spRowById(k);
+        if (!r || String(r.get()) !== String(pre.patch[k])) { on = false; break; }
+      }
+      var pill = card.querySelector('.zp-sc-pill[data-preset="' + pre.id + '"]');
+      if (pill) pill.classList.toggle('zp-sc-on', on);
+    }
   }
 
   /* cheap sync: push current module state into the controls without a
@@ -8388,27 +8657,208 @@ var zpBootMain = function () {
     var card = document.getElementById('zprism-settings-card');
     if (!card || !card.isConnected) return;
     if (card._zpLang !== uiLang) { spRebuild(); return; }
-    var map = [
-      ['#zp-sc-th-dark', scopes.dark], ['#zp-sc-th-light', scopes.light],
-      ['#zp-sc-lang', uiLang], ['#zp-sc-quota', quotaMode], ['#zp-sc-layer', layerMode],
-      ['#zp-sc-beam', beamMode], ['#zp-sc-rim', rimMode], ['#zp-sc-vial', vialCardMode()],
-      ['#zp-sc-omni', omniCfg.linkTarget], ['#zp-sc-mode', thMode], ['#zp-sc-eng', thEngine],
-    ];
-    for (var i = 0; i < map.length; i++) {
-      var sel = card.querySelector(map[i][0]);
-      if (sel && sel.value !== map[i][1]) sel.value = map[i][1];
+    for (var i = 0; i < SP_ROWS.length; i++) spSyncRow(SP_ROWS[i]);
+    spSyncPresets(card);
+    for (var d = 0; d < SP_ROWS.length; d++) {
+      var rd = SP_ROWS[d];
+      if (!rd.dim) continue;
+      var rowEl = card.querySelector('.zp-sc-row[data-row="' + rd.id + '"]');
+      if (rowEl) rowEl.classList.toggle('zp-sc-dim', !!rd.dim());
     }
-    var fmin = card.querySelector('#zp-sc-fmin-val');
-    if (fmin && fmin.textContent !== wbFoldMin + 'px') fmin.textContent = wbFoldMin + 'px';
-    var hud = document.getElementById('zprism-hud');
-    var sw = card.querySelector('#zp-sc-hide');
-    if (sw) {
-      var hidden = !!(hud && hud.classList.contains('zp-hidden'));
-      if (sw.checked !== hidden) sw.checked = hidden;
+    spSyncLightWarn(card);
+    var sum = document.getElementById('zp-sc-sum');
+    if (sum) {
+      var txt = spSummaryText();
+      if (sum.textContent !== txt) sum.textContent = txt;
     }
-    var open = localStorage.getItem(LS_SET_OPEN_KEY) !== '0';
+    var open = true;
+    try { open = localStorage.getItem(LS_SET_OPEN_KEY) !== '0'; } catch (e) {}
     card.classList.toggle('zp-sc-folded', !open);
+    var head = card.querySelector('.zp-sc-head');
+    if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
+
+  /* full rebuild: keeps the DOM node (React may have re-parented it) but
+   * repaints labels/values — used on language switch and fresh mounts */
+  function spRebuild() {
+    var card = document.getElementById('zprism-settings-card');
+    if (!card || !card.isConnected) return;
+    card.innerHTML =
+      '<div class="zp-sc-head" role="button" tabindex="0" aria-expanded="true">' +
+      '<span class="zp-sc-gem">◆</span><span class="zp-sc-title">PRISM</span>' +
+      '<span class="zp-sc-ver">v' + PRISM_VERSION + '</span>' +
+      '<span class="zp-sc-sum" id="zp-sc-sum"></span>' +
+      '<span class="zp-sc-chev" aria-hidden="true"></span></div>' +
+      '<div class="zp-sc-body">' + spBodyHtml() + '</div>';
+    var open = true;
+    try { open = localStorage.getItem(LS_SET_OPEN_KEY) !== '0'; } catch (e) {}
+    card.classList.toggle('zp-sc-folded', !open);
+    card._zpLang = uiLang;
+    spSyncTabs();
+    spSync();
+  }
+
+  /* ---- delegated events (wired once per card element) -------------------- */
+
+  function spToggleFold() {
+    var card = document.getElementById('zprism-settings-card');
+    if (!card) return;
+    var folded = card.classList.toggle('zp-sc-folded');
+    try { localStorage.setItem(LS_SET_OPEN_KEY, folded ? '0' : '1'); } catch (e) {}
+    var head = card.querySelector('.zp-sc-head');
+    if (head) head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  }
+
+  function spOpenLink(which) {
+    var url = SP_LINKS[which];
+    if (!url) return;
+    try { window.open(url, '_blank'); } catch (e) {}
+  }
+
+  function spApplyRowValue(r, v) {
+    if (!r) return;
+    r.apply(v);
+    if (r.rebuild) spRebuild();
+    else spSync();
+  }
+
+  function spOnCardClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.zp-sc-head')) { spToggleFold(); return; }
+    var opt = t.closest('.zp-sc-seg button, .zp-sc-dual button');
+    if (opt) {
+      var wrap = opt.closest('[data-value]');
+      if (wrap) spApplyRowValue(spRowById(wrap.id), opt.getAttribute('data-v'));
+      return;
+    }
+    var pill = t.closest('.zp-sc-pill[data-preset]');
+    if (pill) { spApplyPreset(pill.getAttribute('data-preset')); return; }
+    var tab = t.closest('.zp-sc-tab[data-tab]');
+    if (tab) { spSetTab(tab.getAttribute('data-tab')); return; }
+    var step = t.closest('.zp-sc-step');
+    if (step && !step.disabled) {
+      wbSetFoldMin(wbFoldMin + (step.getAttribute('data-step') === '1' ? SP_FOLD_STEP : -SP_FOLD_STEP));
+      spSync();
+      return;
+    }
+    var cfg = t.closest('[data-cfg]');
+    if (cfg) { spCfgAction(cfg.getAttribute('data-cfg')); return; }
+    var link = t.closest('.zp-sc-link');
+    if (link) spOpenLink(link.getAttribute('data-link'));
+  }
+
+  function spOnCardChange(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var wrap = t.closest('.zp-sc-selwrap');
+    if (wrap && t.tagName === 'SELECT') {
+      spApplyRowValue(spRowById(wrap.id), t.value);
+      return;
+    }
+    if (t.classList && t.classList.contains('zp-sc-sw')) {
+      spApplyRowValue(spRowById(t.id), !!t.checked);
+    }
+  }
+
+  /* keyboard reachability (§5.2 fix): the fold head answers Enter/Space,
+   * tabs rove with ArrowLeft/ArrowRight, about links open on Enter/Space */
+  function spOnCardKeydown(e) {
+    var key = e.key;
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.zp-sc-head') && (key === 'Enter' || key === ' ')) {
+      e.preventDefault();
+      spToggleFold();
+      return;
+    }
+    if (t.classList.contains('zp-sc-tab') && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+      e.preventDefault();
+      var cur = spGetTab();
+      var i = 0;
+      for (var q = 0; q < SP_TABS.length; q++) if (SP_TABS[q][0] === cur) i = q;
+      var next = SP_TABS[(i + (key === 'ArrowRight' ? 1 : -1) + SP_TABS.length) % SP_TABS.length];
+      spSetTab(next[0]);
+      var btn = document.querySelector('#zprism-settings-card .zp-sc-tab[data-tab="' + next[0] + '"]');
+      if (btn) btn.focus();
+      return;
+    }
+    if (t.classList.contains('zp-sc-link') && (key === 'Enter' || key === ' ')) {
+      e.preventDefault();
+      spOpenLink(t.getAttribute('data-link'));
+    }
+  }
+
+  function spWireCard(card) {
+    card.addEventListener('click', spOnCardClick);
+    card.addEventListener('change', spOnCardChange);
+    card.addEventListener('keydown', spOnCardKeydown);
+  }
+
+  /* ---- config footnote: export / import / reset -------------------------- */
+
+  function spCfgStatus(msg, bad) {
+    var el = document.getElementById('zp-sc-cfg-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('zp-sc-cfg-bad', !!bad);
+  }
+
+  function spCfgShowBox(kind) {
+    var exp = document.getElementById('zp-sc-export-text');
+    var imp = document.getElementById('zp-sc-import-text');
+    var expBar = document.getElementById('zp-sc-export-bar');
+    var impBar = document.getElementById('zp-sc-import-bar');
+    if (!exp || !imp) return;
+    var showExp = kind === 'export' && exp.hidden;
+    var showImp = kind === 'import' && imp.hidden;
+    exp.hidden = !showExp;
+    if (expBar) expBar.hidden = !showExp;
+    imp.hidden = !showImp;
+    if (impBar) impBar.hidden = !showImp;
+    if (showExp) exp.value = spExportSettings();
+    spCfgStatus('');
+  }
+
+  function spCfgAction(action) {
+    var exp = document.getElementById('zp-sc-export-text');
+    var imp = document.getElementById('zp-sc-import-text');
+    if (!exp || !imp) return;
+    if (action === 'export' || action === 'import') { spCfgShowBox(action); return; }
+    if (action === 'copy') {
+      exp.value = spExportSettings(); // refresh to the live state at copy time
+      var done = false;
+      try {
+        exp.select();
+        done = !!(document.execCommand && document.execCommand('copy'));
+      } catch (e) {}
+      if (!done && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(exp.value).then(
+          function () { spCfgStatus(uiT('cfgCopied')); },
+          function () { spCfgStatus(uiT('cfgCopyFail'), true); });
+        return;
+      }
+      spCfgStatus(done ? uiT('cfgCopied') : uiT('cfgCopyFail'), !done);
+      return;
+    }
+    if (action === 'apply') {
+      var res = spImportSettings(imp.value);
+      if (res.ok) {
+        spCfgStatus(uiT('cfgImportOk').replace('{n}', String(res.applied)));
+        imp.value = '';
+        spCfgShowBox('none');
+      } else {
+        spCfgStatus(uiT(res.error === 'oversize' ? 'cfgOversize' : (res.error === 'no-legal-key' ? 'cfgNone' : 'cfgBad')), true);
+      }
+      return;
+    }
+    if (action === 'reset') {
+      spResetSettings();
+      spCfgStatus(uiT('cfgResetDone'));
+    }
+  }
+
+  /* ---- mount / tick ------------------------------------------------------ */
 
   /* tick body: mount when the host shows Settings → Appearance, sync when
    * already mounted. React wipes our unmanaged node on section switches, so
@@ -8429,6 +8879,7 @@ var zpBootMain = function () {
     card = document.createElement('div');
     card.id = 'zprism-settings-card';
     wrap.appendChild(card);
+    spWireCard(card);
     spRebuild();
   }
 
@@ -8471,6 +8922,8 @@ var zpBootMain = function () {
     if (card.classList.contains('zp-sc-folded')) {
       card.classList.remove('zp-sc-folded');
       try { localStorage.setItem(LS_SET_OPEN_KEY, '1'); } catch (e) {}
+      var head = card.querySelector('.zp-sc-head');
+      if (head) head.setAttribute('aria-expanded', 'true');
     }
     try { card.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
     card.classList.remove('zp-sc-flash');
@@ -8482,6 +8935,298 @@ var zpBootMain = function () {
     zpAddInterval(spMountAttempt, SET_TICK_MS, { pauseWhenHidden: true });
     spMountAttempt();
   }
+
+  /* ---- settings center schema (upstream-aligned) --------------------- */
+  /* Single source of truth for the native settings-page card: the tab
+   * list, per-row definitions (control kind, i18n keys, getter/setter),
+   * scene presets, and the whitelisted preference export/import/reset
+   * policy. 19b keeps only mounting, rendering and sync.
+   *
+   * The export whitelist below is a HARD boundary: the same __zprism-*
+   * localStorage prefix also carries the omni gateway token
+   * (__zprism-omni-meta), composer drafts (__zprism-pending-drafts) and
+   * thought translation caches (__zprism-thought-cache) — export must
+   * never dump-by-prefix. Only keys listed in SP_PREFS are read or
+   * written by export/import/reset. */
+
+  var SP_TAB_KEY = '__zprism-settings-tab'; // selected tab: appearance|fx|modules|thought|config|all
+  var SP_EXPORT_SCHEMA = 'zcode-prism-settings-v1';
+  var SP_IMPORT_MAX = 64 * 1024; // accepted import JSON size, chars
+  var SP_FOLD_MIN = 120; // workbench fold threshold bounds (mirror 10-workbench)
+  var SP_FOLD_MAX = 2000;
+  var SP_FOLD_STEP = 60;
+
+  var SP_LINKS = {
+    repo: 'https://github.com/Acfufu/zcode-prism',
+    doc: 'https://github.com/Acfufu/zcode-prism/blob/main/README.md',
+  };
+
+  var SP_TABS = [
+    ['appearance', 'tabAppearance'], ['fx', 'tabFx'], ['modules', 'tabModules'],
+    ['thought', 'tabThought'], ['config', 'tabConfig'], ['all', 'tabAll'],
+  ];
+  /* one group card per tab (plus config); visible iff tab === 'all' || tab === group */
+  var SP_GROUPS = {
+    appearance: 'grpAppearance', fx: 'grpFx', modules: 'grpModules',
+    thought: 'grpThought', config: 'grpConfig',
+  };
+
+  function spThemeOptsList() {
+    var out = [{ v: 'none', t: uiT('themeStock') }];
+    var names = Object.keys(THEMES);
+    for (var i = 0; i < names.length; i++) {
+      var t = names[i];
+      out.push({
+        v: t,
+        t: uiLang === 'zh' && THEMES[t].zhLabel ? THEMES[t].zhLabel : THEMES[t].label.toLowerCase(),
+      });
+    }
+    return out;
+  }
+
+  /* Row definitions. kind selects the C-mixed control: 'select' for ≥5
+   * options (or long enums), 'seg' for 3–4 short options, 'dual' for 2
+   * options, 'switch' for plain booleans, 'steps' for the numeric stepper.
+   * get()/apply() delegate to the owning module setters so this card, the
+   * CDP API and legacy closures stay one source of truth. `dim` marks rows
+   * greyed out by a cross-row dependency (opacity only — still clickable,
+   * mirroring upstream). `hintLightWarn` swaps the description for the
+   * dark-host hint on the light-theme row. */
+  var SP_ROWS = [
+    /* appearance */
+    { id: 'zp-sc-th-dark', tab: 'appearance', kind: 'select', lab: 'scopeDark', dsc: 'setThemeDarkDesc',
+      opts: spThemeOptsList, get: function () { return scopes.dark; },
+      apply: function (v) { setScopeTheme('dark', v); } },
+    { id: 'zp-sc-th-light', tab: 'appearance', kind: 'select', lab: 'scopeLight', dsc: 'setThemeLightDesc',
+      opts: spThemeOptsList, get: function () { return scopes.light; },
+      apply: function (v) { setScopeTheme('light', v); }, hintLightWarn: true },
+    { id: 'zp-sc-lang', tab: 'appearance', kind: 'dual', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
+      opts: function () { return [{ v: 'en', t: 'EN' }, { v: 'zh', t: '中文' }]; },
+      get: function () { return uiLang; }, apply: function (v) { setUiLang(v); } },
+    /* fx */
+    { id: 'zp-sc-beam', tab: 'fx', kind: 'seg', lab: 'beamLabel', dsc: 'beamTitle',
+      opts: function () { return [{ v: 'off', t: uiT('beamOff') }, { v: 'theme', t: uiT('beamTheme') }, { v: 'quota', t: uiT('beamQuota') }]; },
+      get: function () { return beamMode; },
+      apply: function (v) { if (typeof setBeamMode === 'function') setBeamMode(v); } },
+    { id: 'zp-sc-rim', tab: 'fx', kind: 'seg', lab: 'rimLabel', dsc: 'rimTitle',
+      opts: function () { return [{ v: 'off', t: uiT('rimOff') }, { v: 'prism', t: uiT('rimPrism') }, { v: 'theme', t: uiT('rimTheme') }]; },
+      get: function () { return rimMode; },
+      apply: function (v) { if (typeof setRimMode === 'function') setRimMode(v); } },
+    { id: 'zp-sc-vial', tab: 'fx', kind: 'dual', lab: 'vialModeLabel', dsc: 'vialModeTip',
+      opts: function () { return [{ v: 'vial', t: uiT('vialModeVial') }, { v: 'bar', t: uiT('vialModeBar') }]; },
+      get: function () { return vialCardMode(); }, apply: function (v) { vialSetCardMode(v); } },
+    { id: 'zp-sc-layer', tab: 'fx', kind: 'dual', lab: 'layerLabel', dsc: 'layerTitle',
+      opts: function () { return [{ v: 'top', t: uiT('layerTop') }, { v: 'normal', t: uiT('layerNormal') }]; },
+      get: function () { return layerMode; }, apply: function (v) { setLayerMode(v); } },
+    /* modules */
+    { id: 'zp-sc-hide', tab: 'modules', kind: 'switch', lab: 'hideHud', dsc: 'setHideDesc',
+      get: function () {
+        var hud = document.getElementById('zprism-hud');
+        return !!(hud && hud.classList.contains('zp-hidden'));
+      },
+      apply: function (v) {
+        if (v && typeof window.__zprism.hide === 'function') window.__zprism.hide();
+        else if (!v && typeof window.__zprism.show === 'function') window.__zprism.show();
+      } },
+    { id: 'zp-sc-quota', tab: 'modules', kind: 'dual', lab: 'quotaLabel', dsc: 'quotaTitle',
+      opts: function () { return [{ v: 'used', t: uiT('quotaUsed') }, { v: 'remaining', t: uiT('quotaRem') }]; },
+      get: function () { return quotaMode; }, apply: function (v) { setQuotaMode(v); } },
+    { id: 'zp-sc-foldmin', tab: 'modules', kind: 'steps', lab: 'foldLabel', dsc: 'foldTitle',
+      get: function () { return wbFoldMin; },
+      apply: function (v) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(Number(v)); } },
+    { id: 'zp-sc-omni', tab: 'modules', kind: 'dual', lab: 'omniTargetLab', dsc: 'omniTargetTitle',
+      opts: function () { return [{ v: 'panel', t: uiT('omniTargetPanel') }, { v: 'external', t: uiT('omniTargetExternal') }]; },
+      get: function () { return omniCfg.linkTarget; },
+      apply: function (v) { omniConfigure({ linkTarget: v }); },
+      dim: function () { return !omniCfg.enabled; } },
+    /* thought */
+    { id: 'zp-sc-mode', tab: 'thought', kind: 'seg', lab: 'subLabel', dsc: 'subTitle',
+      opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
+      get: function () { return thMode; },
+      apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: v }); } },
+    { id: 'zp-sc-eng', tab: 'thought', kind: 'dual', lab: 'engLabel', dsc: 'engTitle',
+      opts: function () { return [{ v: 'mt', t: uiT('engMt') }, { v: 'glm', t: uiT('engGlm') }]; },
+      get: function () { return thEngine; },
+      apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ engine: v }); },
+      dim: function () { return thMode === 'off'; } },
+  ];
+
+  function spRowById(id) {
+    for (var i = 0; i < SP_ROWS.length; i++) if (SP_ROWS[i].id === id) return SP_ROWS[i];
+    return null;
+  }
+
+  /* Scene presets (P0: existing axes only; P2 extends the patch with the
+   * motion/ambient rows). Highlight rule mirrors upstream: every patched
+   * key must equal its current value (`every`), otherwise no pill lights
+   * up. Presets never touch theme or HUD rows. */
+  var SP_PRESETS = [
+    { id: 'full', lab: 'presetFull',
+      patch: { 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
+    { id: 'focus', lab: 'presetFocus',
+      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
+    { id: 'silent', lab: 'presetSilent',
+      patch: { 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
+  ];
+
+  function spApplyPreset(pid) {
+    var p = null;
+    for (var i = 0; i < SP_PRESETS.length; i++) if (SP_PRESETS[i].id === pid) p = SP_PRESETS[i];
+    if (!p) return 'no-preset';
+    for (var k in p.patch) {
+      var r = spRowById(k);
+      if (r) r.apply(p.patch[k]);
+    }
+    if (typeof spSync === 'function') spSync();
+    return 'ok';
+  }
+
+  /* folded-head summary: 「theme · fx」 — two segments until the P2 motion
+   * axis exists (upstream shows theme · motion · fx). */
+  function spSummaryText() {
+    var scope = activeScopeName();
+    var themeT = scope === 'none' || !THEMES[scope] ? uiT('themeStock')
+      : (uiLang === 'zh' && THEMES[scope].zhLabel ? THEMES[scope].zhLabel : THEMES[scope].label.toLowerCase());
+    var fx = beamMode !== 'off' && rimMode !== 'off' ? uiT('sumBeamRim')
+      : (beamMode !== 'off' ? uiT('sumBeam') : (rimMode !== 'off' ? uiT('sumRim') : uiT('sumSilent')));
+    return themeT + ' · ' + fx;
+  }
+
+  /* ---- whitelisted preference export / import / reset ------------------
+   * normalize() maps any incoming value onto the legal domain (invalid →
+   * default, mirroring upstream "illegal values fall back to defaults");
+   * read() returns the effective live value for export; apply() routes
+   * through the owning module setter so effects land immediately and the
+   * storage key stays owned by its module. */
+  function spOneOf(v, allowed, dflt) {
+    if (typeof v !== 'string') return dflt;
+    return allowed.indexOf(v) >= 0 ? v : dflt;
+  }
+  function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
+
+  var SP_PREFS = [
+    { key: '__zprism-theme-scopes', def: { dark: 'prism', light: 'prism' },
+      read: function () { return { dark: scopes.dark, light: scopes.light }; },
+      normalize: function (v) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return { dark: 'prism', light: 'prism' };
+        return { dark: spThemeName(v.dark), light: spThemeName(v.light) };
+      },
+      apply: function (n) { setScopeTheme('dark', n.dark); setScopeTheme('light', n.light); } },
+    { key: '__zprism-lang', def: 'en',
+      read: function () { return uiLang; },
+      normalize: function (v) { return spOneOf(v, ['en', 'zh'], 'en'); },
+      apply: function (n) { setUiLang(n); } },
+    { key: '__zprism-quota-mode', def: 'used',
+      read: function () { return quotaMode; },
+      normalize: function (v) { return spOneOf(v, ['used', 'remaining'], 'used'); },
+      apply: function (n) { setQuotaMode(n); } },
+    { key: '__zprism-layer', def: 'top',
+      read: function () { return layerMode; },
+      normalize: function (v) { return spOneOf(v, ['top', 'normal'], 'top'); },
+      apply: function (n) { setLayerMode(n); } },
+    { key: '__zprism-beam', def: 'off',
+      read: function () { return beamMode; },
+      normalize: function (v) { return spOneOf(v, ['off', 'theme', 'quota'], 'off'); },
+      apply: function (n) { if (typeof setBeamMode === 'function') setBeamMode(n); } },
+    { key: '__zprism-rim', def: 'prism',
+      read: function () { return rimMode; },
+      normalize: function (v) { return spOneOf(v, ['prism', 'theme', 'off'], 'prism'); },
+      apply: function (n) { if (typeof setRimMode === 'function') setRimMode(n); } },
+    { key: '__zprism-vial-mode', def: 'vial',
+      read: function () { return vialCardMode(); },
+      normalize: function (v) { return spOneOf(v, ['vial', 'bar'], 'vial'); },
+      apply: function (n) { vialSetCardMode(n); } },
+    { key: '__zprism-wb-foldmin', def: 360,
+      read: function () { return wbFoldMin; },
+      normalize: function (v) {
+        var num = Number(v);
+        return isFinite(num) ? Math.max(SP_FOLD_MIN, Math.min(SP_FOLD_MAX, Math.round(num))) : 360;
+      },
+      apply: function (n) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(n); } },
+    { key: '__zprism-hud-hidden', def: false,
+      read: function () {
+        var hud = document.getElementById('zprism-hud');
+        return !!(hud && hud.classList.contains('zp-hidden'));
+      },
+      normalize: function (v) { return v === true || v === 1 || v === '1'; },
+      apply: function (n) {
+        if (n && typeof window.__zprism.hide === 'function') window.__zprism.hide();
+        else if (!n && typeof window.__zprism.show === 'function') window.__zprism.show();
+      } },
+    { key: '__zprism-thought-mode', def: 'bilingual',
+      read: function () { return thMode; },
+      normalize: function (v) { return spOneOf(v, ['off', 'bilingual', 'immersive'], 'bilingual'); },
+      apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: n }); } },
+    { key: '__zprism-thought-engine', def: 'mt',
+      read: function () { return thEngine; },
+      normalize: function (v) { return spOneOf(v, ['mt', 'glm'], 'mt'); },
+      apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ engine: n }); } },
+    { key: '__zprism-omni-linktarget', def: 'panel',
+      read: function () { return omniCfg.linkTarget; },
+      normalize: function (v) { return spOneOf(v, ['panel', 'external'], 'panel'); },
+      apply: function (n) { omniConfigure({ linkTarget: n }); } },
+  ];
+
+  /* export: { schema, version, exportedAt, settings } — whitelist only */
+  function spExportSettings() {
+    var settings = {};
+    for (var i = 0; i < SP_PREFS.length; i++) settings[SP_PREFS[i].key] = SP_PREFS[i].read();
+    return JSON.stringify({
+      schema: SP_EXPORT_SCHEMA,
+      version: PRISM_VERSION,
+      exportedAt: new Date().toISOString(),
+      settings: settings,
+    }, null, 2);
+  }
+
+  /* deep-copy a plain object dropping __proto__/constructor/prototype keys
+   * (JSON.parse defines them as own properties, so Object.keys sees them) */
+  var SP_FORBIDDEN_KEY_RE = /__proto__|constructor|prototype/;
+  function spSanitizePlain(o, depth) {
+    if (!o || typeof o !== 'object' || depth > 2) return null;
+    var out = Array.isArray(o) ? [] : {};
+    var keys = Object.keys(o);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (SP_FORBIDDEN_KEY_RE.test(k)) continue;
+      var val = o[k];
+      out[k] = val && typeof val === 'object' ? spSanitizePlain(val, depth + 1) : val;
+    }
+    return out;
+  }
+
+  function spImportSettings(text) {
+    if (typeof text !== 'string' || !text.length) return { ok: false, error: 'empty' };
+    if (text.length > SP_IMPORT_MAX) return { ok: false, error: 'oversize' };
+    var root;
+    try { root = JSON.parse(text); } catch (e) { return { ok: false, error: 'parse' }; }
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return { ok: false, error: 'shape' };
+    var src = root.settings && typeof root.settings === 'object' && !Array.isArray(root.settings)
+      ? root.settings : root;
+    src = spSanitizePlain(src, 0);
+    if (!src) return { ok: false, error: 'shape' };
+    var applied = 0, skipped = 0;
+    for (var i = 0; i < SP_PREFS.length; i++) {
+      var p = SP_PREFS[i];
+      if (!(p.key in src)) continue;
+      if (SP_FORBIDDEN_KEY_RE.test(p.key)) { skipped++; continue; }
+      p.apply(p.normalize(src[p.key]));
+      applied++;
+    }
+    if (!applied) return { ok: false, error: 'no-legal-key', skipped: skipped };
+    if (typeof spSync === 'function') spSync();
+    return { ok: true, applied: applied, skipped: skipped };
+  }
+
+  function spResetSettings() {
+    for (var i = 0; i < SP_PREFS.length; i++) {
+      var p = SP_PREFS[i];
+      p.apply(p.normalize(p.def));
+    }
+    if (typeof spSync === 'function') spSync();
+    return { ok: true, reset: SP_PREFS.length };
+  }
+
   /* ---- mount --------------------------------------------------------- */
   /* One boot = guard → gen bump → API → DOM mount. Persist-scripts evaluate
    * at document start, before <body> exists — the wb/omni init observe

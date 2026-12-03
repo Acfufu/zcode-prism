@@ -126,13 +126,22 @@ try {
     });
     return 'fixture-off';
   })()`;
-  const fireSelect = (id, v) => `(function(){
-    var sel = document.getElementById('${id}');
-    if (!sel) return 'no-select';
-    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-    setter.call(sel, '${v}');
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-    return sel.value;
+  /* settings-card control driver (C mixed layout): seg rows are button
+   * groups — click the matching button and return the container's data-value */
+  const fireSetting = (id, v) => `(function(){
+    var c = document.getElementById('${id}');
+    if (!c) return 'no-control';
+    var sel = c.tagName === 'SELECT' ? c : c.querySelector('select');
+    if (sel) {
+      var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(sel, '${v}');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return c.getAttribute('data-value');
+    }
+    var btn = c.querySelector('button[data-v="${v}"]');
+    if (!btn) return 'no-option';
+    btn.click();
+    return c.getAttribute('data-value');
   })()`;
 
   /* ---- 1. Default state & HUD settings row ------------------------------- */
@@ -154,23 +163,23 @@ try {
     await ev(SETTINGS_FIXTURE);
     await ev('window.__zprism.settings.mount()');
     const rowEn = (await ev(`(function(){
-      var sel = document.getElementById('zp-sc-rim');
+      var c = document.getElementById('zp-sc-rim');
       return {
-        present: !!sel,
-        val: sel && sel.value,
-        n: sel ? sel.options.length : 0,
+        present: !!c,
+        val: c && c.getAttribute('data-value'),
+        n: c ? c.querySelectorAll('button[data-v]').length : 0,
         lab: document.getElementById('zprism-settings-card').textContent.includes('rim')
       };
     })()`)).value;
-    ok(rowEn.present && rowEn.val === 'prism' && rowEn.n === 3 && rowEn.lab, 'settings card renders rim row (off/prism/theme select) with prism active', rowEn);
+    ok(rowEn.present && rowEn.val === 'prism' && rowEn.n === 3 && rowEn.lab, 'settings card renders rim row (off/prism/theme pills) with prism active', rowEn);
 
     await ev(`window.__zprism.setLang('zh')`);
     await ev('window.__zprism.settings.refresh()');
     const rowZh = (await ev(`(function(){
-      var sel = document.getElementById('zp-sc-rim');
+      var c = document.getElementById('zp-sc-rim');
       return {
         lab: document.getElementById('zprism-settings-card').textContent.includes('边框'),
-        prismText: sel && sel.options[1] && sel.options[1].textContent
+        prismText: c && c.querySelector('button[data-v="prism"]') && c.querySelector('button[data-v="prism"]').textContent
       };
     })()`)).value;
     ok(rowZh.lab && rowZh.prismText === '棱镜', 'ZH i18n renders 边框 / 棱镜', rowZh);
@@ -319,7 +328,7 @@ try {
   {
     await ev(SETTINGS_FIXTURE);
     await ev('window.__zprism.settings.mount()');
-    await ev(fireSelect('zp-sc-rim', 'theme'));
+    await ev(fireSetting('zp-sc-rim', 'theme'));
     await ev(`window.__zprism.setTheme('ember')`);
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 120, bubbles: true }))`);
     await sleep(120);

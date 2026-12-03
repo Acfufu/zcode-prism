@@ -307,8 +307,9 @@
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
     },
-    /* native settings page card (19b-settings-page): open the host settings
-     * page steered to the PRISM card, or mount/sync it for tests */
+    /* native settings page card (19b/19c): open the host settings page
+     * steered to the PRISM card, mount/sync it for tests, and drive the
+     * settings-center primitives (tab / preset / export / import / reset) */
     settings: {
       open: function () { return typeof spOpenNative === 'function' ? spOpenNative() : 'missing'; },
       mount: function () {
@@ -319,6 +320,20 @@
       refresh: function () {
         if (typeof spSync === 'function') spSync();
         return Boolean(document.getElementById('zprism-settings-card'));
+      },
+      /* tab getter/setter — no arg reads, otherwise sets (invalid → current) */
+      tab: function (t) {
+        if (typeof spGetTab !== 'function') return null;
+        if (t == null) return spGetTab();
+        return spSetTab(t);
+      },
+      preset: function (n) { return typeof spApplyPreset === 'function' ? spApplyPreset(n) : 'missing'; },
+      exportPrefs: function () { return typeof spExportSettings === 'function' ? spExportSettings() : null; },
+      importPrefs: function (s) {
+        return typeof spImportSettings === 'function' ? spImportSettings(s) : { ok: false, error: 'missing' };
+      },
+      resetPrefs: function () {
+        return typeof spResetSettings === 'function' ? spResetSettings() : { ok: false, error: 'missing' };
       }
     }
   };

@@ -368,12 +368,6 @@
     thSavePrefs();
     return thEngine;
   }
-  function thSettingsSync() {
-    var m = document.getElementById('zp-th-mode');
-    if (m) m.textContent = thMode === 'off' ? uiT('subOff') : (thMode === 'bilingual' ? uiT('subBi') : uiT('subImm'));
-    var g = document.getElementById('zp-th-eng');
-    if (g) g.textContent = thEngine === 'glm' ? uiT('engGlm') : uiT('engMt');
-  }
   function thSettingsApiGet() {
     return { mode: thMode, engine: thEngine };
   }
