@@ -121,6 +121,40 @@ try {
     };
   })()`;
 
+  // host settings-page fixture: the native settings card mounts inside it
+  const SETTINGS_FIXTURE = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-settings-page';
+    pg.setAttribute('data-testid', 'settings-page');
+    pg.innerHTML =
+      '<aside><nav>' +
+      '<button data-testid="settings-section-nav-general">General</button>' +
+      '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+      '</nav></aside>' +
+      '<section><main><div class="mx-auto"><div data-slot="card">host card</div></div></main></section>';
+    document.body.appendChild(pg);
+    return 'fixture-on';
+  })()`;
+  const SETTINGS_FIXTURE_OFF = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    ['zprism-settings-card', 'zprism-settings-style'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    return 'fixture-off';
+  })()`;
+  const fireSelect = (id, v) => `(function(){
+    var sel = document.getElementById('${id}');
+    if (!sel) return 'no-select';
+    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, '${v}');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return sel.value;
+  })()`;
+
   // 1. Factory defaults: top tier, no root attr, LS empty
   {
     const s = (await ev(SNAP)).value;
@@ -156,28 +190,27 @@ try {
     ok(hit === 'hud', 'top mode: HUD floats above a z=60 host overlay (elementFromPoint hits HUD)', hit);
   }
 
-  // 3. Panel row: EN labels, top active; click 普通 → attr + LS + demote trio
+  // 3. Settings card LAYER row: EN labels, top active; switch to 普通 → attr + LS + demote trio
   {
-    await ev('document.getElementById("zp-gear").click()');
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
     const row = (await ev(`(function(){
-      var p = document.getElementById('zp-panel');
+      var sel = document.getElementById('zp-sc-layer');
       return {
-        open: p.style.display,
-        lab: p.querySelector('.zp-scope[title]') && Array.from(p.querySelectorAll('.zp-scope')).map(function(s){return s.textContent;}).join('|'),
-        topCur: document.getElementById('zp-layer-top')?.classList.contains('cur'),
-        normCur: document.getElementById('zp-layer-normal')?.classList.contains('cur'),
-        topText: document.getElementById('zp-layer-top')?.textContent,
-        normText: document.getElementById('zp-layer-normal')?.textContent
+        present: !!sel,
+        val: sel && sel.value,
+        topText: sel && sel.options[0] && sel.options[0].textContent,
+        normText: sel && sel.options[1] && sel.options[1].textContent,
+        cardHasLab: document.getElementById('zprism-settings-card').textContent.includes('layer')
       };
     })()`)).value;
     ok(
-      row.open === 'grid' && row.lab.includes('layer') && row.topCur && !row.normCur &&
-      row.topText === 'top' && row.normText === 'normal',
-      'settings panel renders the LAYER row (layer: top|normal) with top active',
+      row.present && row.val === 'top' && row.topText === 'top' && row.normText === 'normal' && row.cardHasLab,
+      'settings card renders the LAYER row (layer select: top|normal) with top active',
       row,
     );
 
-    await ev('document.getElementById("zp-layer-normal").click()');
+    await ev(fireSelect('zp-sc-layer', 'normal'));
     const s = (await ev(SNAP)).value;
     ok(
       s.attr === 'normal' && s.api === 'normal' && s.ls === 'normal' &&
@@ -185,11 +218,8 @@ try {
       'normal mode: root attr set, LS kept, ambient trio demoted to 42/41/40 (order HUD>vial>trigger)',
       s,
     );
-    const cur = (await ev(`({
-      topCur: document.getElementById('zp-layer-top')?.classList.contains('cur'),
-      normCur: document.getElementById('zp-layer-normal')?.classList.contains('cur')
-    })`)).value;
-    ok(!cur.topCur && cur.normCur, 'panel pills follow the switch (normal .cur, top cleared)', cur);
+    const cur = (await ev(`document.getElementById('zp-sc-layer').value`)).value;
+    ok(cur === 'normal', 'card layer select follows the switch (normal selected)', cur);
   }
 
   // 4. Summoned surfaces unaffected by the demotion
@@ -236,28 +266,13 @@ try {
     })()`)).value;
     ok(popHit === 'pop', 'normal mode: summoned vial pop still floats above the host overlay', popHit);
 
-    // floating settings panel opened from popover ⚙ sits above both overlay & popover while HUD stays demoted at 42
+    // the settings card rides inside the host settings page flow (no float
+    // layer of its own); the popover gear jump must still reach it in normal
+    // mode — card already mounted above, so the gear flow should reveal it
     await ev('document.getElementById("zp-vc-gear").click()');
-    const floatHit = (await ev(`(function(){
-      var hud = document.getElementById('zprism-hud');
-      var panel = document.getElementById('zp-panel');
-      var hr = hud.getBoundingClientRect();
-      var pr = panel.getBoundingClientRect();
-      var hudEl = document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2);
-      var panelEl = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
-      return {
-        hudZ: Number(getComputedStyle(hud).zIndex),
-        panelZ: Number(getComputedStyle(panel).zIndex),
-        hudCovered: !!(hudEl && !hudEl.closest('#zprism-hud')),
-        panelHit: !!(panelEl && panel.contains(panelEl))
-      };
-    })()`)).value;
-    ok(
-      floatHit.hudZ === 42 && floatHit.hudCovered &&
-      floatHit.panelZ === 2147483647 && floatHit.panelHit,
-      'normal mode: floating popover settings panel paints above host overlay & popover while HUD stays demoted at 42',
-      floatHit,
-    );
+    await sleep(200);
+    const jumpOk = (await ev(`!!document.getElementById('zprism-settings-card')`)).value;
+    ok(jumpOk === true, 'normal mode: popover gear jump keeps the settings card mounted (float panel retired)', jumpOk);
     await ev('window.__zprism.vial.close()');
 
     // pebble (hidden HUD) follows the same demotion — one element, one tier
@@ -289,26 +304,26 @@ try {
     );
   }
 
-  // 7. ZH localization of the LAYER row
+  // 7. ZH localization of the LAYER row in the settings card
   {
     await ev('window.__zprism.setLang("zh")');
+    await ev('window.__zprism.settings.refresh()'); // tick sync would also rebuild (≤900ms)
     const zh = (await ev(`(function(){
-      var p = document.getElementById('zp-panel');
-      if (p.style.display === 'none') document.getElementById('zp-gear').click();
+      var sel = document.getElementById('zp-sc-layer');
       return {
-        topText: document.getElementById('zp-layer-top')?.textContent,
-        normText: document.getElementById('zp-layer-normal')?.textContent,
-        hasLab: p.textContent.includes('层级'),
-        topTitle: document.getElementById('zp-layer-normal')?.title
+        topText: sel && sel.options[0] && sel.options[0].textContent,
+        normText: sel && sel.options[1] && sel.options[1].textContent,
+        hasLab: document.getElementById('zprism-settings-card').textContent.includes('层级'),
+        descHasHostWord: document.getElementById('zprism-settings-card').textContent.includes('宿主')
       };
     })()`)).value;
     ok(
-      zh.topText === '置顶' && zh.normText === '普通' && zh.hasLab &&
-      (zh.topTitle || '').includes('宿主弹窗'),
-      'ZH mode localizes the LAYER row (层级: 置顶|普通 + tooltips)',
+      zh.topText === '置顶' && zh.normText === '普通' && zh.hasLab && zh.descHasHostWord,
+      'ZH mode rebuilds the card and localizes the LAYER row (层级: 置顶|普通 + 描述)',
       zh,
     );
     await ev('window.__zprism.setLang("en")');
+    await ev('window.__zprism.settings.refresh()');
   }
 
   // 8. Persistence across reload (localStorage -> fresh boot)
@@ -324,9 +339,12 @@ try {
       'normal preference persists across reload and re-demotes the ambient trio',
       s,
     );
-    await ev('document.getElementById("zp-gear").click()');
-    const cur = (await ev(`document.getElementById('zp-layer-normal').classList.contains('cur')`)).value;
-    ok(cur === true, 'panel pills reflect the persisted mode after a fresh boot', cur);
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    await ev(fireSelect('zp-sc-layer', 'top'));
+    const cur = (await ev(`document.getElementById('zp-sc-layer').value`)).value;
+    ok(cur === 'top', 'card layer select reflects the persisted switch to top', cur);
+    await ev(SETTINGS_FIXTURE_OFF);
   }
 
   // 9. Boot-time top restore: switching back to top survives a fresh mount too

@@ -185,28 +185,72 @@ try {
     );
   }
 
-  // 2. Settings panel: theme [data-scope] compatibility + quota mode switch to count-down (remaining)
+  // 2. Native settings page card: fixture mounts the host settings-page DOM,
+  //    card attaches at the appearance wrap tail, controls drive real setters
+  const SETTINGS_FIXTURE = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-settings-page';
+    pg.setAttribute('data-testid', 'settings-page');
+    pg.innerHTML =
+      '<aside><nav>' +
+      '<button data-testid="settings-section-nav-general">General</button>' +
+      '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+      '</nav></aside>' +
+      '<section><main><div class="mx-auto">' +
+      '<div data-slot="card">host appearance card</div>' +
+      '</div></main></section>';
+    document.body.appendChild(pg);
+    return 'fixture-on';
+  })()`;
+  const SETTINGS_FIXTURE_OFF = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    ['zprism-settings-card', 'zprism-settings-style'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    return 'fixture-off';
+  })()`;
+  const fireSelect = (id, v) => `(function(){
+    var sel = document.getElementById('${id}');
+    if (!sel) return 'no-select';
+    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, '${v}');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return sel.value;
+  })()`;
   {
-    await ev('document.getElementById("zp-gear").click()');
-    const panelInfo = (await ev(`(function(){
-      var a = window.__zprism;
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    const mounted = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      if (!card) return { present: false };
       return {
-        open: document.getElementById('zp-panel').style.display,
-        scopeBtns: document.querySelectorAll('#zp-panel .zp-th[data-scope]').length,
-        expectScopeBtns: 2 * (a.themes.length + 1),
-        usedCur: document.getElementById('zp-qm-used')?.classList.contains('cur'),
-        enCur: document.getElementById('zp-lang-en')?.classList.contains('cur')
+        present: true,
+        inWrap: !!card.closest('#fixture-settings-page main > div'),
+        hostCardBefore: !!card.previousElementSibling,
+        scopeDarkOpts: document.querySelectorAll('#zp-sc-th-dark option').length,
+        expectScopeOpts: window.__zprism.themes.length + 1,
+        scopeDarkVal: document.getElementById('zp-sc-th-dark').value,
+        quotaVal: document.getElementById('zp-sc-quota').value,
+        langVal: document.getElementById('zp-sc-lang').value,
+        folded: card.classList.contains('zp-sc-folded'),
+        styleAttached: !!document.getElementById('zprism-settings-style')
       };
     })()`)).value;
     ok(
-      panelInfo.open === 'grid' && panelInfo.scopeBtns === panelInfo.expectScopeBtns &&
-      panelInfo.usedCur && panelInfo.enCur,
-      'settings panel opens with intact [data-scope] button count and active pills',
-      panelInfo,
+      mounted.present && mounted.inWrap && mounted.hostCardBefore &&
+      mounted.scopeDarkOpts === mounted.expectScopeOpts &&
+      mounted.scopeDarkVal === 'prism' && mounted.quotaVal === 'used' && mounted.langVal === 'en' &&
+      !mounted.folded && mounted.styleAttached,
+      'settings card mounts at the appearance wrap tail with synced theme/quota/lang controls (default unfolded)',
+      mounted,
     );
 
-    // Click count-down button (#zp-qm-rem)
-    await ev('document.getElementById("zp-qm-rem").click()');
+    // Switch count-down via the card select; HUD rows must re-render live
+    const selVal = (await ev(fireSelect('zp-sc-quota', 'remaining'))).value;
     const rem = (await ev(`(function(){
       var qRow = function(k){
         var el = document.querySelector('#zp-body [data-zp-quota-kind="' + k + '"]');
@@ -219,29 +263,54 @@ try {
       return {
         api: window.__zprism.getQuotaMode(),
         ls: localStorage.getItem('__zprism-quota-mode'),
-        remCur: document.getElementById('zp-qm-rem')?.classList.contains('cur'),
-        usedCur: document.getElementById('zp-qm-used')?.classList.contains('cur'),
+        cardVal: document.getElementById('zp-sc-quota').value,
         r5h: qRow('5h'),
         rwk: qRow('week'),
         rmcp: qRow('mcp')
       };
     })()`)).value;
     ok(
-      rem.api === 'remaining' && rem.ls === 'remaining' && rem.remCur && !rem.usedCur &&
+      selVal === 'remaining' && rem.api === 'remaining' && rem.ls === 'remaining' && rem.cardVal === 'remaining' &&
       rem.r5h?.val === '15% · 300/2.0K' && rem.r5h?.bar === '15%' &&
       rem.rwk?.val === '21% · 2.1K/10.0K' && rem.rwk?.bar === '21%' &&
       rem.rmcp?.val === '100% · 1.0K/1.0K' && rem.rmcp?.bar === '100%',
-      'count-down mode renders remaining % + left/limit and drains progress bars (15%, 21%, 100%)',
+      'card quota select drives count-down mode: LS + HUD rows re-render live (15%, 21%, 100%)',
       rem,
     );
 
-    // Clicking a theme button must NOT clobber .cur on quota/lang buttons
-    await ev('document.querySelector(\'#zp-panel .zp-th[data-scope="dark"][data-th="forest"]\').click()');
-    const stillCur = (await ev(`({
-      remCur: document.getElementById('zp-qm-rem')?.classList.contains('cur'),
-      enCur: document.getElementById('zp-lang-en')?.classList.contains('cur')
+    // Dark-scope theme change must apply the scope without clobbering other controls
+    const themeSet = (await ev(fireSelect('zp-sc-th-dark', 'forest'))).value;
+    const th = (await ev(`({
+      scopes: window.__zprism.getScopes(),
+      rootAttr: document.documentElement.getAttribute('data-zprism-theme'),
+      quotaVal: document.getElementById('zp-sc-quota').value,
+      langVal: document.getElementById('zp-sc-lang').value
     })`)).value;
-    ok(stillCur.remCur && stillCur.enCur, 'theme click preserves .cur highlight on quota and language buttons', stillCur);
+    ok(
+      themeSet === 'forest' && th.scopes.dark === 'forest' &&
+      th.quotaVal === 'remaining' && th.langVal === 'en',
+      'dark scope select applies the theme and leaves quota/lang controls untouched',
+      th,
+    );
+
+    // Fold: header click collapses + persists; refresh() must not fight it
+    await ev(`document.querySelector('#zprism-settings-card .zp-sc-head').click()`);
+    const folded = (await ev(`({
+      folded: document.getElementById('zprism-settings-card').classList.contains('zp-sc-folded'),
+      ls: localStorage.getItem('__zprism-settings-open'),
+      afterRefresh: (function(){ window.__zprism.settings.refresh(); return document.getElementById('zprism-settings-card').classList.contains('zp-sc-folded'); })()
+    })`)).value;
+    ok(folded.folded && folded.ls === '0' && folded.afterRefresh, 'card fold persists to LS and survives a refresh sync', folded);
+    await ev(`localStorage.removeItem('__zprism-settings-open')`);
+
+    // Unmount symmetry: fixture teardown removes card + style
+    await ev(SETTINGS_FIXTURE_OFF);
+    const gone = (await ev(`({
+      card: !!document.getElementById('zprism-settings-card'),
+      style: !!document.getElementById('zprism-settings-style'),
+      fixture: !!document.getElementById('fixture-settings-page')
+    })`)).value;
+    ok(!gone.card && !gone.style && !gone.fixture, 'fixture teardown removes card, style, and fixture cleanly', gone);
   }
 
   // 3. Edge cases in count-down mode: over-limit clamps to 0%, zero-limit avoids bogus %
@@ -269,29 +338,29 @@ try {
     await ev(`window.__zprism.setData(${JSON.stringify(SAMPLE_DATA)})`);
   }
 
-  // 4. Open vial popover, then click ZH button in open settings panel -> BOTH HUD + panel + vial pop live-update!
+  // 4. Open vial popover, then switch ZH via the settings card -> HUD + card + vial pop live-update!
   {
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
     await ev('document.getElementById("zp-vd-ring").click()');
     await sleep(80);
-    // Re-open settings panel (clicking dock closed nothing in hud, but pointerdown outside hud closed panel)
-    await ev('if (document.getElementById("zp-panel").style.display === "none") document.getElementById("zp-gear").click()');
-    // Open vial pop directly so both panel and vial pop are visible simultaneously
+    // Open vial pop directly so both card and vial pop are visible simultaneously
     await ev('document.getElementById("zprism-vial-pop").style.display = "block"; window.__zprism.setLang("en");');
     const beforePop = (await ev('document.getElementById("zprism-vial-pop").textContent')).value;
     ok(beforePop.includes('Context window') && beforePop.includes('CTX') && beforePop.includes('official usage console ↗'), 'vial popover renders English in EN mode', beforePop);
 
-    await ev('document.getElementById("zp-lang-zh").click()');
+    await ev(fireSelect('zp-sc-lang', 'zh'));
     const zh = (await ev(`(function(){
       var pop = document.getElementById('zprism-vial-pop');
       var hud = document.getElementById('zprism-hud');
-      var panel = document.getElementById('zp-panel');
+      var card = document.getElementById('zprism-settings-card');
+      var engSel = document.getElementById('zp-sc-eng');
       return {
         lang: window.__zprism.getLang(),
         ls: localStorage.getItem('__zprism-lang'),
-        panelOpen: panel.style.display,
-        panelText: panel.textContent,
-        maxBtnH: Math.max.apply(null, Array.from(panel.querySelectorAll('.zp-th')).map(function (b) { return Math.round(b.getBoundingClientRect().height); })),
-        engText: document.getElementById('zp-th-eng')?.textContent,
+        cardText: card ? card.textContent : '',
+        cardLang: card ? card._zpLang : null,
+        engLabel: engSel && engSel.selectedOptions[0] ? engSel.selectedOptions[0].textContent : null,
         gearTitle: document.getElementById('zp-gear')?.title,
         hudText: document.getElementById('zp-body')?.textContent,
         pillWkTitle: document.getElementById('zp-reset-week')?.title,
@@ -302,16 +371,16 @@ try {
     })()`)).value;
 
     ok(
-      zh.lang === 'zh' && zh.ls === 'zh' && zh.panelOpen === 'grid' &&
-      zh.gearTitle === '设置' && zh.maxBtnH > 0 && zh.maxBtnH <= 26 &&
-      zh.panelText.includes('深色') && zh.panelText.includes('浅色') &&
-      zh.panelText.includes('原生') && zh.panelText.includes('棱镜') &&
-      zh.panelText.includes('森林') && zh.panelText.includes('余烬') &&
-      zh.engText === '机翻' &&
-      zh.panelText.includes('正计') && zh.panelText.includes('倒计') &&
-      zh.panelText.includes('语言') && zh.panelText.includes('隐藏面板'),
-      'clicking 中文 keeps settings panel open, single-line buttons, and fully localizes panel + HUD header',
-      { lang: zh.lang, panelOpen: zh.panelOpen, maxBtnH: zh.maxBtnH, engText: zh.engText, gearTitle: zh.gearTitle },
+      zh.lang === 'zh' && zh.ls === 'zh' && zh.cardLang === 'zh' &&
+      zh.gearTitle === '设置' &&
+      zh.cardText.includes('深色') && zh.cardText.includes('浅色') &&
+      zh.cardText.includes('原生') && zh.cardText.includes('棱镜') &&
+      zh.cardText.includes('森林') && zh.cardText.includes('余烬') &&
+      zh.engLabel === '机翻' &&
+      zh.cardText.includes('正计') && zh.cardText.includes('倒计') &&
+      zh.cardText.includes('语言') && zh.cardText.includes('隐藏面板'),
+      'switching 中文 via the card rebuilds its labels and fully localizes card + HUD header',
+      { lang: zh.lang, cardLang: zh.cardLang, engLabel: zh.engLabel, gearTitle: zh.gearTitle },
     );
 
     // Simulate a legacy v0.11.1 unguarded timer overwriting #zp-age with English "sync 23s ago"
@@ -342,6 +411,7 @@ try {
       'ZH mode live-updates open vial popover and dock tooltip completely',
       { ringTitle: zh.ringTitle, popText: zh.popText, dotTitle: zh.dotTitle },
     );
+    await ev(SETTINGS_FIXTURE_OFF);
   }
 
   // 5. Empty draft & compacted vial states in ZH and EN
@@ -461,90 +531,42 @@ try {
       shown,
     );
 
-    // Tier-C: while HUD is pebbled, popover ⚙ floats the settings panel cleanly ABOVE the popover
-    await ev('window.__zprism.hide(); window.__zprism.vial.open(); document.getElementById("zp-vc-gear").click();');
-    const floatSet = (await ev(`(function(){
-      var hud = document.getElementById('zprism-hud');
-      var pop = document.getElementById('zprism-vial-pop');
-      var panel = document.getElementById('zp-panel');
-      var cs = getComputedStyle(panel);
-      var pr = panel.getBoundingClientRect();
-      var popR = pop.getBoundingClientRect();
-      var qm = panel.querySelector('#zp-qm-used');
-      var qmr = qm.getBoundingClientRect();
-      var centerHit = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
-      var btnHit = document.elementFromPoint(qmr.left + qmr.width / 2, qmr.top + qmr.height / 2);
-      var overlapsPop = pr.left < popR.right && pr.right > popR.left && pr.top < popR.bottom && pr.bottom > popR.top;
-      return {
-        hudHidden: hud.classList.contains('zp-hidden'),
-        hudFloat: hud.classList.contains('zp-panel-float'),
-        hudBlur: getComputedStyle(hud).backdropFilter !== 'none',
-        panelFloat: panel.classList.contains('zp-panel-float'),
-        panelParentIsRoot: panel.parentNode === document.documentElement,
-        panelDisplay: cs.display,
-        panelPos: cs.position,
-        panelOpacity: Number(cs.opacity),
-        rectW: Math.round(pr.width),
-        overlapsPop: overlapsPop,
-        centerHitPanel: !!(centerHit && panel.contains(centerHit)),
-        btnHitSelf: btnHit === qm
-      };
-    })()`)).value;
+    // Gear jump flow: while HUD is pebbled, HUD ⚙ steers to the host settings
+    // page (fixture) and mounts + expands + flashes the PRISM card. The float
+    // panel is retired: #zp-panel must never come back.
+    await ev('window.__zprism.hide(); window.__zprism.vial.open();');
+    await ev(SETTINGS_FIXTURE);
+    await ev(`localStorage.setItem('__zprism-settings-open', '0')`); // start folded
+    const openRet = (await ev('window.__zprism.settings.open()')).value;
+    let jump = null;
+    await waitFor(async () => {
+      jump = (await ev(`(function(){
+        var card = document.getElementById('zprism-settings-card');
+        return {
+          panelGone: !document.getElementById('zp-panel'),
+          cardMounted: !!card,
+          cardInFixture: !!(card && card.closest('#fixture-settings-page main > div')),
+          unfolded: !!(card && !card.classList.contains('zp-sc-folded')),
+          lsRestored: localStorage.getItem('__zprism-settings-open'),
+          flash: !!(card && card.classList.contains('zp-sc-flash')),
+          hudStillPebbled: document.getElementById('zprism-hud').classList.contains('zp-hidden')
+        };
+      })()`)).value;
+      return jump.unfolded && jump.flash;
+    }, 3000, 100);
     ok(
-      floatSet.hudHidden && !floatSet.hudFloat && floatSet.hudBlur &&
-      floatSet.panelFloat && floatSet.panelParentIsRoot &&
-      floatSet.panelDisplay === 'grid' && floatSet.panelPos === 'fixed' &&
-      floatSet.panelOpacity === 1 && floatSet.rectW > 120 &&
-      floatSet.overlapsPop && floatSet.centerHitPanel && floatSet.btnHitSelf,
-      'tier-C popover gear portals floating settings panel visibly above overlapping popover without disturbing pebble HUD',
-      floatSet,
+      openRet === 'ok' && jump && jump.panelGone &&
+      jump.cardMounted && jump.cardInFixture && jump.unfolded &&
+      jump.lsRestored === '1' && jump.hudStillPebbled,
+      'HUD gear opens the native settings flow: card mounts in the appearance wrap, unfolds (LS restored) and flashes while HUD stays pebbled',
+      { openRet, jump },
     );
-    // Clicking a setting button inside the floated panel works and keeps panel open above popover
-    const floatClick = (await ev(`(function(){
-      var panel = document.getElementById('zp-panel');
-      var qm = panel.querySelector('#zp-qm-used');
-      var r = qm.getBoundingClientRect();
-      var opts = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0,
-        clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-      qm.dispatchEvent(new PointerEvent('pointerdown', opts));
-      qm.dispatchEvent(new PointerEvent('pointerup', opts));
-      qm.click();
-      var pr = panel.getBoundingClientRect();
-      var hit = document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2);
-      return {
-        qmode: window.__zprism.getQuotaMode(),
-        panelOpen: panel.style.display === 'grid',
-        stillOnTop: !!(hit && panel.contains(hit))
-      };
-    })()`)).value;
-    ok(
-      floatClick.qmode === 'used' && floatClick.panelOpen && floatClick.stillOnTop,
-      'clicking controls inside floating settings panel updates state and stays above popover',
-      floatClick,
-    );
+    // With neither the settings page nor the host entry button present the
+    // gear degrades gracefully
+    await ev(SETTINGS_FIXTURE_OFF);
+    const noEntry = (await ev('window.__zprism.settings.open()')).value;
+    ok(noEntry === 'no-entry', 'gear jump without settings page or entry button reports no-entry instead of throwing', noEntry);
     await ev('window.__zprism.setQuotaMode("remaining")');
-    // Second gear click closes and docks panel back into HUD; closing popover also closes floating panel
-    const dockCheck = (await ev(`(function(){
-      var hud = document.getElementById('zprism-hud');
-      var panel = document.getElementById('zp-panel');
-      document.getElementById('zp-vc-gear').click();
-      var afterToggle = { parentIsHud: panel.parentNode === hud, display: panel.style.display, floatCls: panel.classList.contains('zp-panel-float') };
-      document.getElementById('zp-vc-gear').click();
-      var reopened = panel.style.display === 'grid' && panel.parentNode === document.documentElement;
-      window.__zprism.vial.close();
-      return {
-        afterToggle: afterToggle,
-        reopened: reopened,
-        afterPopClose: { parentIsHud: panel.parentNode === hud, display: panel.style.display, floatCls: panel.classList.contains('zp-panel-float') }
-      };
-    })()`)).value;
-    ok(
-      dockCheck.afterToggle.parentIsHud && dockCheck.afterToggle.display === 'none' && !dockCheck.afterToggle.floatCls &&
-      dockCheck.reopened &&
-      dockCheck.afterPopClose.parentIsHud && dockCheck.afterPopClose.display === 'none' && !dockCheck.afterPopClose.floatCls,
-      'gear toggle and vial.close() cleanly dock and hide the floating settings panel',
-      dockCheck,
-    );
 
     // Boot-time restore: LS='1' survives a fresh boot as the pebble (not display:none).
     // Unmount first — re-evaling the same version would short-circuit at touch().

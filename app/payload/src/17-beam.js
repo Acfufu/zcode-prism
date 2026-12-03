@@ -486,13 +486,7 @@
     if (!next) return beamMode;
     beamMode = next;
     try { localStorage.setItem(LS_BEAM_KEY, beamMode); } catch (e) {}
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.style.display !== 'none') {
-      panel.querySelectorAll('.zp-th[data-beam]').forEach(function (b) {
-        if (b.getAttribute('data-beam') === beamMode) b.classList.add('cur');
-        else b.classList.remove('cur');
-      });
-    }
+    if (typeof spSync === 'function') spSync(); // settings-page card follows
     beamSync(true);
     return beamMode;
   }

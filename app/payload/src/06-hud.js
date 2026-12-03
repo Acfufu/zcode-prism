@@ -1,172 +1,8 @@
 
-  function themeButtons() {
-    var rows = [];
-    ['dark', 'light'].forEach(function (sc) {
-      var scLabel = sc === 'dark' ? uiT('scopeDark') : uiT('scopeLight');
-      rows.push('<div class="zp-scoperow"><span class="zp-scope">' + scLabel + '</span>');
-      var names = ['none'].concat(__zpApi.themes);
-      for (var i = 0; i < names.length; i++) {
-        var t = names[i];
-        var label = t === 'none'
-          ? uiT('themeStock')
-          : (uiLang === 'zh' && THEMES[t].zhLabel ? THEMES[t].zhLabel : THEMES[t].label.toLowerCase());
-        rows.push('<button class="zp-th" data-scope="' + sc + '" data-th="' + t + '">' +
-          label + '</button>');
-      }
-      rows.push('</div>');
-    });
-    return rows.join('');
-  }
-
-  function renderPanel() {
-    var panel = document.getElementById('zp-panel');
-    if (!panel) return;
-    panel.innerHTML = themeButtons() +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('foldTitle') + '">' + uiT('foldLabel') + '</span>' +
-      '<button class="zp-th" id="zp-fmin-dec" title="' + uiT('foldDecTitle') + '">−</button>' +
-      '<span class="zp-fminval" id="zp-fmin-val">' + wbFoldMin + 'px</span>' +
-      '<button class="zp-th" id="zp-fmin-inc" title="' + uiT('foldIncTitle') + '">+</button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('quotaTitle') + '">' + uiT('quotaLabel') + '</span>' +
-      '<button class="zp-th' + (quotaMode === 'used' ? ' cur' : '') + '" id="zp-qm-used" data-qmode="used" title="' + uiT('quotaUsedTitle') + '">' + uiT('quotaUsed') + '</button>' +
-      '<button class="zp-th' + (quotaMode === 'remaining' ? ' cur' : '') + '" id="zp-qm-rem" data-qmode="remaining" title="' + uiT('quotaRemTitle') + '">' + uiT('quotaRem') + '</button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('layerTitle') + '">' + uiT('layerLabel') + '</span>' +
-      '<button class="zp-th' + (layerMode === 'top' ? ' cur' : '') + '" id="zp-layer-top" data-layer="top" title="' + uiT('layerTopTitle') + '">' + uiT('layerTop') + '</button>' +
-      '<button class="zp-th' + (layerMode === 'normal' ? ' cur' : '') + '" id="zp-layer-normal" data-layer="normal" title="' + uiT('layerNormalTitle') + '">' + uiT('layerNormal') + '</button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('langTitle') + '">' + uiT('langLabel') + '</span>' +
-      '<button class="zp-th' + (uiLang === 'en' ? ' cur' : '') + '" id="zp-lang-en" data-lang="en">EN</button>' +
-      '<button class="zp-th' + (uiLang === 'zh' ? ' cur' : '') + '" id="zp-lang-zh" data-lang="zh">中文</button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('subTitle') + '">' + uiT('subLabel') + '</span>' +
-      '<button class="zp-th" id="zp-th-mode" title="' + uiT('subModeTitle') + '"></button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('engTitle') + '">' + uiT('engLabel') + '</span>' +
-      '<button class="zp-th" id="zp-th-eng" title="' + uiT('engBtnTitle') + '"></button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('beamTitle') + '">' + uiT('beamLabel') + '</span>' +
-      '<button class="zp-th' + (beamMode === 'off' ? ' cur' : '') + '" id="zp-beam-off" data-beam="off" title="' + uiT('beamOffTitle') + '">' + uiT('beamOff') + '</button>' +
-      '<button class="zp-th' + (beamMode === 'theme' ? ' cur' : '') + '" id="zp-beam-theme" data-beam="theme" title="' + uiT('beamThemeTitle') + '">' + uiT('beamTheme') + '</button>' +
-      '<button class="zp-th' + (beamMode === 'quota' ? ' cur' : '') + '" id="zp-beam-quota" data-beam="quota" title="' + uiT('beamQuotaTitle') + '">' + uiT('beamQuota') + '</button></div>' +
-      '<div class="zp-scoperow"><span class="zp-scope" title="' + uiT('rimTitle') + '">' + uiT('rimLabel') + '</span>' +
-      '<button class="zp-th' + (rimMode === 'off' ? ' cur' : '') + '" id="zp-rim-off" data-rim="off" title="' + uiT('rimOffTitle') + '">' + uiT('rimOff') + '</button>' +
-      '<button class="zp-th' + (rimMode === 'prism' ? ' cur' : '') + '" id="zp-rim-prism" data-rim="prism" title="' + uiT('rimPrismTitle') + '">' + uiT('rimPrism') + '</button>' +
-      '<button class="zp-th' + (rimMode === 'theme' ? ' cur' : '') + '" id="zp-rim-theme" data-rim="theme" title="' + uiT('rimThemeTitle') + '">' + uiT('rimTheme') + '</button></div>' +
-      '<button class="zp-hide" id="zp-hidebtn">' + uiT('hideHud') + '</button>';
-    var kids = panel.querySelectorAll('.zp-th[data-scope]');
-    for (var i = 0; i < kids.length; i++) {
-      var sc = kids[i].getAttribute('data-scope');
-      if (scopes[sc] === kids[i].getAttribute('data-th')) kids[i].classList.add('cur');
-      kids[i].addEventListener('click', function (ev) {
-        var btn = ev.target;
-        setScopeTheme(btn.getAttribute('data-scope'), btn.getAttribute('data-th'));
-        panel.querySelectorAll('.zp-th[data-scope]').forEach(function (b) { b.classList.remove('cur'); });
-        panel.querySelectorAll('.zp-th[data-scope]').forEach(function (b) {
-          if (scopes[b.getAttribute('data-scope')] === b.getAttribute('data-th')) b.classList.add('cur');
-        });
-      });
-    }
-    panel.querySelectorAll('.zp-th[data-qmode]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        setQuotaMode(b.getAttribute('data-qmode'));
-      });
-    });
-    panel.querySelectorAll('.zp-th[data-layer]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        setLayerMode(b.getAttribute('data-layer'));
-      });
-    });
-    panel.querySelectorAll('.zp-th[data-lang]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        setUiLang(b.getAttribute('data-lang'));
-      });
-    });
-    panel.querySelector('#zp-hidebtn').addEventListener('click', function () {
-      window.__zprism.hide();
-    });
-    var fminShow = function () {
-      var el = panel.querySelector('#zp-fmin-val');
-      if (el) el.textContent = wbFoldMin + 'px';
-    };
-    panel.querySelector('#zp-fmin-dec').addEventListener('click', function () {
-      wbSetFoldMin(wbFoldMin - 60); fminShow();
-    });
-    panel.querySelector('#zp-fmin-inc').addEventListener('click', function () {
-      wbSetFoldMin(wbFoldMin + 60); fminShow();
-    });
-    thSettingsSync();
-    panel.querySelector('#zp-th-mode').addEventListener('click', function () {
-      thCycleMode(); thSettingsSync();
-    });
-    panel.querySelector('#zp-th-eng').addEventListener('click', function () {
-      thCycleEngine(); thSettingsSync();
-    });
-    panel.querySelectorAll('.zp-th[data-beam]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (typeof zpSetBeamMode === 'function') zpSetBeamMode(b.getAttribute('data-beam'));
-      });
-    });
-    panel.querySelectorAll('.zp-th[data-rim]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (typeof zpSetRimMode === 'function') zpSetRimMode(b.getAttribute('data-rim'));
-      });
-    });
-  }
-
-  var zpFloatAnchor = null;
-
-  function zpDockPanel(keepOpen) {
-    var hud = document.getElementById('zprism-hud');
-    var panel = document.getElementById('zp-panel');
-    zpFloatAnchor = null;
-    if (hud) hud.classList.remove('zp-panel-float');
-    if (panel) {
-      panel.classList.remove('zp-panel-float');
-      panel.style.top = '';
-      panel.style.left = '';
-      panel.style.right = '';
-      panel.style.bottom = '';
-      if (hud && panel.parentNode !== hud) hud.appendChild(panel);
-      if (!keepOpen) panel.style.display = 'none';
-    }
-  }
-
-  function zpPlaceFloatPanel(anchorEl) {
-    var panel = document.getElementById('zp-panel');
-    if (!panel || !panel.classList.contains('zp-panel-float') || panel.style.display === 'none') return;
-    var target = anchorEl || zpFloatAnchor;
-    var pw = panel.offsetWidth || 220;
-    var ph = panel.offsetHeight || 220;
-    var vw = window.innerWidth || 1024;
-    var vh = window.innerHeight || 768;
-    var left = vw - pw - 16;
-    var top = 48;
-    if (target && target.isConnected && target.getBoundingClientRect) {
-      var r = target.getBoundingClientRect();
-      if (r.width > 0 || r.height > 0) {
-        left = r.right - pw;
-        top = r.bottom + 8;
-        if (top + ph > vh - 8) top = r.top - ph - 8;
-      }
-    }
-    panel.style.left = Math.round(Math.max(8, Math.min(left, vw - pw - 8))) + 'px';
-    panel.style.top = Math.round(Math.max(8, Math.min(top, vh - ph - 8))) + 'px';
-  }
-
-  function zpFloatPanelNear(anchorEl) {
-    var hud = document.getElementById('zprism-hud');
-    var panel = document.getElementById('zp-panel');
-    if (!hud || !panel) return;
-    if (panel.classList.contains('zp-panel-float') && panel.style.display !== 'none') {
-      zpDockPanel();
-      return;
-    }
-    zpFloatAnchor = anchorEl || null;
-    renderPanel();
-    panel.classList.add('zp-panel-float');
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-    panel.style.display = 'grid';
-    if (panel.parentNode !== document.documentElement || document.documentElement.lastElementChild !== panel) {
-      document.documentElement.appendChild(panel);
-    }
-    zpPlaceFloatPanel(zpFloatAnchor);
-  }
+  /* settings UI moved into the host's native settings page (19b-settings-page):
+   * renderPanel/zpDockPanel/zpPlaceFloatPanel/zpFloatPanelNear and the
+   * #zp-panel float machinery are retired; #zp-gear and the vial-popover gear
+   * now jump to Settings → Appearance → the PRISM card via spOpenNative(). */
 
   function renderHudChrome() {
     var hud = document.getElementById('zprism-hud');
@@ -176,11 +12,6 @@
     if (gear) gear.title = uiT('settingsTitle');
     var tog = hud.querySelector('#zp-toggle');
     if (tog) tog.title = hud.classList.contains('zp-collapsed') ? uiT('expandTitle') : uiT('collapseTitle');
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.style.display !== 'none') {
-      renderPanel();
-      if (panel.classList.contains('zp-panel-float')) zpPlaceFloatPanel();
-    }
   }
 
   function setUiLang(lang) {
@@ -211,13 +42,7 @@
     if (!next) return quotaMode;
     quotaMode = next;
     try { localStorage.setItem(LS_QUOTA_MODE_KEY, quotaMode); } catch (e) {}
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.style.display !== 'none') {
-      panel.querySelectorAll('.zp-th[data-qmode]').forEach(function (b) {
-        if (b.getAttribute('data-qmode') === quotaMode) b.classList.add('cur');
-        else b.classList.remove('cur');
-      });
-    }
+    if (typeof spSync === 'function') spSync(); // settings-page card follows
     if (__zpApi && __zpApi.data) renderBody(__zpApi.data);
     vialRefreshOpenPop();
     return quotaMode;
@@ -239,13 +64,7 @@
     layerMode = next;
     try { localStorage.setItem(LS_LAYER_KEY, layerMode); } catch (e) {}
     applyLayerMode();
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.style.display !== 'none') {
-      panel.querySelectorAll('.zp-th[data-layer]').forEach(function (b) {
-        if (b.getAttribute('data-layer') === layerMode) b.classList.add('cur');
-        else b.classList.remove('cur');
-      });
-    }
+    if (typeof spSync === 'function') spSync(); // settings-page card follows
     return layerMode;
   }
 
@@ -259,8 +78,7 @@
       '<span class="zp-gem">◆</span><span class="zp-brand">PRISM</span><span class="zp-dot" id="zp-dot"></span>' +
       '<span class="zp-actions"><span class="zp-btn" id="zp-gear" title="' + uiT('settingsTitle') + '">⚙</span>' +
       '<span class="zp-btn zp-toggle" id="zp-toggle" title="' + uiT('collapseTitle') + '">–</span></span></div>' +
-      '<div class="zp-body" id="zp-body"><div class="zp-wait">' + uiT('waitData') + '</div></div>' +
-      '<div class="zp-panel" id="zp-panel" style="display:none"></div>';
+      '<div class="zp-body" id="zp-body"><div class="zp-wait">' + uiT('waitData') + '</div></div>';
     var style = document.createElement('style');
     style.id = 'zprism-hud-style';
     style.textContent =
@@ -327,24 +145,6 @@
       '#zprism-hud .zp-eff:hover .zp-eff-val{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}' +
       '#zprism-hud .zp-eff-val{font-weight:700}' +
-      '#zp-panel{position:absolute;left:8px;top:26px;min-width:150px;width:max-content;max-width:calc(100vw - 16px);' +
-      'padding:6px 8px;box-sizing:border-box;display:grid;gap:4px;border-radius:8px;' +
-      'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:400;letter-spacing:normal;' +
-      'color:var(--color-foreground,#e5e5e5);pointer-events:auto;user-select:none;-webkit-user-select:none;cursor:default;' +
-      'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
-      'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 24%,transparent);' +
-      'box-shadow:0 8px 24px rgba(0,0,0,.5)}' +
-      '#zp-panel .zp-th{all:unset;cursor:pointer;padding:2px 6px;border-radius:5px;white-space:nowrap;flex:none;' +
-      'font:10px/1.6 ui-monospace,Menlo,monospace;letter-spacing:.04em;color:inherit}' +
-      '#zp-panel .zp-th:hover{background:rgba(255,255,255,.08)}' +
-      '#zp-panel .zp-th.cur{color:var(--color-brand,#2dd4bf)}' +
-      '#zp-panel .zp-scoperow{display:flex;gap:2px;align-items:center;flex-wrap:nowrap}' +
-      '#zp-panel .zp-scope{opacity:.5;font-size:9px;letter-spacing:.08em;min-width:42px;flex:none;white-space:nowrap;text-transform:uppercase}' +
-      '#zp-panel .zp-fminval{font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.75;white-space:nowrap;' +
-      'min-width:44px;text-align:center;font-variant-numeric:tabular-nums}' +
-      '#zp-panel .zp-hide{all:unset;cursor:pointer;padding:2px 0;border-radius:5px;white-space:nowrap;text-align:left;' +
-      'font:10px/1.6 ui-monospace,Menlo,monospace;opacity:.6;color:inherit}' +
-      '#zp-panel .zp-hide:hover{opacity:1;background:rgba(255,255,255,.08)}' +
       /* hidden state: the hud itself shrinks to a gem pebble (◆ + sync dot) —
        * a visible way back that drags like the hud and restores on click. The
        * hint animation plays on every class attach (hide + boot restore) so the
@@ -357,12 +157,8 @@
       'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 86%,transparent);' +
       'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent)}' +
       '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-btn,' +
-      '#zprism-hud.zp-hidden .zp-body,#zprism-hud.zp-hidden .zp-panel{display:none}' +
+      '#zprism-hud.zp-hidden .zp-body{display:none}' +
       '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
-      /* tier-C: floating settings panel opened from the vial popover gear —
-       * portaled onto documentElement so it escapes #zprism-hud's stacking
-       * context and paints above #zprism-vial-pop without mutating the HUD */
-      '#zp-panel.zp-panel-float{position:fixed;z-index:2147483647;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}' +
       '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
@@ -391,7 +187,6 @@
         var r = hud.getBoundingClientRect();
         try { localStorage.setItem(LS_HUD_POS_KEY, JSON.stringify({ l: r.left, t: r.top })); } catch (e) {}
       } else if (hud.classList.contains('zp-hidden')) {
-        zpDockPanel();
         window.__zprism.show(); // pebble click is the way back from hide
       } else {
         hud.classList.toggle('zp-collapsed');
@@ -441,30 +236,12 @@
       if (document.hidden) hideResetTip();
     });
 
-    /* settings panel: per-scope theme pickers, fold, quota mode, language, subtitles + hide */
-    var panel = hud.querySelector('#zp-panel');
+    /* settings: the gear jumps to the host's native settings page (Appearance
+     * section, PRISM card) — the float panel is retired */
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
-      var wasFloat = panel.classList.contains('zp-panel-float');
-      var open = wasFloat || panel.style.display === 'none';
-      zpDockPanel(open);
-      if (open) renderPanel();
-      panel.style.display = open ? 'grid' : 'none';
-      if (open) {
-        // anchor toward the side with room (HUD may sit near either edge)
-        var pw = panel.offsetWidth || 200;
-        var roomRight = window.innerWidth - (hud.offsetLeft + hud.offsetWidth) - pw - 16;
-        if (roomRight < 8) { panel.style.left = 'auto'; panel.style.right = '8px'; }
-        else { panel.style.left = '8px'; panel.style.right = 'auto'; }
-      }
+      if (typeof spOpenNative === 'function') spOpenNative();
     });
-    zpAddListener(document, 'pointerdown', function (e) {
-      if (panel.style.display === 'none') return;
-      if (hud.contains(e.target) || panel.contains(e.target)) return;
-      var vcGear = document.getElementById('zp-vc-gear');
-      if (vcGear && vcGear.contains(e.target)) return;
-      zpDockPanel();
-    }, true);
 
     /* restore position / hidden state */
     try {
@@ -476,7 +253,6 @@
     } catch (e) {}
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
-      zpDockPanel();
       hideResetTip();
     });
     /* "sync Ns ago" & effort-row tickers: started at mount time and cleared on cleanup */

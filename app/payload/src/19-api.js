@@ -294,16 +294,31 @@
      * an invisible state needs a visible way back — the pebble IS the affordance */
     hide: function () {
       hideResetTip();
-      zpDockPanel();
       var hud = document.getElementById('zprism-hud');
       if (hud) hud.classList.add('zp-hidden');
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
+      if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
     },
     show: function () {
       var hud = document.getElementById('zprism-hud');
       if (hud) hud.classList.remove('zp-hidden');
       try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
+      if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
+    },
+    /* native settings page card (19b-settings-page): open the host settings
+     * page steered to the PRISM card, or mount/sync it for tests */
+    settings: {
+      open: function () { return typeof spOpenNative === 'function' ? spOpenNative() : 'missing'; },
+      mount: function () {
+        if (typeof spMountAttempt === 'function') spMountAttempt();
+        return Boolean(document.getElementById('zprism-settings-card'));
+      },
+      present: function () { return Boolean(document.getElementById('zprism-settings-card')); },
+      refresh: function () {
+        if (typeof spSync === 'function') spSync();
+        return Boolean(document.getElementById('zprism-settings-card'));
+      }
     }
   };

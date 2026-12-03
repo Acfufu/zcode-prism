@@ -762,7 +762,7 @@
     });
     refs.gear.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof zpFloatPanelNear === 'function') zpFloatPanelNear(refs.gear);
+      if (typeof spOpenNative === 'function') spOpenNative(); // native settings → PRISM card
     });
     refs.tabQuota.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -831,8 +831,6 @@
       if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.classList.contains('zp-panel-float') && typeof zpDockPanel === 'function') zpDockPanel();
   }
 
   function vialHostCapFallback() {

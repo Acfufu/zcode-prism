@@ -40,7 +40,7 @@ export const MODULES = [
   '03-themes.js', // THEMES palettes, per-scope theme engine, sandbox snapshot
   '04-i18n-format.js', // UI_I18N strings, formatters, reset pill html
   '05-reset-tip.js', // reset-card hover popover (expiry + live countdown)
-  '06-hud.js', // HUD chrome, settings panel, buildHud, renderBody
+  '06-hud.js', // HUD chrome, buildHud, renderBody (float settings panel retired)
   '07-effort.js', // effort row bridging the host thought-slider
   '08-vial.js', // context vial: WebGL2 optical stage + physics
   '08b-vial-pop.js', // tier-C two-column vial popover + big optical stage
@@ -57,6 +57,7 @@ export const MODULES = [
   '17b-rim.js', // ComposerPrismRim (cursor-following prismatic border spotlight)
   '18-work-sync.js', // working-state sync wiring
   '19-api.js', // window.__zprism control API
+  '19b-settings-page.js', // native settings page PRISM card + gear jump flow
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 

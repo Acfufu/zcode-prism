@@ -101,6 +101,40 @@ try {
   await ev(BOOT_SRC);
   await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true);
 
+  // host settings-page fixture for the native settings card (rim row lives here)
+  const SETTINGS_FIXTURE = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-settings-page';
+    pg.setAttribute('data-testid', 'settings-page');
+    pg.innerHTML =
+      '<aside><nav>' +
+      '<button data-testid="settings-section-nav-general">General</button>' +
+      '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+      '</nav></aside>' +
+      '<section><main><div class="mx-auto"><div data-slot="card">host card</div></div></main></section>';
+    document.body.appendChild(pg);
+    return 'fixture-on';
+  })()`;
+  const SETTINGS_FIXTURE_OFF = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    ['zprism-settings-card', 'zprism-settings-style'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    return 'fixture-off';
+  })()`;
+  const fireSelect = (id, v) => `(function(){
+    var sel = document.getElementById('${id}');
+    if (!sel) return 'no-select';
+    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, '${v}');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return sel.value;
+  })()`;
+
   /* ---- 1. Default state & HUD settings row ------------------------------- */
   console.log('1. default state, HUD row & bilingual labels:');
   {
@@ -117,24 +151,32 @@ try {
       st0,
     );
 
-    await ev(`document.getElementById('zp-gear').click()`);
-    const rowEn = (await ev(`({
-      off: !!document.getElementById('zp-rim-off'),
-      prism: !!document.getElementById('zp-rim-prism'),
-      theme: !!document.getElementById('zp-rim-theme'),
-      curPrism: document.getElementById('zp-rim-prism')?.classList.contains('cur'),
-      lab: document.getElementById('zp-rim-prism')?.closest('.zp-scoperow')?.querySelector('.zp-scope')?.textContent
-    })`)).value;
-    ok(rowEn.off && rowEn.prism && rowEn.theme && rowEn.curPrism && rowEn.lab === 'rim', 'HUD gear panel renders rim row (off/prism/theme) with prism active', rowEn);
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    const rowEn = (await ev(`(function(){
+      var sel = document.getElementById('zp-sc-rim');
+      return {
+        present: !!sel,
+        val: sel && sel.value,
+        n: sel ? sel.options.length : 0,
+        lab: document.getElementById('zprism-settings-card').textContent.includes('rim')
+      };
+    })()`)).value;
+    ok(rowEn.present && rowEn.val === 'prism' && rowEn.n === 3 && rowEn.lab, 'settings card renders rim row (off/prism/theme select) with prism active', rowEn);
 
     await ev(`window.__zprism.setLang('zh')`);
-    const rowZh = (await ev(`({
-      lab: document.getElementById('zp-rim-prism')?.closest('.zp-scoperow')?.querySelector('.zp-scope')?.textContent,
-      prismText: document.getElementById('zp-rim-prism')?.textContent
-    })`)).value;
-    ok(rowZh.lab === '边框' && rowZh.prismText === '棱镜', 'ZH i18n renders 边框 / 棱镜', rowZh);
+    await ev('window.__zprism.settings.refresh()');
+    const rowZh = (await ev(`(function(){
+      var sel = document.getElementById('zp-sc-rim');
+      return {
+        lab: document.getElementById('zprism-settings-card').textContent.includes('边框'),
+        prismText: sel && sel.options[1] && sel.options[1].textContent
+      };
+    })()`)).value;
+    ok(rowZh.lab && rowZh.prismText === '棱镜', 'ZH i18n renders 边框 / 棱镜', rowZh);
     await ev(`window.__zprism.setLang('en')`);
-    await ev(`document.getElementById('zp-panel').style.display = 'none'`);
+    await ev('window.__zprism.settings.refresh()');
+    await ev(SETTINGS_FIXTURE_OFF);
   }
 
   /* ---- 2. Target geometry (32px radius) & Canvas 2D pixels --------------- */
@@ -275,9 +317,9 @@ try {
   /* ---- 4. Theme mode tracks --color-brand + light/dark + reload persist -- */
   console.log('4. theme mode (--color-brand), dark/light switch & reload persistence:');
   {
-    await ev(`document.getElementById('zp-gear').click()`);
-    await ev(`document.getElementById('zp-rim-theme').click()`);
-    await ev(`document.getElementById('zp-panel').style.display = 'none'`);
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    await ev(fireSelect('zp-sc-rim', 'theme'));
     await ev(`window.__zprism.setTheme('ember')`);
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 120, bubbles: true }))`);
     await sleep(120);

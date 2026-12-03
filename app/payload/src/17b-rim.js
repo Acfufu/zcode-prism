@@ -499,13 +499,7 @@
     if (!next) return rimMode;
     rimMode = next;
     try { localStorage.setItem(LS_RIM_KEY, rimMode); } catch (e) {}
-    var panel = document.getElementById('zp-panel');
-    if (panel && panel.style.display !== 'none') {
-      panel.querySelectorAll('.zp-th[data-rim]').forEach(function (b) {
-        if (b.getAttribute('data-rim') === rimMode) b.classList.add('cur');
-        else b.classList.remove('cur');
-      });
-    }
+    if (typeof spSync === 'function') spSync(); // settings-page card follows
     if (rimMode === 'off') {
       rimPark(true);
     } else {

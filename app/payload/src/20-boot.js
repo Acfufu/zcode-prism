@@ -34,6 +34,7 @@
     workBuild();
     beamBuild();
     rimBuild();
+    settingsCardBuild(); // native settings page card (upstream-aligned)
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
     // session following (v0.11): seed the focused session, then watch the
     // pane's data-session-id. Attribute-filtered subtree observer — only

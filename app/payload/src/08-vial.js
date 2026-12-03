@@ -373,8 +373,6 @@
         if (pop2.contains(t)) return;
         var dockEl = document.getElementById('zprism-vial-dock');
         if (dockEl && dockEl.contains(t)) return;
-        var panelEl = document.getElementById('zp-panel');
-        if (panelEl && panelEl.style.display !== 'none' && panelEl.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {

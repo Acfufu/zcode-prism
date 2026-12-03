@@ -105,6 +105,40 @@ try {
   await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
   await ev(BOOT_SRC);
 
+  // host settings-page fixture for the native settings card (BEAM row lives here)
+  const SETTINGS_FIXTURE = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    var pg = document.createElement('div');
+    pg.id = 'fixture-settings-page';
+    pg.setAttribute('data-testid', 'settings-page');
+    pg.innerHTML =
+      '<aside><nav>' +
+      '<button data-testid="settings-section-nav-general">General</button>' +
+      '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+      '</nav></aside>' +
+      '<section><main><div class="mx-auto"><div data-slot="card">host card</div></div></main></section>';
+    document.body.appendChild(pg);
+    return 'fixture-on';
+  })()`;
+  const SETTINGS_FIXTURE_OFF = `(function(){
+    var old = document.getElementById('fixture-settings-page');
+    if (old) old.remove();
+    ['zprism-settings-card', 'zprism-settings-style'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    return 'fixture-off';
+  })()`;
+  const fireSelect = (id, v) => `(function(){
+    var sel = document.getElementById('${id}');
+    if (!sel) return 'no-select';
+    var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(sel, '${v}');
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return sel.value;
+  })()`;
+
   /* ---- 2. Draft Guard ---------------------------------------------------- */
   console.log('2. composer draft guard (save / restore / normal clear / TTL):');
   {
@@ -155,17 +189,16 @@ try {
     const defBeam = (await ev(`({ st: window.__zprism.beam.state(), dom: !!document.getElementById('zprism-beam') })`)).value;
     ok(defBeam.st.mode === 'off' && !defBeam.st.active && !defBeam.st.running && !defBeam.dom, 'Beam defaults to OFF with zero DOM/GPU');
 
-    await ev(`document.getElementById('zp-gear').click()`);
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
     const row = (await ev(`(function(){
-      var off = document.getElementById('zp-beam-off');
-      var th = document.getElementById('zp-beam-theme');
-      var q = document.getElementById('zp-beam-quota');
-      return { offCur: off && off.classList.contains('cur'), hasAll: Boolean(off && th && q) };
+      var sel = document.getElementById('zp-sc-beam');
+      return { val: sel && sel.value, hasAll: !!sel && sel.options.length === 3 };
     })()`)).value;
-    ok(row.hasAll && row.offCur, 'HUD gear panel renders 1 BEAM row (off/theme/quota) with off active', row);
+    ok(row.hasAll && row.val === 'off', 'settings card renders 1 BEAM row (off/theme/quota select) with off active', row);
 
-    // Enable theme beam via HUD button while idle → must stay parked (0 GPU)
-    await ev(`document.getElementById('zp-beam-theme').click()`);
+    // Enable theme beam via the card select while idle → must stay parked (0 GPU)
+    await ev(fireSelect('zp-sc-beam', 'theme'));
     await sleep(100);
     const idleSt = (await ev(`window.__zprism.beam.state()`)).value;
     ok(idleSt.mode === 'theme' && !idleSt.active && !idleSt.running && idleSt.draws === 0, 'idle BEAM stays parked at 0 GPU draws', idleSt);
