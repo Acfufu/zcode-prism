@@ -1,0 +1,372 @@
+/* aura.css — aura-preview 共享样式（原型专用，不属于 app/ 交付物）。
+ *
+ * 仿宿主对话页底部 + 输入框（composer）区块：mock 消息若干 + 底部 composer 卡。
+ * 底光 / 流光全部为纯 CSS 渐变 + blur + conic 环（无 WebGL、无外链、无图片）。
+ *
+ * 量级锚点（取自 app/payload/src/17-beam.js，仅作数值参照）：
+ *   流光 rim 峰值 α≈0.88、halo≈0.42、亮瓣向白混 34%、主瓣角速度 2.4rad/s（≈2.6s/圈）；
+ *   色源 = var(--color-brand)，深色回退 #2dd4bf（beamRgb 深色回退值）。
+ * 上游 obsidian-prism darkAura 机制参照（只读研读）：对话页底部 32% 高、
+ *   z-index 0 的品牌色地平线光带；ambient 0/35/70/100 四档映射层透明度。
+ *
+ * A/B/C 三案的机制差异收敛在两个乘数变量（由 assets/aura.js 按工具条状态写入）：
+ *   --aura-a  底光层不透明度乘数（渐变本体峰值 α≈0.30，乘后即实际峰值）
+ *   --beam-a  流光层不透明度乘数（环体亮瓣本体峰值 α≈0.88） */
+
+@property --zp-ang  { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@property --zp-ang2 { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+
+/* ---------- 1. 深色 token（页面恒为深色，无主题切换） ---------- */
+html {
+  color-scheme: dark;
+  --color-background: #09090b;
+  --color-card: #18181b;
+  --color-border: #27272a;
+  --color-foreground: #e5e5e5;
+  --color-foreground-subtle: #a1a1aa;
+  --color-input: #1f1f23;
+  --color-input-border: #3f3f46;
+  --color-input-border-hover: #52525b;
+  /* 流光同源色：17-beam.js 深色回退 beamRgb = #2dd4bf；A/B/C 全部只认它 */
+  --aura-color: #2dd4bf;
+  /* 17-beam.js 亮瓣向白混 34% 的同源高光色 */
+  --aura-hi: color-mix(in srgb, #ffffff 34%, var(--aura-color));
+  --ap-console-bg: rgba(17, 17, 21, 0.9);
+  --ap-console-border: rgba(255, 255, 255, 0.1);
+  --ap-chip: rgba(255, 255, 255, 0.06);
+  --ap-chip-on: rgba(255, 255, 255, 0.16);
+  --ap-shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- 2. 基础 ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  font: 13px/1.6 -apple-system, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  color: var(--color-foreground);
+  background:
+    radial-gradient(120% 70% at 50% 0%,
+      color-mix(in srgb, var(--color-card) 55%, transparent) 0%, transparent 62%),
+    var(--color-background);
+}
+button { font-family: inherit; }
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--aura-color) 60%, transparent);
+  outline-offset: 1px;
+}
+[hidden] { display: none !important; }
+
+/* ---------- 3. 舞台：居中窄列，仿宿主对话页 ---------- */
+.ap-stage {
+  position: relative;
+  min-height: 100vh;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 22px;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+}
+
+/* 方案机制标注条（每页一句话） */
+.ap-note {
+  position: relative; z-index: 1;
+  margin: 22px 0 20px;
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--color-foreground-subtle) 40%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-card) 58%, transparent);
+  font-size: 12.5px;
+  color: var(--color-foreground-subtle);
+}
+.ap-note .ap-opt {
+  font-weight: 700;
+  color: var(--aura-color);
+  margin-right: 8px;
+  white-space: nowrap;
+}
+.ap-note .ap-sentence { color: var(--color-foreground); }
+
+/* ---------- 4. mock 消息流 ---------- */
+.ap-chat {
+  position: relative; z-index: 1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 30px;
+}
+.ap-msg-meta {
+  font-size: 11px;
+  color: var(--color-foreground-subtle);
+  letter-spacing: 0.04em;
+}
+.ap-msg-user {
+  align-self: flex-end;
+  max-width: 78%;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 9px 13px;
+  box-shadow: 0 6px 20px -10px rgba(0, 0, 0, 0.44);
+}
+.ap-msg-ai { align-self: stretch; max-width: 92%; }
+.ap-msg-ai .ap-msg-body {
+  padding: 2px 2px 0;
+  color: var(--color-foreground);
+}
+.ap-msg code {
+  font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-foreground) 7%, transparent);
+  border: 1px solid var(--color-border);
+}
+
+/* ---------- 5. 底光层（darkAura 类比的落点：composer 区底部地平线光带） ----------
+ * 常驻静态层：无 animation、无 transition 之外的动态；强度仅由 --aura-a 乘数控制。 */
+.zp-aura {
+  position: absolute;
+  left: -40px; right: -40px; bottom: -30px;
+  height: clamp(190px, 30vh, 280px);
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--aura-a, 0);
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0.3s;
+}
+.zp-aura.is-on { visibility: visible; }
+.zp-aura::before {
+  content: '';
+  position: absolute;
+  inset: -30px -20px 0;
+  background:
+    radial-gradient(52% 96% at 50% 110%,
+      color-mix(in srgb, var(--aura-color) 30%, transparent) 0%, transparent 68%),
+    radial-gradient(34% 72% at 24% 116%,
+      color-mix(in srgb, var(--aura-hi) 18%, transparent) 0%, transparent 70%),
+    radial-gradient(34% 72% at 78% 116%,
+      color-mix(in srgb, var(--aura-color) 15%, transparent) 0%, transparent 72%);
+  filter: blur(22px) saturate(1.15);
+}
+
+/* ---------- 6. 底部停靠区 + composer 卡 ---------- */
+.ap-dock {
+  position: relative; z-index: 1;
+  padding-bottom: 18px;
+}
+.ap-composer-wrap { position: relative; }
+.ap-composer {
+  position: relative; z-index: 1;
+  border-radius: 16px;
+  background: var(--color-input);
+  border: 1px solid var(--color-input-border);
+  padding: 12px 14px 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+.ap-composer .ap-ph {
+  min-height: 42px;
+  font-size: 13.5px;
+  color: var(--color-foreground-subtle);
+}
+.ap-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ap-chip {
+  font-size: 11px;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  color: var(--color-foreground-subtle);
+  background: color-mix(in srgb, var(--color-card) 70%, transparent);
+  white-space: nowrap;
+}
+.ap-chip.brand {
+  color: var(--aura-color);
+  border-color: color-mix(in srgb, var(--aura-color) 35%, transparent);
+}
+.ap-send {
+  margin-left: auto;
+  width: 28px; height: 28px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--aura-color) 40%, transparent);
+  background: color-mix(in srgb, var(--aura-color) 18%, transparent);
+  color: var(--aura-color);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ap-dock-foot {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 9px;
+  font-size: 11px;
+  color: var(--color-foreground-subtle);
+}
+
+/* ---------- 7. 流光层（纯 CSS 仿 17-beam.js：rim 环 + halo + 双旋瓣） ----------
+ * 几何：composer 卡外扩 4px（=BEAM_PAD），圆角 16+4=20px；
+ * 环体用 conic-gradient + mask 排除法抠出 ~1.6px 描边，亮瓣向白混 34%；
+ * 主瓣 2.6s/圈（≈2.4rad/s），次瓣反向 9s/圈，halo 为静态模糊环。 */
+.zp-beam {
+  position: absolute;
+  inset: -4px;
+  z-index: 2;
+  border-radius: 20px;
+  pointer-events: none;
+  opacity: var(--beam-a, 0);
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0.25s;
+}
+.zp-beam.is-on { visibility: visible; }
+.zp-beam > i { display: block; position: absolute; inset: 0; border-radius: inherit; }
+.zp-beam-ring {
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+/* halo：halo≈0.42 exp 衰减的模糊等价物（静态） */
+.zp-beam-halo {
+  padding: 3px;
+  background: conic-gradient(from 0deg,
+    color-mix(in srgb, var(--aura-color) 20%, transparent) 0deg,
+    color-mix(in srgb, var(--aura-color) 20%, transparent) 150deg,
+    color-mix(in srgb, var(--aura-hi) 26%, transparent) 178deg,
+    color-mix(in srgb, var(--aura-color) 20%, transparent) 210deg,
+    color-mix(in srgb, var(--aura-color) 20%, transparent) 360deg);
+  filter: blur(7px);
+}
+/* 主环：rim 0.88 × beam 波（基底 0.30 + 主瓣 +0.50 + 次瓣 +0.22）的静态映射 */
+.zp-beam-ring.main {
+  padding: 1.6px;
+  background: conic-gradient(from var(--zp-ang),
+    color-mix(in srgb, var(--aura-color) 26%, transparent) 0deg,
+    color-mix(in srgb, var(--aura-color) 25%, transparent) 118deg,
+    color-mix(in srgb, var(--aura-hi) 28%, transparent) 148deg,
+    color-mix(in srgb, var(--aura-hi) 88%, transparent) 178deg,
+    color-mix(in srgb, var(--aura-hi) 28%, transparent) 208deg,
+    color-mix(in srgb, var(--aura-color) 26%, transparent) 238deg,
+    color-mix(in srgb, var(--aura-hi) 50%, transparent) 290deg,
+    color-mix(in srgb, var(--aura-color) 26%, transparent) 322deg,
+    color-mix(in srgb, var(--aura-color) 26%, transparent) 360deg);
+  animation: zp-beam-spin 2.6s linear infinite;
+}
+/* 次环：w2 波（峰值≈0.5×0.22 量级），反向慢转 */
+.zp-beam-ring.sub {
+  padding: 1.1px;
+  background: conic-gradient(from var(--zp-ang2),
+    color-mix(in srgb, var(--aura-color) 10%, transparent) 0deg,
+    color-mix(in srgb, var(--aura-hi) 42%, transparent) 46deg,
+    color-mix(in srgb, var(--aura-color) 10%, transparent) 96deg,
+    color-mix(in srgb, var(--aura-color) 10%, transparent) 360deg);
+  animation: zp-beam-spin2 9s linear infinite;
+}
+@keyframes zp-beam-spin  { to { --zp-ang: 360deg; } }
+@keyframes zp-beam-spin2 { to { --zp-ang2: -360deg; } }
+/* 熄灭时连动画一起停（零 GPU，呼应 zpFxScale enabled=false 停 rAF） */
+.zp-beam:not(.is-on) > i,
+.zp-beam:not(.is-on) > i::before { animation-play-state: paused; }
+
+/* ---------- 8. 右上浮动工具条（仿 settings-preview #sp-console 做法） ---------- */
+.ap-console {
+  position: fixed; top: 14px; right: 14px; z-index: 200;
+  width: 268px;
+  border-radius: 12px; overflow: hidden;
+  font-size: 11px;
+  color: var(--color-foreground-subtle);
+  background: var(--ap-console-bg);
+  border: 1px dashed color-mix(in srgb, var(--color-foreground-subtle) 45%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--ap-shadow);
+}
+.ap-console .c-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 9px 12px 6px;
+  font-size: 11.5px; font-weight: 700;
+  color: var(--color-foreground);
+}
+.ap-console .c-head .gem { color: var(--aura-color); }
+.ap-console .c-opt {
+  margin-left: auto;
+  font: 10px/1.4 ui-monospace, Menlo, monospace;
+  color: var(--color-foreground-subtle);
+  padding: 1px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+.ap-console .c-body { padding: 0 12px 10px; display: grid; gap: 7px; }
+.ap-console .c-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ap-console .c-k { flex: none; }
+.ap-seg {
+  display: inline-flex; gap: 2px;
+  padding: 2px; border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-input) 72%, transparent);
+}
+.ap-seg button {
+  appearance: none; -webkit-appearance: none;
+  border: none; background: transparent; cursor: pointer;
+  font: inherit; font-size: 11px; font-weight: 500;
+  padding: 3px 10px; border-radius: 999px;
+  color: var(--color-foreground-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ap-seg button:hover { color: var(--color-foreground); }
+.ap-seg button[aria-pressed='true'] {
+  color: var(--color-foreground);
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--aura-color) 24%, transparent),
+    color-mix(in srgb, var(--aura-color) 13%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--aura-color) 45%, transparent);
+}
+.ap-console .c-status {
+  font: 10.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px dashed var(--ap-console-border);
+  padding-top: 6px;
+  color: var(--color-foreground-subtle);
+}
+.ap-console .c-note { padding-top: 2px; opacity: 0.85; }
+
+/* ---------- 9. index 合并对比页（顶部标注条内嵌方案切换） ----------
+ * 单案页不使用本段；#ap-note-* 三个槽由 aura.js 随案覆写。 */
+.ap-note .ap-optrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ap-note .ap-opt { font-size: 12.5px; }
+.ap-note .ap-seg button { font-size: 11px; }
+.ap-note .ap-rec {
+  font: 10px/1.4 ui-monospace, Menlo, monospace;
+  color: var(--aura-color);
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--aura-color) 35%, transparent);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.ap-note .ap-sentence { color: var(--color-foreground); }
+.ap-note .ap-detail {
+  margin-top: 4px;
+  color: var(--color-foreground-subtle);
+}
+
+/* ---------- 10. 窄视口兜底（仅防横爆，不做移动端适配） ---------- */
+@media (max-width: 720px) {
+  .ap-console { width: min(268px, 60vw); }
+  .ap-stage { padding: 0 14px; }
+  .ap-msg-user { max-width: 92%; }
+}
+/* 减动效：静态化全部光效动画（乘数语义不变） */
+@media (prefers-reduced-motion: reduce) {
+  .zp-beam > i { animation: none; }
+}

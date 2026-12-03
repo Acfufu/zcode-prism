@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- 方案 B · 互斥联动：流光开启时不出现底光；流光关（或动效档位=克制/关闭，
+     本预览以「强度 0」近似）时底光作为静态补偿出现。
+     原型专用，不属于 app/ 交付物；共享引擎见 assets/aura.css / assets/aura.js
+     （A/B/C 三页共用，机制差异收敛在 aura.js 的 OPTS.b.mix）。 -->
+<html lang="zh-CN" style="--beam-a:1;--aura-a:0">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM aura 预览 · 方案 B(互斥联动)</title>
+<link rel="stylesheet" href="assets/aura.css">
+</head>
+<body data-opt="b" data-beam="on" data-int="100">
+  <main class="ap-stage">
+    <!-- 底光:与流光互斥,仅在流光让位时以静态补偿出现(z0) -->
+    <div class="zp-aura" aria-hidden="true"></div>
+
+    <section class="ap-note" aria-label="方案机制标注">
+      <span class="ap-opt">方案 B · 互斥联动</span><span class="ap-sentence">流光点亮期间底光完全不出现;流光关闭(或动效档位为克制/关闭)时,底光才作为静态补偿出现。</span>
+    </section>
+
+    <section class="ap-chat" aria-label="mock 对话">
+      <div class="ap-msg-meta">ZCode · 对话</div>
+      <div class="ap-msg-user">输入框下面那圈常驻的底光,会不会跟工作时的流光打架?</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-meta">GLM-5.3-Flash</div>
+        <div class="ap-msg-body">会有叠加风险。现有流光 <code>app/payload/src/17-beam.js</code> 的 rim 峰值 alpha≈0.88、halo≈0.42,亮瓣还会向白混 34%;底光若同色同位,叠亮区容易糊成一团。</div>
+      </div>
+      <div class="ap-msg-user">先出三案预览:叠加共存、互斥联动、同源分层,强度都按 0/35/70/100 四档对比。</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-body">B 案里两者互斥:流光在,底光就让位;把流光关掉(或强度切到 0),底光立刻以静态补偿接管,默认态下此刻正由流光独占。</div>
+      </div>
+    </section>
+
+    <section class="ap-dock" aria-label="输入框区块">
+      <div class="ap-composer-wrap">
+        <!-- 流光:外扩 4px 环 + halo + 双旋瓣(纯 CSS 仿 17-beam.js) -->
+        <div class="zp-beam is-on" aria-hidden="true">
+          <i class="zp-beam-halo"></i>
+          <i class="zp-beam-ring main"></i>
+          <i class="zp-beam-ring sub"></i>
+        </div>
+        <div class="ap-composer">
+          <div class="ap-ph">给 ZCode 消息…(@ 添加上下文)</div>
+          <div class="ap-composer-bar">
+            <span class="ap-chip">⌘ model: GLM-5.3-Flash</span>
+            <span class="ap-chip brand">◆ prism</span>
+            <button type="button" class="ap-send" aria-label="发送">➤</button>
+          </div>
+        </div>
+      </div>
+      <div class="ap-dock-foot"><span>Enter 发送 · Shift+Enter 换行</span></div>
+    </section>
+  </main>
+
+  <aside class="ap-console" id="ap-console" aria-label="预览工具条">
+    <div class="c-head"><span class="gem">◇</span>aura-preview<span class="c-opt" id="ap-opt-label">方案 B</span></div>
+    <div class="c-body">
+      <div class="c-row"><span class="c-k">输入框流光</span>
+        <span class="ap-seg" id="ap-seg-beam">
+          <button type="button" data-v="on" aria-pressed="true">开</button>
+          <button type="button" data-v="off" aria-pressed="false">关</button>
+        </span>
+      </div>
+      <div class="c-row"><span class="c-k">光效强度</span>
+        <span class="ap-seg" id="ap-seg-int">
+          <button type="button" data-v="0" aria-pressed="false">0</button>
+          <button type="button" data-v="35" aria-pressed="false">35</button>
+          <button type="button" data-v="70" aria-pressed="false">70</button>
+          <button type="button" data-v="100" aria-pressed="true">100</button>
+        </span>
+      </div>
+      <div class="c-status" id="ap-status">—</div>
+      <div class="c-status c-note">量级锚点:底光渐变峰值 α≈0.30×乘数;流光 rim 峰值 α≈0.88×乘数(17-beam.js)</div>
+    </div>
+  </aside>
+
+  <script src="assets/aura.js"></script>
+</body>
+</html>

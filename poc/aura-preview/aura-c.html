@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- 方案 C · 同源分层：底光常驻作静态层，流光是其上的动态高亮层，共用同一色源
+     （--aura-color），alpha 拆分为底光 ≈0.13 峰值 / 流光 ×0.66。
+     原型专用，不属于 app/ 交付物；共享引擎见 assets/aura.css / assets/aura.js
+     （A/B/C 三页共用，机制差异收敛在 aura.js 的 OPTS.c.mix）。 -->
+<html lang="zh-CN" style="--beam-a:0.66;--aura-a:0.42">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM aura 预览 · 方案 C(同源分层)</title>
+<link rel="stylesheet" href="assets/aura.css">
+</head>
+<body data-opt="c" data-beam="on" data-int="100">
+  <main class="ap-stage">
+    <!-- 底光:常驻静态层(z0),与流光共用 --aura-color -->
+    <div class="zp-aura is-on" aria-hidden="true"></div>
+
+    <section class="ap-note" aria-label="方案机制标注">
+      <span class="ap-opt">方案 C · 同源分层</span><span class="ap-sentence">底光常驻作静态层、流光是其上的动态高亮层,两层共用同一色源(--aura-color),alpha 预算拆分为底光≈0.13 / 流光×0.66。</span>
+    </section>
+
+    <section class="ap-chat" aria-label="mock 对话">
+      <div class="ap-msg-meta">ZCode · 对话</div>
+      <div class="ap-msg-user">输入框下面那圈常驻的底光,会不会跟工作时的流光打架?</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-meta">GLM-5.3-Flash</div>
+        <div class="ap-msg-body">会有叠加风险。现有流光 <code>app/payload/src/17-beam.js</code> 的 rim 峰值 alpha≈0.88、halo≈0.42,亮瓣还会向白混 34%;底光若同色同位,叠亮区容易糊成一团。</div>
+      </div>
+      <div class="ap-msg-user">先出三案预览:叠加共存、互斥联动、同源分层,强度都按 0/35/70/100 四档对比。</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-body">C 案把两层纳入同一份 alpha 预算:底光常驻拿固定小份额(≈α0.13),流光降到 ×0.66;动态亮瓣扫过时是同一色源的「提亮」,而不是两团光互相争抢。</div>
+      </div>
+    </section>
+
+    <section class="ap-dock" aria-label="输入框区块">
+      <div class="ap-composer-wrap">
+        <!-- 流光:外扩 4px 环 + halo + 双旋瓣(纯 CSS 仿 17-beam.js),alpha 拆分后 ×0.66 -->
+        <div class="zp-beam is-on" aria-hidden="true">
+          <i class="zp-beam-halo"></i>
+          <i class="zp-beam-ring main"></i>
+          <i class="zp-beam-ring sub"></i>
+        </div>
+        <div class="ap-composer">
+          <div class="ap-ph">给 ZCode 消息…(@ 添加上下文)</div>
+          <div class="ap-composer-bar">
+            <span class="ap-chip">⌘ model: GLM-5.3-Flash</span>
+            <span class="ap-chip brand">◆ prism</span>
+            <button type="button" class="ap-send" aria-label="发送">➤</button>
+          </div>
+        </div>
+      </div>
+      <div class="ap-dock-foot"><span>Enter 发送 · Shift+Enter 换行</span></div>
+    </section>
+  </main>
+
+  <aside class="ap-console" id="ap-console" aria-label="预览工具条">
+    <div class="c-head"><span class="gem">◇</span>aura-preview<span class="c-opt" id="ap-opt-label">方案 C</span></div>
+    <div class="c-body">
+      <div class="c-row"><span class="c-k">输入框流光</span>
+        <span class="ap-seg" id="ap-seg-beam">
+          <button type="button" data-v="on" aria-pressed="true">开</button>
+          <button type="button" data-v="off" aria-pressed="false">关</button>
+        </span>
+      </div>
+      <div class="c-row"><span class="c-k">光效强度</span>
+        <span class="ap-seg" id="ap-seg-int">
+          <button type="button" data-v="0" aria-pressed="false">0</button>
+          <button type="button" data-v="35" aria-pressed="false">35</button>
+          <button type="button" data-v="70" aria-pressed="false">70</button>
+          <button type="button" data-v="100" aria-pressed="true">100</button>
+        </span>
+      </div>
+      <div class="c-status" id="ap-status">—</div>
+      <div class="c-status c-note">量级锚点:底光渐变峰值 α≈0.30×乘数;流光 rim 峰值 α≈0.88×乘数(17-beam.js)</div>
+    </div>
+  </aside>
+
+  <script src="assets/aura.js"></script>
+</body>
+</html>

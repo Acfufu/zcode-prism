@@ -1,0 +1,486 @@
+<!doctype html>
+<!-- index.html — 子代理遥测补齐方案 · 对比总览(原型专用,不属于 app/ 交付物)。
+ * 风格:Editorial Luxury × 终端美学。四节:01 能力矩阵 / 02 配额耗尽预测 /
+ * 03 三方案并排(真实 476px 弹卡副本,样例与主题可切,窄屏纵排) / 04 取舍表。
+ * 自包含:只依赖 assets/compare.css 与 assets/sample-data.js(window.ZP_SAMPLE),
+ * 不引入交互引擎;URL 带 #shot 时停动画并把 hero 高度改 auto,供无头截图。 -->
+<html lang="zh-CN" data-pv-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>子代理遥测补齐方案 · 对比总览</title>
+<link rel="stylesheet" href="assets/compare.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <div class="kick">PRISM · Prototype · Subagent Telemetry</div>
+      <h1>子代理遥测补齐方案</h1>
+      <p class="dek">弹卡里已有主会话的速度、配额与上下文水位;子代理只有一行累计 token 和一个运行中圆点。本页对比三个落位方案:同一份脱敏样例,同一个真实尺寸的弹卡,给维护者选型。</p>
+      <div class="meta">
+        <span>样例 A · <b>7 × Explore · 11.3M tok</b></span>
+        <span>样例 B · <b>14 × general-purpose · 27.0M tok</b></span>
+        <span>边界 · <b>截断 201 / 运行中 3 / 无子代理</b></span>
+        <span>交互版 · <b>option-a/b/c.html</b></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- ============ 01 能力矩阵 ============ -->
+    <section class="sec" id="s1">
+      <div class="sec-head"><span class="no">01</span><h2>能力矩阵</h2><span class="rule"></span></div>
+      <p class="lead">上游 obsidian-prism 拆了「本会话 / 子代理」两行,但<b>设计上明确不聚合子代理速度与上下文</b>;本地现状只有总量加运行中圆点。补齐后逐个子代理进卡。</p>
+      <div class="matrix">
+        <div class="mx-row head">
+          <div>能力</div><div>上游 obsidian-prism</div><div>本地现状</div><div>本地补齐后</div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">配额水位<small>进度 · 重置倒计时</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span>5h + 周</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk ok">有</span>5h + 周 + MCP 日池 + 重置卡 + 峰谷倍率</div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk same">不变</span><span>口径不动</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">配额耗尽预测<small>重置前会用到多少</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span>线性耗尽预测</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk no">无</span></div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk new">有</span><span>预计重置时用到 X% / 约 X 后耗尽</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">上下文水位<small>当前会话</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span>512K</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk ok">有</span>1M</div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk same">不变</span><span>口径不动</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">主会话速度<small>均速 / 上轮 / 峰值 / 首字 / 近 N 轮</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span></div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk ok">有</span></div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk same">不变</span><span>口径不动</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">子代理 token 拆分<small>主会话与子代理分开计</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span>本会话 / 子代理两行 + 数量 + 加载状态</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk no">无</span>仅总量 + 运行中圆点</div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk new">有</span><span>本会话 / 子代理 + 数量 + 按类型</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">逐个子代理<small>轮数 / token / 速度 / 峰值 / 首字 / 水位</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk no">无</span>设计上明确不聚合速度与上下文</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk no">无</span></div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk new">有</span><span>按 token 前 16</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">子代理均速<small>列表内加权</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk no">无</span></div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk no">无</span></div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk new">有</span><span>token 加权</span></div>
+        </div>
+        <div class="mx-row">
+          <div class="mx-cap">今日用量主/子拆分<small>HUD「今日」行</small></div>
+          <div class="mx-cell" data-lab="上游"><span class="mk ok">有</span>按模型</div>
+          <div class="mx-cell" data-lab="本地现状"><span class="mk no">无</span>全库合计</div>
+          <div class="mx-cell mx-after" data-lab="补齐后"><span class="mk new">有</span><span>合计不动,下加一行子代理小字</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 02 配额耗尽预测 ============ -->
+    <section class="sec" id="s2">
+      <div class="sec-head"><span class="no">02</span><h2>配额耗尽预测</h2><span class="rule"></span></div>
+      <p class="lead">预测挂在<b>每个池的重置倒计时下</b>:左边是现状(进度 + 倒计时,无预测),右边是补齐后(同一行下多一句预测)。四种 status 各一张;<code style="font:inherit">reset</code> 态(重置时间已过、等待配额轮询刷新)与 <code style="font:inherit">forecast: null</code>(缺 limit / resetAt)按规格不渲染。</p>
+      <div id="fcList"></div>
+    </section>
+
+    <!-- ============ 03 三方案并排 ============ -->
+    <section class="sec" id="s3">
+      <div class="sec-head"><span class="no">03</span><h2>三方案并排</h2><span class="rule"></span></div>
+      <p class="lead">同一份样例数据、同一真实尺寸(476px)的弹卡副本:A 看趋势页签摘要,B 看子代理页签,C 看趋势摘要 + 点行弹出的明细卡。宽屏三列等比缩放,窄屏纵向堆叠。交互版在 <b>option-a/b/c.html</b>。</p>
+      <div class="trio-bar">
+        <span class="grp"><span class="k">样例</span><span id="sampleChips"></span></span>
+        <span class="grp"><span class="k">主题</span><span id="themeChips"></span></span>
+      </div>
+      <div class="trio-outer">
+        <div class="trio-wrap" id="trioWrap">
+          <div class="trio" id="trio">
+            <div class="trio-col" id="colA"></div>
+            <div class="trio-col" id="colB"></div>
+            <div class="trio-col" id="colC"></div>
+          </div>
+        </div>
+      </div>
+      <p class="trio-note" id="trioNote"></p>
+    </section>
+
+    <!-- ============ 04 取舍表 ============ -->
+    <section class="sec" id="s4">
+      <div class="sec-head"><span class="no">04</span><h2>取舍</h2><span class="rule"></span></div>
+      <div class="trade">
+        <div class="td-row head">
+          <div>方案</div><div>信息量</div><div>弹卡高度增量</div><div>新增顶层 DOM / 浮层</div><div>实现成本</div><div>窄屏(390px)风险</div>
+        </div>
+        <div class="td-row">
+          <div class="td-opt">A<small>紧凑摘要</small></div>
+          <div class="td-cell" data-lab="信息量"><span class="lv lo">低</span>两行摘要,无逐个明细</div>
+          <div class="td-cell" data-lab="高度增量"><b>+44px</b>趋势页签内加两行(子代理行 + 小字行,小字恒定一行,放不下省略号);422 → 466</div>
+          <div class="td-cell" data-lab="新增 DOM">无,只改两行文案与 HUD tooltip</div>
+          <div class="td-cell" data-lab="实现成本">最低,纯文案拼装</div>
+          <div class="td-cell" data-lab="390 风险"><span class="lv hi">无</span>不新增内容区</div>
+        </div>
+        <div class="td-row">
+          <div class="td-opt">B<small>独立页签</small></div>
+          <div class="td-cell" data-lab="信息量"><span class="lv hi">高</span>汇总 + 类型 + 前 16 逐个;列表露 3.7 行,其余滚动</div>
+          <div class="td-cell" data-lab="高度增量"><b>+26px</b>趋势页只留一行子代理(422 → 448);明细在独立页签,+36px(458),截断提示再 +27px(485);要 7 行可视 +156px(578,option-b 控制台「列表:加高」)</div>
+          <div class="td-cell" data-lab="新增 DOM">仅页签内节点,<b>无浮层</b></div>
+          <div class="td-cell" data-lab="实现成本">中,一个页签的渲染与滚动</div>
+          <div class="td-cell" data-lab="390 风险"><span class="lv hi">低</span>列表固定高度滚动,无溢出面</div>
+        </div>
+        <div class="td-row">
+          <div class="td-opt">C<small>悬浮明细卡</small></div>
+          <div class="td-cell" data-lab="信息量"><span class="lv hi">高</span>同 B,另加表头重排</div>
+          <div class="td-cell" data-lab="高度增量"><b>+44px</b>同 A(趋势页签两行,422 → 466);悬浮卡不改弹卡高度,但弹卡紧贴输入台,404px 悬浮卡下方放不下,上翻后盖住弹卡上半部(7 行实测 308px)</div>
+          <div class="td-cell" data-lab="新增 DOM">新增顶层悬浮卡 + 排序状态 + 外点关闭与上翻定位</div>
+          <div class="td-cell" data-lab="实现成本">高,定位 / 翻转 / 外点三件套</div>
+          <div class="td-cell" data-lab="390 风险"><span class="lv mid">中</span>钳位到 100vw−20px 后列被挤窄,水位列贴边</div>
+        </div>
+      </div>
+      <div class="verdict">
+        <span class="tag">已拍板 · C</span>
+        <span class="why">2026-12-03 用户选定 C,设计落档在 <code>docs/design-subagent-telemetry.md</code>。页面原推荐 B:趋势页只多一行(+26px)、不新增顶层浮层;C 选定的已知代价是悬浮卡的定位 / 翻转 / 外点三件套,以及弹卡紧贴输入台时卡片上翻盖住弹卡上半部。A 信息量不足以支撑逐个排障。高度基线为趋势页签现状 422px。</span>
+      </div>
+    </section>
+
+    <footer class="foot">
+      poc/subagent-telemetry-preview · 原型专用,不属于 app/ 交付物 · 配方继承 poc/vial-align-preview<br>
+      数字由生产数据面(app/data.mjs 的 fetchSpeed / fetchUsage / forecastPool)对本机库现跑得出,仅用量级为真;会话 id 与任务标题均为虚构文案 · 配额预测四态为 forecastPool 的真实输出 · #shot 停帧供无头截图
+    </footer>
+  </main>
+
+  <script src="assets/sample-data.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    var QS = new URLSearchParams(location.search);
+    var S = window.ZP_SAMPLE;
+
+    /* ---------- 主题 / #shot ---------- */
+    function applyTheme(t) {
+      document.documentElement.setAttribute('data-pv-theme', t === 'light' ? 'light' : 'dark');
+      renderThemeChips();
+    }
+    if (location.hash.indexOf('shot') !== -1) {
+      document.documentElement.setAttribute('data-noanim', '');
+    }
+    applyTheme(QS.get('theme') === 'light' ? 'light' : 'dark');
+
+    /* ---------- 格式化(与 core.js 同口径) ---------- */
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function fmtK(n) {
+      if (n == null || isNaN(n)) return '—';
+      if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+      if (n >= 1e4) return Math.round(n / 1e3) + 'K';
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+      return String(Math.round(n));
+    }
+    function fmtDur(ms) {
+      if (ms == null || ms <= 0) return '<1m';
+      var s = Math.round(ms / 1000);
+      var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+      if (d > 0) return d + 'd' + h + 'h';
+      if (h > 0) return h + 'h' + (m < 10 ? '0' + m : m) + 'm';
+      if (m > 0) return m + 'm';
+      return s + 's';
+    }
+    function fmtDurZh(ms) {
+      if (ms == null || ms <= 0) return '不足 1 分钟';
+      var s = Math.round(ms / 1000);
+      var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+      if (d > 0) return d + ' 天 ' + h + ' 小时';
+      if (h > 0) return h + ' 小时 ' + m + ' 分';
+      return Math.max(1, m) + ' 分钟';
+    }
+    function agentShort(agent) {
+      if (agent === 'general-purpose') return '通用';
+      return String(agent || '').split(':')[0] || '—';
+    }
+    function typeLine(d) {
+      return (d.subagentTypes || []).map(function (t) { return esc(t.agent) + ' ×' + t.count; }).join(' · ');
+    }
+
+    /* ---------- 02 预测四态 ---------- */
+    function forecastText(f) {
+      if (f.status === 'exhaust') return '约 ' + fmtDurZh(f.exhaustInMs) + '后耗尽';
+      if (f.status === 'tight' || f.status === 'ok') return '按当前节奏，重置时约用到 ' + Math.round(f.projectedUsedPct) + '%';
+      if (f.status === 'idle') return '本窗口暂无用量';
+      return '';
+    }
+    function fcCard(cls, who, pool) {
+      var usedPct = Math.round(pool.used * 100);
+      var html =
+        '<div class="fc-card ' + cls + '">' +
+        '<div class="who">' + who + '</div>' +
+        '<div class="fc-qrow"><span class="lab">' + pool.label + '</span>' +
+        '<div class="fc-qbar"><i style="width:' + usedPct + '%"></i></div>' +
+        '<span class="val">' + usedPct + '% · <span class="treset">' + fmtDur(pool.resetInMs) + '</span></span></div>';
+      if (cls === 'new') {
+        var clsLine = pool.forecast.status === 'exhaust' ? ' bad' : pool.forecast.status === 'tight' ? ' warn' : '';
+        html += '<div class="fc-line' + clsLine + '">' + forecastText(pool.forecast) + '</div>';
+      } else {
+        html += '<div class="fc-line fc-none">现状:只有进度与倒计时,无预测</div>';
+      }
+      return html + '</div>';
+    }
+    function renderForecast() {
+      var P = S.quotaPresets;
+      var demos = [
+        { st: 'ok', desc: '撑得住', pool: Object.assign({ label: '5小时' }, P.loose.fiveHour) },
+        { st: 'tight', desc: '重置前用到 80%+', pool: Object.assign({ label: 'MCP 今日' }, P.loose.mcp) },
+        { st: 'exhaust', desc: '会耗尽 / 已近耗尽', pool: Object.assign({ label: '5小时' }, P.hot.fiveHour) },
+        { st: 'idle', desc: '本窗口无用量', pool: Object.assign({ label: '每周' }, P.loose.weekly) }
+      ];
+      document.getElementById('fcList').innerHTML = demos.map(function (x) {
+        return '<div class="fc-pair">' +
+          '<div class="fc-status"><span class="st ' + x.st + '">' + x.st + '</span><span class="desc">' + x.desc + '</span></div>' +
+          fcCard('now', '现状', x.pool) + fcCard('new', '补齐后 · 新增行', x.pool) +
+          '</div>';
+      }).join('');
+    }
+
+    /* ---------- 03 弹卡副本 ---------- */
+    var PARENT = S.parent;
+    var CTX_PCT = Math.round(PARENT.ctx.tokens / PARENT.ctx.capacity * 100);
+    function sparkSvg(recent) {
+      var W = 260, H = 40, padX = 6, padT = 5, padB = 5;
+      var vs = recent.map(function (r) { return r.tps; });
+      var lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
+      var padV = Math.max(2, (hi - lo) * 0.18);
+      lo = Math.max(0, lo - padV); hi = hi + padV;
+      var pts = vs.map(function (v, i) {
+        return (padX + i / (vs.length - 1) * (W - 2 * padX)).toFixed(1) + ',' +
+          (padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB)).toFixed(1);
+      });
+      var avg = vs.reduce(function (a, b) { return a + b; }, 0) / vs.length;
+      var avgY = (padT + (1 - (avg - lo) / (hi - lo)) * (H - padT - padB)).toFixed(1);
+      return '<svg class="rp-spark" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">' +
+        '<line x1="' + padX + '" y1="' + avgY + '" x2="' + (W - padX) + '" y2="' + avgY + '" stroke="var(--ed-ink-3)" stroke-opacity="0.5" stroke-dasharray="3 3" stroke-width="1"/>' +
+        '<polyline points="' + pts.join(' ') + '" fill="none" stroke="var(--ed-accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '</svg>';
+    }
+    function subRowHtml(s, maxTps) {
+      var tpsTxt = s.avgTps != null ? s.avgTps.toFixed(1) : '—';
+      var barW = s.avgTps != null && maxTps > 0 ? Math.max(4, Math.round(s.avgTps / maxTps * 100)) : 0;
+      var ctxPct = s.ctx ? Math.round(s.ctx.usedPct * 10) / 10 : null;
+      var ctxHot = ctxPct != null && ctxPct >= 80;
+      return '<div class="rp-subrow' + (s.running ? ' running' : '') + '">' +
+        '<div class="l1">' +
+        '<span class="pv-dot' + (s.running ? ' run' : '') + '"></span>' +
+        '<span class="agent-badge">' + esc(agentShort(s.agent)) + '</span>' +
+        '<span class="stitle">' + esc(s.title) + '</span>' +
+        '<span class="stps">' + tpsTxt + '<i> t/s</i></span>' +
+        '<span class="spd"><i style="width:' + barW + '%"></i></span>' +
+        '</div>' +
+        '<div class="l2">' + s.turns + ' 轮 · ' + fmtK(s.tokens) + ' tok · 水位 ' +
+        (ctxPct != null
+          ? '<span class="wm' + (ctxHot ? ' hot' : '') + '"><i style="width:' + Math.min(100, ctxPct) + '%"></i></span><b class="wmpct' + (ctxHot ? ' hot' : '') + '">' + ctxPct + '%</b>'
+          : '—') +
+        '</div></div>';
+    }
+    function subPaneHtml(d) {
+      var maxTps = 0;
+      d.subagents.forEach(function (s) { if (s.avgTps != null && s.avgTps > maxTps) maxTps = s.avgTps; });
+      var dot = d.subagentActive ? '<span class="pv-dot run"></span>' : '';
+      return '<div class="rp-subpane">' +
+        '<div class="rp-subsum">' +
+        '<div><b>' + d.subagentCount + '</b> 个子代理 · <b>' + fmtK(d.subagentTokens) + '</b> tok ' + dot + '</div>' +
+        '<div class="pv-ssum2">均速 ' + (d.subagentAvgTps != null ? d.subagentAvgTps.toFixed(1) + ' t/s' : '—') +
+        ' · 峰值 ' + (d.subPeakTps != null ? d.subPeakTps.toFixed(1) : '—') +
+        ' · 水位最高 ' + (d.subCtxMaxPct != null ? d.subCtxMaxPct + '%' : '—') + '</div>' +
+        '<div class="pv-ssum3">' + (typeLine(d) || '—') + '</div>' +
+        '</div>' +
+        '<div class="rp-sublist">' + d.subagents.map(function (s) { return subRowHtml(s, maxTps); }).join('') + '</div>' +
+        (d.subagentsTruncated ? '<div class="rp-subfoot">按 token 显示前 16 / 共 ' + d.subagentCount + '</div>' : '') +
+        '</div>';
+    }
+    function trendPaneHtml(d, withSmall) {
+      /* 主会话均值 / 峰值跟样例走(生产口径),不再是全局固定值 */
+      var avg = d.sessionAvgTps, peak = d.peakTps;
+      var sub = '';
+      if (d.subagentCount) {
+        var dot = d.subagentActive ? '<span class="pv-dot run"></span>' : '';
+        var valTxt = d.subagentsTruncated
+          ? String(d.subagentCount)
+          : d.subagentCount + ' · ' + fmtK(d.subagentTokens) + ' tok';
+        sub = '<div class="rp-subsumwrap">' +
+          '<div class="rp-trow rp-subline1"><span>子代理</span><b>' + dot + valTxt + '</b></div>' +
+          (withSmall
+            ? '<div class="rp-subsum2">均速 ' + (d.subagentAvgTps != null ? d.subagentAvgTps.toFixed(1) + ' t/s' : '—') +
+              ' · 峰值 ' + (d.subPeakTps != null ? d.subPeakTps.toFixed(1) : '—') +
+              ' · 水位最高 ' + (d.subCtxMaxPct != null ? d.subCtxMaxPct + '%' : '—') +
+              ' · ' + (typeLine(d) || '—') + '</div>'
+            : '') +
+          '</div>';
+      }
+      return '<div class="rp-trend">' +
+        '<div class="rp-sparkhead"><span>近 ' + d.recent.length + ' turn</span><span>peak ' + peak.toFixed(1) + ' t/s</span></div>' +
+        sparkSvg(d.recent) +
+        '<div class="rp-trow"><span>会话均值</span><b>' + avg.toFixed(1) + ' t/s</b></div>' +
+        '<div class="rp-trow"><span>峰值(去离群)</span><b>' + peak.toFixed(1) + ' t/s</b></div>' +
+        sub +
+        '<div class="rp-link">打开用量控制台 ↗</div>' +
+        '</div>';
+    }
+    function subcardHtml(d) {
+      if (!d.subagents.length) return '';
+      var maxTps = 0;
+      d.subagents.forEach(function (s) { if (s.avgTps != null && s.avgTps > maxTps) maxTps = s.avgTps; });
+      var dot = d.subagentActive ? '<span class="pv-dot run"></span>' : '';
+      var rows = d.subagents.map(function (s) {
+        var tpsTxt = s.avgTps != null ? s.avgTps.toFixed(1) : '—';
+        var ctxPct = s.ctx ? Math.round(s.ctx.usedPct * 10) / 10 : null;
+        return '<div class="sc-row' + (s.running ? ' running' : '') + '">' +
+          '<span class="agent-badge">' + esc(agentShort(s.agent)) + '</span>' +
+          '<span class="stitle">' + esc(s.title) + '</span>' +
+          '<span class="num">' + s.turns + '</span>' +
+          '<span class="num' + (s.avgTps != null && maxTps > 0 && s.avgTps >= maxTps * 0.999 ? ' best' : '') + '">' + tpsTxt + '</span>' +
+          '<span class="num">' + fmtK(s.tokens) + '</span>' +
+          '<span class="num' + (ctxPct != null && ctxPct >= 80 ? ' hot' : '') + '">' + (ctxPct != null ? ctxPct + '%' : '—') + '</span>' +
+          '</div>';
+      }).join('');
+      return '<div class="rp-subcard">' +
+        '<div class="sc-head"><span class="sc-t">子代理明细</span>' +
+        '<span class="sc-sort"><span class="on">token ↓</span><span>速度</span><span>水位</span></span></div>' +
+        '<div class="sc-sum"><b>' + d.subagentCount + '</b> 个 · ' + fmtK(d.subagentTokens) + ' tok ' + dot +
+        ' · 均速 ' + (d.subagentAvgTps != null ? d.subagentAvgTps.toFixed(1) + ' t/s' : '—') +
+        ' · 峰值 ' + (d.subPeakTps != null ? d.subPeakTps.toFixed(1) : '—') + '</div>' +
+        '<div class="sc-types">' + (typeLine(d) || '—') + '</div>' +
+        '<div class="sc-grid sc-headrow"><span>类型</span><span>任务</span><span class="num">轮数</span>' +
+        '<span class="num sortable">速度</span><span class="num sortable">token</span><span class="num sortable">水位</span></div>' +
+        '<div class="sc-list">' + rows + '</div>' +
+        (d.subagentsTruncated ? '<div class="sc-foot">按 token 显示前 16 / 共 ' + d.subagentCount + '</div>' : '') +
+        '</div>';
+    }
+    function popHtml(option, d) {
+      var hasSub = Boolean(d.subagents.length);
+      var tabs =
+        '<button>额度</button>' +
+        '<button class="on">趋势</button>' +
+        (option === 'b' && hasSub ? '<button>子代理</button>' : '');
+      if (option === 'b') {
+        tabs = '<button>额度</button>' + (hasSub ? '<button data-b>趋势</button><button class="on">子代理</button>' : '<button class="on">趋势</button>');
+      }
+      var pane;
+      if (option === 'b' && hasSub) pane = subPaneHtml(d);
+      else pane = trendPaneHtml(d, option !== 'b');
+      var card =
+        '<div class="rp-pop">' +
+        '<div class="rp-col-l">' +
+        '<div class="rp-ctxrow"><span class="lab">CTX</span><span class="pct">' + CTX_PCT + '%</span></div>' +
+        '<div class="rp-stagewrap"><div class="rp-stage">' +
+        '<div class="rp-vial"><i style="height:' + CTX_PCT + '%"></i></div>' +
+        '<div class="rp-ticks">' +
+        '<div class="rp-tick" style="bottom:75%"><i></i>750k</div>' +
+        '<div class="rp-tick" style="bottom:50%"><i></i>500k</div>' +
+        '<div class="rp-tick" style="bottom:25%"><i></i>250k</div>' +
+        '</div></div></div>' +
+        '<div class="rp-tpsrow">' + d.lastTps.toFixed(1) + ' tok/s</div>' +
+        '</div>' +
+        '<div class="rp-col-r">' +
+        '<div class="rp-hrow"><span class="title">上下文窗口</span><span class="rp-pillbtn"><i></i>实体试管</span></div>' +
+        '<div class="rp-bigline">' + CTX_PCT + '% 已用 · ' + (100 - CTX_PCT) + '% 剩余</div>' +
+        '<div class="rp-subline">' + fmtK(PARENT.ctx.tokens) + ' / ' + fmtK(PARENT.ctx.capacity) + ' tok</div>' +
+        '<div class="rp-cbar"><div class="seg cache" style="width:35.7%"></div><div class="seg fresh" style="width:1%"></div><div class="seg out" style="width:2.5%"></div><div class="mark80"></div></div>' +
+        '<div class="rp-telrow"><span>TTFT ' + (d.lastTtftMs / 1000).toFixed(2) + 's · TPS ' + d.lastTps.toFixed(1) + ' tok/s</span><span>' + Math.round(PARENT.ctx.tokens / 1000) + 'k / ' + Math.round(PARENT.ctx.capacity / 1000) + 'k</span></div>' +
+        '<div class="rp-div"></div>' +
+        '<div class="rp-mrow"><span class="lab">当前模型</span><span class="val">GLM-5.3-Flash <small>(思考 · 最高)</small></span></div>' +
+        '<div class="rp-div"></div>' +
+        '<div class="rp-qhead"><span class="rp-plan">BigModel<span class="rp-badge">充裕</span></span>' +
+        '<span class="rp-tabs">' + tabs + '</span></div>' +
+        pane +
+        '</div></div>' +
+        (option === 'c' ? subcardHtml(d) : '');
+      return card;
+    }
+
+    /* ---------- 03 渲染与切换 ---------- */
+    var SAMPLE_LABELS = { a: '样例A', b: '样例B', truncated: '截断201', active: '运行中3', none: '无子代理' };
+    var state = {
+      sample: ['a', 'b', 'truncated', 'active', 'none'].indexOf(QS.get('sample')) >= 0 ? QS.get('sample') : 'a',
+      theme: QS.get('theme') === 'light' ? 'light' : 'dark'
+    };
+    var COL_DESC = {
+      a: ['方案 A <em>· 紧凑摘要</em>', '趋势页签两行摘要 + HUD tooltip 追加;不加列表、不加浮层'],
+      b: ['方案 B <em>· 独立页签</em>', '新增「子代理」页签,高度与现状持平(列表露 3.7 行);无子代理时页签不出现;交互版可切「加高」档'],
+      c: ['方案 C <em>· 悬浮明细卡</em>', '弹卡保持 A 摘要,点子代理行弹可排序明细卡;悬浮卡上翻后会盖住弹卡上半部(副本按实测位置画)']
+    };
+    function renderTrio() {
+      var d = S.samples[state.sample];
+      ['a', 'b', 'c'].forEach(function (o, i) {
+        var col = document.getElementById('col' + o.toUpperCase());
+        col.innerHTML =
+          '<div class="col-head"><div class="t">' + COL_DESC[o][0] + '</div><div class="d">' + COL_DESC[o][1] + '</div></div>' +
+          popHtml(o, d);
+      });
+      document.getElementById('trioNote').textContent =
+        '样例「' + SAMPLE_LABELS[state.sample] + '」:' + d.subagentCount + ' 个子代理 · ' +
+        fmtK(d.subagentTokens) + ' tok' + (d.subagentsTruncated ? ' · 列表取前 16' : '') +
+        (d.subagentActive ? ' · 末 3 个运行中' : '') +
+        (state.sample === 'none' ? ' · 三案都退回现状:B 无子代理页签,摘要行不渲染' : '');
+      renderSampleChips();
+      fitTrio();
+    }
+    function chips(containerId, defs, cur, onPick) {
+      var box = document.getElementById(containerId);
+      box.innerHTML = '';
+      defs.forEach(function (def) {
+        var b = document.createElement('button');
+        b.className = 'chip' + (def[0] === cur ? ' on' : '');
+        b.textContent = def[1];
+        b.addEventListener('click', function () { onPick(def[0]); });
+        box.appendChild(b);
+      });
+    }
+    function renderSampleChips() {
+      chips('sampleChips', Object.keys(SAMPLE_LABELS).map(function (k) { return [k, SAMPLE_LABELS[k]]; }),
+        state.sample, function (v) { state.sample = v; renderTrio(); });
+    }
+    function renderThemeChips() {
+      var el = document.getElementById('themeChips');
+      if (!el) return;
+      chips('themeChips', [['dark', '深色'], ['light', '浅色']], document.documentElement.getAttribute('data-pv-theme'), function (v) {
+        state.theme = v;
+        applyTheme(v);
+      });
+    }
+    function fitTrio() {
+      var wrap = document.getElementById('trioWrap');
+      var trio = document.getElementById('trio');
+      if (window.innerWidth <= 720) {
+        trio.style.transform = 'none';
+        wrap.style.height = '';
+        return;
+      }
+      trio.style.transform = 'none';
+      var natural = trio.scrollWidth;
+      var s = Math.min(1, wrap.clientWidth / natural);
+      if (s < 1) {
+        trio.style.transformOrigin = 'top left';
+        trio.style.transform = 'scale(' + s + ')';
+        wrap.style.height = Math.round(trio.offsetHeight * s) + 'px';
+      } else {
+        wrap.style.height = '';
+      }
+    }
+    window.addEventListener('resize', fitTrio);
+
+    renderForecast();
+    renderTrio();
+    renderThemeChips();
+  })();
+  </script>
+</body>
+</html>

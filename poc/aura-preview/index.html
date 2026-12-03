@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- index.html — aura 三案合并对比页(原型专用,不属于 app/ 交付物)。
+ * 仿 poc/subagent-telemetry-preview 的「index 总览 + 单案页」结构:本页为交互总览,
+ * 单案互动版在 aura-a/b/c.html(保留不动);共享引擎见 assets/aura.css / assets/aura.js。
+ * A/B/C 切换只换底光机制层(OPTS[opt].mix 的乘数)与随案标注,流光开关与强度档跨案保持。
+ * 默认选中 C 案(推荐案);默认态静态预置(is-on + html 内联乘数),JS init 幂等,
+ * 规避 headless --virtual-time-budget 下 JS 触发的 CSS transition 冻结伪影(见 aura.js 头注)。 -->
+<html lang="zh-CN" style="--beam-a:0.66;--aura-a:0.42">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM aura 预览 · 三案合并对比(默认 C 同源分层)</title>
+<link rel="stylesheet" href="assets/aura.css">
+</head>
+<body data-opt="c" data-beam="on" data-int="100">
+  <main class="ap-stage">
+    <!-- 底光:机制层随案切换(默认 C:常驻静态层,z0) -->
+    <div class="zp-aura is-on" aria-hidden="true"></div>
+
+    <section class="ap-note" aria-label="方案切换与机制标注">
+      <div class="ap-optrow">
+        <span class="ap-opt" id="ap-note-opt">方案 C · 同源分层</span>
+        <span class="ap-seg" id="ap-seg-opt" data-seg="opt" role="group" aria-label="对比方案切换">
+          <button type="button" data-v="a" aria-pressed="false">A · 叠加共存</button>
+          <button type="button" data-v="b" aria-pressed="false">B · 互斥联动</button>
+          <button type="button" data-v="c" aria-pressed="true">C · 同源分层</button>
+        </span>
+        <span class="ap-rec">推荐案 · C</span>
+      </div>
+      <div class="ap-sentence" id="ap-note-sentence">底光常驻作静态层、流光是其上的动态高亮层,两层共用同一色源(--aura-color),alpha 预算拆分为底光≈0.13 / 流光×0.66。</div>
+      <div class="ap-detail" id="ap-note-detail">差异说明:常驻感与动态高亮兼得,同源色保证不打架;代价是要把 17-beam.js 的 alpha 拆出固定份额给底光(流光 ×0.66),改动集中但侵入流光本体。推荐案:默认选中。</div>
+    </section>
+
+    <section class="ap-chat" aria-label="mock 对话">
+      <div class="ap-msg-meta">ZCode · 对话</div>
+      <div class="ap-msg-user">三案预览能合成一页对比吗?切方案的时候别把流光和强度也重置了。</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-meta">GLM-5.3-Flash</div>
+        <div class="ap-msg-body">这一页就是:A/B/C 只换底光机制层,顶部标注与差异说明随案更新;右上角「对比方案」胶囊同款切换,流光开关与强度档跨案保持。默认停在 C(推荐案)。</div>
+      </div>
+      <div class="ap-msg-user">强度四档(0/35/70/100)在三案里口径一致吗?</div>
+      <div class="ap-msg-ai">
+        <div class="ap-msg-body">一致。乘数都按 <code>tier/100</code> 走(同 zpFxScale),唯一例外是 B 案在流光点亮时底光强制 ×0——这就是 B 的互斥语义本身。</div>
+      </div>
+    </section>
+
+    <section class="ap-dock" aria-label="输入框区块">
+      <div class="ap-composer-wrap">
+        <!-- 流光:外扩 4px 环 + halo + 双旋瓣(纯 CSS 仿 17-beam.js),C 案默认 ×0.66 -->
+        <div class="zp-beam is-on" aria-hidden="true">
+          <i class="zp-beam-halo"></i>
+          <i class="zp-beam-ring main"></i>
+          <i class="zp-beam-ring sub"></i>
+        </div>
+        <div class="ap-composer">
+          <div class="ap-ph">给 ZCode 消息…(@ 添加上下文)</div>
+          <div class="ap-composer-bar">
+            <span class="ap-chip">⌘ model: GLM-5.3-Flash</span>
+            <span class="ap-chip brand">◆ prism</span>
+            <button type="button" class="ap-send" aria-label="发送">➤</button>
+          </div>
+        </div>
+      </div>
+      <div class="ap-dock-foot"><span>Enter 发送 · Shift+Enter 换行</span></div>
+    </section>
+  </main>
+
+  <aside class="ap-console" id="ap-console" aria-label="预览工具条">
+    <div class="c-head"><span class="gem">◇</span>aura-preview<span class="c-opt" id="ap-opt-label">方案 C · 同源分层</span></div>
+    <div class="c-body">
+      <div class="c-row"><span class="c-k">对比方案</span>
+        <span class="ap-seg" data-seg="opt" role="group" aria-label="对比方案切换">
+          <button type="button" data-v="a" aria-pressed="false">A</button>
+          <button type="button" data-v="b" aria-pressed="false">B</button>
+          <button type="button" data-v="c" aria-pressed="true">C</button>
+        </span>
+      </div>
+      <div class="c-row"><span class="c-k">输入框流光</span>
+        <span class="ap-seg" id="ap-seg-beam">
+          <button type="button" data-v="on" aria-pressed="true">开</button>
+          <button type="button" data-v="off" aria-pressed="false">关</button>
+        </span>
+      </div>
+      <div class="c-row"><span class="c-k">光效强度</span>
+        <span class="ap-seg" id="ap-seg-int">
+          <button type="button" data-v="0" aria-pressed="false">0</button>
+          <button type="button" data-v="35" aria-pressed="false">35</button>
+          <button type="button" data-v="70" aria-pressed="false">70</button>
+          <button type="button" data-v="100" aria-pressed="true">100</button>
+        </span>
+      </div>
+      <div class="c-status" id="ap-status">—</div>
+      <div class="c-status c-note">量级锚点:底光渐变峰值 α≈0.30×乘数;流光 rim 峰值 α≈0.88×乘数(17-beam.js)</div>
+    </div>
+  </aside>
+
+  <script src="assets/aura.js"></script>
+</body>
+</html>
