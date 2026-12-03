@@ -11,7 +11,7 @@
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**问题反馈 (Issues)**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.16.0-0f172a?style=flat-square" alt="Version 0.16.0" />
+  <img src="https://img.shields.io/badge/Version-0.17.0-0f172a?style=flat-square" alt="Version 0.16.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -79,7 +79,7 @@
 <details>
 <summary><strong>技术细节：架构、安全边界与测试覆盖（点击展开）</strong></summary>
 
-**zcode-prism (`v0.16.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
+**zcode-prism (`v0.17.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
 
 - **三通道架构**：`daemon.mjs`（launchd 状态机：watch → 确认 → 温和重启带 `--remote-debugging-port=0` → 端口发现 → attach → 注入 → WAL 变动 2–3s 局部推送 + 60s 全量周期）+ `payload/boot.js`（幂等注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块）+ `omni.mjs`（本地流式网关：`127.0.0.1` 随机端口 + 32 字节令牌 + `Range 206` 流式 + 检视台单页）。
 - **主题引擎**：宿主渲染层自带 247 个 shadcn 风格语义 CSS 变量（`--color-*`），主题 = `html.dark[data-zprism-theme="x"]` 作用域变量覆盖，注入 `<style>` 靠后天然赢 cascade；dark / light 各自独立记忆预设，`prefers-color-scheme` 翻转经 `MutationObserver` 自动跟随。
@@ -181,7 +181,7 @@ node app/tools/probe.mjs               # 对活实例只读探针（变量 / 选
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.16.0},
+  version      = {0.17.0},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

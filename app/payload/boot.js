@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.16.0';
+  var PRISM_VERSION = '0.17.0';
   var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels

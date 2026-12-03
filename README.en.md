@@ -11,7 +11,7 @@ Three theme presets · Dual light/dark scopes · Live quota HUD · 1M optical co
 [**简体中文**](./README.md) · [**English**](./README.en.md) · [**Changelog**](./CHANGELOG.md) · [**Issues**](https://github.com/Acfufu/zcode-prism/issues)
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.16.0-0f172a?style=flat-square" alt="Version 0.16.0" />
+  <img src="https://img.shields.io/badge/Version-0.17.0-0f172a?style=flat-square" alt="Version 0.16.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
   <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -79,7 +79,7 @@ Bare links, `@` references, `file://` URLs and `path#L10-L20` line suffixes are 
 <details>
 <summary><strong>Technical details: architecture, security boundaries & test coverage (click to expand)</strong></summary>
 
-**zcode-prism (`v0.16.0`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic, now including live thought-subtitle translation:
+**zcode-prism (`v0.17.0`)** serves the ZCode desktop app (Electron) via a launchd-resident daemon + CDP (Chrome DevTools Protocol), without touching host business logic, now including live thought-subtitle translation:
 
 - **Three-part architecture**: `daemon.mjs` (launchd state machine: watch → consent → gentle restart with `--remote-debugging-port=0` → port discovery → attach → inject → WAL-delta push within 2-3s + full cycle every 60s) + `payload/boot.js` (idempotent injected payload: theme engine / HUD / vial / workbench / Omni module) + `omni.mjs` (local streaming gateway: `127.0.0.1` random port + 32-byte token + `Range 206` streaming + viewer single page).
 - **Theme engine**: the host renderer ships 247 shadcn-style semantic CSS variables (`--color-*`); a theme is a scoped variable override (`html.dark[data-zprism-theme="x"]`), with the injected `<style>` winning the cascade by ordering. Dark / light presets are remembered independently and follow the host's scheme flip via `MutationObserver`.
@@ -179,7 +179,7 @@ node app/tools/probe.mjs               # read-only probe against a live instance
   author       = {Acfufu},
   title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
   year         = {2026},
-  version      = {0.16.0},
+  version      = {0.17.0},
   license      = {GPL-3.0-only},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

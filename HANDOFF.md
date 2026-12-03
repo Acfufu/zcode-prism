@@ -1,17 +1,14 @@
 # HANDOFF — zcode-prism
 
-> **活态交接卡**（最后更新：2026-12-03 · 基准版本：`v0.16.0` + `4bbd662`）。
+> **活态交接卡**（最后更新：2026-12-03 · 基准版本：`v0.17.0`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
 > - 26 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
 
 ## 当前生产与代码状态
 
-- **已发布基线 `v0.16.0`**（`0d91878`，2026-12-03）：Q6 拆仓阈值触发，`app/payload/boot.js` 按既有段横幅纯机械拆分为 `app/payload/src/` 21 模块（`00-header`…`20-boot`）+ `app/payload/build.mjs` + `payload-build-test.mjs`；生产已第四十度零重启热升级。
-- **`v0.16.0` 之后增量（未打新 Tag，走 `BOOT_HASH` 指纹热更）**：
-  - `4bbd662` `feat(workbench): break through timeline virtualization in Outline`：增强工作台大纲穿透 timeline 虚拟化，新增离线套件 `app/tools/outline-virtual-test.mjs`。
-  - 项目规范化改造：`AGENTS.md` 分层体系、`HANDOFF.md` 三层拆分、`app/tools/check.mjs` 统一离线编排器（17 套离线测试 + 孤儿检测）、版本一致性静态门禁、`.gitattributes` / `.editorconfig` / `.githooks/pre-commit` 与 GitHub Issue/PR 模板。
-- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线测试 17 套（14 套 Linux CI + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`）；色值棘轮基线 `boot.js: 28 / sandbox.js: 0 / omni-workbench.mjs: 133`。
+- **已发布基线 `v0.17.0`**（2026-12-03）：设置中心 P0+P1 合并发版（宿主原生设置页寄生卡 + schema 驱动 6 页签 / 3 场景预设 / 白名单导入导出 + 真源统一配置桥：六键 `0600` 合并写、就地生效、ack 回执、`linkTarget` 首次种子化），同版归入 Tier-C 试管双列弹卡、composer 光标棱镜边框辉光、峰谷 BigModel 倍率、Outline 虚拟化穿透与项目规范化；详见 [CHANGELOG.md](CHANGELOG.md) `[0.17.0]`。生产已第四十一度零重启热升级。
+- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线测试 20 套（17 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁）；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
 
 ## 快速上手与常用校验
 

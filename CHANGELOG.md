@@ -4,18 +4,40 @@
 
 ## [Unreleased]
 
-### 新增
-- **HUD 重置卡悬停到期时间与实时倒计时**（`cef1204`）：`#zp-reset-5h` / `#zp-reset-week` 胶囊悬停浮层展示精确到期时间戳与每秒跳动的实时倒计时（含过期状态处理），同步补充 `data-plane-test.mjs` 与 `hud-i18n-quota-test.mjs` 回归用例。
+### 计划中
+- 子代理遥测展示（C 案悬浮明细卡，数据面就绪，渲染层待实现，见 [docs/design-subagent-telemetry.md](docs/design-subagent-telemetry.md)）
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
+
+## [0.17.0] - 2026-12-03
+
+### 新增 — 设置中心（吸收上游 Obsidian Prism Settings，P0+P1 合并）与工作台增强
+
+- **设置迁入宿主原生设置页（`521b525`）**：外观页尾部寄生卡替代 HUD 齿轮弹卡入口，React 重挂幂等轮询锚定，宿主设置页原生滚动/主题体系零新增浮层。
+- **Schema 驱动设置中心（`e1ed21e`）**：[app/payload/src/19c-settings-schema.js](app/payload/src/19c-settings-schema.js) 单一 schema 真源驱动 [19b-settings-page.js](app/payload/src/19b-settings-page.js) 渲染——6 页签 / 3 场景预设（默认·专注·性能）/ 折叠摘要 / 联动置灰 / 行内动态描述 / 白名单导入导出（`zcode-prism-settings-v1`）/ 一键重置；四套既有控件契约机械迁移，`hud-i18n-quota` 等套件断言同步改口径。
+- **真源统一配置桥（`6e881cd`，[docs/absorption-plan-obsidian-prism-settings.md](docs/absorption-plan-obsidian-prism-settings.md) §7 P1）**：
+  1. 新增 [app/config-bridge.mjs](app/config-bridge.mjs) 纯校验模块：六键白名单（`omniModule` / `mcpIframe` / `peakBadge` / `customCss` / `unreadBadge` / `thoughtModel`）、on-off 三态归一、thoughtModel 域校验（`^[A-Za-z0-9._-]{1,64}$`）、`__proto__` / `constructor` / `prototype` 与密钥形键拒收、outbox 批量解析（容量 16、id 截断）。
+  2. daemon 桥循环：页面 `localStorage` outbox 每 tick 原子换出（单 JS 线程 read+clear）→ 白名单校验 → `0600` 合并写 `config.json`（保未知键 / `_comment` / 手改）→ 就地生效（网关启停 / custom.css 热重载开关 / 沙盒主题定时器）→ `__zprism-cfg-ack` 回执；快照推送压制非在途覆盖（手改 config.json 能透到卡上），孤儿 pending 15s 自愈。
+  3. 页面侧 `window.__zprism.config` 快照 API（pending > snapshot > acked 优先级）+ 设置卡六行控件，行内动态描述三态（保存中 / 已写入 / 失败回退）；`prismctl pause` 期间字节级不落盘、resume 后补消费。
+  4. §5.1 修复：`linkTarget` 从 daemon 持续覆盖降为**首次种子**（attach 探针读 localStorage `ltSet`，仅未设置时随 omni push 下发），用户选择穿越 daemon 重启保持。
+  5. OmniGateway 改实例常驻 + `syncOmniModule()` 启停，`thoughtModel` 热改免重启（每请求读 `translate` 配置）。
+- **Composer 光标跟随棱镜边框辉光（`1fcf2f8`，17b-rim 模块）**：输入框外框随光标位置流转的主题色渐变描边（rAF 泊车 / 能见度暂停），新增离线套件 `cursor-rim-test.mjs`。
+- **上下文试管 Tier-C 双列弹卡（`b53ac30` / `f9027ae` / `5bacd4a`）**：移除外挂迷你试管，HUD 珠子点击在试管条与双列弹卡间切换；大光学舞台 + 区块明细双列布局；遥测胶囊锚入 composer 工具条（新模块 `08c-vial-dock`）。
+- **峰谷徽标 BigModel 编码套餐倍率（`73b614e`）**：`limitType` 自动识别编码套餐与普通 5h 窗口两套倍率体系，模型 / 供应商匹配收紧防误挂。
+- **Outline 穿透 timeline 虚拟化（`4bbd662`）**：增强工作台大纲滚动穿透 timeline 虚拟化，新增离线套件 `outline-virtual-test.mjs`。
+
+### 修复
+
+- **HUD 设置弹卡被试管弹卡压住（`ef5eeb0`）**：浮动设置面板提级到试管 popover 之上。
 
 ### 变更
-- README 演示截图全部换为合成 mock（假项目 / 假账号 / 假用量），不再包含真实会话画面
-- 测试存证（`app/evidence`、`poc/evidence` 下的截图与日志）改为仅留本地不入库；`v05-demo.csv` 演示 fixture 保留
 
-### 移除
-- 全部历史中的真实截图与含机器元数据的存证日志 / JSON（历史已重写，提交 SHA 变更）
+- **项目规范化（`58f09ea`）**：`AGENTS.md` 分层体系（根 / payload / tools）、`HANDOFF.md` 三层拆分（当前卡 + 历史归档）、[app/tools/check.mjs](app/tools/check.mjs) 统一离线编排器（套件清单 + 孤儿检测）、色值 / 构建新鲜度 / 版本一致性静态门禁、`.gitattributes` / `.editorconfig` / `.githooks/pre-commit` 与 GitHub Issue/PR 模板。
 
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
+### 验证
+
+- **20 套离线套件全绿**（本地 macOS，新增 `config-bridge` **19 断言**、`cursor-rim`、`settings-center` 扩至 **38 断言**（含桥专测 §9：快照驱动 / 开关入队 / ok 与失败回执 / 导入单条多键补丁）、`outline-virtual`；`session-follow` / `window-filter` 两套 mock-CDP 探针识别标记与解析同步适配）；`--fast` 亚秒门禁 6/6。
+- **活体 32/32**（真实 DOM 点击、零合成 Escape、不 relaunch）：peak 切换 `config.json` `0600` 落盘且行内「已写入 config.json」；`omniModule` 卡上关 → 网关端口关闭（fetch reject）→ 卡上重开 → 网关复活（`/meta` 401 = token 钉死拒绝无凭据，即活）；`prismctl pause` 期间字节级不落盘；`linkTarget` 穿越 daemon 重启保持用户选择。
+- 设置面板 A/B/C 交互预览（[poc/settings-preview/](poc/settings-preview/)）三档对比后落地 C 档混合布局。
 
 ## [0.16.0] - 2026-12-03
 
