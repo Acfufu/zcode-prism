@@ -90,7 +90,7 @@ const UNMOUNT_SNIPPET =
   'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
-  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover","data-zp-vial-mode"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'try{if(/^\\(\\d+\\)\\s+/.test(document.title))document.title=document.title.replace(/^\\(\\d+\\)\\s+/,"");}catch(e){}' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
   'document.documentElement.removeAttribute("data-zprism-theme");' +

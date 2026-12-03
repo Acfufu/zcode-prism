@@ -271,9 +271,9 @@ try {
 
   // 4. Open vial popover, then click ZH button in open settings panel -> BOTH HUD + panel + vial pop live-update!
   {
-    await ev('document.getElementById("zprism-vial").click()');
+    await ev('document.getElementById("zp-vd-ring").click()');
     await sleep(80);
-    // Re-open settings panel (clicking vial closed nothing in hud, but pointerdown outside hud closed panel)
+    // Re-open settings panel (clicking dock closed nothing in hud, but pointerdown outside hud closed panel)
     await ev('if (document.getElementById("zp-panel").style.display === "none") document.getElementById("zp-gear").click()');
     // Open vial pop directly so both panel and vial pop are visible simultaneously
     await ev('document.getElementById("zprism-vial-pop").style.display = "block"; window.__zprism.setLang("en");');
@@ -295,7 +295,7 @@ try {
         gearTitle: document.getElementById('zp-gear')?.title,
         hudText: document.getElementById('zp-body')?.textContent,
         pillWkTitle: document.getElementById('zp-reset-week')?.title,
-        vialTitle: document.getElementById('zprism-vial')?.title,
+        ringTitle: document.getElementById('zp-vd-ring')?.title,
         popText: pop.textContent,
         dotTitle: pop.querySelector('.zp-v-dot')?.title
       };
@@ -333,14 +333,14 @@ try {
       { hudText: zh.hudText, pillWkTitle: zh.pillWkTitle },
     );
     ok(
-      /^上下文 /.test(zh.vialTitle || '') &&
+      /^上下文 /.test(zh.ringTitle || '') &&
       zh.popText.includes('上下文窗口') && zh.popText.includes('已用') && zh.popText.includes('剩余') &&
       zh.popText.includes('缓存') && zh.popText.includes('当前模型') && zh.popText.includes('额度') &&
       zh.popText.includes('趋势') && zh.popText.includes('平均速度') && zh.popText.includes('上轮速度') &&
       zh.popText.includes('首字延迟') && zh.popText.includes('子代理') &&
       zh.popText.includes('官方用量控制台 ↗') && zh.dotTitle === '子代理运行中',
-      'ZH mode live-updates open vial popover and vial tooltip completely',
-      { vialTitle: zh.vialTitle, popText: zh.popText, dotTitle: zh.dotTitle },
+      'ZH mode live-updates open vial popover and dock tooltip completely',
+      { ringTitle: zh.ringTitle, popText: zh.popText, dotTitle: zh.dotTitle },
     );
   }
 
@@ -348,7 +348,7 @@ try {
   {
     await ev(`window.__zprism.setContext(${JSON.stringify({ sessionId: 'draft', empty: true, compacted: false, tokens: 0, capacity: 0 })})`);
     await ev('document.getElementById("zprism-vial-pop").style.display = "block"; window.__zprism.setLang("zh");');
-    const draftZh = (await ev(`({ title: document.getElementById('zprism-vial')?.title, pop: document.getElementById('zprism-vial-pop')?.textContent })`)).value;
+    const draftZh = (await ev(`({ title: document.getElementById('zp-vd-ring')?.title, pop: document.getElementById('zprism-vial-pop')?.textContent })`)).value;
     ok(
       draftZh.title === '当前会话暂无已完成轮次' &&
       draftZh.pop.includes('上下文窗口') && draftZh.pop.includes('会话') && draftZh.pop.includes('草稿') &&
@@ -360,7 +360,7 @@ try {
 
     await ev(`window.__zprism.setContext(${JSON.stringify({ sessionId: SID, empty: true, compacted: true, tokens: 0, capacity: 0 })})`);
     await ev('window.__zprism.setLang("zh")');
-    const compZh = (await ev(`({ title: document.getElementById('zprism-vial')?.title, pop: document.getElementById('zprism-vial-pop')?.textContent })`)).value;
+    const compZh = (await ev(`({ title: document.getElementById('zp-vd-ring')?.title, pop: document.getElementById('zprism-vial-pop')?.textContent })`)).value;
     ok(
       compZh.title === '上下文已压缩 · 下轮对话刷新' && compZh.pop.includes('已压缩 · 下一轮对话后刷新水位'),
       'compacted empty vial state localizes in ZH',
@@ -560,7 +560,7 @@ try {
         subagentTokens: 0,
         subagentActive: false,
       })})`);
-      await ev('window.__zprism.setLang("zh"); document.getElementById("zprism-vial").click(); document.querySelector("#zprism-vial-pop .zp-vc-tab[data-vtab=trend]").click();');
+      await ev('window.__zprism.setLang("zh"); document.getElementById("zp-vd-ring").click(); document.querySelector("#zprism-vial-pop .zp-vc-tab[data-vtab=trend]").click();');
       await sleep(80);
 
       const sparkZh = (await ev(`(function(){
@@ -620,7 +620,7 @@ try {
       const noSpark = (await ev('({ chart: !!document.getElementById("zp-v-spark-svg"), warn: !!document.getElementById("zp-v-cache-warn") })')).value;
       ok(!noSpark.chart && !noSpark.warn, 'sparkline hidden when recent < 3 and warn hidden when cacheAnomaly is null', noSpark);
 
-      // Tier-C: composer telemetry dock + external vial dock/undock toggle
+      // Upstream-aligned: no external mini vial; in-toolbar telemetry dock + card-internal vial/bar toggle
       await ev(`(function(){
         var c = document.querySelector('[data-testid="v4-composer"]');
         if (c) {
@@ -641,33 +641,61 @@ try {
         var trig = comp.querySelector('[data-testid="chat-context-usage-trigger"]');
         var dock = document.getElementById('zprism-vial-dock');
         var ring = document.getElementById('zp-vd-ring');
-        var v = document.getElementById('zprism-vial');
+        var pop = document.getElementById('zprism-vial-pop');
+        var colL = pop.querySelector('.zp-vc-l');
+        var tog = document.getElementById('zp-vc-vialtoggle');
         var cr = comp.getBoundingClientRect();
         var tr = trig.getBoundingClientRect();
         var dr = dock.getBoundingClientRect();
-        var vr = v.getBoundingClientRect();
-        var beforeVis = v && v.style.display !== 'none';
-        document.getElementById('zp-vc-docktoggle').click();
-        var afterDocked = window.__zprism.vial.docked() && v.style.display === 'none' && localStorage.getItem('__zprism-vial-docked') === '1';
-        document.getElementById('zp-vc-docktoggle').click();
-        var afterRestore = !window.__zprism.vial.docked() && v.style.display !== 'none' && localStorage.getItem('__zprism-vial-docked') === null;
+        var noExtVial = document.getElementById('zprism-vial') === null;
+        if (pop.style.display !== 'block') ring.click();
+        var beforeMode = pop.getAttribute('data-zp-vial-mode');
+        var beforeW = Math.round(pop.getBoundingClientRect().width);
+        var beforeColL = getComputedStyle(colL).display !== 'none';
+        var beforeLabel = tog.textContent.trim();
+        tog.click();
+        var afterBarMode = pop.getAttribute('data-zp-vial-mode');
+        var afterBarW = Math.round(pop.getBoundingClientRect().width);
+        var afterBarColL = getComputedStyle(colL).display === 'none';
+        var afterBarLabel = tog.textContent.trim();
+        var barLs = localStorage.getItem('__zprism-vial-mode');
+        var barRunning = window.__zprism.vial.state() ? window.__zprism.vial.state().running : null;
+        tog.click();
+        var afterVialMode = pop.getAttribute('data-zp-vial-mode');
+        var afterVialW = Math.round(pop.getBoundingClientRect().width);
+        var afterVialColL = getComputedStyle(colL).display !== 'none';
+        var afterVialLabel = tog.textContent.trim();
+        var vialLs = localStorage.getItem('__zprism-vial-mode');
+        window.__zprism.setLang('en');
+        var enVialLabel = tog.textContent.trim();
+        tog.click();
+        var enBarLabel = tog.textContent.trim();
+        tog.click();
+        window.__zprism.setLang('zh');
         return {
           dockShown: dock && getComputedStyle(dock).display === 'flex',
           inBar: dock && dock.classList.contains('zp-vd-inbar'),
           noDupSvg: ring ? !ring.querySelector('svg') : false,
           leftOfNative: dr.right <= tr.left && dr.left >= cr.left,
-          vialFlushRight: Math.abs(vr.left - (cr.right + 10)) <= 2,
+          noExtVial: noExtVial,
           ringText: ring ? ring.textContent.trim() : null,
-          beforeVis: beforeVis,
-          afterDocked: afterDocked,
-          afterRestore: afterRestore
+          beforeMode: beforeMode, beforeW: beforeW, beforeColL: beforeColL, beforeLabel: beforeLabel,
+          afterBarMode: afterBarMode, afterBarW: afterBarW, afterBarColL: afterBarColL, afterBarLabel: afterBarLabel,
+          barLs: barLs, barRunning: barRunning,
+          afterVialMode: afterVialMode, afterVialW: afterVialW, afterVialColL: afterVialColL, afterVialLabel: afterVialLabel,
+          vialLs: vialLs,
+          enVialLabel: enVialLabel, enBarLabel: enBarLabel
         };
       })()`)).value;
       ok(
         dockInfo.dockShown && dockInfo.inBar && dockInfo.noDupSvg && dockInfo.leftOfNative &&
-        dockInfo.vialFlushRight && /^\d+%$/.test(dockInfo.ringText || '') &&
-        dockInfo.beforeVis && dockInfo.afterDocked && dockInfo.afterRestore,
-        'tier-C composer telemetry dock anchors inside toolbar left of native ring (no duplicate ring) and keeps external vial flush right',
+        dockInfo.noExtVial && /^\d+%$/.test(dockInfo.ringText || '') &&
+        dockInfo.beforeMode === 'vial' && dockInfo.beforeW === 476 && dockInfo.beforeColL && dockInfo.beforeLabel === '实体试管' &&
+        dockInfo.afterBarMode === 'bar' && dockInfo.afterBarW === 344 && dockInfo.afterBarColL && dockInfo.afterBarLabel === '极简长条' &&
+        dockInfo.barLs === 'bar' && dockInfo.barRunning === false &&
+        dockInfo.afterVialMode === 'vial' && dockInfo.afterVialW === 476 && dockInfo.afterVialColL && dockInfo.afterVialLabel === '实体试管' &&
+        dockInfo.vialLs === null && dockInfo.enVialLabel === 'Vial' && dockInfo.enBarLabel === 'Bar',
+        'upstream-aligned: no external mini vial, toolbar pill left of native ring, and popover toggle switches card vial ↔ slim bar (476px ↔ 344px)',
         dockInfo,
       );
 

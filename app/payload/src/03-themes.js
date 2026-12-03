@@ -452,10 +452,7 @@
     var obs = new MutationObserver(function () {
       if (zpStale()) { obs.disconnect(); return; }
       applyTheme(null, { noSave: true });
-      if (VP) {
-        var d = hostIsDark();
-        if (d !== VP.dark) { VP.dark = d; vialWake(); }
-      }
+      if (typeof zpVialWake === 'function') zpVialWake();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });

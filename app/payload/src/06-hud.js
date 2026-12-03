@@ -171,8 +171,7 @@
       renderVial();
       vialRefreshOpenPop();
     } else {
-      var v = document.getElementById('zprism-vial');
-      if (v) v.title = uiT('vialTitleInit');
+      vialDockSync();
     }
     return uiLang;
   }

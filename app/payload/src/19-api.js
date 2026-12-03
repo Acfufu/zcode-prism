@@ -49,8 +49,7 @@
       ctxData = ctx;
       if (ctx) renderVial();
       else {
-        var v = document.getElementById('zprism-vial');
-        if (v) v.style.display = 'none';
+        if (VBP) { VBP.target = 0; VBP.settled = true; if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; } }
         vialPopClose();
         vialDockSync();
       }
@@ -91,19 +90,22 @@
       resolve: function (modelId, tsMs) { return peakResolve(modelId, tsMs); }
     },
     vial: {
-      /* optical engine introspection + manual splash (uitest hooks);
-       * state(): {mode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion} */
-      mode: function () { return vialGl && !vialGl.lost ? 'webgl2' : 'css'; },
+      /* optical engine introspection + card mode toggle (v0.17 upstream-aligned);
+       * state(): {mode, cardMode, fill, target, settled, crit, tint, bubbles, dark, reduceMotion, running} */
+      mode: function () { return vialBigGl && !vialBigGl.lost ? 'webgl2' : 'css'; },
       bigMode: function () { return vialBigGl && !vialBigGl.lost ? 'webgl2' : 'css'; },
-      docked: function () { return vialDocked(); },
-      setDocked: function (on) { return vialSetDocked(on); },
-      poke: function (u) { return vialPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
-      place: function () { vialLastPos = null; placeVial(); },
+      cardMode: function () { return vialCardMode(); },
+      setCardMode: function (m) { return vialSetCardMode(m); },
+      open: function () { vialPopOpen(); return Boolean(document.getElementById('zprism-vial-pop')?.style.display === 'block'); },
+      close: function () { vialPopClose(); return true; },
+      poke: function (u) { return vialBigPoke(typeof u === 'number' ? u : Math.random() * 1.4 - 0.7); },
+      place: function () { vialDockLastPos = null; placeVial(); },
       state: function () {
-        var p = VP;
+        var p = VBP;
         if (!p) return null;
         return {
-          mode: vialGl && !vialGl.lost ? 'webgl2' : 'css',
+          mode: vialBigGl && !vialBigGl.lost ? 'webgl2' : 'css',
+          cardMode: vialCardMode(),
           fill: +p.fill.toFixed(4),
           target: +p.target.toFixed(4),
           settled: p.settled,

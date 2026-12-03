@@ -12,7 +12,7 @@
   var OMNI_CONV_SEL = '[data-testid="conversation"]';
   var OMNI_EXCLUDE_SEL =
     'pre, code, a[href], button, svg, script, style, noscript, textarea, input, select, ' +
-    '[contenteditable="true"], #zprism-hud, #zprism-vial, #zprism-vial-pop, ' +
+    '[contenteditable="true"], #zprism-hud, #zprism-vial-dock, #zprism-vial-pop, ' +
     '#zprism-omni-panel, #zprism-omni-menu, [data-zprism-owned]';
   var OMNI_URL_RE = /https?:\/\/[^\s<>"'`\]]+/g;
   var OMNI_LOCALHOST_RE = /localhost:[0-9]{2,5}(?:\/[^\s<>"'`\]]*)?/g;

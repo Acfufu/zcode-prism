@@ -162,12 +162,14 @@ if (chromePath) {
       sid: window.__zprism.getContext() && window.__zprism.getContext().sessionId,
       tokens: window.__zprism.getContext() && window.__zprism.getContext().tokens,
       speed: window.__zprism.getSpeed() && window.__zprism.getSpeed().sessionId,
-      fill: (document.querySelector('#zprism-vial .zp-vfill') || {}).style && document.querySelector('#zprism-vial .zp-vfill').style.height,
+      noExtVial: document.getElementById('zprism-vial') === null,
+      ringPct: document.querySelector('#zp-vd-ring .zp-vd-pct') && document.querySelector('#zp-vd-ring .zp-vd-pct').textContent,
+      vialTarget: window.__zprism.vial.state() && window.__zprism.vial.state().target,
     })`);
     ok(afterOwn.value?.sid === SID_A && afterOwn.value?.tokens === 500_000 && afterOwn.value?.speed === SID_A,
       'setData for the focused session applies (ctx + speed)', afterOwn.value);
-    ok(typeof afterOwn.value?.fill === 'string' && parseFloat(afterOwn.value.fill) > 40,
-      'vial fill height reflects the focused session fill', afterOwn.value?.fill);
+    ok(afterOwn.value?.noExtVial && parseInt(afterOwn.value?.ringPct || '0', 10) > 40 && (afterOwn.value?.vialTarget || 0) > 0.4,
+      'dock pill pct & vial target reflect the focused session fill (with no external mini vial)', afterOwn.value);
 
     // fast path: DOM switch → observer → /session pull
     const hitsBefore = gw.info().hits;
@@ -187,12 +189,13 @@ if (chromePath) {
     const emptied = await waitFor(async () => {
       const s = await c.evalJson(`({
         ctx: window.__zprism.getContext(),
-        cls: (document.getElementById('zprism-vial') || {}).className || '',
-        title: (document.getElementById('zprism-vial') || {}).title || '',
+        dotCls: (document.querySelector('#zp-vd-ring .zp-vd-dot') || {}).className || '',
+        pct: (document.querySelector('#zp-vd-ring .zp-vd-pct') || {}).textContent || '',
+        title: (document.getElementById('zp-vd-ring') || {}).title || '',
       })`);
-      return s.value?.ctx?.empty === true && String(s.value?.cls || '').includes('zp-vial-empty') ? s.value : false;
+      return s.value?.ctx?.empty === true && String(s.value?.dotCls || '').includes('empty') && s.value?.pct === '–' ? s.value : false;
     }, 8_000);
-    ok(Boolean(emptied), 'switching to a brand-new session lands the empty snapshot with the dormant vial', emptied);
+    ok(Boolean(emptied), 'switching to a brand-new session lands the empty snapshot with the dormant dock pill', emptied);
     const emptyState = await c.evalJson(`window.__zprism.vial.state()`);
     ok(emptyState.value?.target === 0, 'vial water target drains to 0 on empty session', emptyState.value);
 
@@ -225,10 +228,11 @@ if (chromePath) {
       const s = await c.evalJson(`({
         sid: window.__zprism.getSessionId(),
         ctx: window.__zprism.getContext(),
-        cls: (document.getElementById('zprism-vial') || {}).className || '',
+        dotCls: (document.querySelector('#zp-vd-ring .zp-vd-dot') || {}).className || '',
+        pct: (document.querySelector('#zp-vd-ring .zp-vd-pct') || {}).textContent || '',
         spRow: !!document.getElementById('zp-speed'),
       })`);
-      return s.value?.sid === 'draft' && s.value?.ctx?.sessionId === 'draft' && s.value?.ctx?.empty === true && String(s.value?.cls || '').includes('zp-vial-empty') && s.value?.spRow === false;
+      return s.value?.sid === 'draft' && s.value?.ctx?.sessionId === 'draft' && s.value?.ctx?.empty === true && String(s.value?.dotCls || '').includes('empty') && s.value?.pct === '–' && s.value?.spRow === false;
     }, 8_000);
     ok(Boolean(drafted), 'switching to draft renders dormant empty vial and clears HUD speed', drafted);
     ok(gw.info().hits === hitsBeforeDraft, 'draft session makes zero /session gateway requests', { before: hitsBeforeDraft, after: gw.info().hits });

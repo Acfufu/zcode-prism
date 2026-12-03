@@ -38,7 +38,7 @@ const UNMOUNT =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 const CTX10 = 'window.__zprism.setContext({ sessionId: "s7", model: "GLM-5.3-Flash", input: 80000, output: 20000, cacheRead: 0, cacheWrite: 0, tokens: 100000, capacity: 1000000, at: ' + Date.now() + ' })';
 const near = (a, b, eps) => Math.abs(a - b) <= eps;
@@ -49,41 +49,41 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   check(`payload mounted with version ${BOOT_VERSION}`, r.value === BOOT_VERSION, String(r.value ?? r.error));
 }
 
-// 2. optical engine mounts with live ctx data
+// 2. optical engine mounts inside popover with live ctx data (no external mini vial)
 {
   await ev(CTX10);
+  await ev('window.__zprism.vial.setCardMode("vial"); window.__zprism.vial.open();');
   await sleep(700);
-  const r = await ev('(function(){ var v = document.getElementById("zprism-vial"); if (!v) return null;' +
-    'var cv = v.querySelector("canvas"); var cs = cv ? cv.getBoundingClientRect() : null;' +
-    'return { cls: v.className, hasCanvas: !!cv, mode: window.__zprism.vial.mode(),' +
-    'w: cs ? +cs.width.toFixed(2) : 0, h: cs ? +cs.height.toFixed(2) : 0, display: v.style.display }; })()');
-  const ok = r.value && r.value.cls.indexOf('zp-vial-gl') >= 0 && r.value.hasCanvas &&
-    r.value.mode === 'webgl2' && r.value.w === 22 && r.value.h === 54 && r.value.display !== 'none';
-  check('optical vial mounts: webgl2 mode + 22x54 canvas stage', ok, JSON.stringify(r.value ?? r.error));
+  const r = await ev('(function(){ var st = document.getElementById("zp-vc-stage"); if (!st) return null;' +
+    'var cv = st.querySelector("canvas"); var cs = cv ? cv.getBoundingClientRect() : null;' +
+    'return { noExtVial: document.getElementById("zprism-vial") === null, cls: st.className, hasCanvas: !!cv, mode: window.__zprism.vial.mode(),' +
+    'w: cs ? +cs.width.toFixed(2) : 0, h: cs ? +cs.height.toFixed(2) : 0, popDisplay: document.getElementById("zprism-vial-pop").style.display }; })()');
+  const ok = r.value && r.value.noExtVial && r.value.cls.indexOf('zp-vial-gl') >= 0 && r.value.hasCanvas &&
+    r.value.mode === 'webgl2' && r.value.w === 46 && r.value.h === 176 && r.value.popDisplay === 'block';
+  check('optical big vial mounts inside popover: webgl2 mode + 46x176 canvas stage', ok, JSON.stringify(r.value ?? r.error));
   await sleep(600);
   await shot('vial-optical-10');
 }
 
 // 3. contract layer stays authoritative under GL paint
 {
-  const r = await ev('(function(){ var api = window.__zprism; var v = document.getElementById("zprism-vial");' +
-    'if (!v || !api.getContext()) return null; var ctx = api.getContext();' +
-    'var expect = Math.max(1.5, Math.min(100, ctx.tokens / ctx.capacity * 100));' +
-    'var f = v.querySelector(".zp-vfill"); var vis = getComputedStyle(f).visibility;' +
-   'return { fill: parseFloat(f.style.height), expect: expect, vis: vis }; })()');
+  const r = await ev('(function(){ var api = window.__zprism; var st = document.getElementById("zp-vc-stage");' +
+    'if (!st || !api.getContext()) return null; var ctx = api.getContext();' +
+    'var expect = Math.max(2, Math.min(100, ctx.tokens / ctx.capacity * 100));' +
+    'var f = st.querySelector(".zp-vc-fbfill"); var vis = getComputedStyle(st.querySelector(".zp-vc-fb")).visibility;' +
+    'return { fill: parseFloat(f.style.height), expect: expect, vis: vis }; })()');
   const ok = r.value && near(r.value.fill, r.value.expect, 0.01) && r.value.vis === 'hidden';
-  check('GL mode: .zp-vfill keeps exact fill, visually hidden', ok, JSON.stringify(r.value ?? r.error));
+  check('GL mode: .zp-vc-fbfill keeps exact fill, fallback visually hidden', ok, JSON.stringify(r.value ?? r.error));
 }
 
-// 3b. composer dock invariant (width-aware, shared with updated v03 suite):
-// LEFT edge at composer.right + 10, bottom aligned — holds for any tube width.
+// 3b. in-toolbar telemetry dock (no external mini vial)
 {
-  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var vr = document.getElementById("zprism-vial").getBoundingClientRect(); return { dx: Math.round(vr.right - cr.right), dy: Math.round(vr.bottom - cr.bottom), w: Math.round(vr.width) }; })()');
+  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var dock = document.getElementById("zprism-vial-dock"); var dr = dock.getBoundingClientRect(); return { inBar: dock.classList.contains("zp-vd-inbar"), insideComp: dr.left >= cr.left && dr.right <= cr.right, w: Math.round(dr.width) }; })()');
   if (comp.value === 'no-composer') {
     console.log('SKIP  composer dock (no composer in this view)');
   } else {
-    const docked = comp.value && Math.abs(comp.value.dx - (10 + comp.value.w)) <= 2 && Math.abs(comp.value.dy) <= 8;
-    check('vial left edge docks at composer.right+10 (width-aware)', docked === true, JSON.stringify(comp.value));
+    const docked = comp.value && (comp.value.inBar ? comp.value.insideComp : comp.value.w > 0);
+    check('telemetry dock anchors inside composer toolbar (no external mini vial)', docked === true, JSON.stringify(comp.value));
   }
 }
 
@@ -113,7 +113,7 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   await sleep(500);
   await shot('vial-optical-amber');
   const rd = await ev('(function(){ window.__zprism.setContext({ sessionId:"s7", model:"m", input:0, output:0, cacheRead:0, cacheWrite:0, tokens:850000, capacity:1000000, at:' + Date.now() + ' });' +
-    'var s = window.__zprism.vial.state(); var f = getComputedStyle(document.querySelector("#zprism-vial .zp-vfill")).backgroundColor;' +
+    'var s = window.__zprism.vial.state(); var f = getComputedStyle(document.querySelector("#zp-vc-stage .zp-vc-fbfill")).backgroundColor;' +
     'return { tint: s.tint, crit: s.crit, css: f }; })()');
   const redOk = rd.value && near(rd.value.tint[0], 0.937, 0.01) && near(rd.value.tint[1], 0.267, 0.01) && near(rd.value.tint[2], 0.267, 0.01) &&
     rd.value.crit === 1 && rd.value.css === 'rgb(239, 68, 68)';
@@ -127,10 +127,10 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   await ev(CTX10);
   await sleep(300);
   await ev('document.documentElement.classList.remove("dark")');
-  await sleep(1100); // ≥ the 700ms placement/re-tint tick
+  await sleep(400);
   const s1 = await ev('window.__zprism.vial.state()');
   await ev('document.documentElement.classList.add("dark")');
-  await sleep(1100);
+  await sleep(400);
   const s2 = await ev('window.__zprism.vial.state()');
   const ok = s1.value && s2.value && s1.value.dark === false && s2.value.dark === true;
   check('html.dark flip reaches the engine (dark flag)', ok, JSON.stringify({ light: s1.value?.dark, dark: s2.value?.dark }));
@@ -138,7 +138,7 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
 
 // 7. WEBGL_lose_context → CSS fallback → recovery
 {
-  const lost = await ev('(function(){ var cv = document.querySelector("#zprism-vial canvas");' +
+  const lost = await ev('(function(){ var cv = document.querySelector("#zp-vc-stage canvas");' +
     'var gl = cv.getContext("webgl2"); var lc = gl.getExtension("WEBGL_lose_context");' +
     'if (!lc) return "no-ext"; lc.loseContext(); return true; })()');
   if (lost.value === 'no-ext') {
@@ -147,26 +147,20 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
     let fell = null;
     for (let i = 0; i < 20 && !fell; i++) {
       await sleep(150);
-      const s = await ev('(function(){ var v = document.getElementById("zprism-vial");' +
-        'return { mode: window.__zprism.vial.mode(), cls: v.className, vis: getComputedStyle(v.querySelector(".zp-vfill")).visibility }; })()');
+      const s = await ev('(function(){ var st = document.getElementById("zp-vc-stage");' +
+        'return { mode: window.__zprism.vial.mode(), cls: st.className, vis: getComputedStyle(st.querySelector(".zp-vc-fb")).visibility }; })()');
       if (s.value && s.value.mode === 'css' && s.value.cls.indexOf('zp-vial-gl') < 0 && s.value.vis === 'visible') fell = s.value;
     }
     check('context lost → CSS fallback takes over (fill visible)', !!fell, JSON.stringify(fell ?? 'never fell back'));
     await shot('vial-css-fallback');
-    // synthetic WEBGL_lose_context restore does NOT recover on this Chromium
-    // (152): isContextLost stays true and webglcontextrestored never fires —
-    // probe evidence in logs/. The payload must simply stay SAFE in the CSS
-    // fallback (no exceptions, fill visible, loop parked). Real GPU-process
-    // loss recovers through the same webglcontextrestored handler; remount
-    // is covered by the fresh-boot check below.
-    await ev('(function(){ var cv = document.querySelector("#zprism-vial canvas");' +
+    await ev('(function(){ var cv = document.querySelector("#zp-vc-stage canvas");' +
       'cv.getContext("webgl2").getExtension("WEBGL_lose_context").restoreContext(); return true; })()');
     await sleep(2000);
-    const stable = await ev('(function(){ var v = document.getElementById("zprism-vial");' +
-      'return { mode: window.__zprism.vial.mode(), vis: getComputedStyle(v.querySelector(".zp-vfill")).visibility,' +
-      'display: v.style.display, running: window.__zprism.vial.state().running }; })()');
+    const stable = await ev('(function(){ var st = document.getElementById("zp-vc-stage");' +
+      'return { mode: window.__zprism.vial.mode(), vis: getComputedStyle(st.querySelector(".zp-vc-fb")).visibility,' +
+      'running: window.__zprism.vial.state().running }; })()');
     const safe = stable.value && stable.value.mode === 'css' && stable.value.vis === 'visible' &&
-      stable.value.display !== 'none' && stable.value.running === false;
+      stable.value.running === false;
     check('synthetic restore unrecoverable → stays safe in CSS fallback', safe, JSON.stringify(stable.value ?? stable.error));
   }
 }
@@ -177,6 +171,7 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   await ev(UNMOUNT);
   await ev(BOOT);
   await ev(CTX10);
+  await ev('window.__zprism.vial.open()');
   await sleep(700);
   const s = await ev('window.__zprism.vial.state()');
   const p = await ev('window.__zprism.vial.poke(0.5)');
@@ -186,6 +181,7 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   await ev(BOOT);
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: '' }] });
   await ev(CTX10);
+  await ev('window.__zprism.vial.open()');
   await sleep(500);
   const s2 = await ev('window.__zprism.vial.state()');
   check('emulation cleared → engine animates again', s2.value && s2.value.reduceMotion === false, JSON.stringify(s2.value ?? s2.error));
@@ -196,9 +192,10 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   await ev(UNMOUNT);
   await ev(BOOT);
   await ev(CTX10);
+  await ev('window.__zprism.vial.open()');
   await sleep(700);
-  const r = await ev('(function(){ var v = document.getElementById("zprism-vial");' +
-    'return { ver: window.__zprism.version, mode: window.__zprism.vial.mode(), cls: v ? v.className : null }; })()');
+  const r = await ev('(function(){ var st = document.getElementById("zp-vc-stage");' +
+    'return { ver: window.__zprism.version, mode: window.__zprism.vial.mode(), cls: st ? st.className : null }; })()');
   const ok = r.value && r.value.ver === BOOT_VERSION && r.value.mode === 'webgl2' && (r.value.cls || '').indexOf('zp-vial-gl') >= 0;
   check('unmount → fresh boot remounts optical engine', ok, JSON.stringify(r.value ?? r.error));
 }
@@ -206,9 +203,9 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
 // 10. restore production state: null ctx (daemon re-pushes real data), dark scope
 {
   await ev('document.documentElement.classList.add("dark")');
-  await ev('window.__zprism.setContext(null)');
-  const hidden = await ev('document.getElementById("zprism-vial").style.display');
-  check('restore: null context hides vial', hidden.value === 'none', String(hidden.value ?? hidden.error));
+  await ev('window.__zprism.setSpeed(null); window.__zprism.setContext(null)');
+  const hidden = await ev('document.getElementById("zprism-vial-dock").style.display');
+  check('restore: null context hides dock', hidden.value === 'none', String(hidden.value ?? hidden.error));
 }
 
 await shot('vial-v07-final');

@@ -485,7 +485,7 @@
     }
     if (ctxData) {
       var curComp = document.querySelector('[data-testid="v4-composer"]');
-      if (curComp !== vialObsComp || !vialLastPos) vialSchedulePlace();
+      if (curComp !== vialObsComp || !vialDockLastPos) vialSchedulePlace();
     }
     if (switched || wbTurns.size !== prevSize || wbHistoryState.canLoadOlder !== prevCanLoad) {
       // a switch or history hydration mid-viewing must refresh the open outline

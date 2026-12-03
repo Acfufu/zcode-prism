@@ -428,9 +428,9 @@ if (!chromePath) {
         vialMode: window.__zprism && window.__zprism.vial ? window.__zprism.vial.mode() : null
       };
     })()`);
-    // Mount gen 1 + vial + workbench sync (binds timeline ResizeObserver)
+    // Mount gen 1 + open vial stage + workbench sync (binds timeline ResizeObserver)
     await cF.evalJson(BOOT_SRC);
-    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     const f1 = (await snapF()).value;
     ok(f1.gen === 1 && f1.legacyKeys === 0, 'F1: first mount clears legacy __zprism-omni-open:* keys', f1);
     ok(!f1.intervals.includes(700) && !f1.intervals.includes(900),
@@ -447,12 +447,12 @@ if (!chromePath) {
     // 3 full upgrade cycles (simulating daemon hot upgrades) must keep live counts constant
     const olderBoot = BOOT_SRC.replace(`var PRISM_VERSION = '${BOOT_VER}'`, "var PRISM_VERSION = '0.99.0'");
     await cF.evalJson(olderBoot);
-    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     await cF.evalJson(BOOT_SRC);
-    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     await cF.evalJson(olderBoot);
     await cF.evalJson(BOOT_SRC);
-    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.wb.sync();');
+    await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     const fUp = (await snapF()).value;
     ok(
       fUp.gen === 5 && fUp.intervalCount === f1.intervalCount &&
@@ -527,6 +527,7 @@ if (!chromePath) {
         try {
           ${BOOT_SRC};
           window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() });
+          window.__zprism.vial.open();
           window.__zpCleanup();
         } finally {
           HTMLCanvasElement.prototype.getContext = origGetCtx;

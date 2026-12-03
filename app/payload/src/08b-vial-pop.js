@@ -1,18 +1,20 @@
-  /* ---- context vial popover & composer telemetry dock (tier C) ---------
-   * Two-column context breakdown popover (left: 46×176 WebGL2 optical vial
-   * + capacity tick ruler + live tok/s; right: segmented context bar with
-   * 80% warning mark, cache/TTFT telemetry, model+effort row, and a Quota /
-   * Trend tab panel) paired with a compact composer-right telemetry cluster
-   * (tok/s · cache% + clockwise SVG progress ring pill).
+  /* ---- context vial popover & composer telemetry dock (upstream-aligned) --
+   * Two-column ↔ slim-bar context breakdown popover (left: 46×176 WebGL2
+   * optical vial + capacity tick ruler + live tok/s, toggled on/off via the
+   * header Vial/Bar pill; right: segmented context bar with 80% warning mark,
+   * cache/TTFT telemetry, model+effort row, and a Quota / Trend tab panel)
+   * paired with the in-toolbar composer telemetry pill (dot % + tok/s · cache%).
    *
    * Key invariants:
    *   • Pure declarations at top level (document-start safety).
    *   • #zprism-vial-pop stays display:block when open (inner .zp-vc-grid
-   *     owns the 2-column grid) so legacy display==='block' checks stay valid.
+   *     owns the layout; [data-zp-vial-mode="bar"] hides .zp-vc-l & narrows
+   *     the card from 476px to 344px) so display==='block' checks stay valid.
    *   • Popover skeleton & big-vial canvas are built ONCE; refreshes mutate
    *     only text/bars/list slots so the WebGL2 context is never torn down.
-   *   • Big-vial GL initializes lazily on first popover open and parks rAF
-   *     whenever the popover closes, the surface settles, or document.hidden.
+   *   • Big-vial GL initializes lazily on first popover open in vial mode and
+   *     parks rAF whenever the popover closes, switches to bar mode, settles,
+   *     or document.hidden.
    *   • Zero bare color literals outside var(--*, fallback) (color ratchet). */
 
   var VIAL_BIG_W = 46, VIAL_BIG_H = 176;
@@ -37,8 +39,8 @@
   var vialDockLastPos = null; // { x, y, w } — skip redundant dock writes
 
   var VIAL_POP_CSS =
-    /* ---- two-column popover shell ---- */
-    '#zprism-vial-pop{position:fixed;z-index:2147483647;display:none;width:476px;max-width:calc(100vw - 16px);' +
+    /* ---- two-column popover shell (vial | bar modes) ---- */
+    '#zprism-vial-pop{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;width:476px;max-width:calc(100vw - 16px);' +
     'border-radius:16px;overflow:hidden;' +
     'font:12px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
     'color:var(--color-foreground,#e5e5e5);' +
@@ -47,7 +49,10 @@
     'box-shadow:var(--zp-pop-shadow,0 18px 48px rgba(0,0,0,.48));' +
     'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
     'user-select:none;-webkit-user-select:none}' +
+    '#zprism-vial-pop[data-zp-vial-mode="bar"]{width:344px}' +
     '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
+    '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-grid{grid-template-columns:minmax(0,1fr)}' +
+    '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-l{display:none}' +
     /* left column: CTX header + 46x176 optical stage + capacity ticks + tok/s */
     '#zprism-vial-pop .zp-vc-l{display:grid;grid-template-rows:auto 1fr auto;padding:14px 12px 12px;' +
     'border-right:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
@@ -89,8 +94,8 @@
     '#zprism-vial-pop .zp-vc-pillbtn:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
     '#zprism-vial-pop .zp-vc-pillbtn i{width:6px;height:6px;border-radius:50%;background:var(--color-brand,#2dd4bf);' +
     'box-shadow:0 0 6px color-mix(in srgb,var(--color-brand,#2dd4bf) 80%,transparent)}' +
-    '#zprism-vial-pop .zp-vc-pillbtn.off{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent)}' +
-    '#zprism-vial-pop .zp-vc-pillbtn.off i{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 42%,transparent);box-shadow:none}' +
+    '#zprism-vial-pop .zp-vc-pillbtn.bar{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-pillbtn.bar i{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent);box-shadow:none}' +
     '#zprism-vial-pop .zp-vc-gearbtn{all:unset;box-sizing:border-box;width:25px;height:25px;border-radius:999px;' +
     'display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:12px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
@@ -174,13 +179,13 @@
     '#zprism-vial-pop .zp-vc-link{all:unset;cursor:pointer;margin-top:4px;font-size:11px;font-weight:600;width:fit-content;' +
     'color:var(--color-brand,#2dd4bf)}' +
     '#zprism-vial-pop .zp-vc-link:hover{text-decoration:underline}' +
-    /* ---- composer telemetry dock (in-toolbar left of native ring, fallback outside) ---- */
-    '#zprism-vial-dock{position:fixed;z-index:2147483644;display:none;align-items:center;gap:8px;height:26px;' +
+    /* ---- composer telemetry dock (in-toolbar left of native ring, fallback outside/above HUD) ---- */
+    '#zprism-vial-dock{position:fixed;z-index:2147483646;display:none;align-items:center;gap:8px;height:26px;' +
     'font:12px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
     'user-select:none;-webkit-user-select:none;pointer-events:auto}' +
     '#zprism-vial-dock.zp-vd-inbar{z-index:30}' +
-    '[data-zp-layer="normal"] #zprism-vial-dock:not(.zp-vd-inbar){z-index:' + (ZP_LAYER_NORMAL_Z - 1) + '}' +
+    '[data-zp-layer="normal"] #zprism-vial-dock:not(.zp-vd-inbar){z-index:' + (ZP_LAYER_NORMAL_Z + 1) + '}' +
     '#zprism-vial-dock .zp-vd-ring{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:5px;' +
     'height:24px;padding:0 8px 0 7px;border-radius:8px;cursor:pointer;flex:none;' +
     'color:var(--color-foreground,#e5e5e5);font-weight:700;font-size:12px;font-variant-numeric:tabular-nums;' +
@@ -202,26 +207,37 @@
 
   /* ---- helpers --------------------------------------------------------- */
 
-  function vialDocked() {
-    try { return localStorage.getItem(LS_VIAL_DOCKED_KEY) === '1'; } catch (e) { return false; }
+  function vialCardMode() {
+    try { return localStorage.getItem(LS_VIAL_MODE_KEY) === 'bar' ? 'bar' : 'vial'; } catch (e) { return 'vial'; }
   }
 
-  function vialSetDocked(on) {
-    var val = Boolean(on);
+  function vialSetCardMode(mode) {
+    var next = (mode === 'bar' || mode === false) ? 'bar' : 'vial';
     try {
-      if (val) localStorage.setItem(LS_VIAL_DOCKED_KEY, '1');
-      else localStorage.removeItem(LS_VIAL_DOCKED_KEY);
+      if (next === 'bar') localStorage.setItem(LS_VIAL_MODE_KEY, 'bar');
+      else localStorage.removeItem(LS_VIAL_MODE_KEY);
     } catch (e) {}
-    var v = document.getElementById('zprism-vial');
-    if (v) v.style.display = val ? 'none' : (ctxData ? '' : 'none');
-    if (!val && ctxData) {
-      vialLastPos = null;
-      placeVial();
-      vialWake();
-    }
     var pop = document.getElementById('zprism-vial-pop');
-    if (pop && pop._zpvc) vialSyncDockToggle(pop._zpvc);
-    return val;
+    if (pop) {
+      pop.setAttribute('data-zp-vial-mode', next);
+      if (pop._zpvc) vialSyncModeToggle(pop._zpvc);
+      var isOpen = pop.style.display === 'block';
+      if (next === 'bar') {
+        if (VBP) {
+          VBP.visible = false;
+          if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
+        }
+      } else if (isOpen && pop._zpvc) {
+        var p = vialBigPhys();
+        vialBigEnsureGl(pop._zpvc.stage);
+        p.visible = true;
+        vialBigSyncTarget();
+        if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+        else vialBigWake();
+      }
+      if (isOpen) placeVialPop();
+    }
+    return next;
   }
 
   function vialColCss(pct) {
@@ -492,13 +508,15 @@
   }
 
   function vialBigSyncTarget() {
-    var p = VBP;
+    var isNew = !VBP;
+    var p = vialBigPhys();
     if (!p || !ctxData) return;
     var pct = ctxPct(ctxData);
     p.dark = hostIsDark();
     p.tint = vialTintNow(pct);
     p.crit = pct > 80 ? 1 : 0;
     var target = ctxData.empty ? 0 : Math.max(0.001, Math.min(1, pct / 100));
+    if (isNew && ctxData.empty) p.fill = 0;
     if (target !== p.target) {
       p.target = target;
       p.settled = false;
@@ -630,13 +648,16 @@
 
   /* ---- popover skeleton & open/close/place ----------------------------- */
 
-  function vialSyncDockToggle(refs) {
-    if (!refs || !refs.dockToggle) return;
-    var docked = vialDocked();
-    refs.dockToggle.classList.toggle('off', docked);
-    refs.dockToggle.title = uiT('vialDockTip');
-    var sp = refs.dockToggle.querySelector('span');
-    if (sp) sp.textContent = docked ? uiT('vialDockOffLabel') : uiT('vialDockLabel');
+  function vialSyncModeToggle(refs) {
+    if (!refs || !refs.vialToggle) return;
+    var mode = vialCardMode();
+    var isBar = mode === 'bar';
+    refs.vialToggle.classList.toggle('bar', isBar);
+    refs.vialToggle.setAttribute('data-mode', mode);
+    refs.vialToggle.setAttribute('aria-pressed', isBar ? 'false' : 'true');
+    refs.vialToggle.title = uiT('vialModeTip');
+    var sp = refs.vialToggle.querySelector('span');
+    if (sp) sp.textContent = isBar ? uiT('vialModeBar') : uiT('vialModeVial');
   }
 
   function vialSetTab(refs, tab) {
@@ -659,6 +680,7 @@
       ticksHtml += '<div class="zp-vc-tick' + (isMajor ? '' : ' minor') +
         '" data-lv="' + lv + '" style="top:' + y.toFixed(1) + 'px"><i></i><span></span></div>';
     }
+    pop.setAttribute('data-zp-vial-mode', vialCardMode());
     pop.innerHTML =
       '<div class="zp-vc-grid">' +
         '<div class="zp-vc-l">' +
@@ -673,7 +695,7 @@
           '<div class="zp-vc-hrow">' +
             '<span class="zp-vc-title"></span>' +
             '<span class="zp-vc-tools">' +
-              '<button type="button" class="zp-vc-pillbtn" id="zp-vc-docktoggle"><i></i><span></span></button>' +
+              '<button type="button" class="zp-vc-pillbtn" id="zp-vc-vialtoggle"><i></i><span></span></button>' +
               '<button type="button" class="zp-vc-gearbtn" id="zp-vc-gear">⚙</button>' +
             '</span>' +
           '</div>' +
@@ -708,7 +730,7 @@
       ticks: pop.querySelectorAll('.zp-vc-tick'),
       tps: pop.querySelector('.zp-vc-tps'),
       title: pop.querySelector('.zp-vc-title'),
-      dockToggle: pop.querySelector('#zp-vc-docktoggle'),
+      vialToggle: pop.querySelector('#zp-vc-vialtoggle'),
       gear: pop.querySelector('#zp-vc-gear'),
       big: pop.querySelector('.zp-vc-big'),
       sub: pop.querySelector('.zp-vc-sub'),
@@ -734,9 +756,9 @@
       var r = refs.stage.getBoundingClientRect();
       vialBigPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
     });
-    refs.dockToggle.addEventListener('click', function (e) {
+    refs.vialToggle.addEventListener('click', function (e) {
       e.stopPropagation();
-      vialSetDocked(!vialDocked());
+      vialSetCardMode(vialCardMode() === 'bar' ? 'vial' : 'bar');
     });
     refs.gear.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -782,16 +804,23 @@
     var pop = document.getElementById('zprism-vial-pop');
     if (!pop) return;
     if (!pop._zpvc) buildVialPopSkeleton(pop);
-    vialPopAnchor = anchorEl || document.getElementById('zp-vd-ring') || document.getElementById('zprism-vial');
+    var mode = vialCardMode();
+    pop.setAttribute('data-zp-vial-mode', mode);
+    vialPopAnchor = anchorEl || document.getElementById('zp-vd-ring') || document.getElementById('zprism-vial-dock');
     pop.style.display = 'block';
     renderVialPop();
     placeVialPop();
-    var p = vialBigPhys();
-    vialBigEnsureGl(pop._zpvc.stage);
-    p.visible = true;
-    vialBigSyncTarget();
-    if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
-    else vialBigWake();
+    if (mode === 'vial') {
+      var p = vialBigPhys();
+      vialBigEnsureGl(pop._zpvc.stage);
+      p.visible = true;
+      vialBigSyncTarget();
+      if (ctxData && !ctxData.empty && !p.reduceMotion) vialBigPoke(0.16);
+      else vialBigWake();
+    } else if (VBP) {
+      VBP.visible = false;
+      if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; }
+    }
   }
 
   function vialPopClose() {
@@ -819,13 +848,13 @@
     var anchor = vialPopAnchor;
     if (!anchor || !anchor.isConnected || anchor.offsetWidth === 0) {
       var ring = document.getElementById('zp-vd-ring');
-      var vial = document.getElementById('zprism-vial');
+      var dock = document.getElementById('zprism-vial-dock');
       var comp = document.querySelector('[data-testid="v4-composer"]');
       anchor = (ring && ring.offsetWidth > 0) ? ring
-        : (vial && vial.offsetWidth > 0) ? vial
+        : (dock && dock.offsetWidth > 0) ? dock
           : comp;
     }
-    var pw = pop.offsetWidth || 476;
+    var pw = pop.offsetWidth || (vialCardMode() === 'bar' ? 344 : 476);
     var ph = pop.offsetHeight || 310;
     var vw = window.innerWidth || 1024;
     var vh = window.innerHeight || 768;
@@ -866,7 +895,8 @@
     r.mlab.textContent = uiT('vialModelLab');
     r.tabQuota.textContent = uiT('vialTabQuota');
     r.tabTrend.textContent = uiT('vialTabTrend');
-    vialSyncDockToggle(r);
+    pop.setAttribute('data-zp-vial-mode', vialCardMode());
+    vialSyncModeToggle(r);
     vialSetTab(r, vialPopTab);
 
     /* left column: pct, fallback fill, capacity ticks, live tok/s */

@@ -48,7 +48,7 @@ const SNAP = `(function () {
     return (d + cl).slice(0, 80);
   };
   var own = function (el) {
-    if (el.closest && el.closest('[data-zprism-owned],#zprism-hud,#zprism-vial,#zprism-vial-pop,#zprism-wb-trigger,#zprism-wb-outline,#zprism-omni-panel,#zprism-omni-menu,#zprism-omni-toast,#zprism-thought-sub')) return true;
+    if (el.closest && el.closest('[data-zprism-owned],#zprism-hud,#zprism-vial-dock,#zprism-vial-pop,#zprism-wb-trigger,#zprism-wb-outline,#zprism-omni-panel,#zprism-omni-menu,#zprism-omni-toast,#zprism-thought-sub')) return true;
     return /zprism|zp-/.test(el.id || '');
   };
   var buckets = {};
@@ -72,7 +72,7 @@ const SNAP = `(function () {
     mode: window.__zprism.getLayerMode(),
     ambient: {
       hud: Number(getComputedStyle(document.getElementById('zprism-hud')).zIndex),
-      vial: document.getElementById('zprism-vial') ? Number(getComputedStyle(document.getElementById('zprism-vial')).zIndex) : null,
+      vial: document.getElementById('zprism-vial-dock') ? Number(getComputedStyle(document.getElementById('zprism-vial-dock')).zIndex) : null,
       trig: document.getElementById('zprism-wb-trigger') ? Number(getComputedStyle(document.getElementById('zprism-wb-trigger')).zIndex) : null
     },
     overlays: {

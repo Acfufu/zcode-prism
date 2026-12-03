@@ -1,9 +1,10 @@
-  /* ---- composer telemetry dock (option 1: in-toolbar pill + meta) ------
+  /* ---- composer telemetry dock (in-toolbar pill + meta) ----------------
    * Anchors a compact status pill ([dot %] + tok/s · cache%) inside the
    * composer's bottom .group/toolbar immediately left of the host's native
    * chat-context-usage-trigger ring, so there is never a duplicate ring and
-   * the external 22×54 optical vial sits flush at composer.right + 10.
-   * Falls back to composer-right placement when no toolbar slot exists. */
+   * no external floating mini vial. Falls back outside the composer (or above
+   * #zprism-hud when no composer is present) so the breakdown popover always
+   * remains reachable. */
 
   function vialDockBuild() {
     var dock = document.getElementById('zprism-vial-dock');
@@ -69,7 +70,15 @@
       pctEl.textContent = hasCtx ? (Math.round(pct) + '%') : '–';
       pctEl.style.color = (hasCtx && pct > 50) ? col : '';
     }
-    if (ringEl) ringEl.title = uiT('vialDockRingTip');
+    if (ringEl) {
+      if (ctxData) {
+        ringEl.title = ctxData.empty
+          ? (ctxData.compacted ? uiT('vialCompacted') : uiT('vialEmpty'))
+          : (uiT('vialCtxPrefix') + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%');
+      } else {
+        ringEl.title = uiT('vialDockRingTip');
+      }
+    }
     placeVial();
   }
 
@@ -108,7 +117,7 @@
   function vialDockPlace(comp, compRect) {
     var dock = document.getElementById('zprism-vial-dock');
     var hasAny = !!(ctxData || (speedData && speedData.sampleCount > 0));
-    if (!compRect || !hasAny) {
+    if (!hasAny) {
       if (dock) dock.style.display = 'none';
       vialDockLastPos = null;
       return 0;
@@ -117,41 +126,63 @@
     if (dock.style.display !== 'flex') dock.style.display = 'flex';
     var metaEl = dock.querySelector('.zp-vd-meta');
     var hasMeta = !!(metaEl && metaEl.childNodes.length > 0);
-    var slot = vialDockToolbarSlot(comp);
     var vw = window.innerWidth || 1024;
     var vh = window.innerHeight || 768;
-    var x, y, w, h, outsideW = 0;
+    var x = null, y = null, w = 0, h = 26;
 
-    if (slot) {
-      dock.classList.add('zp-vd-inbar');
-      if (metaEl) metaEl.style.display = hasMeta ? '' : 'none';
-      w = dock.offsetWidth || 0;
-      if (hasMeta && w > slot.avail) {
-        metaEl.style.display = 'none';
+    if (compRect) {
+      var slot = vialDockToolbarSlot(comp);
+      if (slot) {
+        dock.classList.add('zp-vd-inbar');
+        if (metaEl) metaEl.style.display = hasMeta ? '' : 'none';
         w = dock.offsetWidth || 0;
+        if (hasMeta && w > slot.avail) {
+          metaEl.style.display = 'none';
+          w = dock.offsetWidth || 0;
+        }
+        h = dock.offsetHeight || 26;
+        x = Math.round(Math.max(slot.left, slot.right - w));
+        y = Math.round(slot.top + (slot.height - h) / 2);
+      } else {
+        dock.classList.remove('zp-vd-inbar');
+        var availOut = vw - compRect.right - 16;
+        if (metaEl) metaEl.style.display = hasMeta ? '' : 'none';
+        w = dock.offsetWidth || 0;
+        if (hasMeta && w > availOut) {
+          metaEl.style.display = 'none';
+          w = dock.offsetWidth || 0;
+        }
+        h = dock.offsetHeight || 26;
+        x = Math.round(Math.max(4, Math.min(compRect.right + 10, vw - w - 4)));
+        y = Math.round(Math.max(4, Math.min(compRect.bottom - h - 4, vh - h - 4)));
       }
-      h = dock.offsetHeight || 26;
-      x = Math.round(Math.max(slot.left, slot.right - w));
-      y = Math.round(slot.top + (slot.height - h) / 2);
-      outsideW = 0; // lives inside composer toolbar — external mini vial stays flush at compRect.right + 10
     } else {
-      dock.classList.remove('zp-vd-inbar');
-      var availOut = vw - compRect.right - 16 - (vialDocked() ? 0 : VIAL_W + 10);
-      if (metaEl) metaEl.style.display = hasMeta ? '' : 'none';
-      w = dock.offsetWidth || 0;
-      if (hasMeta && w > availOut) {
-        metaEl.style.display = 'none';
-        w = dock.offsetWidth || 0;
+      var hud = document.getElementById('zprism-hud');
+      if (hud) {
+        var hr = hud.getBoundingClientRect();
+        if (hr.width > 0 && hr.height > 0) {
+          dock.classList.remove('zp-vd-inbar');
+          if (metaEl) metaEl.style.display = hasMeta ? '' : 'none';
+          w = dock.offsetWidth || 0;
+          if (hasMeta && w > vw - hr.left - 16) {
+            metaEl.style.display = 'none';
+            w = dock.offsetWidth || 0;
+          }
+          h = dock.offsetHeight || 26;
+          x = Math.round(Math.max(4, Math.min(hr.left, vw - w - 4)));
+          y = Math.round(Math.max(4, Math.min(hr.top - h - 8, vh - h - 4)));
+        }
       }
-      h = dock.offsetHeight || 26;
-      x = Math.round(Math.max(4, Math.min(compRect.right + 10, vw - w - 4)));
-      y = Math.round(Math.max(4, Math.min(compRect.bottom - h - 4, vh - h - 4)));
-      outsideW = w > 0 ? (w + 8) : 0;
+    }
+    if (x == null || y == null) {
+      dock.style.display = 'none';
+      vialDockLastPos = null;
+      return 0;
     }
     if (!vialDockLastPos || vialDockLastPos.x !== x || vialDockLastPos.y !== y || vialDockLastPos.w !== w) {
       vialDockLastPos = { x: x, y: y, w: w };
       dock.style.left = x + 'px';
       dock.style.top = y + 'px';
     }
-    return outsideW;
+    return 0;
   }

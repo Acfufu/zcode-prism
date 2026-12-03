@@ -114,7 +114,7 @@ try {
       attr: document.documentElement.getAttribute('data-zp-layer'),
       api: window.__zprism.getLayerMode(),
       ls: localStorage.getItem('__zprism-layer'),
-      hud: z('zprism-hud'), vial: z('zprism-vial'), trig: z('zprism-wb-trigger'),
+      hud: z('zprism-hud'), vial: z('zprism-vial-dock'), trig: z('zprism-wb-trigger'),
       vpop: z('zprism-vial-pop'), outline: z('zprism-wb-outline'),
       omniStyle: (document.getElementById('zprism-omni-style')||{textContent:''}).textContent,
       thStyle: (document.getElementById('zprism-thought-style')||{textContent:''}).textContent
@@ -211,23 +211,23 @@ try {
       var at = function(el){
         var r = el.getBoundingClientRect();
         var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return hit ? (hit.closest('#zprism-hud') ? 'hud' : (hit.closest('#zprism-vial') ? 'vial' : (hit.id || hit.tagName))) : 'none';
+        return hit ? (hit.closest('#zprism-hud') ? 'hud' : (hit.closest('#zprism-vial-dock') ? 'vial' : (hit.id || hit.tagName))) : 'none';
       };
       return {
         hud: at(document.getElementById('zprism-hud')),
-        vial: at(document.getElementById('zprism-vial')),
+        vial: at(document.getElementById('zprism-vial-dock')),
         ovExists: !!ov
       };
     })()`)).value;
     ok(
       hits.ovExists && hits.hud !== 'hud' && hits.hud !== 'none' && hits.vial !== 'vial' && hits.vial !== 'none',
-      'normal mode: z=60 host overlay covers both HUD and vial (elementFromPoint hits the overlay)',
+      'normal mode: z=60 host overlay covers both HUD and vial dock (elementFromPoint hits the overlay)',
       hits,
     );
 
     // summoned vial pop floats above the overlay even in normal mode
-    // (programmatic click bypasses hit-testing, so the covered vial still opens it)
-    await ev('document.getElementById("zprism-vial").click()');
+    // (programmatic click bypasses hit-testing, so the covered dock pill still opens it)
+    await ev('document.getElementById("zp-vd-ring").click()');
     const popHit = (await ev(`(function(){
       var pop = document.getElementById('zprism-vial-pop');
       var r = pop.getBoundingClientRect();
@@ -314,7 +314,7 @@ try {
       try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }
       try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
       ['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial',
-       'zprism-vial-pop','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style'].forEach(function(id){
+       'zprism-vial-pop','zprism-vial-dock','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style'].forEach(function(id){
         var el = document.getElementById(id); if (el) el.remove();
       });
       document.querySelectorAll('#zprism-omni-style,#zprism-thought-style,[data-zprism-owned],[data-zprism-peak]').forEach(function(el){ el.remove(); });

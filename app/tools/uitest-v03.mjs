@@ -37,7 +37,7 @@ const UNMOUNT =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   'document.documentElement.removeAttribute("data-zprism-theme"); })()';
 
 // environment-adaptive baseline: the profile may carry any persisted theme
@@ -65,8 +65,8 @@ const preObj = JSON.parse(pre);
   const r = await ev('window.__zprism.version + " " + JSON.stringify(window.__zprism.getScopes())');
   check('fresh boot after unmount: version + scopes preserved',
     r.value === `${BOOT_VERSION} ${pre}`, String(r.value ?? r.error));
-  const vialless = await ev('!!document.getElementById("zprism-vial")');
-  check('no vial before any context data', vialless.value === false, String(vialless.value ?? vialless.error));
+  const vialless = await ev('!!document.getElementById("zprism-vial") || (document.getElementById("zprism-vial-dock") && document.getElementById("zprism-vial-dock").style.display !== "none")');
+  check('no external vial or dock pill before context/speed data', vialless.value === false, String(vialless.value ?? vialless.error));
 }
 
 // 4. legacy single-theme migration (v0.2 key → both scopes)
@@ -151,24 +151,23 @@ const preObj = JSON.parse(pre);
   await ev('window.open = window.__zpRealOpen2; delete window.__zpRealOpen2;');
 }
 
-// 9. context vial: mount + fill + composer dock
+// 9. composer telemetry dock (no external mini vial) + live ctx sync
 {
   await ev('window.__zprism.setContext({ sessionId: "s1", model: "GLM-5.3-Flash", input: 90000, output: 10000, cacheRead: 85000, cacheWrite: 0, tokens: 100000, capacity: 1000000, at: ' + Date.now() + ' })');
   await sleep(900); // ≥1 placement tick (700ms interval)
-  // fill must be self-consistent with the CURRENT ctx snapshot in the same
-  // JS turn — the daemon's 60s push may overwrite the fake data mid-test,
-  // and that's fine: whatever ctx is live, fill must match it exactly
-  const r = await ev('(function(){ var api = window.__zprism; var v = document.getElementById("zprism-vial"); if (!v || !api.getContext()) return null; var ctx = api.getContext(); var expect = Math.max(1.5, Math.min(100, ctx.tokens / ctx.capacity * 100)); var f = v.querySelector(".zp-vfill"); return { fill: f.style.height, pct: parseFloat(f.style.height), expect: expect, title: v.title, display: v.style.display, ok: Math.abs(parseFloat(f.style.height) - expect) < 0.01 && v.title.indexOf((expect).toFixed(1) + "%") >= 0 }; })()');
-  check('vial mounts, fill matches live ctx ratio', r.value && r.value.ok && r.value.display !== 'none', JSON.stringify(r.value ?? r.error));
-  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var vr = document.getElementById("zprism-vial").getBoundingClientRect(); return { dx: Math.round(vr.right - cr.right), dy: Math.round(vr.bottom - cr.bottom), w: Math.round(vr.width) }; })()');
+  // pill readout must be self-consistent with the CURRENT ctx snapshot in the
+  // same JS turn — the daemon's push may overwrite fake data mid-test, and
+  // that's fine: whatever ctx is live, the dock pill must match it exactly
+  const r = await ev('(function(){ var api = window.__zprism; var d = document.getElementById("zprism-vial-dock"); var ring = document.getElementById("zp-vd-ring"); if (!d || !ring || !api.getContext()) return null; var ctx = api.getContext(); var expect = ctx.capacity > 0 ? Math.min(100, ctx.tokens / ctx.capacity * 100) : 0; var pctText = ring.querySelector(".zp-vd-pct") ? ring.querySelector(".zp-vd-pct").textContent : ""; var ok = ctx.empty ? pctText === "–" : (pctText === Math.round(expect) + "%" && ring.title.indexOf(expect.toFixed(1) + "%") >= 0); return { noExtVial: document.getElementById("zprism-vial") === null, pctText: pctText, expect: expect, title: ring.title, display: d.style.display, ok: ok }; })()');
+  check('dock pill mounts (no external vial), readout matches live ctx ratio', r.value && r.value.noExtVial && r.value.ok && r.value.display !== 'none', JSON.stringify(r.value ?? r.error));
+  const comp = await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (!comp) return "no-composer"; var cr = comp.getBoundingClientRect(); var d = document.getElementById("zprism-vial-dock"); var dr = d.getBoundingClientRect(); return { inBar: d.classList.contains("zp-vd-inbar"), insideComp: dr.left >= cr.left && dr.right <= cr.right && dr.top >= cr.top && dr.bottom <= cr.bottom, dxOut: Math.round(dr.left - cr.right), dyOut: Math.round(dr.bottom - cr.bottom), w: Math.round(dr.width) }; })()');
   if (comp.value === 'no-composer') {
     console.log('SKIP  composer dock (no composer in this view; fallback covered below)');
   } else {
-    // v0.7 optical vial: tube is width-variable (8px CSS → 22px canvas stage);
-    // the invariant is the LEFT edge at composer.right + 10, bottom-aligned.
-    // (The old |dx-10|<=8 form implicitly assumed the 8px tube: dx = 10 + w.)
-    const docked = comp.value && Math.abs(comp.value.dx - (10 + comp.value.w)) <= 2 && Math.abs(comp.value.dy) <= 8;
-    check('vial docks right of composer', docked === true, JSON.stringify(comp.value));
+    const docked = comp.value && (comp.value.inBar
+      ? comp.value.insideComp
+      : (comp.value.w > 0 && Math.abs(comp.value.dyOut) <= 12));
+    check('dock pill anchors inside composer toolbar (or falls back right)', docked === true, JSON.stringify(comp.value));
     await sleep(750); // one placement tick with popup closed
     await shot('vial-composer-dock');
   }
@@ -176,21 +175,19 @@ const preObj = JSON.parse(pre);
 
 // 10. fallback dock above the HUD when no composer (simulated at payload level)
 {
-  await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (comp) { window.__zpRealQ = document.querySelector.bind(document); document.querySelector = function(s) { return s === "[data-testid=\\"v4-composer\\"]" ? null : window.__zpRealQ(s); }; } window.dispatchEvent(new Event("resize")); return true; })()');
-  await sleep(150); // rAF placement after layout/resize event
-  const r = await ev('(function(){ if (window.__zpRealQ) document.querySelector = window.__zpRealQ; var v = document.getElementById("zprism-vial"); var hud = document.getElementById("zprism-hud"); if (!v || !hud) return null; var vr = v.getBoundingClientRect(); var hr = hud.getBoundingClientRect(); return { above: vr.bottom <= hr.top + 2, nearLeft: Math.abs(vr.left - hr.left) < 24 }; })()');
-  check('no composer → vial docks above HUD', r.value && r.value.above && r.value.nearLeft, JSON.stringify(r.value ?? r.error));
+  await ev('(function(){ var comp = document.querySelector(\'[data-testid="v4-composer"]\'); if (comp) { window.__zpRealQ = document.querySelector.bind(document); document.querySelector = function(s) { return s === "[data-testid=\\"v4-composer\\"]" ? null : window.__zpRealQ(s); }; } window.__zprism.vial.place(); return true; })()');
+  await sleep(150);
+  const r = await ev('(function(){ if (window.__zpRealQ) document.querySelector = window.__zpRealQ; var d = document.getElementById("zprism-vial-dock"); var hud = document.getElementById("zprism-hud"); if (!d || !hud) return null; var dr = d.getBoundingClientRect(); var hr = hud.getBoundingClientRect(); return { above: dr.bottom <= hr.top + 2, nearLeft: Math.abs(dr.left - hr.left) < 24 }; })()');
+  check('no composer → dock pill falls back above HUD', r.value && r.value.above && r.value.nearLeft, JSON.stringify(r.value ?? r.error));
   await shot('vial-fallback-dock');
 }
 
-// 11. popover: open on click, breakdown content, closes outside
+// 11. popover: open on click, two-column breakdown + vial/bar toggle, closes outside
 {
-  await ev('document.getElementById("zprism-vial").click()');
+  await ev('document.getElementById("zp-vd-ring").click()');
   await sleep(150);
-  // v0.12.3 bilingual i18n: popover head is 'CONTEXT' (en) or '上下文' (zh) —
-  // assert the gem head structurally and accept either locale's text
-  const open = await ev('(function(){ var p = document.getElementById("zprism-vial-pop"); return p && p.style.display === "block" ? { hasCtx: !!p.querySelector(".zp-v-head") && /CONTEXT|上下文/.test(p.textContent), hasLink: !!p.querySelector("#zp-v-usage") } : null; })()');
-  check('vial click opens breakdown popover', open.value && open.value.hasCtx && open.value.hasLink, JSON.stringify(open.value ?? open.error));
+  const open = await ev('(function(){ var p = document.getElementById("zprism-vial-pop"); return p && p.style.display === "block" ? { hasCtx: !!p.querySelector(".zp-vc-title") && /Context|上下文/.test(p.textContent), hasLink: !!p.querySelector("#zp-v-usage"), hasToggle: !!p.querySelector("#zp-vc-vialtoggle") } : null; })()');
+  check('dock pill click opens breakdown popover', open.value && open.value.hasCtx && open.value.hasLink && open.value.hasToggle, JSON.stringify(open.value ?? open.error));
   await shot('vial-popover');
   await ev('document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}))');
   await sleep(120);
@@ -200,20 +197,21 @@ const preObj = JSON.parse(pre);
 
 // 12. threshold colors: 60% → amber, 85% → red
 {
-  await ev('window.__zprism.setContext({ tokens: 600000, capacity: 1000000, model: "m", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, at: 0 })');
-  const amber = await ev('getComputedStyle(document.querySelector("#zprism-vial .zp-vfill")).backgroundColor');
+  await ev('window.__zprism.vial.open(); window.__zprism.setContext({ tokens: 600000, capacity: 1000000, model: "m", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, at: 0 })');
+  const amber = await ev('getComputedStyle(document.querySelector("#zprism-vial-pop .zp-vc-fbfill")).backgroundColor');
   check('60% fill turns amber', amber.value === 'rgb(245, 158, 11)', String(amber.value ?? amber.error));
   await ev('window.__zprism.setContext({ tokens: 850000, capacity: 1000000, model: "m", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, at: 0 })');
-  const red = await ev('getComputedStyle(document.querySelector("#zprism-vial .zp-vfill")).backgroundColor');
+  const red = await ev('getComputedStyle(document.querySelector("#zprism-vial-pop .zp-vc-fbfill")).backgroundColor');
   check('85% fill turns red', red.value === 'rgb(239, 68, 68)', String(red.value ?? red.error));
+  await ev('window.__zprism.vial.close()');
 }
 
-// 13. setContext(null) hides the vial (daemon has no data)
+// 13. setContext(null) hides the dock when no speed data
 {
-  await ev('window.__zprism.setContext(null)');
+  await ev('window.__zprism.setSpeed(null); window.__zprism.setContext(null)');
   await sleep(100);
-  const hidden = await ev('document.getElementById("zprism-vial").style.display');
-  check('null context hides vial', hidden.value === 'none', String(hidden.value ?? hidden.error));
+  const hidden = await ev('document.getElementById("zprism-vial-dock").style.display');
+  check('null context hides dock when no speed', hidden.value === 'none', String(hidden.value ?? hidden.error));
 }
 
 // 14. restore production state: pre-suite scopes, legacy key synced

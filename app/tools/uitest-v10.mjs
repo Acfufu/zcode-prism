@@ -144,7 +144,7 @@ try {
 
   // 4. Context vial popover shows avg speed / last turn / TTFT; omits subagents when 0
   {
-    await ev('(function(){ var pop = document.getElementById("zprism-vial-pop"); if (pop && pop.style.display === "block") return; document.getElementById("zprism-vial").click(); })()');
+    await ev('(function(){ var pop = document.getElementById("zprism-vial-pop"); if (pop && pop.style.display === "block") return; document.getElementById("zp-vd-ring").click(); })()');
     await sleep(200);
     const r = await ev('(function(){ var pop = document.getElementById("zprism-vial-pop"); if (!pop) return null;' +
       'var g = function(m){ var el = pop.querySelector("[data-zp-metric=\\"" + m + "\\"] .zp-val"); return el ? el.textContent : null; };' +
@@ -226,7 +226,7 @@ try {
     await shot('v10-vial-pop-phaseb');
 
     // Close popover
-    await ev('document.getElementById("zprism-vial").click()');
+    await ev('document.getElementById("zp-vd-ring").click()');
     await sleep(120);
   }
 

@@ -9,7 +9,7 @@
   var LS_LAYER_KEY = '__zprism-layer'; // ambient floating layer: 'top' | 'normal' (v0.12.5)
   var LS_BEAM_KEY = '__zprism-beam'; // composer working beam: 'off' | 'theme' | 'quota' (v0.15.0)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
-  var LS_VIAL_DOCKED_KEY = '__zprism-vial-docked'; // external mini vial docked away: '1' (tier C)
+  var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
   var DRAFT_TTL_MS = 15 * 60 * 1000;
   var DOC_BOOT_ID = window.__zpDocId || (window.__zpDocId = 'doc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8));
   /* demoted z-index for ambient floats in 'normal' layer mode: must sit above

@@ -1,50 +1,23 @@
-  /* ---- context vial (optical, v0.7.0) ----------------------------------
-   * Slim optical water vial docked next to the composer showing the live
-   * conversation's context fill (token snapshot from the daemon's db read).
-   * v0.7.0: a WebGL2 renderer paints glass shell, liquid column, meniscus
-   * and rising bubbles; the liquid colour follows the active scope's
-   * --color-brand and slides to the amber/red thresholds exactly like the
-   * CSS path. Clean-room re-implementation of the upstream optical-vial
-   * mechanism (reference/obsidian-prism) — own shader, own physics, no
-   * copied code. The physics is a 16-node shallow-water idle (fill easing,
-   * poke splashes, bubble pool) with settle detection: the rAF loop parks
-   * completely once the surface is still, on document.hidden and when the
-   * element is gone (same discipline as the thought-subtitle gate).
-   * Fallbacks: no WebGL2 / context lost / prefers-reduced-motion → the
-   * v0.3 pure-CSS liquid. .zp-vfill is BOTH that fallback and the
-   * authoritative contract layer — fill height + threshold colour are
-   * always written to it (only visually hidden while the canvas paints).
-   * Without a composer (login wall, focused panels) it docks above the
-   * HUD. Click opens the breakdown popover (and pokes the water). */
+  /* ---- context vial engine (optical shader + shared helpers) -----------
+   * Shared clean-room WebGL2 glass/water shader template, color thresholds,
+   * resize coordination, and popover/dock host lifecycle.
+   * v0.17 upstream-aligned: no external composer-side mini vial; the optical
+   * water vial lives inside the popover's left stage (08b-vial-pop.js) and
+   * is summoned from the in-toolbar telemetry pill (08c-vial-dock.js). */
   var ctxData = null;
   var speedData = null;
   var resetData = null;
-  var VIAL_W = 22, VIAL_H = 54; // CSS px of the optical stage
-  var VIAL_R_IN = 8.85, VIAL_CH_TOP = 6, VIAL_CH_BOT = 48; // keep in sync with shader consts
-  /* GLSL const table consumed by vialFragSrc() (08b): values are pre-formatted
-   * GLSL float literals so the mini geometry renders byte-identical to the old
-   * inline shader. The popover's big stage (08b-vial-pop.js) passes its own
-   * table shaped the same way. */
-  var VIAL_GEO_MINI = {
-    uw: '22.0', uh: '54.0', cx: '11.0', rOut: '10.0', rIn: '8.85',
-    yMid: '27.0', hOut: '26.0', rcOut: '5.6', hIn: '24.8', rcIn: '4.7',
-    chTop: '6.0', chBot: '48.0', persp: '1.05', nsc: '0.55', ssc: '2.1',
-    thx: '6.2', nb: 6
-  };
-  var vialGl = null; // {gl, prog, u, canvas, lost} once the optical engine is up
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded
   var zpSetBeamMode = null; // set by beamBuild; HUD settings panel calls it
   var zpDraftCheckRestore = null; // set by draftBuild; session observer calls it
   var zpWorkSync = null; // set by workBuild; session observer calls it
-  var VP = null; // physics state
   var vialWired = false;
   var vialPlaceRaf = 0;
   var vialRo = null;
   var vialObsComp = null;
   var vialObsParent = null;
   var vialObsHud = null;
-  var vialLastPos = null; // { x, y } — skip redundant style writes when unchanged
 
   function vialSyncResizeTargets() {
     if (!vialRo) return;
@@ -102,110 +75,12 @@
     return vialTintMemo.val;
   }
 
-  /* optical physics: 16-node shallow-water idle -------------------------- */
-  function vialPhys() {
-    if (VP) return VP;
-    VP = {
-      N: 16,
-      h: new Float32Array(16), // wave height, px
-      v: new Float32Array(16), // wave velocity
-      fill: 0.08,
-      target: 0.08,
-      crit: 0,
-      tint: [0.176, 0.831, 0.749],
-      dark: hostIsDark(),
-      bub: [],
-      still: 0,
-      settled: true,
-      dirty: true,
-      clock: 0,
-      raf: 0,
-      last: 0,
-      bubArr: new Float32Array(24),
-      reduceMotion: false
-    };
-    try {
-      var mm = window.matchMedia('(prefers-reduced-motion: reduce)');
-      VP.reduceMotion = mm.matches;
-      zpAddListener(mm, 'change', function (ev) {
-        if (VP) {
-          VP.reduceMotion = Boolean(ev.matches);
-          vialWake();
-        }
-      });
-    } catch (e) { VP.reduceMotion = false; }
-    return VP;
-  }
+  /* shallow-water wave sampler (shared with 08b-vial-pop.js) -------------- */
   function vialWaveAt(p, u) {
     var t = Math.max(0, Math.min(1, (u + 1) * 0.5)) * (p.N - 1);
     var i = Math.max(0, Math.min(p.N - 2, Math.floor(t)));
     var f = t - i;
     return p.h[i] * (1 - f) + p.h[i + 1] * f;
-  }
-  function vialSurfaceY(p, dxOff) {
-    return VIAL_CH_BOT - p.fill * (VIAL_CH_BOT - VIAL_CH_TOP) + vialWaveAt(p, dxOff / VIAL_R_IN);
-  }
-  function vialSpawnBub(p, xOff) {
-    if (p.bub.length >= 6) return;
-    var r = 0.55 + Math.random() * 0.85;
-    var bore = Math.max(0.5, VIAL_R_IN - r - 1.4);
-    p.bub.push({
-      x: xOff == null ? (Math.random() * 2 - 1) * bore : Math.max(-bore, Math.min(bore, xOff)),
-      y: VIAL_CH_BOT - 1.5,
-      r: r,
-      a: 0.9,
-      vy: 10 + Math.random() * 9,
-      ph: Math.random() * 6.283
-    });
-  }
-  function vialStep(p, dt) {
-    p.clock += dt;
-    var i, h = p.h, v = p.v, N = p.N;
-    for (var pass = 0; pass < 2; pass++) {
-      for (i = 0; i < N; i++) {
-        v[i] += ((h[(i + N - 1) % N] + h[(i + 1) % N]) * 0.5 - h[i]) * 42.0 * dt;
-      }
-    }
-    var energy = 0;
-    for (i = 0; i < N; i++) {
-      v[i] -= h[i] * 3.0 * dt;
-      v[i] *= Math.max(0, 1 - 3.6 * dt);
-      h[i] += v[i] * dt;
-      if (h[i] > 2.4) h[i] = 2.4; else if (h[i] < -2.4) h[i] = -2.4;
-      energy += Math.abs(h[i]) + Math.abs(v[i]) * 0.35;
-    }
-    var df = p.target - p.fill;
-    p.fill += df * Math.min(1, 5.5 * dt);
-    if (df > 0.0004 && Math.random() < dt * 9) vialSpawnBub(p);
-    for (i = p.bub.length - 1; i >= 0; i--) {
-      var b = p.bub[i];
-      b.ph += dt * 5.0;
-      b.y -= b.vy * dt;
-      b.x += Math.sin(b.ph) * 1.6 * dt;
-      if (b.y < vialSurfaceY(p, b.x) + 1.2) p.bub.splice(i, 1);
-    }
-    if (Math.abs(p.target - p.fill) < 0.0015 && energy < 0.12 && p.bub.length === 0) {
-      p.still += dt;
-      if (p.still > 0.45) { p.fill = p.target; p.settled = true; }
-    } else {
-      p.still = 0;
-    }
-  }
-  function vialPoke(u) {
-    var p = VP;
-    if (!p || p.reduceMotion) return false;
-    u = Math.max(-0.9, Math.min(0.9, Number(u) || 0));
-    for (var i = 0; i < p.N; i++) {
-      var un = -1 + (2 * i) / (p.N - 1);
-      var g = Math.exp(-((un - u) * (un - u)) / 0.1);
-      p.v[i] += 11.0 * g * (0.75 + Math.random() * 0.5);
-    }
-    vialSpawnBub(p, u * 5);
-    if (Math.random() < 0.5) vialSpawnBub(p, u * 5 + (Math.random() - 0.5) * 4);
-    p.settled = false;
-    p.still = 0;
-    vialWake();
-    return true;
   }
 
   /* optical renderer: WebGL2 glass/water, clean-room shader -------------- */
@@ -401,8 +276,6 @@
         g.thWin || 'smoothstep(4.0, 9.0, px.y) * (1.0 - smoothstep(45.0, 50.0, px.y))')
       .replace('abs(dx + 6.2)', 'abs(dx + ' + g.thx + ')');
   }
-  var VIAL_FRAG = vialFragSrc(VIAL_GEO_MINI);
-
   function vialCompile(gl, frag) {
     function make(type, src) {
       var sh = gl.createShader(type);
@@ -416,7 +289,7 @@
       return sh;
     }
     var vs = make(gl.VERTEX_SHADER, VIAL_VERT);
-    var fs = make(gl.FRAGMENT_SHADER, frag || VIAL_FRAG);
+    var fs = make(gl.FRAGMENT_SHADER, frag);
     var prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
@@ -470,169 +343,25 @@
     st.lost = true;
     st.gl = null;
   }
-  function vialInitGl(v) {
-    var cv = document.createElement('canvas');
-    var gl = null;
-    try { gl = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false }); } catch (e) { gl = null; }
-    if (!gl) return null;
-    var st;
-    try {
-      st = vialGlSetup(gl);
-    } catch (e) {
-      if (typeof console !== 'undefined') console.warn('[zprism] vial optical init failed:', e && e.message);
-      return null;
-    }
-    var state = { gl: gl, prog: st.prog, buf: st.buf, u: st.u, canvas: cv, lost: false, disposed: false };
-    zpAddListener(cv, 'webglcontextlost', function (e) {
-      e.preventDefault();
-      state.lost = true;
-      if (state.disposed || zpStale()) return;
-      v.classList.remove('zp-vial-gl'); // CSS fallback takes over instantly
-      vialWake();
-    }, false);
-    zpAddListener(cv, 'webglcontextrestored', function () {
-      if (state.disposed || zpStale()) return;
-      try {
-        var gl2 = cv.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: false });
-        var s2 = vialGlSetup(gl2);
-        state.gl = gl2;
-        state.prog = s2.prog;
-        state.buf = s2.buf;
-        state.u = s2.u;
-        state.lost = false;
-        v.classList.add('zp-vial-gl');
-      } catch (e) {
-        state.lost = true;
-      }
-      vialWake();
-    }, false);
-    zpAddDisposer(function () {
-      vialDisposeGl(state);
-      if (vialGl === state) vialGl = null;
-    });
-    return state;
-  }
-  function vialRenderGl(p) {
-    if (!vialGl || vialGl.lost) { p.dirty = false; return; } // CSS fallback: let the loop park
-    var gl = vialGl.gl, u = vialGl.u, cv = vialGl.canvas;
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var w = Math.round(VIAL_W * dpr), hh = Math.round(VIAL_H * dpr);
-    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
-    gl.viewport(0, 0, w, hh);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(vialGl.prog);
-    var bub = p.bubArr;
-    for (var i = 0; i < 6; i++) {
-      var b = p.bub[i];
-      bub[i * 4] = b ? b.x : 0;
-      bub[i * 4 + 1] = b ? b.y : 0;
-      bub[i * 4 + 2] = b ? b.r : 0;
-      bub[i * 4 + 3] = b ? b.a : 0;
-    }
-    gl.uniform2f(u.res, w, hh);
-    gl.uniform1f(u.time, p.clock);
-    gl.uniform1f(u.dark, p.dark ? 1 : 0);
-    gl.uniform1f(u.fill, p.fill);
-    gl.uniform1f(u.crit, p.crit);
-    gl.uniform3fv(u.tint, p.tint);
-    gl.uniform1fv(u.wave, p.h);
-    gl.uniform4fv(u.bub, bub);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    p.dirty = false;
-  }
-  /* rAF loop with settle parking: runs only while the surface is excited,
-   * the document is visible and the element is alive. */
-  function vialLoop(ts) {
-    var p = VP;
-    if (!p || zpStale()) { if (p) p.raf = 0; return; }
-    var v = document.getElementById('zprism-vial');
-    if (!v || !v.isConnected || v.style.display === 'none' || document.hidden) { p.raf = 0; return; }
-    if (!p.last) p.last = ts;
-    var dt = Math.max(0.001, Math.min(0.05, (ts - p.last) / 1000));
-    p.last = ts;
-    if (p.reduceMotion) {
-      p.clock += dt;
-      p.fill += (p.target - p.fill) * Math.min(1, dt * 30);
-      p.settled = Math.abs(p.target - p.fill) < 0.002;
-      if (p.settled) p.fill = p.target;
-    } else {
-      vialStep(p, dt);
-    }
-    vialRenderGl(p);
-    if (p.settled && !p.dirty) { p.raf = 0; return; } // still surface → park
-    p.raf = requestAnimationFrame(vialLoop);
-  }
-  function vialWake() {
-    var p = VP;
-    if (!p || zpStale() || p.raf) return;
-    if (ctxData) { // re-tint on every wake: theme/scope flips land without a data push
-      p.tint = vialTintNow(ctxPct(ctxData));
-      p.crit = ctxPct(ctxData) > 80 ? 1 : 0;
-    }
-    if (document.hidden || !ctxData) { p.dirty = true; return; }
-    var v = document.getElementById('zprism-vial');
-    if (!v || v.style.display === 'none') { p.dirty = true; return; }
-    p.last = 0;
-    p.raf = requestAnimationFrame(vialLoop);
-  }
-
   function buildVial() {
-    var v = document.getElementById('zprism-vial');
-    if (v && VP) return v;
-    if (v) {
-      ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-vial-style'].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) el.remove();
-      });
-    }
-    vialLastPos = null;
-    var style = document.createElement('style');
+    var pop = document.getElementById('zprism-vial-pop');
+    var style = document.getElementById('zprism-vial-style');
+    if (pop && style) return pop;
+    ['zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-vial-style'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    vialDockLastPos = null;
+    style = document.createElement('style');
     style.id = 'zprism-vial-style';
-    style.textContent =
-      '#zprism-vial{position:fixed;z-index:2147483646;width:8px;height:46px;' +
-      'border-radius:5px;cursor:pointer;user-select:none;-webkit-user-select:none;' +
-      'background:rgba(127,127,127,.18);border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent);' +
-      'overflow:hidden;transition:height .15s ease}' +
-      '[data-zp-layer="normal"] #zprism-vial{z-index:' + (ZP_LAYER_NORMAL_Z + 1) + '}' +
-      '#zprism-vial:hover{border-color:var(--color-brand,#2dd4bf)}' +
-      '#zprism-vial.zp-vial-empty{opacity:.55}' +
-      '#zprism-vial .zp-vfill{position:absolute;left:0;right:0;bottom:0;height:0%;' +
-      'background:var(--color-brand,#2dd4bf);border-radius:0 0 4px 4px;transition:height .3s ease}' +
-      '#zprism-vial canvas{display:none}' +
-      '#zprism-vial.zp-vial-gl{width:' + VIAL_W + 'px;height:' + VIAL_H + 'px;background:transparent;' +
-      'border:none;transition:none}' + // border:none: content box = 22x54 under any box-sizing
-      '#zprism-vial.zp-vial-gl .zp-vfill{visibility:hidden}' +
-      '#zprism-vial.zp-vial-gl canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}' +
-      VIAL_POP_CSS;
+    style.textContent = VIAL_POP_CSS;
     document.documentElement.appendChild(style);
-    v = document.createElement('div');
-    v.id = 'zprism-vial';
-    v.title = uiT('vialTitleInit');
-    v.innerHTML = '<div class="zp-vfill"></div>';
-    var pop = document.createElement('div');
+    pop = document.createElement('div');
     pop.id = 'zprism-vial-pop';
-    document.documentElement.appendChild(v);
     document.documentElement.appendChild(pop);
     buildVialPopSkeleton(pop);
-    v.addEventListener('click', function (e) {
-      e.stopPropagation();
-      var r = v.getBoundingClientRect();
-      vialPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
-      var pop2 = document.getElementById('zprism-vial-pop');
-      var show = pop2.style.display !== 'block';
-      if (show) vialPopOpen(v);
-      else vialPopClose();
-    });
-    /* optical engine (WebGL2); any failure → the CSS path stays */
-    var p = vialPhys();
-    if (vialGl) { vialDisposeGl(vialGl); vialGl = null; }
-    vialGl = vialInitGl(v);
-    if (vialGl) {
-      v.appendChild(vialGl.canvas);
-      v.classList.add('zp-vial-gl');
-    }
-    zpVialWake = function () { vialWake(); vialBigWake(); };
+    vialDockBuild();
+    zpVialWake = function () { vialBigWake(); };
     if (!vialWired) {
       vialWired = true;
       zpAddListener(document, 'pointerdown', function (e) {
@@ -640,8 +369,6 @@
         if (!pop2 || pop2.style.display !== 'block') return;
         var t = e.target;
         if (pop2.contains(t)) return;
-        var vEl = document.getElementById('zprism-vial');
-        if (vEl && vEl.contains(t)) return;
         var dockEl = document.getElementById('zprism-vial-dock');
         if (dockEl && dockEl.contains(t)) return;
         var panelEl = document.getElementById('zp-panel');
@@ -649,7 +376,7 @@
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
-        if (!document.hidden) { vialWake(); vialBigWake(); }
+        if (!document.hidden) vialBigWake();
       });
       zpAddListener(window, 'resize', vialSchedulePlace);
       if (typeof ResizeObserver === 'function') {
@@ -657,86 +384,36 @@
       }
       zpAddDisposer(function () {
         if (vialPlaceRaf) { cancelAnimationFrame(vialPlaceRaf); vialPlaceRaf = 0; }
-        if (VP && VP.raf) { cancelAnimationFrame(VP.raf); VP.raf = 0; }
         vialObsComp = null;
         vialObsParent = null;
         vialObsHud = null;
         vialRo = null;
       });
     }
-    return v;
+    return pop;
   }
 
   function renderVial() {
     if (!ctxData) return;
-    var v = buildVial();
-    v.style.display = vialDocked() ? 'none' : '';
-    var pct = ctxPct(ctxData);
-    var fill = v.querySelector('.zp-vfill');
-    var col = ctxColor(pct);
-    if (ctxData.empty) {
-      // brand-new (or just-compacted) session: no completed turn to measure —
-      // show a dormant vial instead of another session's fill
-      v.classList.add('zp-vial-empty');
-      fill.style.height = '0%';
-      v.title = ctxData.compacted ? uiT('vialCompacted') : uiT('vialEmpty');
-    } else {
-      v.classList.remove('zp-vial-empty');
-      fill.style.height = Math.max(1.5, pct) + '%';
-      fill.style.background = col || 'var(--color-brand,#2dd4bf)';
-      v.title = uiT('vialCtxPrefix') + fmt(ctxData.tokens) + ' / ' + fmt(ctxData.capacity) + ' · ' + pct.toFixed(1) + '%';
-    }
-    var p = VP;
-    if (p) {
-      p.tint = vialTintNow(pct);
-      p.crit = pct > 80 ? 1 : 0;
-      var target = ctxData.empty ? 0 : Math.max(0.001, Math.min(1, pct / 100));
-      if (target !== p.target) {
-        p.target = target;
-        p.settled = false;
-        p.still = 0;
-        if (p.reduceMotion) p.fill = target;
-      }
-      vialWake();
-    }
+    var pop = buildVial();
     vialBigSyncTarget();
-    placeVial();
+    if (pop && pop.style.display === 'block') {
+      renderVialPop();
+      placeVialPop();
+    }
     vialDockSync();
   }
 
   function placeVial() {
     if (zpStale()) return;
-    /* the composer telemetry dock (08b) owns the slot right of the composer;
-     * the vial stacks to its right, so the dock places first and reports the
-     * width it occupied (0 when hidden) */
+    vialSyncResizeTargets();
     var comp = document.querySelector('[data-testid="v4-composer"]');
     var compR = null;
     if (comp) {
       var cr = comp.getBoundingClientRect();
       if (cr.width > 0 && cr.height > 0) compR = cr;
     }
-    var dockW = vialDockPlace(comp, compR);
-    var v = document.getElementById('zprism-vial');
-    if (!v || !ctxData) return;
-    vialSyncResizeTargets();
-    var isGl = v.classList.contains('zp-vial-gl');
-    var h = isGl ? VIAL_H : 46, w = isGl ? VIAL_W : 8;
-    var x = null, y = null;
-    if (compR) {
-      x = compR.right + 10 + dockW; y = compR.bottom - h;
-    }
-    if (x == null) {
-      var hud = document.getElementById('zprism-hud');
-      if (hud) {
-        var hr = hud.getBoundingClientRect();
-        x = hr.left + 8; y = hr.top - h - 8;
-      }
-    }
-    if (x == null) return;
-    x = Math.round(Math.max(4, Math.min(x, window.innerWidth - w - 4)));
-    y = Math.round(Math.max(4, Math.min(y, window.innerHeight - h - 4)));
-    if (vialLastPos && vialLastPos.x === x && vialLastPos.y === y) return;
-    vialLastPos = { x: x, y: y };
-    v.style.left = x + 'px';
-    v.style.top = y + 'px';
+    vialDockPlace(comp, compR);
+    var pop = document.getElementById('zprism-vial-pop');
+    if (pop && pop.style.display === 'block') placeVialPop();
   }
