@@ -477,18 +477,39 @@ setInterval(() => {}, 60000);
         } else if (msg.method === 'Runtime.evaluate') {
           const expr = msg.params?.expression || '';
           let value = undefined;
-          // probe-object pattern BEFORE the getSessionId substring: the probe
-          // expression itself contains getSessionId
-          if (expr.includes('window.__zprism ? { version:')) {
-            value = { version: BOOT_VERSION, sid: state.sid, hasOmniMeta: false, theme: { theme: 'prism' } };
+          // probe-object pattern BEFORE the getSessionId substring (the probe
+          // itself contains getSessionId). P1 restructured the probe: it now
+          // reads localStorage facts (linkTarget seed + bridge outbox) around
+          // the __zprism ternary, so match on the linktarget probe marker.
+          if (expr.includes('__zprism-omni-linktarget')) {
+            value = { version: BOOT_VERSION, sid: state.sid, hasOmniMeta: false, theme: { theme: 'prism' }, box: 0, ltSet: true };
           } else if (expr.includes('PRISM_VERSION')) {
             value = undefined; // boot eval: mock page reports mounted via probe above
           } else if (expr.includes('window.__zprism.setData')) {
-            const mSet = /window\.__zprism\.setData\((\{[\s\S]*\})\)/.exec(expr);
-            if (mSet) {
-              try { setDataPayloads.push(JSON.parse(mSet[1])); } catch {}
+            // balanced-brace extraction: since P1 the setData part is followed
+            // by omni/config pushes, so a greedy .* to the last ')' would
+            // swallow them and fail JSON.parse
+            const marker = 'window.__zprism.setData(';
+            const start = expr.indexOf(marker);
+            if (start >= 0 && expr[start + marker.length] === '{') {
+              let from = start + marker.length;
+              let depth = 0, end = -1, inStr = false, esc = false;
+              for (let i = from; i < expr.length; i++) {
+                const ch = expr[i];
+                if (esc) { esc = false; continue; }
+                if (ch === '\\') { esc = true; continue; }
+                if (ch === '"') { inStr = !inStr; continue; }
+                if (inStr) continue;
+                if (ch === '{') depth++;
+                else if (ch === '}') { depth--; if (!depth) { end = i + 1; break; } }
+              }
+              if (end > 0) {
+                try { setDataPayloads.push(JSON.parse(expr.slice(from, end))); } catch {}
+              }
             }
             value = undefined;
+          } else if (expr.includes('__zprism-cfg-outbox')) {
+            value = []; // bridge consume expr: nothing queued in the mock page
           } else if (expr.includes('getSessionId')) {
             value = state.sid;
           } else if (expr.includes('sandboxTheme')) {

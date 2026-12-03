@@ -24,6 +24,7 @@ import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages,
 import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
+import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const CFG = {
@@ -61,11 +62,16 @@ const CFG = {
 // paused defaults to true (fail-safe, mirrors config.default.json): a missing
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
-let config = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on' };
-try {
-  const cfgPath = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
-  config = { ...config, ...JSON.parse(readFileSync(cfgPath, 'utf8')) };
-} catch {}
+const CONFIG_FILE = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
+const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on' };
+function loadConfigFile() {
+  try {
+    return { ...CONFIG_DEFAULTS, ...JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) };
+  } catch {
+    return { ...CONFIG_DEFAULTS };
+  }
+}
+let config = loadConfigFile();
 
 const BOOT_RAW = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
 // versioned + content-hashed injection: re-inject (after unmounting) when the
@@ -110,6 +116,88 @@ const SANDBOX_UNMOUNT_SNIPPET =
 // daemon's 3s attach / 60s pushData ticks or having to kickstart/pause it.
 // Auto-expires via `until` even if the test runner is SIGKILL'd.
 const TEST_LEASE_EXPR = '(window.__zprismTestLease&&Number(window.__zprismTestLease.until)>Date.now())';
+
+/* ---- settings ↔ config.json bridge (P1) --------------------------------- */
+/* The settings card enqueues { id, patch } entries into localStorage
+ * `__zprism-cfg-outbox`; each tick with a live outbox we swap it out
+ * atomically page-side (single-threaded JS makes read+clear one atomic
+ * step), validate via config-bridge.mjs, merge-write config.json (never a
+ * whole overwrite: unknown keys, `_comment` and hand edits survive; 0600),
+ * apply the change in place, then acknowledge via `__zprism-cfg-ack`. Not
+ * consumed while paused/suspended (tick gate) or under a test lease. */
+const CFG_OUTBOX_CONSUME_EXPR =
+  `(!(${TEST_LEASE_EXPR}) ? (function(){
+    var raw = null;
+    try { raw = localStorage.getItem('${CFG_OUTBOX_KEY}'); } catch (e) {}
+    var batch = [];
+    if (raw) { try { var a = JSON.parse(raw); if (Array.isArray(a)) batch = a; } catch (e) {} }
+    if (batch.length) { try { localStorage.setItem('${CFG_OUTBOX_KEY}', '[]'); } catch (e) {} }
+    return batch;
+  })() : null)`;
+
+function configBridgeAckExpr(ack) {
+  return `(function(){ try { localStorage.setItem('${CFG_ACK_KEY}', ${JSON.stringify(JSON.stringify(ack))}); } catch (e) {} return 'acked'; })()`;
+}
+
+/* in-place effects after a merged config write; every gate below reads the
+ * refreshed `config` so the switch lands without a daemon restart */
+async function applyConfigEffects() {
+  await syncOmniModule();
+  customCssWatcher.setEnabled(config.customCss === 'on');
+  syncSandboxThemeTimer(); // mcpIframe gate is re-read inside
+}
+
+/* full bridge cycle: consume → validate → merge-write → apply → ack + push */
+async function consumeConfigBridge(pages) {
+  const page = pages.find((p) => injected.has(p.id)) || pages[0];
+  if (!page || !page.webSocketDebuggerUrl) return;
+  const res = await withPage(page.webSocketDebuggerUrl, (c) => c.evalJson(CFG_OUTBOX_CONSUME_EXPR));
+  const batch = res?.value;
+  if (!Array.isArray(batch) || !batch.length) return;
+  const { entries } = parseOutboxBatch(JSON.stringify(batch));
+  const results = [];
+  const merged = {};
+  for (const e of entries) {
+    if (!e.patch) { results.push({ id: e.id, ok: false, error: 'shape' }); continue; }
+    const norm = normalizeBridgePatch(e.patch);
+    if (!norm.ok) { results.push({ id: e.id, ok: false, error: norm.reason || 'no-legal-key', dropped: norm.dropped }); continue; }
+    Object.assign(merged, norm.values);
+    results.push({ id: e.id, ok: true, values: norm.values, dropped: norm.dropped });
+  }
+  if (Object.keys(merged).length) {
+    let fileCfg = {};
+    try { fileCfg = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')); } catch {}
+    const next = { ...fileCfg, ...merged };
+    atomicWriteFile(CONFIG_FILE, `${JSON.stringify(next, null, 2)}\n`);
+    config = loadConfigFile(); // full re-sync: hand edits to other keys stay effective too
+    log(`config bridge: applied ${Object.keys(merged).join(', ')}`);
+  }
+  await applyConfigEffects();
+  await pushConfigEffects(pages, { at: Date.now(), results });
+}
+
+/* push snapshot + module state (and an optional bridge ack) to every
+ * injected main page; called after consumption so card toggles land within
+ * the same tick they were consumed */
+async function pushConfigEffects(pages, ack = null) {
+  for (const page of pages) {
+    if (!injected.has(page.id) || !page.webSocketDebuggerUrl) continue;
+    const rec = injected.get(page.id);
+    const sid = rec?.sessionId || null;
+    const parts = [
+      configPushExpr(),
+      `window.__zprism.omni&&(${omniPushExpr(sid, !(rec?.linkTargetSet))})`,
+      `window.__zprism&&(${peakPushExpr()})`,
+      `window.__zprism&&(${unreadPushExpr()})`,
+      `window.__zprism&&(${customCssPushExpr()})`,
+    ];
+    if (ack) parts.push(configBridgeAckExpr(ack));
+    const res = await withPage(page.webSocketDebuggerUrl, (c) =>
+      c.evalJson(`!(${TEST_LEASE_EXPR})&&window.__zprism&&(${parts.join(',')})`),
+    );
+    if (res?.error) log(`config push ${page.id}:`, res.error);
+  }
+}
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
@@ -230,7 +318,9 @@ function unreadPushExpr() {
  * (v0.6). Lives for the daemon's lifetime; the renderer payload gets
  * baseUrl+token re-pushed every data cycle (a daemon restart mints a fresh
  * port/token, and a stale cached token must not survive in the page).
- * `omniModule: "off"` in config.json disables both. The GLM translation
+ * `omniModule: "off"` in config.json disables both. The gateway INSTANCE is
+ * always constructed; syncOmniModule() decides start/stop so the settings
+ * bridge can toggle the module without a daemon restart. The GLM translation
  * engine reuses the coding-plan key the quota monitor already reads — the
  * key stays daemon-side, the page only ever sees translations. */
 function translateOpts() {
@@ -242,10 +332,29 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = config.omniModule === 'off' ? null : new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider });
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider });
+
+/* start/stop the gateway to match config.omniModule; also re-wires the
+ * translate opts (thoughtModel hot change — omni.mjs reads this.translate
+ * per request, so no restart is needed for model swaps) */
+async function syncOmniModule() {
+  const want = config.omniModule !== 'off';
+  try {
+    if (want && !omniGateway.running) {
+      const i = await omniGateway.start();
+      log(`omni gateway on ${i.baseUrl}`);
+    } else if (!want && omniGateway.running) {
+      await omniGateway.stop();
+      log('omni gateway stopped (omniModule=off)');
+    }
+  } catch (e) {
+    log('omni gateway sync failed:', e.message);
+  }
+  omniGateway.translate = translateOpts();
+}
 
 function omniPayload(sid) {
-  if (!omniGateway || !omniGateway.running) return 'null';
+  if (!omniGateway.running) return 'null';
   const i = omniGateway.info();
   const meta = { baseUrl: i.baseUrl, token: i.token };
   // wsRoot = focused session's workspace dir (db.sqlite `session.directory`,
@@ -257,12 +366,22 @@ function omniPayload(sid) {
   return JSON.stringify(meta);
 }
 
-function omniPushExpr(sid) {
-  const cfg = JSON.stringify({
-    enabled: Boolean(omniGateway),
-    linkTarget: config.linkTarget === 'external' ? 'external' : 'panel',
-  });
-  return `window.__zprism.omni.setMeta(${omniPayload(sid)}),window.__zprism.omni.configure(${cfg})`;
+function omniPushExpr(sid, seedLinkTarget = false) {
+  const cfg = {
+    // config.json `linkTarget` is a FIRST-RUN SEED only (P1 §5.1): it rides
+    // the push solely while the page has never written its own
+    // __zprism-omni-linktarget; afterwards the page is the source of truth
+    // and the field is omitted from the patch (omniConfigure keeps the rest).
+    enabled: omniGateway.running,
+  };
+  if (seedLinkTarget) cfg.linkTarget = config.linkTarget === 'external' ? 'external' : 'panel';
+  return `window.__zprism.omni.setMeta(${omniPayload(sid)}),window.__zprism.omni.configure(${JSON.stringify(cfg)})`;
+}
+
+/* normalized config.json snapshot for the settings card (P1 bridge): the
+ * card reads daemon-key values from here instead of guessing defaults */
+function configPushExpr() {
+  return `window.__zprism.config&&window.__zprism.config.setSnapshot(${JSON.stringify(pickBridgeSnapshot(config))})`;
 }
 
 function atomicWriteFile(filePath, data, mode = 0o600) {
@@ -804,12 +923,23 @@ async function attachToPages(pages, port) {
   lastMainPageWsUrl = pages[0]?.webSocketDebuggerUrl || lastMainPageWsUrl;
   let touched = 0;
   let sidChanged = false;
+  let cfgOutbox = false;
   for (const page of pages) {
     const tid = page.id;
     const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
+      // localStorage facts (linkTarget seed + bridge outbox) are readable
+      // even before the payload mounts, so the probe shape carries them
+      // regardless of the __zprism ternary below
       const probe = await c.evalJson(
-        `${TEST_LEASE_EXPR} ? { lease: true } : (window.__zprism ? { version: window.__zprism.version, hash: window.__zprism.hash || null, sid: (typeof window.__zprism.getSessionId === 'function' ? window.__zprism.getSessionId() : null), hasOmniMeta: !!(window.__zprism.omni && window.__zprism.omni.meta && window.__zprism.omni.meta()), customCssRev: (typeof window.__zprism.getCustomCss === 'function' ? window.__zprism.getCustomCss().revision : null), theme: window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null } : null)`,
+        `${TEST_LEASE_EXPR} ? { lease: true } : (function(){
+          var p = {};
+          try { p.box = (localStorage.getItem('__zprism-cfg-outbox') || '').length; } catch (e) { p.box = 0; }
+          try { p.ltSet = localStorage.getItem('__zprism-omni-linktarget') != null; } catch (e) { p.ltSet = false; }
+          var w = window.__zprism;
+          if (!w) return { bare: true, box: p.box, ltSet: p.ltSet };
+          return { version: w.version, hash: w.hash || null, sid: (typeof w.getSessionId === 'function' ? w.getSessionId() : null), hasOmniMeta: !!(w.omni && w.omni.meta && w.omni.meta()), customCssRev: (typeof w.getCustomCss === 'function' ? w.getCustomCss().revision : null), theme: w.sandboxTheme ? w.sandboxTheme() : null, box: p.box, ltSet: p.ltSet };
+        })()`,
       );
       if (probe.value?.lease) return { leased: true };
       const liveVer = probe.value?.version || null;
@@ -846,6 +976,7 @@ async function attachToPages(pages, port) {
       if (needPush) {
         await c.evalJson(`window.__zprism&&(${peakPushExpr()})`);
         await c.evalJson(`window.__zprism&&(${unreadPushExpr()})`);
+        await c.evalJson(`window.__zprism&&(${configPushExpr()})`);
       }
       if (needPush || probe.value?.customCssRev !== customCssWatcher.revision) {
         await c.evalJson(`window.__zprism&&(${customCssPushExpr()})`);
@@ -859,15 +990,19 @@ async function attachToPages(pages, port) {
         // the next tick re-targets per session (≤3s)
         await c.evalJson(`window.__zprism&&window.__zprism.setData(${dataPayloadFor(injected.get(tid)?.sessionId || null)})`);
       }
-      if (omniGateway && omniGateway.running && (needPush || probe.value?.hasOmniMeta === false)) {
-        await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr(probe.value?.sid || null)})`); // omni works before the first data push
+      // omni push is unconditional on mount/meta-loss now: module-off must
+      // reach the page as configure({enabled:false}) with cleared meta, not
+      // as silence (P1 bridge)
+      if (needPush || probe.value?.hasOmniMeta === false) {
+        const seed = probe.value?.ltSet !== true; // first-run seed only (§5.1)
+        await c.evalJson(`window.__zprism&&window.__zprism.omni&&(${omniPushExpr(probe.value?.sid || null, seed)})`);
       }
       let theme = probe.value?.theme || null;
       if (!mounted || config.theme || !theme) {
         const th = await c.evalJson('window.__zprism&&window.__zprism.sandboxTheme?window.__zprism.sandboxTheme():null');
         if (th?.value) theme = th.value;
       }
-      return { mounted, identifier, theme, sid: probe.value?.sid };
+      return { mounted, identifier, theme, sid: probe.value?.sid, box: probe.value?.box, ltSet: probe.value?.ltSet };
     });
     if (res && !res.error) {
       if (res.leased) continue;
@@ -879,7 +1014,8 @@ async function attachToPages(pages, port) {
       // v0.11 trade-off (design doc §5.4), not an accident.
       const nextSid = typeof res.sid === 'string' && res.sid ? res.sid : (prev?.sessionId ?? null);
       if ((prev?.sessionId ?? null) !== nextSid) sidChanged = true;
-      injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null, sessionId: nextSid });
+      if (res.box) cfgOutbox = true;
+      injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null, sessionId: nextSid, linkTargetSet: res.ltSet === true });
       if (res.theme) lastThemeSnapshot = res.theme;
     }
     if (res?.error) log(`attach ${tid}:`, res.error);
@@ -887,7 +1023,7 @@ async function attachToPages(pages, port) {
   // forget dead targets
   const live = new Set(pages.map((p) => p.id));
   for (const tid of [...injected.keys()]) if (!live.has(tid)) injected.delete(tid);
-  return { touched, sidChanged };
+  return { touched, sidChanged, cfgOutbox };
 }
 
 function localDataSig(watermark = null) {
@@ -918,9 +1054,13 @@ async function deliverDataToPages(prelistedPages = null, watermark = null) {
   for (const page of pages) {
     if (!injected.has(page.id)) continue;
     const sid = injected.get(page.id)?.sessionId || null;
+    // omni + config snapshot ride every cycle: module-off deactivations and
+    // daemon restarts must not leave the page on a stale enabled flag (P1)
+    const seedLink = !(injected.get(page.id)?.linkTargetSet);
     const res = await withPage(page.webSocketDebuggerUrl, (c) => {
       const parts = [`window.__zprism.setData(${dataPayloadFor(sid, watermark)})`];
-      if (omniGateway) parts.push(`window.__zprism.omni&&(${omniPushExpr(sid)})`);
+      parts.push(`window.__zprism.omni&&(${omniPushExpr(sid, seedLink)})`);
+      parts.push(`window.__zprism&&(${configPushExpr()})`);
       return c.evalJson(`!${TEST_LEASE_EXPR}&&window.__zprism&&(${parts.join(',')})`);
     });
     if (res?.error) log(`data push ${page.id}:`, res.error);
@@ -1047,6 +1187,9 @@ async function tick() {
     ensureTargetWatcher(port).catch(() => {});
   }
   if (injected.size) clearRelaunchFails();
+  // settings ↔ config.json bridge: consume the card's outbox before the
+  // data cycle so a fresh snapshot rides the same tick
+  if (attach.cfgOutbox) await consumeConfigBridge(pages);
   const now = Date.now();
   if (now - lastDataPush >= CFG.dataPushMs) {
     lastDataPush = now;
@@ -1074,13 +1217,8 @@ function main() {
   log(`zcode-prism daemon start (pid ${process.pid})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
   if (config.contextCapacity) setCapacityOverride(config.contextCapacity);
-  if (omniGateway) {
-    omniGateway.start()
-      .then((i) => log(`omni gateway on ${i.baseUrl}`))
-      .catch((e) => log('omni gateway failed:', e.message));
-  } else {
-    log('omni gateway disabled (omniModule=off)');
-  }
+  if (config.omniModule === 'off') log('omni gateway disabled (omniModule=off)');
+  syncOmniModule().catch((e) => log('omni gateway boot failed:', e.message));
   mkdirSync(CFG.stateDir, { recursive: true });
   // serial ticks: a slow probe or instance scan must never overlap the next
   // tick (two ticks deciding concurrently was the double-inject signature of

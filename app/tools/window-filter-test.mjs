@@ -198,8 +198,12 @@ setInterval(() => {}, 60000);
             st.unmounts++;
             st.mountedVer = null;
             value = undefined;
-          } else if (expr.includes('window.__zprism ? { version:')) {
-            value = st.mountedVer ? { version: st.mountedVer, hasOmniMeta: false, theme: { theme: 'prism' } } : null;
+          } else if (expr.includes('__zprism-omni-linktarget')) {
+            // P1 probe: reads localStorage facts around the __zprism ternary;
+            // report the bare shape when unmounted so the daemon injects
+            value = st.mountedVer
+              ? { version: st.mountedVer, hasOmniMeta: false, theme: { theme: 'prism' }, box: 0, ltSet: true }
+              : { bare: true, box: 0, ltSet: true };
           } else if (expr.includes('Boolean(window.__zprism')) {
             value = Boolean(st.mountedVer);
           } else if (expr.includes('sandboxTheme')) {

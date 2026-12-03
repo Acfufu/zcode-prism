@@ -762,7 +762,7 @@ var zpBootMain = function () {
       sumSilent: 'silent',
       lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
       cfgLab: 'config backup & reset',
-      cfgDesc: 'Export covers the whitelisted preference keys only — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
+      cfgDesc: 'Export covers the whitelisted keys only — the preference keys plus the six config.json bridge keys — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
       cfgExport: 'export JSON',
       cfgImport: 'import restore',
       cfgReset: 'restore defaults',
@@ -776,6 +776,23 @@ var zpBootMain = function () {
       cfgOversize: 'rejected: larger than 64KB',
       cfgNone: 'no legal keys found in the payload',
       cfgResetDone: 'preferences restored to defaults',
+      /* P1 config bridge: receipts + the six config.json rows */
+      cfgSaving: 'saving… (writing config.json)',
+      cfgSaved: 'saved to config.json',
+      cfgSaveFail: 'save failed',
+      customCssLab: 'custom.css',
+      customCssTitle: 'Hot-reload ~/Library/Application Support/zcode-prism/custom.css into host & sandbox iframes (≤256KB, non-symlink).',
+      peakBadgeLab: 'peak badges',
+      peakBadgeTitle: 'Peak/off-peak reference credit & multiplier pills on Coding Plan GLM rows in the model selector.',
+      unreadLab: 'unread title badge',
+      unreadTitle: 'Prefix the window title with (N) when an agent turn completes while ZCode is unfocused; clears on focus.',
+      sandboxLab: 'sandbox theme sync',
+      sandboxTitle: 'Sync active theme tokens into zcode-sandbox:// MCP App / Gen UI iframes.',
+      omniModLab: 'Omni links',
+      omniModTitle: 'Local streaming gateway + bare URL/path link activation (workbench viewer, context menu, open-with). Turning it off stops the gateway; the card can turn it back on.',
+      tmLab: 'GLM subtitle model',
+      tmTitle: 'Model for the GLM subtitle translation engine (coding plan quota). Default = glm-5.3-flash with thinking disabled.',
+      tmDefault: 'default (glm-5.3-flash)',
       aboutBuilt: 'build',
       aboutRepoLab: 'repo',
       aboutDocLab: 'docs',
@@ -953,7 +970,7 @@ var zpBootMain = function () {
       sumSilent: '静默',
       lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
       cfgLab: '配置备份与重置',
-      cfgDesc: '导出仅含白名单偏好键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
+      cfgDesc: '导出仅含白名单键——偏好键加六个 config.json 桥接键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
       cfgExport: '导出配置 JSON',
       cfgImport: '导入恢复',
       cfgReset: '恢复默认',
@@ -967,6 +984,23 @@ var zpBootMain = function () {
       cfgOversize: '已拒绝：超过 64KB',
       cfgNone: '没有可导入的合法键',
       cfgResetDone: '已恢复默认偏好',
+      /* P1 配置桥：回执 + 六个 config.json 行 */
+      cfgSaving: '保存中…（写入 config.json）',
+      cfgSaved: '已写入 config.json',
+      cfgSaveFail: '保存失败',
+      customCssLab: 'custom.css',
+      customCssTitle: '热重载 ~/Library/Application Support/zcode-prism/custom.css 进宿主与沙盒 iframe（≤256KB，拒绝符号链接）。',
+      peakBadgeLab: '峰谷徽标',
+      peakBadgeTitle: '模型选择器中 Coding Plan GLM 行的峰谷参考额度与倍率胶囊。',
+      unreadLab: '后台未读标题',
+      unreadTitle: 'ZCode 失焦期间代理轮次完成时在窗口标题前缀 (N)，聚焦后清除。',
+      sandboxLab: '沙盒主题同步',
+      sandboxTitle: '把当前主题 token 同步进 zcode-sandbox:// 的 MCP App / Gen UI iframe。',
+      omniModLab: 'Omni 链接',
+      omniModTitle: '本地流式网关与裸 URL/路径链接激活（检视台、右键菜单、打开方式）。关闭即停网关，之后仍可在卡上重新打开。',
+      tmLab: 'GLM 字幕模型',
+      tmTitle: 'GLM 字幕翻译引擎使用的模型（消耗编码套餐额度）。默认 = glm-5.3-flash（关闭思考）。',
+      tmDefault: '默认（glm-5.3-flash）',
       aboutBuilt: '构建',
       aboutRepoLab: '仓库',
       aboutDocLab: '文档',
@@ -8195,6 +8229,27 @@ var zpBootMain = function () {
     },
     setCustomCss: function (p) { return setCustomCss(p); },
     getCustomCss: function () { return getCustomCssState(); },
+    /* daemon-pushed config.json snapshot (P1 bridge): the settings card's
+     * daemon-key rows read it through spCfgGet; the daemon re-pushes after
+     * every outbox consumption and each data cycle */
+    config: {
+      setSnapshot: function (s) {
+        if (!s || typeof s !== 'object' || Array.isArray(s)) return spCfgSnap;
+        spCfgSnap = s;
+        // a fresh snapshot is newer truth than any acked override (it also
+        // carries hand-edits to config.json); keep overrides only for keys
+        // with an in-flight patch — those may still land after this snapshot
+        var inflight = {};
+        for (var id in spCfgPending) {
+          var ks = spCfgPending[id].keys;
+          for (var i = 0; i < ks.length; i++) inflight[ks[i]] = true;
+        }
+        for (var k in spCfgLocal) if ((k in s) && !inflight[k]) delete spCfgLocal[k];
+        if (typeof spSync === 'function') spSync();
+        return spCfgSnap;
+      },
+      snapshot: function () { return spCfgSnap; }
+    },
     beam: {
       get: function () { return beamMode; },
       set: function (m) { return setBeamMode(m); },
@@ -8287,9 +8342,12 @@ var zpBootMain = function () {
    * slide switch for booleans and a stepper for the numeric row. Each
    * control container keeps its legacy #zp-sc-* id and carries the current
    * value in data-value, so readers never depend on the control type.
-   * Tab choice, card fold state, scene presets, dependency dimming, the
-   * dark-host light-theme hint, config export/import/reset and the about
-   * section are all covered here. */
+ * Tab choice, card fold state, scene presets, dependency dimming, the
+ * dark-host light-theme hint, config export/import/reset and the about
+ * section are all covered here. The P1 config bridge rides the same card:
+ * the six config.json rows write optimistic patches into
+ * __zprism-cfg-outbox and this tick repaints their descriptions from
+ * __zprism-cfg-ack receipts (saving → saved/failed). */
 
   var LS_SET_OPEN_KEY = '__zprism-settings-open'; // card fold state '0'|'1' (default open)
   var SET_TICK_MS = 1000; // placement poll; 700/900ms periods are forbidden by persist-orphan F1
@@ -8365,6 +8423,7 @@ var zpBootMain = function () {
       '#zprism-settings-card .zp-sc-lab{font-weight:500}' +
       '#zprism-settings-card .zp-sc-dsc{margin-top:2px;color:var(--color-foreground-subtle,#a1a1aa);font-size:12px}' +
       '#zprism-settings-card .zp-sc-dsc.zp-sc-warn{color:var(--color-brand,#2dd4bf);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-dsc.zp-sc-err{color:var(--color-destructive,#ef4444);font-weight:500}' +
       '#zprism-settings-card .zp-sc-row.zp-sc-dim{opacity:.55}' +
       '#zprism-settings-card .zp-sc-selwrap{position:relative;width:192px;max-width:100%}' +
       '#zprism-settings-card .zp-sc-sel{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:100%;height:32px;' +
@@ -8666,6 +8725,7 @@ var zpBootMain = function () {
       if (rowEl) rowEl.classList.toggle('zp-sc-dim', !!rd.dim());
     }
     spSyncLightWarn(card);
+    if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
@@ -9003,6 +9063,9 @@ var zpBootMain = function () {
     { id: 'zp-sc-lang', tab: 'appearance', kind: 'dual', lab: 'langLabel', dsc: 'langTitle', rebuild: true,
       opts: function () { return [{ v: 'en', t: 'EN' }, { v: 'zh', t: '中文' }]; },
       get: function () { return uiLang; }, apply: function (v) { setUiLang(v); } },
+    { id: 'zp-sc-customcss', tab: 'appearance', kind: 'switch', lab: 'customCssLab', dsc: 'customCssTitle',
+      get: function () { return spCfgGet('customCss') === 'on'; },
+      apply: function (v) { spCfgApply('customCss', v ? 'on' : 'off'); } },
     /* fx */
     { id: 'zp-sc-beam', tab: 'fx', kind: 'seg', lab: 'beamLabel', dsc: 'beamTitle',
       opts: function () { return [{ v: 'off', t: uiT('beamOff') }, { v: 'theme', t: uiT('beamTheme') }, { v: 'quota', t: uiT('beamQuota') }]; },
@@ -9031,14 +9094,26 @@ var zpBootMain = function () {
     { id: 'zp-sc-quota', tab: 'modules', kind: 'dual', lab: 'quotaLabel', dsc: 'quotaTitle',
       opts: function () { return [{ v: 'used', t: uiT('quotaUsed') }, { v: 'remaining', t: uiT('quotaRem') }]; },
       get: function () { return quotaMode; }, apply: function (v) { setQuotaMode(v); } },
-    { id: 'zp-sc-foldmin', tab: 'modules', kind: 'steps', lab: 'foldLabel', dsc: 'foldTitle',
-      get: function () { return wbFoldMin; },
-      apply: function (v) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(Number(v)); } },
+    { id: 'zp-sc-peak', tab: 'modules', kind: 'switch', lab: 'peakBadgeLab', dsc: 'peakBadgeTitle',
+      get: function () { return spCfgGet('peakBadge') === 'on'; },
+      apply: function (v) { spCfgApply('peakBadge', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-unread', tab: 'modules', kind: 'switch', lab: 'unreadLab', dsc: 'unreadTitle',
+      get: function () { return spCfgGet('unreadBadge') === 'on'; },
+      apply: function (v) { spCfgApply('unreadBadge', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-sandbox', tab: 'modules', kind: 'switch', lab: 'sandboxLab', dsc: 'sandboxTitle',
+      get: function () { return spCfgGet('mcpIframe') === 'on'; },
+      apply: function (v) { spCfgApply('mcpIframe', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-omnimod', tab: 'modules', kind: 'switch', lab: 'omniModLab', dsc: 'omniModTitle',
+      get: function () { return spCfgGet('omniModule') === 'on'; },
+      apply: function (v) { spCfgApply('omniModule', v ? 'on' : 'off'); } },
     { id: 'zp-sc-omni', tab: 'modules', kind: 'dual', lab: 'omniTargetLab', dsc: 'omniTargetTitle',
       opts: function () { return [{ v: 'panel', t: uiT('omniTargetPanel') }, { v: 'external', t: uiT('omniTargetExternal') }]; },
       get: function () { return omniCfg.linkTarget; },
       apply: function (v) { omniConfigure({ linkTarget: v }); },
-      dim: function () { return !omniCfg.enabled; } },
+      dim: function () { return spCfgGet('omniModule') === 'off' || !omniCfg.enabled; } },
+    { id: 'zp-sc-foldmin', tab: 'modules', kind: 'steps', lab: 'foldLabel', dsc: 'foldTitle',
+      get: function () { return wbFoldMin; },
+      apply: function (v) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(Number(v)); } },
     /* thought */
     { id: 'zp-sc-mode', tab: 'thought', kind: 'seg', lab: 'subLabel', dsc: 'subTitle',
       opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
@@ -9049,6 +9124,17 @@ var zpBootMain = function () {
       get: function () { return thEngine; },
       apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ engine: v }); },
       dim: function () { return thMode === 'off'; } },
+    { id: 'zp-sc-tmodel', tab: 'thought', kind: 'select', lab: 'tmLab', dsc: 'tmTitle',
+      opts: function () {
+        return [
+          { v: '', t: uiT('tmDefault') },
+          { v: 'glm-5.3-flash', t: 'glm-5.3-flash' },
+          { v: 'glm-5.3', t: 'glm-5.3' },
+          { v: 'glm-5.4', t: 'glm-5.4' },
+        ];
+      },
+      get: function () { var m = spCfgGet('thoughtModel'); return m ? String(m) : ''; },
+      apply: function (v) { spCfgApply('thoughtModel', v === '' ? null : String(v)); } },
   ];
 
   function spRowById(id) {
@@ -9103,6 +9189,160 @@ var zpBootMain = function () {
     return allowed.indexOf(v) >= 0 ? v : dflt;
   }
   function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
+
+  /* ---- config bridge (P1): the six daemon-side keys --------------------
+   * get() reads the daemon-pushed snapshot (window.__zprism.config
+   * .setSnapshot), an optimistic override while a patch is in flight, or
+   * the factory default; apply() enqueues a patch into __zprism-cfg-outbox
+   * and the daemon (app/config-bridge.mjs — the hard gate) validates,
+   * merge-writes config.json (0600, unknown keys/_comment preserved) and
+   * acknowledges via __zprism-cfg-ack. Page-side normalization mirrors the
+   * documented domain so hand-crafted outbox entries can't wedge the card;
+   * the daemon re-validates everything it consumes. */
+  var SP_CFG_OUTBOX_KEY = '__zprism-cfg-outbox';
+  var SP_CFG_ACK_KEY = '__zprism-cfg-ack';
+  var SP_CFG_PENDING_MS = 15000; // no ack within this window → row reports a timeout
+  var SP_CFG_OK_SHOW_MS = 4000;  // "saved" hint lifetime in the row description
+  var SP_CFG_ERR_SHOW_MS = 6000;
+  var spCfgSnap = null;  // daemon-pushed snapshot { key: value } | null
+  var spCfgLocal = {};   // optimistic overrides awaiting the ack
+  var spCfgPending = {}; // id -> { keys: [...], at }
+  var spCfgNotes = {};   // key -> { state: 'ok'|'err', msg, at }
+
+  var SP_CFG_DEFS = [
+    { key: 'omniModule', def: 'on', row: 'zp-sc-omnimod', dsc: 'omniModTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'mcpIframe', def: 'on', row: 'zp-sc-sandbox', dsc: 'sandboxTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'peakBadge', def: 'on', row: 'zp-sc-peak', dsc: 'peakBadgeTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'customCss', def: 'off', row: 'zp-sc-customcss', dsc: 'customCssTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'off'); } },
+    { key: 'unreadBadge', def: 'on', row: 'zp-sc-unread', dsc: 'unreadTitle',
+      norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'thoughtModel', def: null, row: 'zp-sc-tmodel', dsc: 'tmTitle',
+      norm: function (v) {
+        if (v == null || v === '') return null; // null = engine default (glm-5.3-flash)
+        var s = typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : '';
+        return /^[A-Za-z0-9._-]{1,64}$/.test(s) ? s : null;
+      } },
+  ];
+
+  function spCfgGet(key) {
+    if (key in spCfgLocal) return spCfgLocal[key];
+    if (spCfgSnap && key in spCfgSnap) return spCfgSnap[key];
+    for (var i = 0; i < SP_CFG_DEFS.length; i++) if (SP_CFG_DEFS[i].key === key) return SP_CFG_DEFS[i].def;
+    return null;
+  }
+
+  function spCfgNorm(key, v) {
+    for (var i = 0; i < SP_CFG_DEFS.length; i++) if (SP_CFG_DEFS[i].key === key) return SP_CFG_DEFS[i].norm(v);
+    return undefined; // not a bridge key
+  }
+
+  function spCfgEnqueue(patch) {
+    var keys = [], k;
+    for (k in patch) keys.push(k);
+    if (!keys.length) return null;
+    var id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var arr = null;
+    try { arr = JSON.parse(localStorage.getItem(SP_CFG_OUTBOX_KEY) || 'null'); } catch (e) {}
+    if (!Array.isArray(arr)) arr = [];
+    arr.push({ id: id, patch: patch, at: Date.now() });
+    if (arr.length > 32) arr = arr.slice(-32);
+    try { localStorage.setItem(SP_CFG_OUTBOX_KEY, JSON.stringify(arr)); } catch (e) {}
+    for (var j = 0; j < keys.length; j++) {
+      k = keys[j];
+      spCfgLocal[k] = patch[k];
+      delete spCfgNotes[k];
+    }
+    spCfgPending[id] = { keys: keys, at: Date.now() };
+    return id;
+  }
+
+  function spCfgApply(key, v) {
+    var n = spCfgNorm(key, v);
+    if (n === undefined) return 'no-key';
+    var p = {};
+    p[key] = n;
+    spCfgEnqueue(p);
+    return 'ok';
+  }
+
+  /* bridge receipts: consume __zprism-cfg-ack once per ack timestamp, expire
+   * stale pending patches, prune overrides that now equal the snapshot, and
+   * repaint each bridge row's description with 保存中 / 已保存 / 失败 states
+   * (falls back to the static description). Called from spSync's 1 s tick. */
+  function spSyncCfg(card) {
+    var now = Date.now();
+    var changed = false;
+    var ack = null;
+    try { ack = JSON.parse(localStorage.getItem(SP_CFG_ACK_KEY) || 'null'); } catch (e) {}
+    if (ack && ack.results && ack.at && card._zpAckAt !== ack.at) {
+      card._zpAckAt = ack.at;
+      for (var i = 0; i < ack.results.length; i++) {
+        var r = ack.results[i];
+        var pend = spCfgPending[r.id];
+        if (!pend) continue;
+        delete spCfgPending[r.id];
+        changed = true;
+        for (var j = 0; j < pend.keys.length; j++) {
+          var key = pend.keys[j];
+          if (r.ok && r.values && key in r.values) {
+            spCfgLocal[key] = r.values[key];
+            spCfgNotes[key] = { state: 'ok', msg: '', at: now };
+          } else {
+            delete spCfgLocal[key]; // revert the optimistic override
+            spCfgNotes[key] = { state: 'err', msg: r.error || 'error', at: now };
+          }
+        }
+      }
+    }
+    for (var id in spCfgPending) {
+      if (now - spCfgPending[id].at <= SP_CFG_PENDING_MS) continue;
+      var keys = spCfgPending[id].keys;
+      delete spCfgPending[id];
+      changed = true;
+      for (var q = 0; q < keys.length; q++) {
+        delete spCfgLocal[keys[q]];
+        spCfgNotes[keys[q]] = { state: 'err', msg: 'timeout', at: now };
+      }
+    }
+    for (var lk in spCfgLocal) {
+      if (spCfgSnap && lk in spCfgSnap && spCfgLocal[lk] === spCfgSnap[lk]) delete spCfgLocal[lk];
+    }
+    // receipts resolved THIS tick: repaint the affected controls immediately
+    // (spSyncCfg runs after spSyncRow in the spSync pass — without this the
+    // revert/saved state would only show one tick later)
+    if (changed && typeof spSyncRow === 'function') {
+      for (var d2 = 0; d2 < SP_CFG_DEFS.length; d2++) {
+        var rr = typeof spRowById === 'function' ? spRowById(SP_CFG_DEFS[d2].row) : null;
+        if (rr) spSyncRow(rr);
+      }
+    }
+    for (var d = 0; d < SP_CFG_DEFS.length; d++) {
+      var def = SP_CFG_DEFS[d];
+      var el = card.querySelector('[data-dsc="' + def.row + '"]');
+      if (!el) continue;
+      var note = spCfgNotes[def.key];
+      var txt = null, err = false, warn = false;
+      if (note && note.state === 'err' && now - note.at <= SP_CFG_ERR_SHOW_MS) {
+        txt = uiT('cfgSaveFail') + (note.msg ? ' (' + note.msg + ')' : '');
+        err = true;
+      } else if (note && note.state === 'ok' && now - note.at <= SP_CFG_OK_SHOW_MS) {
+        txt = uiT('cfgSaved');
+        warn = true;
+      } else {
+        for (var pid in spCfgPending) {
+          if (spCfgPending[pid].keys.indexOf(def.key) >= 0) { txt = uiT('cfgSaving'); warn = true; break; }
+        }
+      }
+      if (txt === null) txt = uiT(def.dsc);
+      if (el.textContent !== txt) el.textContent = txt;
+      el.classList.toggle('zp-sc-warn', warn);
+      el.classList.toggle('zp-sc-err', err);
+    }
+  }
 
   var SP_PREFS = [
     { key: '__zprism-theme-scopes', def: { dark: 'prism', light: 'prism' },
@@ -9165,6 +9405,33 @@ var zpBootMain = function () {
       read: function () { return omniCfg.linkTarget; },
       normalize: function (v) { return spOneOf(v, ['panel', 'external'], 'panel'); },
       apply: function (n) { omniConfigure({ linkTarget: n }); } },
+    /* P1 bridge keys: config.json through the outbox (daemon re-validates).
+     * Import/reset batch them into ONE outbox patch so a single daemon
+     * consumption applies the whole snapshot atomically. */
+    { key: 'omniModule', bridge: true, def: 'on',
+      read: function () { return spCfgGet('omniModule'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
+      apply: function (n) { var p = {}; p.omniModule = n; spCfgEnqueue(p); } },
+    { key: 'mcpIframe', bridge: true, def: 'on',
+      read: function () { return spCfgGet('mcpIframe'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
+      apply: function (n) { var p = {}; p.mcpIframe = n; spCfgEnqueue(p); } },
+    { key: 'peakBadge', bridge: true, def: 'on',
+      read: function () { return spCfgGet('peakBadge'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
+      apply: function (n) { var p = {}; p.peakBadge = n; spCfgEnqueue(p); } },
+    { key: 'customCss', bridge: true, def: 'off',
+      read: function () { return spCfgGet('customCss'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'off'); },
+      apply: function (n) { var p = {}; p.customCss = n; spCfgEnqueue(p); } },
+    { key: 'unreadBadge', bridge: true, def: 'on',
+      read: function () { return spCfgGet('unreadBadge'); },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
+      apply: function (n) { var p = {}; p.unreadBadge = n; spCfgEnqueue(p); } },
+    { key: 'thoughtModel', bridge: true, def: null,
+      read: function () { return spCfgGet('thoughtModel'); },
+      normalize: function (v) { return spCfgNorm('thoughtModel', v); },
+      apply: function (n) { var p = {}; p.thoughtModel = n; spCfgEnqueue(p); } },
   ];
 
   /* export: { schema, version, exportedAt, settings } — whitelist only */
@@ -9205,24 +9472,35 @@ var zpBootMain = function () {
       ? root.settings : root;
     src = spSanitizePlain(src, 0);
     if (!src) return { ok: false, error: 'shape' };
-    var applied = 0, skipped = 0;
+    var applied = 0, skipped = 0, bridgePatch = null;
     for (var i = 0; i < SP_PREFS.length; i++) {
       var p = SP_PREFS[i];
       if (!(p.key in src)) continue;
       if (SP_FORBIDDEN_KEY_RE.test(p.key)) { skipped++; continue; }
-      p.apply(p.normalize(src[p.key]));
+      var n = p.normalize(src[p.key]);
+      if (p.bridge) {
+        if (!bridgePatch) bridgePatch = {};
+        bridgePatch[p.key] = n;
+      } else {
+        p.apply(n);
+      }
       applied++;
     }
+    if (bridgePatch) spCfgEnqueue(bridgePatch); // one daemon consumption for the whole import
     if (!applied) return { ok: false, error: 'no-legal-key', skipped: skipped };
     if (typeof spSync === 'function') spSync();
     return { ok: true, applied: applied, skipped: skipped };
   }
 
   function spResetSettings() {
+    var bridgePatch = {};
     for (var i = 0; i < SP_PREFS.length; i++) {
       var p = SP_PREFS[i];
-      p.apply(p.normalize(p.def));
+      var n = p.normalize(p.def);
+      if (p.bridge) bridgePatch[p.key] = n;
+      else p.apply(n);
     }
+    if (Object.keys(bridgePatch).length) spCfgEnqueue(bridgePatch);
     if (typeof spSync === 'function') spSync();
     return { ok: true, reset: SP_PREFS.length };
   }

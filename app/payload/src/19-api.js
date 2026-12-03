@@ -262,6 +262,27 @@
     },
     setCustomCss: function (p) { return setCustomCss(p); },
     getCustomCss: function () { return getCustomCssState(); },
+    /* daemon-pushed config.json snapshot (P1 bridge): the settings card's
+     * daemon-key rows read it through spCfgGet; the daemon re-pushes after
+     * every outbox consumption and each data cycle */
+    config: {
+      setSnapshot: function (s) {
+        if (!s || typeof s !== 'object' || Array.isArray(s)) return spCfgSnap;
+        spCfgSnap = s;
+        // a fresh snapshot is newer truth than any acked override (it also
+        // carries hand-edits to config.json); keep overrides only for keys
+        // with an in-flight patch — those may still land after this snapshot
+        var inflight = {};
+        for (var id in spCfgPending) {
+          var ks = spCfgPending[id].keys;
+          for (var i = 0; i < ks.length; i++) inflight[ks[i]] = true;
+        }
+        for (var k in spCfgLocal) if ((k in s) && !inflight[k]) delete spCfgLocal[k];
+        if (typeof spSync === 'function') spSync();
+        return spCfgSnap;
+      },
+      snapshot: function () { return spCfgSnap; }
+    },
     beam: {
       get: function () { return beamMode; },
       set: function (m) { return setBeamMode(m); },

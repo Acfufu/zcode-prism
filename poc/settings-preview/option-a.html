@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- 方案 A · 原生融合:行内控件 100% 复用宿主词汇 —— 2 选项以上一律原生 <select>
+     (右列固定 192px,与上方两张 ZCode 原生外观卡完全统一),仅纯布尔项用滑动开关,
+     步进器保留,强调色为普通下拉选项。融合度最高、层次感最弱。
+     原型专用,不属于 app/ 交付物;共享引擎见 assets/preview.js(A/B/C 三页共用)。 -->
+<html lang="zh-CN" data-host-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM 设置卡预览 · 方案 A(原生融合)</title>
+<link rel="stylesheet" href="assets/preview.css">
+</head>
+<body data-option="a" data-width="std">
+  <aside class="sp-nav">
+    <div class="sp-nav-brand"><span class="gem">◇</span>ZCode</div>
+    <div class="sp-nav-sec">设置</div>
+    <div class="sp-nav-i">通用</div>
+    <div class="sp-nav-i">账号</div>
+    <div class="sp-nav-i on">外观</div>
+    <div class="sp-nav-i">模型</div>
+    <div class="sp-nav-i">快捷键</div>
+    <div class="sp-nav-i">数据与隐私</div>
+    <div class="sp-nav-i">关于</div>
+  </aside>
+  <main class="sp-main">
+    <div class="sp-content">
+      <header class="sp-pagehead">
+        <h1>外观</h1>
+        <p>自定义界面的主题明暗与编辑器观感。最后一张卡片由 PRISM 寄生挂载。</p>
+      </header>
+      <section class="sp-host-card">
+        <div class="sp-hcard-t">主题外观</div>
+        <div class="sp-hrow">
+          <div><div class="sp-hlab">外观模式</div><div class="sp-hdsc">跟随系统或手动指定界面明暗</div></div>
+          <span class="sp-hselwrap"><select class="sp-hsel" id="sp-host-appearance" aria-label="外观模式">
+            <option value="system">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select></span>
+        </div>
+        <div class="sp-hrow">
+          <div><div class="sp-hlab">界面缩放</div><div class="sp-hdsc">调整整个界面的显示比例</div></div>
+          <span class="sp-hselwrap"><select class="sp-hsel" id="sp-host-zoom" aria-label="界面缩放">
+            <option>80%</option>
+            <option>90%</option>
+            <option selected>100%</option>
+            <option>110%</option>
+            <option>125%</option>
+          </select></span>
+        </div>
+      </section>
+      <section class="sp-host-card">
+        <div class="sp-hcard-t">编辑器与字体</div>
+        <div class="sp-hrow">
+          <div><div class="sp-hlab">字体大小</div><div class="sp-hdsc">编辑器内代码与文本的基准字号</div></div>
+          <span class="sp-hselwrap"><select class="sp-hsel" id="sp-host-fontsize" aria-label="字体大小">
+            <option>12px</option>
+            <option>13px</option>
+            <option selected>14px</option>
+            <option>16px</option>
+            <option>18px</option>
+          </select></span>
+        </div>
+        <div class="sp-hrow">
+          <div><div class="sp-hlab">等宽连字</div><div class="sp-hdsc">代码块中启用运算符连字</div></div>
+          <input type="checkbox" class="sp-hsw" id="sp-host-liga" aria-label="等宽连字" />
+        </div>
+      </section>
+      <!-- PRISM 寄生设置卡:由 assets/preview.js 渲染 -->
+      <div id="zprism-settings-card"></div>
+    </div>
+  </main>
+  <script src="assets/preview.js"></script>
+</body>
+</html>

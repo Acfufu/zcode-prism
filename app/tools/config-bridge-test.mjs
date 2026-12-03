@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// config-bridge-test.mjs — P1 settings ↔ config.json bridge validator (pure
+// Node, zero I/O): whitelist membership, per-key legal/illegal/alias
+// normalization, forbidden & secret-shaped key dropping, outbox entry
+// sanitization (batch cap, malformed entries, id coercion) and the snapshot
+// picker. The daemon side of the bridge imports app/config-bridge.mjs; the
+// page-side mirror is pinned separately by settings-center-test.mjs.
+// Usage: node app/tools/config-bridge-test.mjs
+import {
+  CFG_BRIDGE_SPECS,
+  CFG_OUTBOX_MAX_BATCH,
+  normalizeBridgeValue,
+  normalizeBridgePatch,
+  parseOutboxBatch,
+  pickBridgeSnapshot,
+} from '../config-bridge.mjs';
+
+let pass = 0;
+let fail = 0;
+function ok(cond, name, detail = '') {
+  if (cond) { pass++; console.log(`  PASS ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
+}
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+console.log('config-bridge validator (pure Node):');
+
+/* ---- 1. whitelist shape ------------------------------------------------ */
+console.log('1. whitelist shape:');
+{
+  ok(
+    eq(CFG_BRIDGE_SPECS.map((s) => s.key),
+      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'thoughtModel']),
+    'exactly the six bridged config keys, in schema order',
+    CFG_BRIDGE_SPECS.map((s) => s.key),
+  );
+  const defs = Object.fromEntries(CFG_BRIDGE_SPECS.map((s) => [s.key, s.def]));
+  ok(
+    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }),
+    'defaults mirror config.default.json (customCss=off, thoughtModel=null)',
+    defs,
+  );
+  ok(
+    normalizeBridgeValue('paused', false).known === false &&
+    normalizeBridgeValue('theme', 'prism').known === false &&
+    normalizeBridgeValue('linkTarget', 'panel').known === false &&
+    normalizeBridgeValue('contextCapacity', 1).known === false &&
+    normalizeBridgeValue('peakBadgeRules', {}).known === false &&
+    normalizeBridgeValue('_comment', 'x').known === false,
+    'non-bridged keys (paused/theme/linkTarget/contextCapacity/peakBadgeRules/_comment) stay outside the whitelist',
+  );
+}
+
+/* ---- 2. on/off keys: legal / illegal / alias --------------------------- */
+console.log('2. on/off keys (legal, illegal, aliases):');
+{
+  const legal = ['on', 'off'];
+  const aliasesOn = [true, 1, '1', 'true'];
+  const aliasesOff = [false, 0, '0', 'false'];
+  const illegal = ['ON', 'enabled', 'maybe', '', null, undefined, [], {}, 2, -1];
+  let allOk = true;
+  const detail = {};
+  for (const spec of CFG_BRIDGE_SPECS.filter((s) => s.def !== null)) {
+    for (const v of legal) if (spec.normalize(v) !== v) { allOk = false; detail[spec.key] = v; }
+    for (const v of aliasesOn) if (spec.normalize(v) !== 'on') { allOk = false; detail[spec.key] = v; }
+    for (const v of aliasesOff) if (spec.normalize(v) !== 'off') { allOk = false; detail[spec.key] = v; }
+    for (const v of illegal) if (spec.normalize(v) !== spec.def) { allOk = false; detail[spec.key] = JSON.stringify(v); }
+  }
+  ok(allOk, 'every on/off key: canonical pass-through, aliases fold, illegal → per-key default', detail);
+}
+
+/* ---- 3. thoughtModel ---------------------------------------------------- */
+console.log('3. thoughtModel (null default, model-id domain):');
+{
+  const s = CFG_BRIDGE_SPECS.find((x) => x.key === 'thoughtModel');
+  ok(
+    s.normalize(null) === null && s.normalize('') === null && s.normalize(undefined) === null,
+    'null / empty / undefined → null (engine default glm-5.3-flash)',
+  );
+  ok(
+    s.normalize('glm-5.3-flash') === 'glm-5.3-flash' &&
+    s.normalize(' glm-5.4 ') === 'glm-5.4' &&
+    s.normalize('GLM-5.3-FlashX') === 'GLM-5.3-FlashX',
+    'legal model ids pass through (trim; case preserved for host-registry ids)',
+  );
+  ok(
+    s.normalize('has space') === null && s.normalize('a/b') === null && s.normalize('x'.repeat(65)) === null &&
+    s.normalize(123) === null && s.normalize({ m: 1 }) === null,
+    'illegal shapes (spaces, slashes, >64, non-string) fall back to null',
+  );
+}
+
+/* ---- 4. patch normalization -------------------------------------------- */
+console.log('4. patch normalization (unknown / forbidden / secret keys):');
+{
+  const good = normalizeBridgePatch({ omniModule: 'off', peakBadge: true, thoughtModel: 'glm-5.3' });
+  ok(
+    good.ok === true && eq(good.values, { omniModule: 'off', peakBadge: 'on', thoughtModel: 'glm-5.3' }) &&
+    eq(good.dropped, []),
+    'legal mixed patch normalizes (boolean alias folded) with nothing dropped',
+    good,
+  );
+  // JSON.parse (not an object literal — `__proto__:` there sets the prototype)
+  // is how hostile outbox entries arrive: it defines __proto__ as an OWN key
+  const mixed = normalizeBridgePatch(JSON.parse(
+    '{"omniModule":"off","paused":false,"theme":"x","__proto__":{"x":1},"constructor":{},"apiKey":"k","apiKey2":"k"}',
+  ));
+  ok(
+    mixed.ok === true && eq(mixed.values, { omniModule: 'off' }) &&
+    eq(mixed.dropped.sort(), ['__proto__', 'apiKey', 'apiKey2', 'constructor', 'paused', 'theme'].sort()),
+    'unknown / prototype-polluting / secret-shaped keys are dropped, legal ones still applied',
+    mixed,
+  );
+  const empty = normalizeBridgePatch({ junk: 1, paused: true });
+  ok(
+    empty.ok === false && empty.reason === 'no-legal-key' && eq(empty.values, {}),
+    'patch with zero legal keys reports no-legal-key',
+    empty,
+  );
+  const shape = normalizeBridgePatch('not-an-object');
+  const arr = normalizeBridgePatch(['omniModule']);
+  const nul = normalizeBridgePatch(null);
+  ok(
+    shape.ok === false && shape.reason === 'shape' && arr.ok === false && nul.ok === false,
+    'string / array / null patches rejected as shape errors',
+    { shape: shape.reason, arr: arr.ok, nul: nul.ok },
+  );
+}
+
+/* ---- 5. outbox batch parsing ------------------------------------------- */
+console.log('5. outbox batch parsing (cap, malformed entries, id coercion):');
+{
+  const good = parseOutboxBatch(JSON.stringify([
+    { id: 'c1', patch: { omniModule: 'off' }, at: 1 },
+    { id: 'c2', patch: { peakBadge: 'off' }, at: 2 },
+  ]));
+  ok(
+    good.ok === true && good.entries.length === 2 &&
+    good.entries[0].id === 'c1' && eq(good.entries[0].patch, { omniModule: 'off' }),
+    'well-formed batch passes through with ids and patches intact',
+    good,
+  );
+  const mixed = parseOutboxBatch(JSON.stringify([
+    { id: 'ok1', patch: { unreadBadge: 'off' } },
+    { id: 'bad1', patch: 'nope' },
+    'totally-not-an-object',
+    { patch: null },
+    { id: 'ok2', patch: {} },
+  ]));
+  ok(
+    mixed.ok === true && mixed.entries.length === 5 &&
+    mixed.entries[0].patch && mixed.entries[1].patch === null &&
+    mixed.entries[2].patch === null && mixed.entries[3].patch === null &&
+    mixed.entries[4].patch !== null && mixed.entries[4].patch.deep === undefined,
+    'malformed entries surface as patch=null (daemon acks a failure) without poisoning legal ones',
+    mixed.entries.map((e) => e.patch === null ? null : 'patched'),
+  );
+  const idless = parseOutboxBatch(JSON.stringify([{ patch: { omniModule: 'on' } }, {}, 'x']));
+  ok(
+    idless.entries[0].id === 'entry-0' && idless.entries[1].id === 'entry-1' && idless.entries[2].id === 'entry-2',
+    'entries without an id get deterministic positional ids (ack still routable)',
+    idless.entries.map((e) => e.id),
+  );
+  const longId = parseOutboxBatch(JSON.stringify([{ id: 'x'.repeat(80), patch: { omniModule: 'on' } }]));
+  ok(longId.entries[0].id.length === 64, 'over-long ids are truncated to 64 chars', longId.entries[0].id.length);
+  const many = parseOutboxBatch(JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ id: `e${i}`, patch: { omniModule: 'on' } }))));
+  ok(
+    many.ok === true && many.entries.length === CFG_OUTBOX_MAX_BATCH && many.entries[CFG_OUTBOX_MAX_BATCH - 1].id === `e${CFG_OUTBOX_MAX_BATCH - 1}`,
+    'batch cap: only the first N entries per consumption tick (rest wait for the next)',
+    many.entries.length,
+  );
+  const bad = parseOutboxBatch('not json');
+  const arrRoot = parseOutboxBatch('{"a":1}');
+  ok(bad.ok === false && arrRoot.ok === false, 'non-JSON / non-array outbox payloads rejected wholesale', { bad: bad.ok, arrRoot: arrRoot.ok });
+}
+
+/* ---- 6. snapshot picker ------------------------------------------------- */
+console.log('6. snapshot picker (live config → normalized page snapshot):');
+{
+  const snap = pickBridgeSnapshot({
+    omniModule: 'on', mcpIframe: true, peakBadge: 0, customCss: 'off',
+    unreadBadge: 'false', thoughtModel: 'glm-5.3', paused: true, theme: 'prism',
+    linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 },
+  });
+  ok(
+    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', thoughtModel: 'glm-5.3' }),
+    'snapshot carries exactly the six keys, aliases normalized, non-bridge keys excluded',
+    snap,
+  );
+  const empty = pickBridgeSnapshot({});
+  const nul = pickBridgeSnapshot(null);
+  ok(
+    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }) && eq(nul, empty),
+    'missing keys / null config fall back to the factory snapshot',
+    empty,
+  );
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

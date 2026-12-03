@@ -22,6 +22,7 @@ function ok(cond, name, detail = '') {
   if (cond) { pass++; console.log(`  PASS ${name}`); }
   else { fail++; console.log(`  FAIL ${name}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
 }
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, timeoutMs = 10_000, stepMs = 100) {
   const end = Date.now() + timeoutMs;
@@ -95,6 +96,8 @@ const SETTINGS_FIXTURE_OFF = `(function(){
     if (el) el.remove();
   });
   try { localStorage.removeItem('__zprism-settings-tab'); } catch (e) {}
+  try { localStorage.removeItem('__zprism-cfg-outbox'); } catch (e) {}
+  try { localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {}
   return 'fixture-off';
 })()`;
 /* settings-card control driver (C mixed layout): select containers drive the
@@ -114,6 +117,15 @@ const fireSetting = (id, v) => `(function(){
   btn.click();
   return c.getAttribute('data-value');
 })()`;
+/* slide-switch driver: native checked setter + bubbling change event */
+const fireSwitch = (id, on) => `(function(){
+  var sw = document.getElementById('${id}');
+  if (!sw) return 'no-control';
+  var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked').set;
+  setter.call(sw, ${on ? 'true' : 'false'});
+  sw.dispatchEvent(new Event('change', { bubbles: true }));
+  return sw.checked;
+})()`;
 /* card snapshot: tab state, group visibility, presets, summary, dims */
 const SNAP = `(function(){
   var card = document.getElementById('zprism-settings-card');
@@ -132,16 +144,23 @@ const SNAP = `(function(){
   });
   var vals = {};
   ['zp-sc-th-dark', 'zp-sc-th-light', 'zp-sc-lang', 'zp-sc-beam', 'zp-sc-rim',
-   'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-eng'].forEach(function (id) {
+   'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-eng',
+   'zp-sc-tmodel'].forEach(function (id) {
     var c = document.getElementById(id);
     vals[id] = c ? c.getAttribute('data-value') : null;
+  });
+  var switches = {};
+  ['zp-sc-hide', 'zp-sc-peak', 'zp-sc-unread', 'zp-sc-sandbox', 'zp-sc-omnimod',
+   'zp-sc-customcss'].forEach(function (id) {
+    var sw = document.getElementById(id);
+    switches[id] = sw ? sw.checked : null;
   });
   var hide = document.getElementById('zp-sc-hide');
   var fmin = document.getElementById('zp-sc-fmin-val');
   return {
     present: true,
     tab: window.__zprism.settings.tab(),
-    tabs: tabs, groups: groups, pills: pills, vals: vals,
+    tabs: tabs, groups: groups, pills: pills, vals: vals, switches: switches,
     hideSw: hide ? hide.checked : null,
     foldMin: fmin ? fmin.textContent : null,
     summary: document.getElementById('zp-sc-sum') ? document.getElementById('zp-sc-sum').textContent : null,
@@ -153,6 +172,47 @@ const SNAP = `(function(){
     rowsInDom: card.querySelectorAll('.zp-sc-row').length
   };
 })()`;
+/* bridge outbox/ack + snapshot state (P1) */
+const BRIDGE_SNAP = `(function(){
+  var outbox = null;
+  try { outbox = JSON.parse(localStorage.getItem('__zprism-cfg-outbox') || 'null'); } catch (e) { outbox = 'parse-error'; }
+  var ack = null;
+  try { ack = JSON.parse(localStorage.getItem('__zprism-cfg-ack') || 'null'); } catch (e) { ack = 'parse-error'; }
+  var dsc = function (row) {
+    var el = document.querySelector('[data-dsc="' + row + '"]');
+    return el ? { text: el.textContent, warn: el.classList.contains('zp-sc-warn'), err: el.classList.contains('zp-sc-err') } : null;
+  };
+  var dscs = {};
+  ['zp-sc-omnimod', 'zp-sc-sandbox', 'zp-sc-peak', 'zp-sc-unread', 'zp-sc-customcss', 'zp-sc-tmodel'].forEach(function (row) {
+    dscs[row] = dsc(row);
+  });
+  return {
+    outbox: outbox,
+    ack: ack,
+    snapshot: window.__zprism.config ? window.__zprism.config.snapshot() : null,
+    dscs: dscs
+  };
+})()`;
+/* play the daemon's consume→ack cycle for whatever the card has queued: ack
+ * every outbox entry with its own patch values, clear the box, tick the card
+ * so receipts land (offline there is no daemon to do this). Returns the
+ * number of acked entries. */
+const settleBridge = async (ev) => {
+  const n = (await ev(`(function(){
+    var raw = null;
+    try { raw = localStorage.getItem('__zprism-cfg-outbox'); } catch (e) {}
+    var box = null;
+    try { box = raw ? JSON.parse(raw) : null; } catch (e) { box = null; }
+    if (!Array.isArray(box) || !box.length) return 0;
+    var ack = { at: Date.now(), results: [] };
+    box.forEach(function (e) { ack.results.push({ id: e.id, ok: true, values: e.patch || {} }); });
+    try { localStorage.setItem('__zprism-cfg-ack', JSON.stringify(ack)); } catch (e) {}
+    try { localStorage.removeItem('__zprism-cfg-outbox'); } catch (e) {}
+    return box.length;
+  })()`)).value;
+  if (n) await ev('window.__zprism.settings.refresh()');
+  return n;
+};
 
 try {
   let cdpPort = 0;
@@ -178,7 +238,7 @@ try {
     ['__zprism-theme-scopes','__zprism-lang','__zprism-quota-mode','__zprism-layer','__zprism-beam',
      '__zprism-rim','__zprism-vial-mode','__zprism-wb-foldmin','__zprism-hud-hidden',
      '__zprism-thought-mode','__zprism-thought-engine','__zprism-omni-linktarget',
-     '__zprism-settings-open','__zprism-settings-tab'].forEach(function (k) {
+     '__zprism-settings-open','__zprism-settings-tab','__zprism-cfg-outbox','__zprism-cfg-ack'].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
     return 'slate-clean';
@@ -202,9 +262,13 @@ try {
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' &&
       s.vals['zp-sc-quota'] === 'used' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-eng'] === 'mt' &&
-      s.hideSw === false && s.foldMin === '360px',
-      'all 13 rows render with factory defaults via data-value (switch/steps included)',
-      { vals: s.vals, hideSw: s.hideSw, foldMin: s.foldMin },
+      s.vals['zp-sc-tmodel'] === '' &&
+      s.hideSw === false && s.foldMin === '360px' &&
+      s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
+      s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
+      s.switches['zp-sc-customcss'] === false,
+      'all 19 rows render with factory defaults via data-value (switch/steps included)',
+      { vals: s.vals, switches: s.switches, hideSw: s.hideSw, foldMin: s.foldMin },
     );
     ok(
       typeof s.summary === 'string' && s.summary.length > 0 && s.summary.includes('·'),
@@ -225,7 +289,7 @@ try {
     ok(
       s2.tab === 'thought' && s2.groups.thought && !s2.groups.appearance &&
       (await ev(`document.getElementById('zp-sc-quota') !== null`)).value === true &&
-      s2.rowsInDom === 13,
+      s2.rowsInDom === 19,
       'tab switch hides groups but keeps every row mounted (quota still in DOM)',
       { tab: s2.tab, groups: s2.groups, rowsInDom: s2.rowsInDom },
     );
@@ -364,9 +428,9 @@ try {
     })()`)).value;
     ok(
       m.schema === 'zcode-prism-settings-v1' && m.hasExportedAt && typeof m.version === 'string' &&
-      m.keys.length === 12 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
+      m.keys.length === 18 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
       m.keys.indexOf('__zprism-pending-drafts') < 0 && m.keys.indexOf('__zprism-thought-cache') < 0,
-      'export shape {schema, version, exportedAt, settings} with exactly the 12 whitelisted keys',
+      'export shape {schema, version, exportedAt, settings} with exactly the 18 whitelisted keys (12 prefs + 6 bridge)',
       { schema: m.schema, keys: m.keys },
     );
     ok(m.leaks === false && !/LEAK-PROBE/.test(exp), 'export contains none of the seeded token/draft/cache probes', m.leaks);
@@ -375,6 +439,16 @@ try {
       m.keys.indexOf('__zprism-omni-linktarget') >= 0 && m.keys.indexOf('__zprism-hud-hidden') >= 0,
       'theme scopes / foldmin / link target / hud-hidden are all exported',
       m.keys,
+    );
+    const cfgKeys = (await ev(`(function(){
+      var o = JSON.parse(window.__zprism.settings.exportPrefs());
+      return { has: ['omniModule','mcpIframe','peakBadge','customCss','unreadBadge','thoughtModel'].every(function (k) { return k in o.settings; }),
+        vals: { omniModule: o.settings.omniModule, customCss: o.settings.customCss, thoughtModel: o.settings.thoughtModel } };
+    })()`)).value;
+    ok(
+      cfgKeys.has && cfgKeys.vals.omniModule === 'on' && cfgKeys.vals.customCss === 'off' && cfgKeys.vals.thoughtModel === null,
+      'the six config.json bridge keys ride the export with live values',
+      cfgKeys,
     );
     await ev(`localStorage.removeItem('__zprism-omni-meta')`);
     await ev(`localStorage.removeItem('__zprism-pending-drafts')`);
@@ -445,24 +519,42 @@ try {
       'wrapped {settings} import round-trips the exported snapshot over a drifted state',
       round,
     );
+    // drain the round-trip's bridge patch (it queued the six config keys —
+    // settle like the daemon would so no orphan pending shadows section 9)
+    await settleBridge(ev);
   }
 
   /* ---- 7. reset --------------------------------------------------------- */
   console.log('7. reset to defaults:');
   {
+    await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); } catch (e) {} return 'outbox-cleared'; })()`);
     const r = (await ev(`window.__zprism.settings.resetPrefs()`)).value;
     const s = (await ev(SNAP)).value;
     const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer') })`)).value;
     ok(
-      r.ok === true && r.reset === 12 &&
+      r.ok === true && r.reset === 18 &&
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
       s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-th-dark'] === 'prism' && s.hideSw === false && s.foldMin === '360px' &&
+      s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
+      s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
+      s.switches['zp-sc-customcss'] === false && s.vals['zp-sc-tmodel'] === '' &&
       ls.lang === 'en' && ls.beam === 'off' && ls.layer === 'top',
       'reset restores every whitelisted preference (controls + LS) to factory defaults',
-      { r, vals: s.vals, ls },
+      { r, vals: s.vals, switches: s.switches, ls },
     );
+    const outbox = (await ev(`(function(){
+      try { return JSON.parse(localStorage.getItem('__zprism-cfg-outbox') || 'null'); } catch (e) { return 'parse-error'; }
+    })()`)).value;
+    ok(
+      Array.isArray(outbox) && outbox.length === 1 &&
+      typeof outbox[0].id === 'string' && outbox[0].id.length > 0 &&
+      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', thoughtModel: null }),
+      'reset batches the six bridge defaults into ONE outbox patch (single daemon consumption)',
+      outbox && outbox[0],
+    );
+    await settleBridge(ev); // no daemon offline: ack the reset patch so §9 starts clean
   }
 
   /* ---- 8. React remount restores the tab -------------------------------- */
@@ -485,6 +577,82 @@ try {
       'card remounts at the fixture wrap and restores the persisted fx tab + live values',
       { came, tab: s.tab, groups: s.groups, rim: s.vals['zp-sc-rim'] },
     );
+  }
+
+  /* ---- 9. P1 config bridge (snapshot rows, outbox patches, ack receipts) - */
+  console.log('9. P1 config bridge (snapshot-driven rows, outbox patches, receipts):');
+  {
+    // belt and braces: nothing should be queued after §6/§7 settled
+    await settleBridge(ev);
+
+    // 9a. the daemon snapshot drives the six daemon-key rows
+    await ev(`window.__zprism.config.setSnapshot({ omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'on', unreadBadge: 'on', thoughtModel: 'glm-5.4' })`);
+    let s = (await ev(SNAP)).value;
+    let b = (await ev(BRIDGE_SNAP)).value;
+    ok(
+      s.switches['zp-sc-peak'] === false && s.switches['zp-sc-customcss'] === true &&
+      s.vals['zp-sc-tmodel'] === 'glm-5.4' && b.snapshot && b.snapshot.thoughtModel === 'glm-5.4',
+      'daemon snapshot drives peak/customCss switches and the thoughtModel select',
+      { peak: s.switches['zp-sc-peak'], css: s.switches['zp-sc-customcss'], tm: s.vals['zp-sc-tmodel'] },
+    );
+
+    // 9b. toggling a bridge row enqueues a single-key patch + shows the saving hint
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    await ev(fireSwitch('zp-sc-peak', true)); // optimistic on (snapshot said off)
+    s = (await ev(SNAP)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    const entry = Array.isArray(b.outbox) ? b.outbox[b.outbox.length - 1] : null;
+    ok(
+      s.switches['zp-sc-peak'] === true && b.dscs['zp-sc-peak'] && b.dscs['zp-sc-peak'].warn &&
+      b.dscs['zp-sc-peak'].text.includes('saving') &&
+      entry && entry.patch && eq(entry.patch, { peakBadge: 'on' }) && typeof entry.id === 'string',
+      'peak toggle enqueues {peakBadge:on} optimistically and the row shows the saving hint',
+      { sw: s.switches['zp-sc-peak'], dsc: b.dscs['zp-sc-peak'], entry },
+    );
+
+    // 9c. ok receipt → "saved to config.json"; snapshot catch-up prunes the override
+    const ackOk = { at: Date.now(), results: [{ id: entry.id, ok: true, values: { peakBadge: 'on' } }] };
+    await ev(`localStorage.setItem('__zprism-cfg-ack', ${JSON.stringify(JSON.stringify(ackOk))})`);
+    await ev('window.__zprism.settings.refresh()'); // stands in for the 1s tick
+    b = (await ev(BRIDGE_SNAP)).value;
+    ok(
+      b.dscs['zp-sc-peak'] && b.dscs['zp-sc-peak'].warn && !b.dscs['zp-sc-peak'].err &&
+      b.dscs['zp-sc-peak'].text.includes('saved to config.json'),
+      'ok receipt flips the row description to "saved to config.json"',
+      b.dscs['zp-sc-peak'],
+    );
+    await ev(`window.__zprism.config.setSnapshot({ omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'on', unreadBadge: 'on', thoughtModel: 'glm-5.4' })`);
+
+    // 9d. failure receipt reverts the optimistic override + failure hint
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    await ev(fireSwitch('zp-sc-customcss', false)); // snapshot says on → optimistic off
+    b = (await ev(BRIDGE_SNAP)).value;
+    const entry2 = Array.isArray(b.outbox) ? b.outbox[b.outbox.length - 1] : null;
+    const ackBad = { at: Date.now() + 1, results: [{ id: entry2.id, ok: false, error: 'no-legal-key' }] };
+    await ev(`localStorage.setItem('__zprism-cfg-ack', ${JSON.stringify(JSON.stringify(ackBad))})`);
+    await ev('window.__zprism.settings.refresh()');
+    s = (await ev(SNAP)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    ok(
+      s.switches['zp-sc-customcss'] === true && b.dscs['zp-sc-customcss'] && b.dscs['zp-sc-customcss'].err &&
+      b.dscs['zp-sc-customcss'].text.includes('save failed'),
+      'error receipt reverts the switch to the snapshot value and shows the failure hint',
+      { sw: s.switches['zp-sc-customcss'], dsc: b.dscs['zp-sc-customcss'] },
+    );
+
+    // 9e. import applies LS prefs directly but batches bridge keys into ONE patch
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    const imp = (await ev(`window.__zprism.settings.importPrefs(JSON.stringify({ settings: { omniModule: 'off', thoughtModel: 'glm-5.3', '__zprism-lang': 'zh' } }))`)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    const impEntry = Array.isArray(b.outbox) ? b.outbox[b.outbox.length - 1] : null;
+    ok(
+      imp.ok === true && imp.applied === 3 && impEntry &&
+      eq(impEntry.patch, { omniModule: 'off', thoughtModel: 'glm-5.3' }),
+      'import applies LS prefs directly but batches bridge keys into one outbox patch',
+      { imp, impEntry },
+    );
+    await ev(`window.__zprism.setLang("en")`);
+    await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
   }
 
   await ev(SETTINGS_FIXTURE_OFF);

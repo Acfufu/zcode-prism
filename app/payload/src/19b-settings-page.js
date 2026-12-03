@@ -15,9 +15,12 @@
    * slide switch for booleans and a stepper for the numeric row. Each
    * control container keeps its legacy #zp-sc-* id and carries the current
    * value in data-value, so readers never depend on the control type.
-   * Tab choice, card fold state, scene presets, dependency dimming, the
-   * dark-host light-theme hint, config export/import/reset and the about
-   * section are all covered here. */
+ * Tab choice, card fold state, scene presets, dependency dimming, the
+ * dark-host light-theme hint, config export/import/reset and the about
+ * section are all covered here. The P1 config bridge rides the same card:
+ * the six config.json rows write optimistic patches into
+ * __zprism-cfg-outbox and this tick repaints their descriptions from
+ * __zprism-cfg-ack receipts (saving → saved/failed). */
 
   var LS_SET_OPEN_KEY = '__zprism-settings-open'; // card fold state '0'|'1' (default open)
   var SET_TICK_MS = 1000; // placement poll; 700/900ms periods are forbidden by persist-orphan F1
@@ -93,6 +96,7 @@
       '#zprism-settings-card .zp-sc-lab{font-weight:500}' +
       '#zprism-settings-card .zp-sc-dsc{margin-top:2px;color:var(--color-foreground-subtle,#a1a1aa);font-size:12px}' +
       '#zprism-settings-card .zp-sc-dsc.zp-sc-warn{color:var(--color-brand,#2dd4bf);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-dsc.zp-sc-err{color:var(--color-destructive,#ef4444);font-weight:500}' +
       '#zprism-settings-card .zp-sc-row.zp-sc-dim{opacity:.55}' +
       '#zprism-settings-card .zp-sc-selwrap{position:relative;width:192px;max-width:100%}' +
       '#zprism-settings-card .zp-sc-sel{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:100%;height:32px;' +
@@ -394,6 +398,7 @@
       if (rowEl) rowEl.classList.toggle('zp-sc-dim', !!rd.dim());
     }
     spSyncLightWarn(card);
+    if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
