@@ -147,6 +147,7 @@ var zpBootMain = function () {
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
   var LS_HUD_POS_KEY = '__zprism-hud-pos';
   var LS_HUD_HIDDEN_KEY = '__zprism-hud-hidden';
+  var LS_HUD_GONE_KEY = '__zprism-hud-gone'; // fully hidden (display:none) via the settings switch
   var LS_WB_FOLDMEMO_KEY = '__zprism-wb-foldmemo'; // content-signature fold memory (v0.4.2)
   var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
   var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)
@@ -776,7 +777,8 @@ var zpBootMain = function () {
       setDesc: 'Theme, HUD, composer beam & rim, thought subtitles — changes apply live.',
       setThemeDarkDesc: 'PRISM theme preset for the host dark appearance ("stock" keeps the host palette).',
       setThemeLightDesc: 'PRISM theme preset for the host light appearance ("stock" keeps the host palette).',
-      setHideDesc: 'Collapse the HUD into a ◆ pebble; click the pebble to restore.',
+      setHideDesc: 'Fully hide the HUD (invisible). Bring it back: turn this switch off in Settings → PRISM.',
+      hideHudTitle: 'Hide the HUD (gem pebble); click the pebble to restore.',
       /* settings center: tabs, presets, summary, config footnote, about */
       tabAppearance: 'appearance',
       tabFx: 'effects',
@@ -1012,7 +1014,8 @@ var zpBootMain = function () {
       setDesc: '主题、HUD、工作光束与描边、思考字幕等 PRISM 注入层设置，改动即时生效。',
       setThemeDarkDesc: '宿主深色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setThemeLightDesc: '宿主浅色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
-      setHideDesc: '把 HUD 收成 ◆ 珠子，点珠子恢复。',
+      setHideDesc: '完全隐藏 HUD（不可见）。恢复方式：回设置页关掉本开关。',
+      hideHudTitle: '隐藏 HUD（收成 ◆ 珠子），点珠子恢复。',
       /* 设置中心：页签、场景预设、折叠摘要、配置页脚、关于区 */
       tabAppearance: '外观',
       tabFx: '光效',
@@ -1559,7 +1562,7 @@ var zpBootMain = function () {
     var gear = hud.querySelector('#zp-gear');
     if (gear) gear.title = uiT('settingsTitle');
     var tog = hud.querySelector('#zp-toggle');
-    if (tog) tog.title = hud.classList.contains('zp-collapsed') ? uiT('expandTitle') : uiT('collapseTitle');
+    if (tog) tog.title = uiT('hideHudTitle');
   }
 
   function setUiLang(lang) {
@@ -1625,7 +1628,7 @@ var zpBootMain = function () {
       '<div class="zp-head" id="zp-head">' +
       '<span class="zp-gem">◆</span><span class="zp-brand">PRISM</span><span class="zp-dot" id="zp-dot"></span>' +
       '<span class="zp-actions"><span class="zp-btn" id="zp-gear" title="' + uiT('settingsTitle') + '">⚙</span>' +
-      '<span class="zp-btn zp-toggle" id="zp-toggle" title="' + uiT('collapseTitle') + '">–</span></span></div>' +
+      '<span class="zp-btn zp-toggle" id="zp-toggle" title="' + uiT('hideHudTitle') + '">–</span></span></div>' +
       '<div class="zp-body" id="zp-body"><div class="zp-wait">' + uiT('waitData') + '</div></div>';
     var style = document.createElement('style');
     style.id = 'zprism-hud-style';
@@ -1704,14 +1707,19 @@ var zpBootMain = function () {
       '#zprism-hud.zp-hidden:hover{opacity:.95;' +
       'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 86%,transparent);' +
       'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent)}' +
-      '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-btn,' +
+      '#zprism-hud.zp-hidden .zp-brand,#zprism-hud.zp-hidden .zp-toggle,' +
       '#zprism-hud.zp-hidden .zp-body{display:none}' +
       '#zprism-hud.zp-hidden .zp-head{cursor:pointer;gap:5px}' +
-      '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}';
+      '@keyframes zp-pebble-hint{from{opacity:1}to{opacity:.55}}' +
+      /* fully hidden (settings switch): display:none — invisible by design.
+       * The visible way back is the settings switch, surfaced via the HUD
+       * gear → spOpenNative() jump and the settings-center row. */
+      '#zprism-hud.zp-gone{display:none}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
-    /* drag by the head; a clean click still toggles collapse */
+    /* drag by the head; a clean click pebbles the HUD (hide) — and when
+     * pebbled, the same click is the way back (show) */
     var head = hud.querySelector('#zp-head');
     var drag = null;
     head.addEventListener('pointerdown', function (e) {
@@ -1737,13 +1745,15 @@ var zpBootMain = function () {
       } else if (hud.classList.contains('zp-hidden')) {
         window.__zprism.show(); // pebble click is the way back from hide
       } else {
-        hud.classList.toggle('zp-collapsed');
-        var isCol = hud.classList.contains('zp-collapsed');
-        if (isCol) hideResetTip();
-        var tog = hud.querySelector('#zp-toggle');
-        tog.textContent = isCol ? '+' : '–';
-        tog.title = isCol ? uiT('expandTitle') : uiT('collapseTitle');
+        window.__zprism.hide(); // clean head click = pebble (same as –)
       }
+    });
+
+    /* the – button pebbles the HUD directly; pointerdown on it is excluded
+     * from the drag state above, so wire its own click here */
+    hud.querySelector('#zp-toggle').addEventListener('click', function (e) {
+      e.stopPropagation();
+      window.__zprism.hide();
     });
 
     /* v0.12.4: quota/reset rows are display-only — the browser jump is cut to
@@ -1785,7 +1795,10 @@ var zpBootMain = function () {
     });
 
     /* settings: the gear jumps to the host's native settings page (Appearance
-     * section, PRISM card) — the float panel is retired */
+     * section, PRISM card) — the float panel is retired. The gear must stay
+     * clickable while pebbled/vanished-adjacent states hide the other chrome,
+     * so it is excluded from the zp-hidden CSS sweep below (kept via re-show
+     * rule) and from the drag/click guards. */
     hud.querySelector('#zp-gear').addEventListener('click', function (e) {
       e.stopPropagation();
       if (typeof spOpenNative === 'function') spOpenNative();
@@ -1797,7 +1810,8 @@ var zpBootMain = function () {
       if (pos && isFinite(pos.l) && isFinite(pos.t)) positionHud(pos.l, pos.t);
     } catch (e) {}
     try {
-      if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
+      if (localStorage.getItem(LS_HUD_GONE_KEY) === '1') { hud.classList.add('zp-gone'); }
+      else if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
     } catch (e) {}
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
@@ -8766,18 +8780,41 @@ var zpBootMain = function () {
       return usageUrl;
     },
     /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
-     * an invisible state needs a visible way back — the pebble IS the affordance */
+     * an invisible state needs a visible way back — the pebble IS the affordance.
+     * vanish = fully hidden (zp-gone → display:none) via the settings switch;
+     * that same switch is the documented way back. */
     hide: function () {
       hideResetTip();
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.classList.add('zp-hidden');
+      if (hud) {
+        hud.classList.remove('zp-gone');
+        hud.classList.add('zp-hidden');
+      }
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
+      try { localStorage.removeItem(LS_HUD_GONE_KEY); } catch (e) {}
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
     },
     show: function () {
+      hideResetTip();
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.classList.remove('zp-hidden');
+      if (hud) {
+        hud.classList.remove('zp-hidden');
+        hud.classList.remove('zp-gone');
+      }
+      try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
+      try { localStorage.removeItem(LS_HUD_GONE_KEY); } catch (e) {}
+      if (typeof spSync === 'function') spSync(); // settings-page card switch follows
+      renderHudChrome();
+    },
+    vanish: function () {
+      hideResetTip();
+      var hud = document.getElementById('zprism-hud');
+      if (hud) {
+        hud.classList.remove('zp-hidden');
+        hud.classList.add('zp-gone');
+      }
+      try { localStorage.setItem(LS_HUD_GONE_KEY, '1'); } catch (e) {}
       try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
@@ -9569,14 +9606,18 @@ var zpBootMain = function () {
       opts: function () { return [{ v: 'top', t: uiT('layerTop') }, { v: 'normal', t: uiT('layerNormal') }]; },
       get: function () { return layerMode; }, apply: function (v) { setLayerMode(v); } },
     /* modules */
+    /* on = fully hidden (display:none, vanish); off = HUD visible. The pebble
+     * (zp-hidden) is NOT this switch's state — it is the HUD's own – button
+     * and does not grey this row. Re-toggling on re-enters vanish. */
     { id: 'zp-sc-hide', tab: 'modules', kind: 'switch', lab: 'hideHud', dsc: 'setHideDesc',
       get: function () {
         var hud = document.getElementById('zprism-hud');
-        return !!(hud && hud.classList.contains('zp-hidden'));
+        return !!(hud && hud.classList.contains('zp-gone'));
       },
       apply: function (v) {
-        if (v && typeof window.__zprism.hide === 'function') window.__zprism.hide();
-        else if (!v && typeof window.__zprism.show === 'function') window.__zprism.show();
+        var api = window.__zprism;
+        if (v && typeof api.vanish === 'function') api.vanish();
+        else if (!v && typeof api.show === 'function') api.show();
       } },
     { id: 'zp-sc-quota', tab: 'modules', kind: 'dual', lab: 'quotaLabel', dsc: 'quotaTitle',
       opts: function () { return [{ v: 'used', t: uiT('quotaUsed') }, { v: 'remaining', t: uiT('quotaRem') }]; },
@@ -9873,7 +9914,7 @@ var zpBootMain = function () {
     { key: '__zprism-hud-hidden', def: false,
       read: function () {
         var hud = document.getElementById('zprism-hud');
-        return !!(hud && hud.classList.contains('zp-hidden'));
+        return !!(hud && (hud.classList.contains('zp-hidden') || hud.classList.contains('zp-gone')));
       },
       normalize: function (v) { return v === true || v === 1 || v === '1'; },
       apply: function (n) {

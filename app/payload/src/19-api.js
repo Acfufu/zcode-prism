@@ -318,18 +318,41 @@
       return usageUrl;
     },
     /* hide = collapse to the gem pebble (zp-hidden class), never display:none:
-     * an invisible state needs a visible way back — the pebble IS the affordance */
+     * an invisible state needs a visible way back — the pebble IS the affordance.
+     * vanish = fully hidden (zp-gone → display:none) via the settings switch;
+     * that same switch is the documented way back. */
     hide: function () {
       hideResetTip();
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.classList.add('zp-hidden');
+      if (hud) {
+        hud.classList.remove('zp-gone');
+        hud.classList.add('zp-hidden');
+      }
       try { localStorage.setItem(LS_HUD_HIDDEN_KEY, '1'); } catch (e) {}
+      try { localStorage.removeItem(LS_HUD_GONE_KEY); } catch (e) {}
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();
     },
     show: function () {
+      hideResetTip();
       var hud = document.getElementById('zprism-hud');
-      if (hud) hud.classList.remove('zp-hidden');
+      if (hud) {
+        hud.classList.remove('zp-hidden');
+        hud.classList.remove('zp-gone');
+      }
+      try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
+      try { localStorage.removeItem(LS_HUD_GONE_KEY); } catch (e) {}
+      if (typeof spSync === 'function') spSync(); // settings-page card switch follows
+      renderHudChrome();
+    },
+    vanish: function () {
+      hideResetTip();
+      var hud = document.getElementById('zprism-hud');
+      if (hud) {
+        hud.classList.remove('zp-hidden');
+        hud.classList.add('zp-gone');
+      }
+      try { localStorage.setItem(LS_HUD_GONE_KEY, '1'); } catch (e) {}
       try { localStorage.removeItem(LS_HUD_HIDDEN_KEY); } catch (e) {}
       if (typeof spSync === 'function') spSync(); // settings-page card switch follows
       renderHudChrome();

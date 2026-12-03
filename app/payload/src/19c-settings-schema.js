@@ -84,14 +84,18 @@
       opts: function () { return [{ v: 'top', t: uiT('layerTop') }, { v: 'normal', t: uiT('layerNormal') }]; },
       get: function () { return layerMode; }, apply: function (v) { setLayerMode(v); } },
     /* modules */
+    /* on = fully hidden (display:none, vanish); off = HUD visible. The pebble
+     * (zp-hidden) is NOT this switch's state — it is the HUD's own – button
+     * and does not grey this row. Re-toggling on re-enters vanish. */
     { id: 'zp-sc-hide', tab: 'modules', kind: 'switch', lab: 'hideHud', dsc: 'setHideDesc',
       get: function () {
         var hud = document.getElementById('zprism-hud');
-        return !!(hud && hud.classList.contains('zp-hidden'));
+        return !!(hud && hud.classList.contains('zp-gone'));
       },
       apply: function (v) {
-        if (v && typeof window.__zprism.hide === 'function') window.__zprism.hide();
-        else if (!v && typeof window.__zprism.show === 'function') window.__zprism.show();
+        var api = window.__zprism;
+        if (v && typeof api.vanish === 'function') api.vanish();
+        else if (!v && typeof api.show === 'function') api.show();
       } },
     { id: 'zp-sc-quota', tab: 'modules', kind: 'dual', lab: 'quotaLabel', dsc: 'quotaTitle',
       opts: function () { return [{ v: 'used', t: uiT('quotaUsed') }, { v: 'remaining', t: uiT('quotaRem') }]; },
@@ -388,7 +392,7 @@
     { key: '__zprism-hud-hidden', def: false,
       read: function () {
         var hud = document.getElementById('zprism-hud');
-        return !!(hud && hud.classList.contains('zp-hidden'));
+        return !!(hud && (hud.classList.contains('zp-hidden') || hud.classList.contains('zp-gone')));
       },
       normalize: function (v) { return v === true || v === 1 || v === '1'; },
       apply: function (n) {

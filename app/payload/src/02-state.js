@@ -2,6 +2,7 @@
   var LS_SCOPES_KEY = '__zprism-theme-scopes'; // { dark: name|'none', light: name|'none' }
   var LS_HUD_POS_KEY = '__zprism-hud-pos';
   var LS_HUD_HIDDEN_KEY = '__zprism-hud-hidden';
+  var LS_HUD_GONE_KEY = '__zprism-hud-gone'; // fully hidden (display:none) via the settings switch
   var LS_WB_FOLDMEMO_KEY = '__zprism-wb-foldmemo'; // content-signature fold memory (v0.4.2)
   var LS_WB_FOLDMIN_KEY = '__zprism-wb-foldmin'; // adjustable fold threshold, px (v0.4.2)
   var LS_LANG_KEY = '__zprism-lang'; // UI language: 'en' | 'zh' (v0.12.0)

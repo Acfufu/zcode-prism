@@ -135,7 +135,8 @@
       setDesc: 'Theme, HUD, composer beam & rim, thought subtitles — changes apply live.',
       setThemeDarkDesc: 'PRISM theme preset for the host dark appearance ("stock" keeps the host palette).',
       setThemeLightDesc: 'PRISM theme preset for the host light appearance ("stock" keeps the host palette).',
-      setHideDesc: 'Collapse the HUD into a ◆ pebble; click the pebble to restore.',
+      setHideDesc: 'Fully hide the HUD (invisible). Bring it back: turn this switch off in Settings → PRISM.',
+      hideHudTitle: 'Hide the HUD (gem pebble); click the pebble to restore.',
       /* settings center: tabs, presets, summary, config footnote, about */
       tabAppearance: 'appearance',
       tabFx: 'effects',
@@ -371,7 +372,8 @@
       setDesc: '主题、HUD、工作光束与描边、思考字幕等 PRISM 注入层设置，改动即时生效。',
       setThemeDarkDesc: '宿主深色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
       setThemeLightDesc: '宿主浅色外观下的 PRISM 主题预设（「原生」保持宿主配色）。',
-      setHideDesc: '把 HUD 收成 ◆ 珠子，点珠子恢复。',
+      setHideDesc: '完全隐藏 HUD（不可见）。恢复方式：回设置页关掉本开关。',
+      hideHudTitle: '隐藏 HUD（收成 ◆ 珠子），点珠子恢复。',
       /* 设置中心：页签、场景预设、折叠摘要、配置页脚、关于区 */
       tabAppearance: '外观',
       tabFx: '光效',
