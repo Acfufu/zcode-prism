@@ -880,9 +880,10 @@ var zpBootMain = function () {
       vialModeBar: 'Bar',
       vialModeTip: 'Toggle optical vial / slim bar view',
       vialGearTip: 'PRISM settings (works while HUD is minimized)',
-      vialSegCache: 'cache read',
-      vialSegFresh: 'fresh input',
-      vialSegOut: 'output',
+      brkTitle: 'context sources',
+      brkMessages: 'messages',
+      brkSystemTools: 'system tools',
+      brkMcpTools: 'MCP tools',
       vialMark80: '80% warning mark',
       vialBadgeOk: 'healthy',
       vialBadgeMid: 'moderate',
@@ -1117,9 +1118,10 @@ var zpBootMain = function () {
       vialModeBar: '极简长条',
       vialModeTip: '切换卡片内实体试管 / 极简长条视图',
       vialGearTip: 'PRISM 设置（HUD 珠子化时可直接从这里进）',
-      vialSegCache: '缓存读取',
-      vialSegFresh: '新增输入',
-      vialSegOut: '输出',
+      brkTitle: '上下文来源',
+      brkMessages: '对话消息',
+      brkSystemTools: '系统工具',
+      brkMcpTools: 'MCP 工具',
       vialMark80: '80% 警戒线',
       vialBadgeOk: '充裕',
       vialBadgeMid: '适中',
@@ -2085,6 +2087,7 @@ var zpBootMain = function () {
    * water vial lives inside the popover's left stage (08b-vial-pop.js) and
    * is summoned from the in-toolbar telemetry pill (08c-vial-dock.js). */
   var ctxData = null;
+  var ctxBreakData = null; // transcript chars-ratio breakdown (data plane)
   var speedData = null;
   var resetData = null;
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
@@ -2610,7 +2613,8 @@ var zpBootMain = function () {
     /* segmented context bar + 80% warning marker */
     '#zprism-vial-pop .zp-vc-cbar{position:relative;margin-top:11px;height:7px;border-radius:4px;display:flex;overflow:visible;' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 11%,transparent)}' +
-    '#zprism-vial-pop .zp-vc-seg{height:100%;min-width:0;transition:width .35s ease}' +
+    '#zprism-vial-pop .zp-vc-seg{height:100%;min-width:0;transition:width .35s ease,filter .15s ease;cursor:default}' +
+    '#zprism-vial-pop .zp-vc-seg:hover{filter:brightness(1.35) saturate(1.1)}' +
     '#zprism-vial-pop .zp-vc-seg:first-child{border-radius:4px 0 0 4px}' +
     '#zprism-vial-pop .zp-vc-seg+.zp-vc-seg{margin-left:1.5px;border-radius:2px}' +
     '#zprism-vial-pop .zp-vc-seg.cache{background:linear-gradient(90deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 74%,var(--color-background,#0a0a0a)),var(--color-brand,#2dd4bf))}' +
@@ -2618,6 +2622,20 @@ var zpBootMain = function () {
     '#zprism-vial-pop .zp-vc-seg.out{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,var(--color-foreground,#e5e5e5))}' +
     '#zprism-vial-pop .zp-vc-mark80{position:absolute;top:-2px;bottom:-2px;left:80%;width:1.5px;border-radius:1px;' +
     'background:var(--color-warning,#f59e0b);opacity:.85;pointer-events:none}' +
+    /* transcript composition card (official-style dot list, collapsed by default) */
+    '#zprism-vial-pop .zp-vc-brk{margin-top:7px;font-size:11.5px}' +
+    '#zprism-vial-pop .zp-vc-brk-sum{display:flex;align-items:center;gap:6px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);cursor:default;min-height:16px}' +
+    '#zprism-vial-pop .zp-vc-brk-sum .zp-vc-brk-caret{display:inline-block;transition:transform .2s ease;font-size:9px;opacity:.8}' +
+    '#zprism-vial-pop .zp-vc-brk.open .zp-vc-brk-caret{transform:rotate(90deg)}' +
+    '#zprism-vial-pop .zp-vc-brk-rows{display:none;margin-top:5px;grid-gap:5px}' +
+    '#zprism-vial-pop .zp-vc-brk.open .zp-vc-brk-rows{display:grid}' +
+    '#zprism-vial-pop .zp-vc-brk-row{display:flex;align-items:center;gap:7px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-brk-dot{width:7px;height:7px;border-radius:999px;flex:none}' +
+    '#zprism-vial-pop .zp-vc-brk-lab{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-brk-val{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums;' +
+    'color:var(--color-foreground,#e5e5e5);white-space:nowrap}' +
     '#zprism-vial-pop .zp-vc-tel{margin-top:9px;display:flex;justify-content:space-between;align-items:center;gap:8px;' +
     'font-size:12px;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);min-height:17px}' +
     '#zprism-vial-pop .zp-vc-tel-l{display:inline-flex;align-items:center;gap:6px;min-width:0}' +
@@ -3220,6 +3238,7 @@ var zpBootMain = function () {
             '<div class="zp-vc-seg out"></div>' +
             '<div class="zp-vc-mark80"></div>' +
           '</div>' +
+          '<div class="zp-vc-brk" id="zp-vc-brk"></div>' +
           '<div class="zp-vc-tel"><span class="zp-vc-tel-l"></span><span class="zp-vc-tel-r"></span></div>' +
           '<div class="zp-vc-div"></div>' +
           '<div class="zp-vc-mrow"><span class="zp-vc-mlab"></span><span class="zp-vc-mval"></span></div>' +
@@ -3248,6 +3267,7 @@ var zpBootMain = function () {
       big: pop.querySelector('.zp-vc-big'),
       sub: pop.querySelector('.zp-vc-sub'),
       cbar: pop.querySelector('.zp-vc-cbar'),
+      brk: pop.querySelector('.zp-vc-brk'),
       segCache: pop.querySelector('.zp-vc-seg.cache'),
       segFresh: pop.querySelector('.zp-vc-seg.fresh'),
       segOut: pop.querySelector('.zp-vc-seg.out'),
@@ -3269,6 +3289,24 @@ var zpBootMain = function () {
       var r = refs.stage.getBoundingClientRect();
       vialBigPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
     });
+    /* cbar segment hover → left telemetry line shows the segment's label +
+     * approx tokens (pct of capacity), water surface wakes like upstream
+     * (hover line + composition card live in 08e-ctx-break.js) */
+    refs.cbarSegs = [refs.segCache, refs.segFresh, refs.segOut];
+    var segHoverIdx = -1;
+    refs.cbar.addEventListener('pointerover', function (e) {
+      if (zpStale()) return;
+      var t = e.target && e.target.closest ? e.target.closest('.zp-vc-seg') : null;
+      var i = t ? refs.cbarSegs.indexOf(t) : -1;
+      if (i !== segHoverIdx) { segHoverIdx = i; vialSegHoverLine(); }
+    });
+    refs.cbar.addEventListener('pointerleave', function () {
+      if (zpStale()) return;
+      segHoverIdx = -1;
+      vialSegHoverLine();
+    });
+    refs._segHoverIdx = function () { return segHoverIdx; };
+    refs._segKinds = ['brkMessages', 'brkSystemTools', 'brkMcpTools'];
     refs.vialToggle.addEventListener('click', function (e) {
       e.stopPropagation();
       vialSetCardMode(vialCardMode() === 'bar' ? 'vial' : 'bar');
@@ -3461,22 +3499,24 @@ var zpBootMain = function () {
     var inputTot = (!isEmpty && c.input > 0) ? c.input : 0;
     var fresh = Math.max(0, inputTot - cacheRead); // input_tokens already includes cache_read (HOST_FACTS #25)
     var outputTot = (!isEmpty && c.output > 0) ? c.output : 0;
-    if (!isEmpty && cap > 0) {
-      var pCache = Math.min(100, (cacheRead / cap) * 100);
-      var pFresh = Math.min(Math.max(0, 100 - pCache), (fresh / cap) * 100);
-      var pOut = Math.min(Math.max(0, 100 - pCache - pFresh), (outputTot / cap) * 100);
-      r.segCache.style.width = pCache.toFixed(2) + '%';
-      r.segFresh.style.width = pFresh.toFixed(2) + '%';
-      r.segOut.style.width = pOut.toFixed(2) + '%';
-      r.cbar.title = uiT('vialSegCache') + ' ' + fmt(cacheRead) + ' · ' +
-        uiT('vialSegFresh') + ' ' + fmt(fresh) + ' · ' +
-        uiT('vialSegOut') + ' ' + fmt(outputTot);
-    } else {
-      r.segCache.style.width = '0%';
-      r.segFresh.style.width = '0%';
-      r.segOut.style.width = '0%';
-      r.cbar.title = '';
-    }
+    /* cbar segments: transcript composition (upstream semantics — the bar
+     * mirrors what the water level is made of). Widths = chars-ratio from
+     * the data plane × the fill pct, so the three segments always sum to
+     * the water level and the 80% mark stays coordinate-true. Cache/fresh/
+     * output token truths stay on the resting telemetry line below. */
+    var cbSegs = vialSegWidths(pct, isEmpty, cap);
+    vialSegLast = cbSegs; // { widths:[m,s,mcp] pct-of-cap, toks:[...] approx, ok }
+    var segEls = [r.segCache, r.segFresh, r.segOut];
+    for (var si = 0; si < 3; si++) segEls[si].style.width = cbSegs.widths[si].toFixed(2) + '%';
+    vialSyncSegTint(r, pct, isEmpty);
+    r.cbar.title = cbSegs.ok
+      ? uiT('brkMessages') + ' ' + fmt(cbSegs.chars[0]) + ' · ' +
+        uiT('brkSystemTools') + ' ' + fmt(cbSegs.chars[1]) + ' · ' +
+        uiT('brkMcpTools') + ' ' + fmt(cbSegs.chars[2])
+      : '';
+
+    /* transcript composition card (see 08e-ctx-break.js) */
+    vialRenderBreak(r);
 
     /* telemetry line: cache hit + anomaly badge + TTFT */
     var telLeft = '';
@@ -3494,7 +3534,8 @@ var zpBootMain = function () {
         ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
       anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(aTip) + '">' + wbEsc(aLabel) + '</span>';
     }
-    r.telL.innerHTML = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
+    r._telRest = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
+    r.telL.innerHTML = r._telRest;
     var ttftStr = (sp && sp.lastTtftMs != null) ? fmtMs(sp.lastTtftMs) : null;
     r.telR.textContent = ttftStr
       ? (uiT('ttft') + ttftStr)
@@ -4155,6 +4196,151 @@ var zpBootMain = function () {
       e.stopPropagation();
       subCardToggle(trig);
     });
+  }
+  /* ---- 08e-ctx-break: cbar segments, hover line + composition card ------
+   * Upstream-style interplay (reference/obsidian-prism pulse-vial-bridge):
+   * the context bar segments mirror what the water level is made of
+   * (对话消息 / 系统工具 / MCP 工具 — upstream 系统与规则 / 对话消息 /
+   * 工具输出 semantics), hovering a segment swaps the left stage's
+   * telemetry line to `label · ~tokens (pct)` and stirs the water; the
+   * composition card under the bar mirrors the official 上下文来源 dot
+   * list. Segment geometry: chars-ratio × fill pct so widths always sum to
+   * the water level and the 80% mark stays coordinate-true. Cache/fresh/
+   * output token truths stay on the resting telemetry line below. */
+
+  /* last painted cbar segment metrics, kept for the hover line */
+  var vialSegLast = null; // { ok, widths:[m,s,mcp] pct-of-cap, toks:[...], chars:[...] }
+  var vialBreakDotColors = null; // tint-synced dot colors (set by vialSyncSegTint)
+  var vialRenderBreakLastOk = false; // composition card had data on last paint
+
+  /* Segment widths for the composition bar: chars-ratio × fill pct.
+   * Fallback (no/stale breakdown or empty fill): a single full-width
+   * segment at the fill pct so the bar still reads as a level gauge. */
+  function vialSegWidths(pct, isEmpty, cap) {
+    var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
+    var ok = !!(cb && zpSessionFresh(cb) && cb.total > 0 && !isEmpty && cap > 0);
+    if (!ok) {
+      var w = isEmpty ? 0 : Math.max(0, Math.min(100, pct));
+      return { ok: false, widths: [w, 0, 0], toks: [0, 0, 0], chars: [0, 0, 0] };
+    }
+    var m = cb.messages / cb.total, s = cb.systemTools / cb.total, mc = cb.mcpTools / cb.total;
+    var fill = Math.max(0, Math.min(100, pct));
+    return {
+      ok: true,
+      widths: [fill * m, fill * s, fill * mc],
+      // char proportions projected into token space by the fill ratio:
+      // honest only as magnitudes, so hover labels say "~"
+      toks: [cap * fill / 100 * m, cap * fill / 100 * s, cap * fill / 100 * mc],
+      chars: [cb.messages, cb.systemTools, cb.mcpTools],
+    };
+  }
+
+  /* Segment colors follow the water tint (upstream cs[i] semantics): brand
+   * at rest, warning/destructive past ctxColor() thresholds, three
+   * lightness steps so the composition stays readable on both themes. */
+  function vialSegTintColors(pct) {
+    var base = ctxColor(pct);
+    if (!base) {
+      try {
+        var cs = getComputedStyle(document.documentElement).getPropertyValue('--color-brand');
+        base = cs && cs.trim() ? cs.trim() : 'var(--color-brand,#2dd4bf)';
+      } catch (e) { base = 'var(--color-brand,#2dd4bf)'; }
+    }
+    return [
+      // vivid / pale / deep: adjacent segments stay clearly distinguishable
+      // in both themes (dark: bright teal vs mint vs near-black teal)
+      'color-mix(in srgb,' + base + ' 88%,var(--color-background,#0a0a0a))',
+      'color-mix(in srgb,' + base + ' 55%,var(--color-foreground,#e5e5e5))',
+      'color-mix(in srgb,' + base + ' 34%,var(--color-background,#0a0a0a))',
+    ];
+  }
+
+  function vialSyncSegTint(r, pct) {
+    if (!r || !r.segCache) return;
+    var cols = vialSegTintColors(pct);
+    r.segCache.style.background = cols[0];
+    r.segFresh.style.background = cols[1];
+    r.segOut.style.background = cols[2];
+    /* keep the composition-card dots in step with the bar */
+    vialBreakDotColors = cols;
+    var dots = r.brk ? r.brk.querySelectorAll('.zp-vc-brk-dot') : null;
+    if (dots && dots.length === 3 && vialRenderBreakLastOk) {
+      for (var i = 0; i < 3; i++) dots[i].style.background = cols[i];
+    }
+  }
+
+  function vialSegHoverLine() {
+    var pop = document.getElementById('zprism-vial-pop');
+    var r = pop && pop._zpvc;
+    if (!r) return;
+    var i = r._segHoverIdx ? r._segHoverIdx() : -1;
+    if (i < 0 || !vialSegLast || !vialSegLast.ok || !(vialSegLast.toks[i] > 0)) {
+      /* restore the resting telemetry line (cache hit + anomaly badge) */
+      r.telL.innerHTML = r._telRest || '<span>TTFT — · TPS —</span>';
+      if (!zpStale() && typeof vialBigWake === 'function') vialBigWake();
+      return;
+    }
+    var kinds = r._segKinds || ['brkMessages', 'brkSystemTools', 'brkMcpTools'];
+    var label = uiT(kinds[i]);
+    var toks = vialSegLast.toks[i];
+    var pct = vialSegLast.widths[i];
+    r.telL.innerHTML = '<span>' + wbEsc(label + ' · ~' + vialFmtK1(toks) + ' (' + pct.toFixed(1) + '%)') + '</span>';
+    /* upstream-style: hovering a segment stirs the water */
+    if (!zpStale() && typeof vialBigPoke === 'function') vialBigPoke(0.12);
+    else if (typeof vialBigWake === 'function') vialBigWake();
+  }
+
+  function brkRowHtml(dotCss, label, pct, chars) {
+    return '<div class="zp-vc-brk-row" data-zp-brk-row="1" title="' + wbEsc(label + ' · ' + vialFmtK1(chars) + ' chars') + '">' +
+      '<span class="zp-vc-brk-dot" style="background:' + dotCss + '"></span>' +
+      '<span class="zp-vc-brk-lab">' + wbEsc(label) + '</span>' +
+      '<span class="zp-vc-brk-val">' + pct.toFixed(1) + '%</span>' +
+    '</div>';
+  }
+
+  /* transcript composition card: chars-ratio over the newest transcript
+   * parts (data plane ctxBreakData via __zpApi.setContextBreakdown); dots
+   * reuse the segment tint so card and bar read as one surface */
+  function vialRenderBreak(r) {
+    if (!r || !r.brk) return;
+    var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
+    var cbFreshOk = cb && zpSessionFresh(cb) && cb.total > 0;
+    vialRenderBreakLastOk = !!cbFreshOk;
+    if (cbFreshOk) {
+      var cbPct = function (v) { return cb.total > 0 ? (v / cb.total) * 100 : 0; };
+      var pMsg = cbPct(cb.messages || 0);
+      var pSys = cbPct(cb.systemTools || 0);
+      var pMcp = cbPct(cb.mcpTools || 0);
+      var caret = '<span class="zp-vc-brk-caret">▶</span>';
+      var sumLab = uiT('brkTitle') + ' · ' + uiT('brkMessages') + ' ' + pMsg.toFixed(1) + '%';
+      var cols = vialBreakDotColors || vialSegTintColors(0);
+      var sumHtml = '<div class="zp-vc-brk-sum" role="button" tabindex="0" data-zp-brk-toggle="1">' +
+        caret + '<span>' + wbEsc(sumLab) + '</span></div>' +
+        '<div class="zp-vc-brk-rows">' +
+          brkRowHtml(cols[0], uiT('brkMessages'), pMsg, cb.messages) +
+          brkRowHtml(cols[1], uiT('brkSystemTools'), pSys, cb.systemTools) +
+          brkRowHtml(cols[2], uiT('brkMcpTools'), pMcp, cb.mcpTools) +
+        '</div>';
+      var brkSig = String(cb.total);
+      if (r._brkSig !== brkSig) {
+        r._brkSig = brkSig;
+        r.brk.classList.remove('open');
+      }
+      var wasOpen = r.brk.classList.contains('open');
+      r.brk.innerHTML = sumHtml;
+      r.brk.classList.toggle('open', wasOpen);
+      var toggle = r.brk.querySelector('[data-zp-brk-toggle]');
+      if (toggle && !toggle._zpBrkWired) {
+        toggle._zpBrkWired = true;
+        toggle.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (!zpStale()) r.brk.classList.toggle('open');
+        });
+      }
+    } else {
+      r.brk.innerHTML = '';
+      r._brkSig = null;
+    }
   }
   /* ---- session following (v0.11) ---------------------------------------
    * The host's main pane carries data-session-id (probe-verified 2026-12-02:
@@ -8485,6 +8671,7 @@ var zpBootMain = function () {
       // session's SPEED row even with the module var protected
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
+      if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
       vialRefreshOpenPop();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
       var dot = document.getElementById('zp-dot');
@@ -8517,6 +8704,13 @@ var zpBootMain = function () {
       }
     },
     getContext: function () { return ctxData; },
+    /* transcript composition (v0.17.1): chars-ratio breakdown from the data
+     * plane; session-guarded like ctx, consumed by the vial pop detail card */
+    setContextBreakdown: function (cb) {
+      ctxBreakData = (cb && zpSessionFresh(cb)) ? cb : null;
+      vialRefreshOpenPop();
+    },
+    getContextBreakdown: function () { return ctxBreakData; },
     /* live DOM read (not the cached zpSessionId): the daemon's 3s probe uses
      * this as its fallback session-following channel, so it must reflect the
      * pane even if the attribute observer missed a flip */

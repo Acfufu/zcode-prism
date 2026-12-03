@@ -5,6 +5,7 @@
    * water vial lives inside the popover's left stage (08b-vial-pop.js) and
    * is summoned from the in-toolbar telemetry pill (08c-vial-dock.js). */
   var ctxData = null;
+  var ctxBreakData = null; // transcript chars-ratio breakdown (data plane)
   var speedData = null;
   var resetData = null;
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded

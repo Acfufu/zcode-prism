@@ -1143,6 +1143,105 @@ export function fetchWorkspaceRoot(sessionId = null) {
   return root;
 }
 
+/* ---- context breakdown: transcript composition (v0.17.1) -------------- */
+
+/* Approximate the official "上下文容量" breakdown (messages / tools / other)
+ * from the transcript the usage DB actually persists. The agent runtime's own
+ * breakdown (chat.contextUsage.breakdown.*, app.asar) also counts request-time
+ * blocks (system_prompt / skills / tool schemas) that are NOT stored in the
+ * message/part tables, so a chars ratio here is the honest subset: user+
+ * assistant text and reasoning → 消息, tool parts split by tool-name prefix
+ * (mcp__* → MCP 工具, else 系统工具). Sum < ctx.tokens is request-time blocks;
+ * the UI surfaces that gap rather than inventing per-category numbers.
+ * Same session-scoping contract as fetchContext(): explicit id wins, else
+ * live presence rows, else global latest. Returns null on any failure. */
+let _cbCache = { at: 0, sid: null, value: null };
+export function fetchContextBreakdown(sessionId = null) {
+  const sidKey = sessionId || '__global__';
+  if (_cbCache.value && _cbCache.sid === sidKey && nowMs() - _cbCache.at < 5_000) {
+    return _cbCache.value;
+  }
+  let value = null;
+  try {
+    value = fetchContextBreakdownQuery(sessionId);
+  } catch {
+    value = null; // module contract: failures are returned, never thrown
+  }
+  _cbCache = { at: nowMs(), sid: sidKey, value };
+  return value;
+}
+
+const MCP_TOOL_PREFIX = 'mcp__';
+const BREAKDOWN_SCAN_MAX_PARTS = 4000; // newest-first cap; old sessions stay O(ms)
+
+function fetchContextBreakdownQuery(sessionId) {
+  const db = usageDb();
+  // mirror fetchContext()'s session pick so the breakdown always describes
+  // the same conversation as the fill number next to it
+  let sid = sessionId || null;
+  if (!sid) {
+    const live = readLiveSessionIds(db);
+    const row = (live?.length)
+      ? db.prepare(
+          `SELECT session_id AS sid FROM model_usage
+            WHERE status = 'completed' AND session_id IN (${live.map(() => '?').join(',')})
+            ORDER BY started_at DESC LIMIT 1`,
+        ).get(...live)
+      : null;
+    sid = row?.sid || db.prepare(
+      `SELECT session_id AS sid FROM model_usage
+        WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1`,
+    ).get()?.sid || null;
+    if (!sid) return null;
+  }
+  const rows = db.prepare(
+    `SELECT p.data AS data FROM part p
+      WHERE p.session_id = ?
+      ORDER BY p.time_created DESC, p.rowid DESC
+      LIMIT ?`,
+  ).all(sid, BREAKDOWN_SCAN_MAX_PARTS);
+  if (!rows.length) return null;
+  let msgChars = 0; // user/assistant text + reasoning → 消息
+  let sysTool = 0; // builtin tool calls+outputs (name not mcp__)
+  let mcpTool = 0; // mcp__* tool calls+outputs
+  let scanned = 0;
+  for (const { data } of rows) {
+    if (typeof data !== 'string' || !data) continue;
+    scanned++;
+    try {
+      const j = JSON.parse(data);
+      const t = j?.type;
+      if (t === 'tool') {
+        const name = String(j?.tool || '');
+        const st = j?.state || {};
+        // call payload + final output, string or structured
+        const n = (typeof st.input === 'string' ? st.input.length : 0) +
+          (typeof st.output === 'string' ? st.output.length : 0) +
+          (st.input && typeof st.input === 'object' ? JSON.stringify(st.input).length : 0) +
+          (st.output && typeof st.output === 'object' ? JSON.stringify(st.output).length : 0);
+        if (name.startsWith(MCP_TOOL_PREFIX)) mcpTool += n;
+        else sysTool += n;
+      } else if (t === 'text' || t === 'reasoning') {
+        msgChars += typeof j?.text === 'string' ? j.text.length : 0;
+      }
+      // step-start/step-finish/timeline/file/compaction: bookkeeping or
+      // request-time artifacts — counted in neither bucket (≈官方"其他")
+    } catch { /* malformed row: skip */ }
+  }
+  if (!scanned) return null;
+  const total = msgChars + sysTool + mcpTool;
+  if (total <= 0) return null;
+  return {
+    sessionId: sid,
+    scanned,
+    truncated: scanned >= BREAKDOWN_SCAN_MAX_PARTS,
+    messages: msgChars,
+    systemTools: sysTool,
+    mcpTools: mcpTool,
+    total,
+  };
+}
+
 /* ---- usage: today's token burn from db.sqlite ------------------------ */
 
 let _usageCache = null; // { dbPath, since, watermark, value }

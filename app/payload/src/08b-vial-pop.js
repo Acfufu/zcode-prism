@@ -109,7 +109,8 @@
     /* segmented context bar + 80% warning marker */
     '#zprism-vial-pop .zp-vc-cbar{position:relative;margin-top:11px;height:7px;border-radius:4px;display:flex;overflow:visible;' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 11%,transparent)}' +
-    '#zprism-vial-pop .zp-vc-seg{height:100%;min-width:0;transition:width .35s ease}' +
+    '#zprism-vial-pop .zp-vc-seg{height:100%;min-width:0;transition:width .35s ease,filter .15s ease;cursor:default}' +
+    '#zprism-vial-pop .zp-vc-seg:hover{filter:brightness(1.35) saturate(1.1)}' +
     '#zprism-vial-pop .zp-vc-seg:first-child{border-radius:4px 0 0 4px}' +
     '#zprism-vial-pop .zp-vc-seg+.zp-vc-seg{margin-left:1.5px;border-radius:2px}' +
     '#zprism-vial-pop .zp-vc-seg.cache{background:linear-gradient(90deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 74%,var(--color-background,#0a0a0a)),var(--color-brand,#2dd4bf))}' +
@@ -117,6 +118,20 @@
     '#zprism-vial-pop .zp-vc-seg.out{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,var(--color-foreground,#e5e5e5))}' +
     '#zprism-vial-pop .zp-vc-mark80{position:absolute;top:-2px;bottom:-2px;left:80%;width:1.5px;border-radius:1px;' +
     'background:var(--color-warning,#f59e0b);opacity:.85;pointer-events:none}' +
+    /* transcript composition card (official-style dot list, collapsed by default) */
+    '#zprism-vial-pop .zp-vc-brk{margin-top:7px;font-size:11.5px}' +
+    '#zprism-vial-pop .zp-vc-brk-sum{display:flex;align-items:center;gap:6px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);cursor:default;min-height:16px}' +
+    '#zprism-vial-pop .zp-vc-brk-sum .zp-vc-brk-caret{display:inline-block;transition:transform .2s ease;font-size:9px;opacity:.8}' +
+    '#zprism-vial-pop .zp-vc-brk.open .zp-vc-brk-caret{transform:rotate(90deg)}' +
+    '#zprism-vial-pop .zp-vc-brk-rows{display:none;margin-top:5px;grid-gap:5px}' +
+    '#zprism-vial-pop .zp-vc-brk.open .zp-vc-brk-rows{display:grid}' +
+    '#zprism-vial-pop .zp-vc-brk-row{display:flex;align-items:center;gap:7px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-brk-dot{width:7px;height:7px;border-radius:999px;flex:none}' +
+    '#zprism-vial-pop .zp-vc-brk-lab{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-brk-val{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums;' +
+    'color:var(--color-foreground,#e5e5e5);white-space:nowrap}' +
     '#zprism-vial-pop .zp-vc-tel{margin-top:9px;display:flex;justify-content:space-between;align-items:center;gap:8px;' +
     'font-size:12px;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);min-height:17px}' +
     '#zprism-vial-pop .zp-vc-tel-l{display:inline-flex;align-items:center;gap:6px;min-width:0}' +
@@ -719,6 +734,7 @@
             '<div class="zp-vc-seg out"></div>' +
             '<div class="zp-vc-mark80"></div>' +
           '</div>' +
+          '<div class="zp-vc-brk" id="zp-vc-brk"></div>' +
           '<div class="zp-vc-tel"><span class="zp-vc-tel-l"></span><span class="zp-vc-tel-r"></span></div>' +
           '<div class="zp-vc-div"></div>' +
           '<div class="zp-vc-mrow"><span class="zp-vc-mlab"></span><span class="zp-vc-mval"></span></div>' +
@@ -747,6 +763,7 @@
       big: pop.querySelector('.zp-vc-big'),
       sub: pop.querySelector('.zp-vc-sub'),
       cbar: pop.querySelector('.zp-vc-cbar'),
+      brk: pop.querySelector('.zp-vc-brk'),
       segCache: pop.querySelector('.zp-vc-seg.cache'),
       segFresh: pop.querySelector('.zp-vc-seg.fresh'),
       segOut: pop.querySelector('.zp-vc-seg.out'),
@@ -768,6 +785,24 @@
       var r = refs.stage.getBoundingClientRect();
       vialBigPoke(((e.clientX - r.left) / Math.max(1, r.width) * 2 - 1) * 0.9);
     });
+    /* cbar segment hover → left telemetry line shows the segment's label +
+     * approx tokens (pct of capacity), water surface wakes like upstream
+     * (hover line + composition card live in 08e-ctx-break.js) */
+    refs.cbarSegs = [refs.segCache, refs.segFresh, refs.segOut];
+    var segHoverIdx = -1;
+    refs.cbar.addEventListener('pointerover', function (e) {
+      if (zpStale()) return;
+      var t = e.target && e.target.closest ? e.target.closest('.zp-vc-seg') : null;
+      var i = t ? refs.cbarSegs.indexOf(t) : -1;
+      if (i !== segHoverIdx) { segHoverIdx = i; vialSegHoverLine(); }
+    });
+    refs.cbar.addEventListener('pointerleave', function () {
+      if (zpStale()) return;
+      segHoverIdx = -1;
+      vialSegHoverLine();
+    });
+    refs._segHoverIdx = function () { return segHoverIdx; };
+    refs._segKinds = ['brkMessages', 'brkSystemTools', 'brkMcpTools'];
     refs.vialToggle.addEventListener('click', function (e) {
       e.stopPropagation();
       vialSetCardMode(vialCardMode() === 'bar' ? 'vial' : 'bar');
@@ -960,22 +995,24 @@
     var inputTot = (!isEmpty && c.input > 0) ? c.input : 0;
     var fresh = Math.max(0, inputTot - cacheRead); // input_tokens already includes cache_read (HOST_FACTS #25)
     var outputTot = (!isEmpty && c.output > 0) ? c.output : 0;
-    if (!isEmpty && cap > 0) {
-      var pCache = Math.min(100, (cacheRead / cap) * 100);
-      var pFresh = Math.min(Math.max(0, 100 - pCache), (fresh / cap) * 100);
-      var pOut = Math.min(Math.max(0, 100 - pCache - pFresh), (outputTot / cap) * 100);
-      r.segCache.style.width = pCache.toFixed(2) + '%';
-      r.segFresh.style.width = pFresh.toFixed(2) + '%';
-      r.segOut.style.width = pOut.toFixed(2) + '%';
-      r.cbar.title = uiT('vialSegCache') + ' ' + fmt(cacheRead) + ' · ' +
-        uiT('vialSegFresh') + ' ' + fmt(fresh) + ' · ' +
-        uiT('vialSegOut') + ' ' + fmt(outputTot);
-    } else {
-      r.segCache.style.width = '0%';
-      r.segFresh.style.width = '0%';
-      r.segOut.style.width = '0%';
-      r.cbar.title = '';
-    }
+    /* cbar segments: transcript composition (upstream semantics — the bar
+     * mirrors what the water level is made of). Widths = chars-ratio from
+     * the data plane × the fill pct, so the three segments always sum to
+     * the water level and the 80% mark stays coordinate-true. Cache/fresh/
+     * output token truths stay on the resting telemetry line below. */
+    var cbSegs = vialSegWidths(pct, isEmpty, cap);
+    vialSegLast = cbSegs; // { widths:[m,s,mcp] pct-of-cap, toks:[...] approx, ok }
+    var segEls = [r.segCache, r.segFresh, r.segOut];
+    for (var si = 0; si < 3; si++) segEls[si].style.width = cbSegs.widths[si].toFixed(2) + '%';
+    vialSyncSegTint(r, pct, isEmpty);
+    r.cbar.title = cbSegs.ok
+      ? uiT('brkMessages') + ' ' + fmt(cbSegs.chars[0]) + ' · ' +
+        uiT('brkSystemTools') + ' ' + fmt(cbSegs.chars[1]) + ' · ' +
+        uiT('brkMcpTools') + ' ' + fmt(cbSegs.chars[2])
+      : '';
+
+    /* transcript composition card (see 08e-ctx-break.js) */
+    vialRenderBreak(r);
 
     /* telemetry line: cache hit + anomaly badge + TTFT */
     var telLeft = '';
@@ -993,7 +1030,8 @@
         ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
       anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(aTip) + '">' + wbEsc(aLabel) + '</span>';
     }
-    r.telL.innerHTML = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
+    r._telRest = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
+    r.telL.innerHTML = r._telRest;
     var ttftStr = (sp && sp.lastTtftMs != null) ? fmtMs(sp.lastTtftMs) : null;
     r.telR.textContent = ttftStr
       ? (uiT('ttft') + ttftStr)

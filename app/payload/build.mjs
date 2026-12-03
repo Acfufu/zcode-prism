@@ -46,6 +46,7 @@ export const MODULES = [
   '08b-vial-pop.js', // tier-C two-column vial popover + big optical stage
   '08c-vial-dock.js', // composer toolbar telemetry dock (in-bar pill + meta)
   '08d-subagent-card.js', // subagent floating detail card (Option C) & trend summary
+  '08e-ctx-break.js', // cbar hover telemetry line + transcript composition card
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu

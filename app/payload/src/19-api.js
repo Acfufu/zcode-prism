@@ -23,6 +23,7 @@
       // session's SPEED row even with the module var protected
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
+      if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
       vialRefreshOpenPop();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
       var dot = document.getElementById('zp-dot');
@@ -55,6 +56,13 @@
       }
     },
     getContext: function () { return ctxData; },
+    /* transcript composition (v0.17.1): chars-ratio breakdown from the data
+     * plane; session-guarded like ctx, consumed by the vial pop detail card */
+    setContextBreakdown: function (cb) {
+      ctxBreakData = (cb && zpSessionFresh(cb)) ? cb : null;
+      vialRefreshOpenPop();
+    },
+    getContextBreakdown: function () { return ctxBreakData; },
     /* live DOM read (not the cached zpSessionId): the daemon's 3s probe uses
      * this as its fallback session-following channel, so it must reflect the
      * pane even if the attribute observer missed a flip */

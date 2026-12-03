@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -258,6 +258,7 @@ function sessionSnapshot(sid, watermark = null) {
   const safe = (fn) => { try { return fn(); } catch { return null; } };
   const value = {
     ctx: safe(() => fetchContext(sid || null)),
+    ctxBreak: safe(() => fetchContextBreakdown(sid || null)),
     speed: safe(() => fetchSpeed(sid || null, watermark)),
     wsRoot: safe(() => fetchWorkspaceRoot(sid || null)),
   };
@@ -287,7 +288,7 @@ function dataPayloadFor(sid, watermark = null) {
   const snap = sessionSnapshot(sid, watermark);
   // forecast is pure math over the cached counters, so every push carries a
   // fresh one instead of one that aged with the 5-min quota poll
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, speed: snap.speed, usageUrl: usageConsoleUrl(), ts: Date.now() });
+  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, usageUrl: usageConsoleUrl(), ts: Date.now() });
 }
 
 function peakPushExpr() {
@@ -1033,7 +1034,7 @@ function localDataSig(watermark = null) {
   const sessions = {};
   for (const sid of collectTargetSids()) {
     const s = sessionSnapshot(sid, watermark);
-    sessions[sid || ''] = { ctx: s.ctx, speed: s.speed, wsRoot: s.wsRoot };
+    sessions[sid || ''] = { ctx: s.ctx, ctxBreak: s.ctxBreak, speed: s.speed, wsRoot: s.wsRoot };
   }
   return JSON.stringify({ usage: lastUsage, sessions });
 }
