@@ -102,15 +102,21 @@ try {
     const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 10_000, 100);
-  const t = (await listTargets(cdpPort)).find((x) => x.type === 'page');
+  }, 20_000, 100);
+  let t = null;
+  await waitFor(async () => {
+    if (!cdpPort) return false;
+    t = (await listTargets(cdpPort)).find((x) => x.type === 'page') || null;
+    return Boolean(t && t.webSocketDebuggerUrl);
+  }, 15_000, 100);
   if (!t) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
   const c = new CdpClient(t.webSocketDebuggerUrl);
   await c.connect();
-  // wait for the served page's own marker (about:blank also reports
-  // readyState complete — the headless about:blank false-ready lesson)
-  await waitFor(async () => (await c.evalJson(`!!document.querySelector('[data-omni-case]')`)).value === true, 10_000, 50);
+  // wait for the served page's own marker + non-loading readyState (about:blank
+  // also reports readyState complete, while 'loading' defers boot.js to DOMContentLoaded)
+  await waitFor(async () => (await c.evalJson(`document.readyState !== 'loading' && !!document.querySelector('[data-omni-case]')`)).value === true, 15_000, 50);
   await c.evalJson(BOOT_SRC);
+  await waitFor(async () => Boolean((await c.evalJson(`window.__zprism && window.__zprism.version`)).value), 10_000, 50);
   const mounted = await c.evalJson(`({ ver: window.__zprism && window.__zprism.version })`);
   ok(mounted.value?.ver === BOOT_VERSION, 'boot.js mounts', mounted.value);
 

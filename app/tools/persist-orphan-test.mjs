@@ -176,8 +176,8 @@ if (!chromePath) {
     const port = await until(() => {
       const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
       return m ? Number(m[1]) : null;
-    }, { label: 'headless chrome port' });
-    const bwsUrl = await getBrowserWsUrl(port);
+    }, { ms: 20_000, label: 'headless chrome port' });
+    const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 15_000, every: 120, label: 'browser WS url' });
     const browserClient = new CdpClient(bwsUrl);
     await browserClient.connect();
 
@@ -393,7 +393,7 @@ if (!chromePath) {
       window.open = function (u) { S.opened.push(String(u)); return {}; };
     })()`);
     await cF.evalJson('location.reload()');
-    await until(async () => (await cF.evalJson('Boolean(window.__zpTrack)')).value, { label: 'tracker on page F' });
+    await until(async () => (await cF.evalJson(`Boolean(window.__zpTrack) && document.readyState !== 'loading' && Boolean(document.body)`)).value, { label: 'tracker & DOM ready on page F' });
     // Seed legacy unbounded __zprism-omni-open:* keys + host composer/timeline before first boot
     await cF.evalJson(`(function () {
       for (var i = 0; i < 5; i++) localStorage.setItem('__zprism-omni-open:http://127.0.0.1:9999/viewer?token=secret' + i, String(Date.now()));
@@ -430,6 +430,7 @@ if (!chromePath) {
     })()`);
     // Mount gen 1 + open vial stage + workbench sync (binds timeline ResizeObserver)
     await cF.evalJson(BOOT_SRC);
+    await until(async () => (await cF.evalJson('Boolean(window.__zprism && window.__zpGen >= 1)')).value, { label: 'boot.js gen 1 mounted on page F' });
     await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     const f1 = (await snapF()).value;
     ok(f1.gen === 1 && f1.legacyKeys === 0, 'F1: first mount clears legacy __zprism-omni-open:* keys', f1);
@@ -582,6 +583,7 @@ if (!chromePath) {
     const pageH = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidH), { label: 'page H target' });
     const cH = new CdpClient(pageH.webSocketDebuggerUrl);
     await cH.connect();
+    await until(async () => (await cH.evalJson(`document.readyState !== 'loading' && Boolean(document.body)`)).value, { label: 'page H DOM ready' });
     await cH.evalJson(`(function () {
       window.__zpFakeHidden = true;
       Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return Boolean(window.__zpFakeHidden); } });
@@ -598,6 +600,7 @@ if (!chromePath) {
       conv.appendChild(trig);
     })()`);
     await cH.evalJson(BOOT_SRC);
+    await until(async () => (await cH.evalJson('Boolean(window.__zprism && window.__zprism.thought && window.__zprism.omni)')).value, { label: 'boot.js mounted on page H' });
     await new Promise((r) => setTimeout(r, 700)); // > TH_TICK_MS (350ms), while document.hidden === true
     const hHidden = (await cH.evalJson('({ thought: window.__zprism.thought.get(), omni: window.__zprism.omni.stats() })')).value;
     ok(hHidden && hHidden.thought.active === false && hHidden.omni.urls === 0,
