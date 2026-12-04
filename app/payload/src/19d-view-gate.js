@@ -41,6 +41,7 @@
       'html[data-zp-view="cover"] #zprism-vial-pop,' +
       'html[data-zp-view="cover"] #zprism-beam,' +
       'html[data-zp-view="cover"] #zprism-rim,' +
+      'html[data-zp-view="cover"] #zprism-aura,' +
       'html[data-zp-view="cover"] #zprism-thought-sub,' +
       'html[data-zp-view="cover"] #zprism-subagent-card,' +
       'html[data-zp-view="cover"] #zprism-bgquota-card,' +

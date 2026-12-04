@@ -59,11 +59,13 @@ export const MODULES = [
   '16-unread.js', // unread (N) title badge
   '17-beam.js', // ComposerWorkingBeam (WebGL2 SDF + SVG fallback)
   '17b-rim.js', // ComposerPrismRim (cursor-following prismatic border spotlight)
+  '17c-aura.js', // ComposerAura (persistent static under-glow, C-case alpha budget)
   '18-work-sync.js', // working-state sync wiring
   '19-api.js', // window.__zprism control API
   '19b-settings-page.js', // native settings page PRISM card + gear jump flow
   '19c-settings-schema.js', // settings center schema: tabs/rows/presets/export-import whitelist
   '19d-view-gate.js', // host view gate: hide overlays on full-page settings/automations routes
+  '19e-fonts.js', // font override axes (--font-sans/--font-mono, sanitize + #zprism-font-style)
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 

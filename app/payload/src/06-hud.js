@@ -119,6 +119,7 @@
   function zpFxRefreshAll() {
     if (typeof beamSync === 'function') beamSync(true);
     if (typeof rimSync === 'function') rimSync(true);
+    if (typeof auraSync === 'function') auraSync(true); // static layer: re-evaluate intensity gate + alpha
     if (typeof vialBigSyncTarget === 'function') vialBigSyncTarget();
   }
 

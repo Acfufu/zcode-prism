@@ -12,6 +12,7 @@
   var LS_RIM_KEY = '__zprism-rim'; // composer cursor prism rim: 'prism' | 'theme' | 'off'
   var LS_MOTION_KEY = '__zprism-motion'; // motion level: 'full' | 'subtle' | 'off' (v0.18.0)
   var LS_AMBIENT_KEY = '__zprism-ambient'; // fx intensity: 0 | 35 | 70 | 100 (v0.18.0)
+  var LS_AURA_KEY = '__zprism-aura'; // composer persistent under-glow: 'on' | 'off' (default off)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
   var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
   var DRAFT_TTL_MS = 15 * 60 * 1000;

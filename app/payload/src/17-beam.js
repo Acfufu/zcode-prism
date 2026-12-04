@@ -397,12 +397,12 @@
       gl.uniform1f(u.rad, beamRect.radius);
       if (u.exp) gl.uniform1f(u.exp, beamRect.exp || 2);
       gl.uniform1f(u.time, beamClock);
-      gl.uniform1f(u.alpha, beamFade * fx.alpha);
+      gl.uniform1f(u.alpha, beamFade * fx.alpha * zpAuraBeamScale());
       gl.uniform3fv(u.color, beamRgb);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       beamEl.style.opacity = '1';
     } else {
-      beamEl.style.opacity = (beamFade * fx.alpha).toFixed(3);
+      beamEl.style.opacity = (beamFade * fx.alpha * zpAuraBeamScale()).toFixed(3);
     }
     beamDraws++;
   }
@@ -508,6 +508,7 @@
       throttledUnfocused: Boolean(typeof document.hasFocus === 'function' && !document.hasFocus() && !document.hidden),
       backend: (beamGl && !beamGl.lost) ? 'webgl2' : 'svg',
       draws: beamDraws,
+      beamAlphaScale: zpAuraBeamScale(), // C-case aura budget: ×0.66 while the under-glow is on
       color: beamRgb.slice(),
       colorVar: beamCssExpr,
       rect: beamRect
@@ -518,6 +519,7 @@
     zpBeamRefresh = function () {
       if (beamMode !== 'off') beamSampleColor();
       if (beamActive || beamFade > 0) beamSync(false);
+      if (typeof auraSync === 'function') auraSync(false); // aura shares this color source
     };
     if (typeof ResizeObserver === 'function') {
       beamRo = zpAddObserver(new ResizeObserver(function () {
