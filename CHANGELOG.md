@@ -252,7 +252,7 @@
 
 ### 修复 — 工作台 OUTLINE 会话串台（outline 加入会话跟随）
 
-- **症状**：左侧 OUTLINE 把不同会话的用户轮次混在一起（如 zcode-prism 会话与 其他项目会话的提问交错同列），点击条目跳不到正确位置——要么落在当前会话的另一条消息上，要么四处滚跳找不到行。
+- **症状**：左侧 OUTLINE 把不同会话的用户轮次混在一起（如当前项目会话与其他项目会话的提问交错同列），点击条目跳不到正确位置——要么落在当前会话的另一条消息上，要么四处滚跳找不到行。
 - **根因**（2026-12-02 活体 CDP 探针）：outline 的会话身份取自 `[data-testid="v4-session-title"]` 的**文本**，而当前宿主构建该节点存在但渲染为空 → 所有会话 key 同为 `''` → `wbHarvest` 的 `key !== wbConvKey` 永不成立，`wbTurns` 跨会话切换**永不清空**；而 `data-row-id` 是**每会话独立**的小整数，新会话复用 id 1..n 的行被 `wbTurns.has(id)` 拦下，注册表里挂的仍是上一会话的文案（试管 v0.11.0 已改用 `data-session-id`，outline 未跟上——两条同源信号只改了一条）。
 - **修复**（[app/payload/boot.js](app/payload/boot.js)，`PRISM_VERSION` 升至 `0.11.1`）：
   1. `wbSessionKey()` 改读 pane 原生 `data-session-id`（与 v0.11 试管同源锚点：页面内恰一个活节点、切换即翻转），title 文本仅作无 sid 宿主的回退，key 加 `sid:` / `title:` 前缀防两类来源混同；
