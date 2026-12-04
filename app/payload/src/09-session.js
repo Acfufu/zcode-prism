@@ -36,6 +36,7 @@
         compacted: false, empty: true,
       };
       speedData = null;
+      compactData = null; // draft session: no db rows yet, badge back to idle
       renderVial();
       var apiD = window.__zprism;
       if (apiD && apiD.data) {
@@ -64,6 +65,7 @@
         if (zpReadSessionId() !== askSid) return;
         if (j.ctx) { ctxData = j.ctx; renderVial(); }
         speedData = j.speed || null;
+        compactData = j.compact || null;
         if (omniMeta) {
           // mirror omniSetMeta's validation; a null/invalid root clears the
           // previous session's root instead of letting relative links
@@ -74,9 +76,9 @@
         var api = window.__zprism;
         if (api && api.data) {
           // write back so __zprism.data agrees with the guarded module vars
-          api.data = Object.assign({}, api.data, { speed: speedData });
+          api.data = Object.assign({}, api.data, { speed: speedData, compact: compactData });
           renderBody(api.data);
-        } else renderBody({ speed: speedData });
+        } else renderBody({ speed: speedData, compact: compactData });
         vialRefreshOpenPop();
       }).catch(function () {});
     } catch (e) {}

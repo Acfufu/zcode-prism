@@ -7,6 +7,7 @@
   var ctxData = null;
   var ctxBreakData = null; // transcript chars-ratio breakdown (data plane)
   var speedData = null;
+  var compactData = null; // compaction history + host threshold (data plane, v0.21)
   var resetData = null;
   var zpVialWake = null; // set by buildVial; theme hooks call it guarded
   var zpBeamRefresh = null; // set by beamBuild; theme & data hooks call it guarded

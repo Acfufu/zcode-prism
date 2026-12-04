@@ -248,11 +248,44 @@
         vialHitSparkPending = spec;
       }
     }
+    /* compaction card (v0.21, review-v3 placement): AFTER the hit sparkline,
+     * shown only when this session has a recent (4h) compaction — the calm
+     * state renders nothing new vs the pre-v0.21 cache tab. The card reuses
+     * 08i's shared event-card renderer; clicking opens the compaction panel.
+     * The tab unread dot stays cache-events-only (no sharing). */
+    if (typeof cmpRecentCount === 'function' && typeof compactData !== 'undefined' && compactData) {
+      var cmpEvs = (Array.isArray(compactData.events) && compactData.events.length)
+        ? compactData.events.filter(function (ce) {
+            return ce && (ce.running || (ce.at != null && Date.now() - ce.at <= 14400000));
+          })
+        : [];
+      if (cmpEvs.length > 0) {
+        html.push('<div data-zp-cmp-card>' + cmpEvtCardHtml(cmpEvs[0]) + '</div>');
+        var tot = (typeof cmpRecentCount === 'function') ? cmpRecentCount(compactData) : cmpEvs.length;
+        if (tot > 1) {
+          html.push('<div class="zp-vc-cevt more" data-zp-cmp-more style="cursor:pointer;justify-content:center;' +
+            'text-align:center;display:flex;font-size:10.5px;padding:4px 9px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 50%,transparent);' +
+            'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+            'border:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)">' +
+            wbEsc(uiTF('cmpMoreLink', { n: tot })) + '</div>');
+        }
+      }
+    }
     refs.cacheBox.innerHTML = html.join('');
     if (vialHitSparkPending) {
       vialWireHitSpark(refs.cacheBox, vialHitSparkPending);
       vialHitSparkPending = null;
     }
+    var cmpCard = refs.cacheBox.querySelector('[data-zp-cmp-card]');
+    if (cmpCard) cmpCard.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(cmpCard);
+    });
+    var moreEl = refs.cacheBox.querySelector('[data-zp-cmp-more]');
+    if (moreEl) moreEl.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(moreEl);
+    });
   }
 
   var vialHitSparkPending = null; // single-build spec handed to vialWireHitSpark

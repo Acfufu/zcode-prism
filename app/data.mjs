@@ -100,6 +100,8 @@ export function resetDataPlaneForTest() {
   _speedCache = null;
   _providerSlopeCache = { dbPath: null, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
+  _cbCache = { at: 0, sid: null, value: null };
+  _cmpCache = { at: 0, sid: null, value: null };
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _stats.usageCacheHits = 0;
@@ -1411,6 +1413,164 @@ function fetchContextBreakdownQuery(sessionId) {
     mcpTools: mcpTool,
     total,
   };
+}
+
+/* ---- compaction events (v0.21.0): context compression lifecycle -------
+ * The host persists one `part` row per compaction attempt (probe-verified
+ * 2026-12-04: json_extract(data,'$.type')='compaction'; 104 rows live).
+ * The row carries the full boundary payload we need for the vial-pop
+ * compaction panel, all host-reported truth — nothing inferred:
+ *   trigger            'auto' | 'manual' | 'reactive' (| 'partial' | 'session_memory' upstream)
+ *   phase              'standalone_turn' | 'pre_request' | 'mid_turn' | 'reactive'
+ *   timelineStatus     'running' → live compaction in progress (badge 态2);
+ *                      'completed' / 'failed' / 'interrupted'
+ *   compactBoundary    { preCompactTokenCount, truePostCompactTokenCount,
+ *                        autoCompactThreshold, summarizedMessageCount,
+ *                        summarySource, compactReason, … } — present on most
+ *                        (but not all) rows; missing fields stay null.
+ * Duration rides model_usage's same-turn `compact` row (query_source=
+ * 'compact', probe-verified), joined on session + nearest completed_at.
+ * Same session-scoping contract as fetchContext(): explicit id wins, else
+ * live presence rows, else global latest. Failures return null. */
+const COMPACTION_EVENTS_LIMIT = 8;   // panel history depth (newest first)
+
+let _cmpCache = { at: 0, sid: null, value: null };
+
+export function fetchCompactions(sessionId = null) {
+  const sidKey = sessionId || '__global__';
+  if (_cmpCache.value && _cmpCache.sid === sidKey && nowMs() - _cmpCache.at < 5_000) {
+    return _cmpCache.value;
+  }
+  let value = null;
+  try {
+    value = fetchCompactionsQuery(sessionId);
+  } catch {
+    value = null; // module contract: failures are returned, never thrown
+  }
+  _cmpCache = { at: nowMs(), sid: sidKey, value };
+  return value;
+}
+
+function fetchCompactionsQuery(sessionId) {
+  const db = usageDb();
+  // mirror fetchContext()'s session pick so the panel always describes the
+  // same conversation as the fill number next to it
+  let sid = sessionId || null;
+  if (!sid) {
+    const live = readLiveSessionIds(db);
+    const row = (live?.length)
+      ? db.prepare(
+          `SELECT session_id AS sid FROM model_usage
+            WHERE status = 'completed' AND session_id IN (${live.map(() => '?').join(',')})
+            ORDER BY started_at DESC LIMIT 1`,
+        ).get(...live)
+      : null;
+    sid = row?.sid || db.prepare(
+      `SELECT session_id AS sid FROM model_usage
+        WHERE status = 'completed' ORDER BY started_at DESC LIMIT 1`,
+    ).get()?.sid || null;
+    if (!sid) return { sessionId: null, events: [], threshold: null };
+  }
+  const rows = db.prepare(
+    `SELECT p.data AS data FROM part p
+      WHERE p.session_id = ?
+        AND json_extract(p.data, '$.type') = 'compaction'
+      ORDER BY p.time_updated DESC, p.rowid DESC
+      LIMIT ?`,
+  ).all(sid, COMPACTION_EVENTS_LIMIT * 4); // headroom: two rows per attempt
+  // duration source: this session's completed compact usage rows (model_usage)
+  // — start-time matches the attempt's time.start, duration_ms is the wall time
+  let durations = [];
+  try {
+    durations = db.prepare(
+      `SELECT started_at AS at, duration_ms AS durationMs
+         FROM model_usage
+        WHERE session_id = ? AND query_source = 'compact' AND status = 'completed'
+          AND duration_ms IS NOT NULL
+        ORDER BY started_at DESC LIMIT 32`,
+    ).all(sid);
+  } catch { /* pre-usage-schema host: durations stay null */ }
+
+  /* Each compaction attempt writes TWO part rows sharing one boundaryId
+   * (probe-verified 2026-12-04): an attempt-start row ({time:{start,end},
+   * top-level preCompactTokenCount/truePostCompactTokenCount, no
+   * compactBoundary}) and an attempt-end row ({compactBoundary:{…,
+   * autoCompactThreshold, summarizedMessageCount}, no time}). Pair them by
+   * boundaryId so one merged event carries everything; a lone end row
+   * (attempt-start purged) still renders with null time/duration. */
+  const byBoundary = new Map();
+  const order = []; // newest attempt first (rows are newest-first)
+  let latestThreshold = null;
+  for (const { data } of rows) {
+    if (typeof data !== 'string' || !data) continue;
+    let j;
+    try { j = JSON.parse(data); } catch { continue; }
+    if (j?.type !== 'compaction') continue;
+    const b = (j.compactBoundary && typeof j.compactBoundary === 'object') ? j.compactBoundary : null;
+    const bid = typeof j.boundaryId === 'string' ? j.boundaryId
+      : (typeof b?.boundaryId === 'string' ? b.boundaryId : null);
+    const thr = nonNeg(b?.autoCompactThreshold);
+    if (thr !== null && latestThreshold === null) latestThreshold = thr;
+    let slot = bid ? byBoundary.get(bid) : null;
+    const fresh = slot === undefined; // first sighting of this attempt
+    if (fresh) {
+      slot = { at: null, durationMs: null, trigger: null, phase: null, status: null,
+        reason: null, preTokens: null, postTokens: null, summarizedMessages: null,
+        summarySource: null, running: false, boundaryId: bid };
+      if (bid) byBoundary.set(bid, slot);
+      order.push(slot);
+    }
+    // attempt-start row fields
+    if (j.time && typeof j.time === 'object') {
+      const t = nonNeg(j.time.start);
+      if (t !== null) slot.at = t;
+    }
+    slot.preTokens = slot.preTokens ?? nonNeg(j.preCompactTokenCount);
+    slot.postTokens = slot.postTokens ?? nonNeg(j.truePostCompactTokenCount) ?? nonNeg(j.postCompactTokenCount);
+    if (slot.trigger === null && typeof j.trigger === 'string') slot.trigger = j.trigger;
+    if (slot.phase === null && typeof j.phase === 'string') slot.phase = j.phase;
+    if (slot.reason === null && typeof j.compactReason === 'string') slot.reason = j.compactReason;
+    if (j.timelineStatus === 'running') slot.running = true;
+    if (slot.status === null && typeof j.timelineStatus === 'string') slot.status = j.timelineStatus;
+    // attempt-end row fields (compactBoundary.*)
+    if (b) {
+      slot.preTokens = slot.preTokens ?? nonNeg(b.preCompactTokenCount);
+      slot.postTokens = slot.postTokens ?? nonNeg(b.truePostCompactTokenCount) ?? nonNeg(b.postCompactTokenCount);
+      if (slot.summarizedMessages === null) slot.summarizedMessages = nonNeg(b.summarizedMessageCount);
+      if (slot.summarySource === null && typeof b.summarySource === 'string') slot.summarySource = b.summarySource;
+      if (slot.reason === null && typeof b.compactReason === 'string') slot.reason = b.compactReason;
+    }
+    if (order.length >= COMPACTION_EVENTS_LIMIT && !fresh) continue;
+  }
+  // duration join: model_usage compact rows by start-time proximity (±10s)
+  for (const ev of order) {
+    if (ev.at == null) continue;
+    let best = null;
+    for (const d of durations) {
+      const gap = Math.abs(Number(d.at) - ev.at);
+      if (gap <= 10_000 && (best === null || gap < best.gap)) best = { gap, durationMs: Number(d.durationMs) || null };
+    }
+    ev.durationMs = best?.durationMs ?? null;
+  }
+  const events = order.slice(0, COMPACTION_EVENTS_LIMIT).map((ev) => ({
+    at: ev.at,
+    trigger: ev.trigger,
+    phase: ev.phase,
+    status: ev.status,
+    reason: ev.reason,
+    preTokens: ev.preTokens,
+    postTokens: ev.postTokens,
+    summarizedMessages: ev.summarizedMessages,
+    summarySource: ev.summarySource,
+    durationMs: ev.durationMs,
+    running: ev.running,
+  }));
+  return { sessionId: sid, events, threshold: latestThreshold };
+}
+
+function nonNeg(v) {
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 /* ---- usage: today's token burn from db.sqlite ------------------------ */

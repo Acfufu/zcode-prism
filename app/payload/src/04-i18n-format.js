@@ -333,6 +333,33 @@
       vialBadgeOk: 'healthy',
       vialBadgeMid: 'moderate',
       vialBadgeBad: 'tight',
+      /* compaction badge + panel (v0.21) */
+      cmpBadgeIdle: '/compact',
+      cmpBadgeWarn: '/compact {pct}%',
+      cmpBadgeBusy: '/compact compacting…',
+      cmpBadgeDonePrefix: '✓ compacted ',
+      cmpBadgeDoneArrow: '→',
+      cmpPanelTitle: 'compaction panel',
+      cmpThresholdLab: 'auto-compact threshold (host value · read-only)',
+      cmpThresholdHint: '{tok} tok = {win} window × {pct}% · from the latest compaction row autoCompactThreshold',
+      cmpThresholdNone: 'no compaction recorded yet in this session — host threshold unknown',
+      cmpWarnLineLab: 'compaction warn line',
+      cmpWarnLineHint: 'visual-only vial mark + badge tint; does not affect the host',
+      cmpHistoryLab: 'compaction history',
+      cmpHistorySession: 'this session · {n} in the last 4h',
+      cmpHistoryAll: 'all sessions · newest first',
+      cmpHistoryEmpty: 'no compaction in this session yet',
+      cmpEvtAuto: 'auto compact',
+      cmpEvtManual: 'manual /compact',
+      cmpEvtReactive: 'reactive compact (context overflow)',
+      cmpEvtPartial: 'partial compact',
+      cmpEvtMemory: 'session-memory compact',
+      cmpEvtRunning: 'compacting…',
+      cmpEvtReasonCtx: 'trigger: context limit',
+      cmpEvtReasonOther: 'trigger: {reason}',
+      cmpEvtMsgsSuffix: ' turns summarized',
+      cmpMoreLink: 'all compactions · {n} ›',
+      cmpPanelClose: 'close (no Escape key)',
       vialModelLab: 'model',
       vialCacheHit: 'cache',
       vialDockRingTip: 'open context & quota panel',
@@ -658,6 +685,33 @@
       vialBadgeOk: '充裕',
       vialBadgeMid: '适中',
       vialBadgeBad: '偏紧',
+      /* 压缩徽章与面板(v0.21) */
+      cmpBadgeIdle: '/compact',
+      cmpBadgeWarn: '/compact {pct}%',
+      cmpBadgeBusy: '/compact 压缩中…',
+      cmpBadgeDonePrefix: '✓ 已压缩 ',
+      cmpBadgeDoneArrow: '→',
+      cmpPanelTitle: '压缩面板',
+      cmpThresholdLab: '自动压缩阈值(宿主真值 · 只读)',
+      cmpThresholdHint: '{tok} tok = {win} 窗口 × {pct}% · 来自最近一次 compaction 行 autoCompactThreshold',
+      cmpThresholdNone: '本会话暂无压缩记录 · 宿主阈值未知',
+      cmpWarnLineLab: '压缩预警线',
+      cmpWarnLineHint: '试管刻度 + 徽章变色的视觉阈值,纯本地,不影响宿主',
+      cmpHistoryLab: '压缩历史',
+      cmpHistorySession: '本会话 · 近 4h {n} 次',
+      cmpHistoryAll: '全部会话 · 最近在前',
+      cmpHistoryEmpty: '本会话暂无压缩',
+      cmpEvtAuto: '自动压缩',
+      cmpEvtManual: '手动 /compact',
+      cmpEvtReactive: '被动压缩(上下文超限)',
+      cmpEvtPartial: '部分压缩',
+      cmpEvtMemory: '会话记忆压缩',
+      cmpEvtRunning: '压缩中…',
+      cmpEvtReasonCtx: '触发:上下文达限',
+      cmpEvtReasonOther: '触发:{reason}',
+      cmpEvtMsgsSuffix: ' 轮摘要',
+      cmpMoreLink: '全部压缩记录 · {n} 次 ›',
+      cmpPanelClose: '关闭(不派发 Escape)',
       vialModelLab: '当前模型',
       vialCacheHit: '缓存',
       vialDockRingTip: '打开上下文与配额面板',
@@ -759,6 +813,18 @@
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
+  };
+  /* uiT with {placeholder} interpolation (v0.21): uiTF('cmpBadgeWarn', {pct: 90}) */
+  var uiTF = function (k, args) {
+    var s = uiT(k);
+    if (args && typeof s === 'string') {
+      for (var a in args) {
+        if (Object.prototype.hasOwnProperty.call(args, a)) {
+          s = s.split('{' + a + '}').join(String(args[a]));
+        }
+      }
+    }
+    return s;
   };
   var normUiLang = function (v) {
     if (typeof v !== 'string') return null;

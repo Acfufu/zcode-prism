@@ -14,6 +14,9 @@
       // session other than the focused one (mid-switch push race)
       var spFresh = !d || !('speed' in d) || zpSessionFresh(d.speed);
       if (d && 'speed' in d && spFresh) speedData = d.speed || null;
+      // compaction history rides the same session guard: a push computed for
+      // the previous session must not light this session's badge/panel
+      if (d && 'compact' in d) compactData = (d.compact && zpSessionFresh(d.compact)) ? d.compact : null;
       if (d && 'reset' in d) resetData = d.reset || null;
       if (d && d.quota && 'limitType' in d.quota && typeof peakSetLimitType === 'function') {
         peakSetLimitType(d.quota.limitType);
@@ -24,6 +27,10 @@
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
       if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
+      if (d && 'compact' in d) {
+        compactData = (d.compact && zpSessionFresh(d.compact)) ? d.compact : null;
+        if (typeof cmpOnDataPush === 'function') cmpOnDataPush(); else vialRefreshOpenPop();
+      }
       vialRefreshOpenPop();
       if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
       var dot = document.getElementById('zp-dot');
@@ -84,6 +91,13 @@
       vialRefreshOpenPop();
     },
     getSpeed: function () { return speedData; },
+    /* compaction history (v0.21): { sessionId, events[], threshold } from the
+     * data plane; session-guarded like speed. Feeds the vial badge + panel. */
+    setCompaction: function (cp) {
+      compactData = (cp && zpSessionFresh(cp)) ? cp : null;
+      if (typeof cmpOnDataPush === 'function') cmpOnDataPush(); else vialRefreshOpenPop();
+    },
+    getCompaction: function () { return compactData; },
     setReset: function (rst) {
       resetData = rst || null;
       if (this.data) {

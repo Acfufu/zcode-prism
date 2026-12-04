@@ -803,7 +803,7 @@ export class OmniGateway {
       return this._json(res, 500, { ok: false, error: 'Snapshot failed' });
     }
     if (!snap) return this._json(res, 404, { ok: false, error: 'No snapshot' });
-    return this._json(res, 200, { ok: true, ctx: snap.ctx || null, speed: snap.speed || null, wsRoot: snap.wsRoot || null });
+    return this._json(res, 200, { ok: true, ctx: snap.ctx || null, speed: snap.speed || null, compact: snap.compact || null, wsRoot: snap.wsRoot || null });
   }
 
   async _meta(req, res, url) {

@@ -126,8 +126,7 @@
     '#zprism-vial-pop .zp-vc-seg.cache{background:linear-gradient(90deg,color-mix(in srgb,var(--color-brand,#2dd4bf) 74%,var(--color-background,#0a0a0a)),var(--color-brand,#2dd4bf))}' +
     '#zprism-vial-pop .zp-vc-seg.fresh{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 78%,var(--color-foreground,#e5e5e5))}' +
     '#zprism-vial-pop .zp-vc-seg.out{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,var(--color-foreground,#e5e5e5))}' +
-    '#zprism-vial-pop .zp-vc-mark80{position:absolute;top:-2px;bottom:-2px;left:80%;width:1.5px;border-radius:1px;' +
-    'background:var(--color-warning,#f59e0b);opacity:.85;pointer-events:none}' +
+    '#zprism-vial-pop .zp-vc-mark80{position:absolute;top:-2px;bottom:-2px;left:80%;width:1.5px;border-radius:1px;background:var(--color-warning,#f59e0b);opacity:.85;pointer-events:none}' +
     /* transcript composition card (official-style dot list, collapsed by default) */
     '#zprism-vial-pop .zp-vc-brk{margin-top:7px;font-size:11.5px}' +
     '#zprism-vial-pop .zp-vc-brk-sum{display:flex;align-items:center;gap:6px;' +
@@ -1001,7 +1000,9 @@
     /* chrome labels */
     r.title.textContent = uiT('vialCtxTitle');
     r.gear.title = uiT('vialGearTip');
-    r.mark80.title = uiT('vialMark80');
+    /* compaction badge (08i): title-row pill + warn-line mark + panel sync
+     * (also owns the mark80 title now that the warn line is configurable) */
+    if (typeof cmpSyncChrome === 'function') cmpSyncChrome(r); else r.mark80.title = uiT('vialMark80');
     r.mlab.textContent = uiT('vialModelLab');
     r.tabQuota.textContent = nonPlan ? uiT('vialTabProvider') : uiT('vialTabQuota');
     r.tabTrend.textContent = uiT('vialTabTrend');
@@ -1041,7 +1042,6 @@
 
     var liveTps = (sp && sp.sampleCount > 0) ? (sp.lastTps != null ? sp.lastTps : sp.sessionAvgTps) : null;
     r.tps.textContent = vialFmtTpsFull(liveTps) || '— tok/s';
-
     /* right column: summary + segmented bar */
     if (!c) {
       r.big.textContent = uiT('noData');

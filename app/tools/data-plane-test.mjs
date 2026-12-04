@@ -35,6 +35,7 @@ const {
   resolvePeakMultiplier,
   fetchUsage,
   fetchContext,
+  fetchCompactions,
   fetchSpeed,
   forecastPool,
   withQuotaForecast,
@@ -76,6 +77,15 @@ writer.exec(`
   );
   CREATE TABLE session_runtime_presence (
     session_id TEXT PRIMARY KEY
+  );
+  CREATE TABLE part (
+    id TEXT PRIMARY KEY,
+    message_id TEXT,
+    session_id TEXT NOT NULL,
+    time_created INTEGER NOT NULL,
+    time_updated INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    sequence INTEGER
   );
   CREATE TABLE model_usage (
     id TEXT PRIMARY KEY,
@@ -1629,6 +1639,63 @@ try {
   ok(ctx18Ov.capacity === 128_000 && ctx18Ov.capacitySource === 'override',
     'explicit contextCapacity override takes precedence over v2 config limit', ctx18Ov);
   setCapacityOverride(null);
+
+  /* ---- fetchCompactions (v0.21): part-row pairing + threshold + duration --
+   * Fixture mirrors the probe-verified live shape: each attempt writes TWO
+   * part rows sharing boundaryId — an attempt-start row ({time:{start,end},
+   * top-level preCompactTokenCount/truePostCompactTokenCount}) and an
+   * attempt-end row ({compactBoundary:{…autoCompactThreshold…}}). Duration
+   * joins model_usage's query_source='compact' row by start-time ±10s. */
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)')
+    .run('s_cmp1', null, '/tmp/ws', 1000);
+  const T19 = 1_800_000_000_000;
+  const cmpStartRow = (bid, at, pre, post) => JSON.stringify({
+    type: 'compaction', trigger: 'auto', phase: 'mid_turn', compactReason: 'context_limit',
+    boundaryId: bid, timelineStatus: 'completed',
+    time: { start: at, end: at + 12_000 },
+    preCompactTokenCount: pre, truePostCompactTokenCount: post,
+  });
+  const cmpEndRow = (bid, pre, post, thr, msgs) => JSON.stringify({
+    type: 'compaction', trigger: 'auto', phase: 'mid_turn',
+    compactBoundary: { boundaryId: bid, trigger: 'auto', compactReason: 'context_limit',
+      preCompactTokenCount: pre, truePostCompactTokenCount: post,
+      autoCompactThreshold: thr, summarizedMessageCount: msgs, summarySource: 'model' },
+  });
+  const insPart = writer.prepare('INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)');
+  // attempt 1: full pair + duration-bearing compact usage row
+  insPart.run('p19_a1s', null, 's_cmp1', T19 - 100_000, T19 - 88_000, cmpStartRow('cb19_1', T19 - 100_000, 200_000, 30_000));
+  insPart.run('p19_a1e', null, 's_cmp1', T19 - 88_100, T19 - 88_000, cmpEndRow('cb19_1', 200_000, 30_000, 462_480, 120));
+  insertUsage({ id: 'u19_c1', session_id: 's_cmp1', query_source: 'compact', started_at: T19 - 100_000, completed_at: T19 - 88_000, duration_ms: 12_345, input_tokens: 200_000, output_tokens: 6000 });
+  // attempt 2: only the end row survives (start purged) — event stays, time null
+  insPart.run('p19_a2e', null, 's_cmp1', T19 - 40_000, T19 - 40_000, cmpEndRow('cb19_2', 220_000, 28_000, 462_480, 95));
+  // unrelated part row must not leak in
+  insPart.run('p19_x', null, 's_cmp1', T19 - 30_000, T19 - 30_000, JSON.stringify({ type: 'text', text: 'hi' }));
+  const cmp1 = fetchCompactions('s_cmp1');
+  ok(cmp1 && cmp1.sessionId === 's_cmp1' && cmp1.events.length === 2 && cmp1.threshold === 462_480,
+    'fetchCompactions pairs boundary rows, exposes threshold, ignores non-compaction parts', cmp1);
+  ok(cmp1.events[1].at === T19 - 100_000 && cmp1.events[1].durationMs === 12_345 &&
+     cmp1.events[1].preTokens === 200_000 && cmp1.events[1].postTokens === 30_000 &&
+     cmp1.events[1].summarizedMessages === 120 && cmp1.events[1].summarySource === 'model' &&
+     cmp1.events[1].trigger === 'auto' && cmp1.events[1].reason === 'context_limit' && !cmp1.events[1].running,
+    'paired attempt event carries time from the start row + duration from the compact usage row', cmp1.events[1]);
+  ok(cmp1.events[0].at == null && cmp1.events[0].durationMs == null &&
+     cmp1.events[0].preTokens === 220_000 && cmp1.events[0].postTokens === 28_000 &&
+     cmp1.events[0].summarizedMessages === 95,
+    'orphan end row (start purged) still renders with null time/duration', cmp1.events[0]);
+  // running event: timelineStatus=running on a start row only
+  insPart.run('p19_a3s', null, 's_cmp1', T19 - 5_000, T19 - 5_000,
+    JSON.stringify({ type: 'compaction', trigger: 'manual', phase: 'standalone_turn', boundaryId: 'cb19_3', timelineStatus: 'running', time: { start: T19 - 5_000, end: null } }));
+  closeUsageDb(); // the 5s TTL cache keys on the fake clock: force a fresh read
+  resetDataPlaneForTest();
+  const cmp2 = fetchCompactions('s_cmp1');
+  ok(cmp2.events.length === 3 && cmp2.events[0].running === true && cmp2.events[0].trigger === 'manual' && cmp2.events[0].at === T19 - 5_000,
+    'running compaction (timelineStatus=running) surfaces as the newest event', cmp2.events[0]);
+  // cache behavior: repeat call within TTL returns the same object
+  ok(fetchCompactions('s_cmp1') === cmp2, 'fetchCompactions memoizes within the 5s TTL window');
+  // empty session → empty result, not null
+  const cmpEmpty = fetchCompactions('s_none19');
+  ok(cmpEmpty && cmpEmpty.events.length === 0 && cmpEmpty.threshold == null,
+    'session without compaction rows yields an empty event list, not null', cmpEmpty);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -88,7 +88,7 @@ const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-compact-style','zprism-compact-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
@@ -96,7 +96,7 @@ const UNMOUNT_SNIPPET =
   'sr.querySelectorAll("[data-zprism-owned]").forEach(function(el){el.remove();});' +
   'sr.querySelectorAll("pre.zp-wfold").forEach(function(p){p.classList.remove("zp-wfold");});' +
   'try{sr.adoptedStyleSheets=sr.adoptedStyleSheets.filter(function(s){return !s.__zprism;});}catch(e){}});' +
-  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover","data-zp-vial-mode","data-zp-motion","data-zp-ambient","data-zp-aura"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
+  '["data-zprism-folded","data-zprism-sticky","data-zprism-pulse","data-zp-omni-hover","data-zp-vial-mode","data-zp-motion","data-zp-ambient","data-zp-aura","data-zp-cmp-badge"].forEach(function(a){document.querySelectorAll("["+a+"]").forEach(function(el){el.removeAttribute(a);});});' +
   'try{if(/^\\(\\d+\\)\\s+/.test(document.title))document.title=document.title.replace(/^\\(\\d+\\)\\s+/,"");}catch(e){}' +
   'document.documentElement.style.removeProperty("--zprism-sync");' +
   'document.documentElement.style.removeProperty("--zp-ambient");' +
@@ -261,6 +261,7 @@ function sessionSnapshot(sid, watermark = null) {
     ctx: safe(() => fetchContext(sid || null)),
     ctxBreak: safe(() => fetchContextBreakdown(sid || null)),
     speed: safe(() => fetchSpeed(sid || null, watermark)),
+    compact: safe(() => fetchCompactions(sid || null)),
     wsRoot: safe(() => fetchWorkspaceRoot(sid || null)),
   };
   if (hit) sessionSnapCache.delete(key); // re-set refreshes insertion order → true LRU
@@ -312,7 +313,7 @@ function dataPayloadFor(sid, watermark = null) {
   const snap = sessionSnapshot(sid, watermark);
   // forecast is pure math over the cached counters, so every push carries a
   // fresh one instead of one that aged with the 5-min quota poll
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, usageUrl: usageConsoleUrl(), ts: Date.now() });
+  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, usageUrl: usageConsoleUrl(), ts: Date.now() });
 }
 
 function peakPushExpr() {
