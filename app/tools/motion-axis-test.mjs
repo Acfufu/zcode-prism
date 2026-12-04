@@ -230,8 +230,13 @@ try {
   /* ---- 3. ambient=0 with motion=full parks the same engines ------------- */
   console.log('3. ambient=0 (motion full, intensity axis alone disables GPU):');
   {
-    await ev(`window.__zprism.setMotion('full')`);
-    await ev(`window.__zprism.setAmbient(0)`);
+    // Apply ambient=0 before releasing motion=full inside one eval so Chrome
+    // never fires a transient (full, 100) rAF frame across two CDP round-trips.
+    await ev(`(function(){
+      window.__zprism.setAmbient(0);
+      window.__zprism.setMotion('full');
+      return 'ambient-zero';
+    })()`);
     const r = (await ev(ROOT_STATE)).value;
     ok(
       r.motionAttr === null && r.ambientAttr === '0' && r.ambientVar === '0' &&
