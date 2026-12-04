@@ -5,7 +5,27 @@
 ## [Unreleased]
 
 ### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、展开思考全文翻译与思考存档（按需排期）
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+
+## [0.19.0] - 2026-12-04
+
+### 新增 — 设置中心 P3：通道诊断 / 底光 / 字体 / 触发时机
+
+- **字幕通道诊断**：思考字幕页签新增可折叠诊断子卡——`thought.stats()` 8 字段（段数/请求/缓存命中/失败/字符/跳过/最近错误/最近译文）随 1s 同步刷新；首次展开自动向网关发一次带 token 的 `GET /health` 连通性探测（可达含版本与 RTT；覆盖 401 / 网络异常 / 网关未启四态），提供「重新探测」；折叠态零探测、token 绝不入 DOM。页面→网关 fetch 复用既有生产通道（`09-session` 等四模块先例）。
+- **输入框常驻底光（C 同源分层）**：新模块 `17c-aura.js`——composer 常驻纯 CSS 静态底光层（无动画无 rAF 无 WebGL），色源完全复用流光 `beamSampleColor()` 管线；一份 alpha 预算：底光开时流光 ×0.66、底光 ×0.42×光效强度，0 档双灭无补偿下限，动效档位不影响底光。fx 页签新滑动开关（默认关），场景预设扩键（完整=on），折叠摘要并入底光词；`data-zp-aura` 与 `zprism-aura`/`zprism-aura-style` 两 ID 对称登记进 `zpSweepStale` 与 daemon `UNMOUNT_SNIPPET`；导入导出白名单增至 24 键。
+- **字体覆盖两轴**：新模块 `19e-fonts.js`——外观页签「正文字体 / 代码字体」两行（跟随宿主 / 自定义），自定义态行内文本输入（≤160 字符，sanitize 纯函数拒绝 `{}`、`;`、`@`、`\`、`url(` 等注入形态，非法回落宿主态并给行内错误提示）；经活体探针实证的宿主 Tailwind v4 变量链，以 `html:root` 特异性覆写 `--font-sans` / `--font-mono`（压过 `:root:lang(ja/ko)` 语种覆盖），一处变量即全局联动正文与代码链；KaTeX 公式字体与 PRISM 自有浮件字体刻意不随动；`#zprism-font-style` 顶层 ID 对称登记。
+- **字幕触发时机双档**：思考字幕页签新行 `zp-sc-trigger`（流式实时 / 展开按需，默认流式；字幕关时与引擎行同置灰）。**流式档零行为变化**；**展开按需档**流式期只把原文 diff 进 64KB 滚动尾窗（零翻译请求、零字幕展示），宿主思考块全文容器挂载即视为展开（`[data-testid="chat-reasoning-content"]` closed 不挂载，HOST_FACTS #19），展开时对缓冲全文走既有分块管道翻译、每段只自动触发一次，译文进既有 `#zprism-thought-sub` 浮层全文滚动态（immersive/bilingual 语义沿用），段重启清缓冲重计；档位热切双向语义（stream→expand 回退已排队分块、expand→stream 恢复实时）；`thought.get()/stats()` 增 `trigger`/`buffered`/`expanded`，`thought.flushExpand()` 供测试强制触发。
+- **文档**：`docs/absorption-plan-obsidian-prism-settings.md` 追加 2026-12-04 P3 复议拍板记录（§7 定案段 + §9 第二表 8 项）。
+
+### 测试
+
+- 新增 4 套离线套件（登记进 `check.mjs`，总套件数 29→32）：`thought-diagnostics`（18 断言：四态探测/token 零泄漏/折叠零 fetch）、`aura`（30 断言：预算算术/同源取色/预设/白名单/重挂/UNMOUNT）、`fonts`（23 断言：sanitize 纯函数表/`html:root` 覆写/KaTeX 边界/导入导出）、`thought-trigger`（41 断言：expand 流式零 fetch/64KB 尾窗/每段一次/热切两向/immersive 全文态）。
+- 活体验收（CDP 只读 + 产品路径驱动，零合成 Escape）：诊断 8/8（实测网关可达 + RTT，token 零泄漏）、底光 21/21（computed alpha 与预算一致、UNMOUNT 模拟后字节级还原）、字体 23/23（活体 computed 字体实翻实还、宿主栈逐字节复原）、触发 15/15（设置行/双段落 LS/API 状态/dim 联动；翻译全链路由离线夹具覆盖并如实声明活体环境限制）。
+- `settings-center` / `thought-diagnostics` 计数断言随行数与白名单同步（22→25 行、24 键白名单）。
+
+### 变更
+
+- 全量离线回归 32/32 全绿；发版 boot `#a2e4911b965d339d`，生产已零重启热升级。
 
 ## [0.18.0] - 2026-12-04
 
