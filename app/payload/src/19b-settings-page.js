@@ -26,6 +26,8 @@
   var SET_TICK_MS = 1000; // placement poll; 700/900ms periods are forbidden by persist-orphan F1
   var setCardNavSel = '[data-testid="settings-section-nav-appearance"]';
   var setCardPageSel = '[data-testid="settings-page"]';
+  var spDiagOpen = false;   // thought diagnostics sub-card fold state (default folded)
+  var spDiagProbed = false; // auto-probe once on first expand per card mount
 
   function spMouseClick(el) {
     if (!el || !el.getBoundingClientRect) return false;
@@ -160,10 +162,71 @@
       '#zprism-settings-card .zp-sc-about code{font-size:11px;color:var(--color-foreground,#e5e5e5)}' +
       '#zprism-settings-card .zp-sc-link{color:var(--color-brand,#2dd4bf);cursor:pointer;' +
       'border-bottom:1px dashed color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag{border-top:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-diag-head{appearance:none;-webkit-appearance:none;width:100%;box-sizing:border-box;' +
+      'display:flex;align-items:center;gap:8px;padding:10px 14px;border:none;background:transparent;color:inherit;' +
+      'font:inherit;text-align:left;cursor:pointer}' +
+      '#zprism-settings-card .zp-sc-diag-head:hover{background:var(--color-surface-hover,rgba(255,255,255,.06))}' +
+      '#zprism-settings-card .zp-sc-diag-title{font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-badge{margin-left:auto;font:11px/1.4 ui-monospace,Menlo,monospace;' +
+      'padding:1px 8px;border-radius:999px;border:1px solid var(--color-border,#27272a);' +
+      'color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-diag-badge.zp-sc-diag-ok{color:var(--color-brand,#2dd4bf);' +
+      'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent);' +
+      'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-badge.zp-sc-diag-err{color:var(--color-destructive,#ef4444);' +
+      'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 45%,transparent);' +
+      'background:color-mix(in srgb,var(--color-destructive,#ef4444) 12%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-chev{width:12px;height:12px;position:relative;flex:none;transition:transform .16s ease;' +
+      'transform:rotate(-90deg)}' +
+      '#zprism-settings-card .zp-sc-diag-chev::after{content:"";position:absolute;left:2px;top:3px;width:6px;height:6px;' +
+      'border-right:1.6px solid var(--color-foreground-subtle,#a1a1aa);border-bottom:1.6px solid var(--color-foreground-subtle,#a1a1aa);' +
+      'transform:rotate(45deg)}' +
+      '#zprism-settings-card .zp-sc-diag.zp-sc-diag-open .zp-sc-diag-chev{transform:rotate(0deg)}' +
+      '#zprism-settings-card .zp-sc-diag-body{padding:2px 14px 12px;display:grid;gap:10px}' +
+      '#zprism-settings-card .zp-sc-diag-body[hidden]{display:none}' +
+      '#zprism-settings-card .zp-sc-diag-health{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' +
+      'padding:8px 10px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 55%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-status{font-size:12px;color:var(--color-foreground-subtle,#a1a1aa);min-width:0;word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-status.zp-sc-diag-ok{color:var(--color-brand,#2dd4bf);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-status.zp-sc-diag-err{color:var(--color-destructive,#ef4444);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-btn:disabled{opacity:.5;cursor:default}' +
+      '#zprism-settings-card .zp-sc-diag-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-stat{padding:6px 9px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 40%,transparent);display:flex;align-items:baseline;justify-content:space-between;gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-sl{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-diag-sv{font:12px/1.3 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;' +
+      'color:var(--color-foreground,#e5e5e5);font-weight:600}' +
+      '#zprism-settings-card .zp-sc-diag-errbox{padding:7px 10px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 35%,transparent);font-size:11px;display:grid;gap:2px}' +
+      '#zprism-settings-card .zp-sc-diag-subt{font-size:11px;font-weight:600;color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-diag-errtxt{font:11px/1.45 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa);word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-errtxt.zp-sc-diag-haserr{color:var(--color-destructive,#ef4444)}' +
+      '#zprism-settings-card .zp-sc-diag-lines{display:grid;gap:5px}' +
+      '#zprism-settings-card .zp-sc-diag-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-lcnt{font:11px/1.3 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-diag-llist{display:grid;gap:4px;max-height:160px;overflow-y:auto}' +
+      '#zprism-settings-card .zp-sc-diag-empty{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);padding:4px 0}' +
+      '#zprism-settings-card .zp-sc-diag-line{padding:6px 8px;border-radius:7px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 35%,transparent);display:grid;gap:2px;font-size:11px;line-height:1.45}' +
+      '#zprism-settings-card .zp-sc-diag-src{color:var(--color-foreground-subtle,#a1a1aa);word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-dst{color:var(--color-foreground,#e5e5e5);word-break:break-word}' +
       '#zprism-settings-card.zp-sc-flash{animation:zp-sc-flash .9s ease-out 2}' +
       '@keyframes zp-sc-flash{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent)}' +
       '70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}' +
+      '#zprism-settings-card .zp-sc-fontctl{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}' +
+      '#zprism-settings-card .zp-sc-fontctl .zp-sc-dual::before{transform:none}' +
+      '#zprism-settings-card .zp-sc-fontctl[data-active="1"] .zp-sc-dual::before{transform:translateX(100%)}' +
+      '#zprism-settings-card .zp-sc-fontin{box-sizing:border-box;width:260px;max-width:100%;height:30px;padding:0 9px;' +
+      'border-radius:8px;border:1px solid var(--color-input-border,#3f3f46);background:var(--color-input,#1f1f23);' +
+      'color:var(--color-foreground,#e5e5e5);font:12px/1.3 ui-monospace,Menlo,monospace;outline:none}' +
+      '#zprism-settings-card .zp-sc-fontin:focus{border-color:var(--color-input-border-focused,var(--color-brand,#2dd4bf))}' +
+      '#zprism-settings-card .zp-sc-fontin.zp-sc-font-bad{border-color:var(--color-destructive,#ef4444)}' +
+      '#zprism-settings-card .zp-sc-fontin[hidden]{display:none}' +
       '@media (max-width:860px){#zprism-settings-card .zp-sc-row{grid-template-columns:1fr}' +
+      '#zprism-settings-card .zp-sc-diag-grid{grid-template-columns:repeat(2,minmax(0,1fr))}' +
+      '#zprism-settings-card .zp-sc-fontctl{align-items:stretch}' +
       '#zprism-settings-card .zp-sc-selwrap,#zprism-settings-card .zp-sc-sw,#zprism-settings-card .zp-sc-seg,' +
       '#zprism-settings-card .zp-sc-dual,#zprism-settings-card .zp-sc-steps{justify-self:start}}';
     document.documentElement.appendChild(st);
@@ -194,6 +257,9 @@
       return h + '</select></span>';
     }
     var cls = r.kind === 'dual' ? 'zp-sc-dual' : 'zp-sc-seg';
+    if (r.kind === 'dual' && r.font && typeof zpFontControlHtml === 'function') {
+      return zpFontControlHtml(r); // dual+font composite: toggle + inline stack input (19e)
+    }
     var opts2 = r.opts(), cur2 = String(r.get()), idx = 0;
     var h2 = '<span class="' + cls + '" id="' + r.id + '" role="group" aria-label="' + labEsc +
       '" data-value="' + cur2 + '"';
@@ -249,6 +315,42 @@
       '</div>';
   }
 
+  function spThoughtDiagHtml() {
+    var stats = [
+      ['seg', 'thDiagStatSeg'],
+      ['req', 'thDiagStatReq'],
+      ['cacheHit', 'thDiagStatCache'],
+      ['fails', 'thDiagStatFails'],
+      ['chars', 'thDiagStatChars'],
+      ['skipped', 'thDiagStatSkip'],
+    ];
+    var cells = '';
+    for (var i = 0; i < stats.length; i++) {
+      cells += '<div class="zp-sc-diag-stat">' +
+        '<span class="zp-sc-diag-sl">' + wbEsc(uiT(stats[i][1])) + '</span>' +
+        '<span class="zp-sc-diag-sv" data-diag-stat="' + stats[i][0] + '">0</span></div>';
+    }
+    return '<div class="zp-sc-diag' + (spDiagOpen ? ' zp-sc-diag-open' : '') + '" data-diag="root">' +
+      '<button type="button" class="zp-sc-diag-head" data-diag="toggle" aria-expanded="' + (spDiagOpen ? 'true' : 'false') + '">' +
+      '<span class="zp-sc-diag-title">' + wbEsc(uiT('thDiagTitle')) + '</span>' +
+      '<span class="zp-sc-diag-badge" data-diag="badge">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
+      '<span class="zp-sc-diag-chev" aria-hidden="true"></span></button>' +
+      '<div class="zp-sc-diag-body" data-diag="body"' + (spDiagOpen ? '' : ' hidden') + '>' +
+      '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-status" data-diag="status" data-state="idle" role="status">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
+      '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="reprobe">' + wbEsc(uiT('thDiagReprobe')) + '</button>' +
+      '</div>' +
+      '<div class="zp-sc-diag-grid" data-diag="stats">' + cells + '</div>' +
+      '<div class="zp-sc-diag-errbox">' +
+      '<div class="zp-sc-diag-subt">' + wbEsc(uiT('thDiagLastErr')) + '</div>' +
+      '<div class="zp-sc-diag-errtxt" data-diag="lastError">' + wbEsc(uiT('thDiagNone')) + '</div></div>' +
+      '<div class="zp-sc-diag-lines" data-diag="lines">' +
+      '<div class="zp-sc-diag-lhead"><span class="zp-sc-diag-subt">' + wbEsc(uiT('thDiagLines')) + '</span>' +
+      '<span class="zp-sc-diag-lcnt" data-diag="linesCount">0/8</span></div>' +
+      '<div class="zp-sc-diag-llist" data-diag="linesList"><div class="zp-sc-diag-empty">' + wbEsc(uiT('thDiagNoLines')) + '</div></div>' +
+      '</div></div></div>';
+  }
+
   function spGroupsHtml() {
     var out = '';
     for (var g in SP_GROUPS) {
@@ -260,6 +362,7 @@
         for (var i = 0; i < SP_ROWS.length; i++) {
           if (SP_ROWS[i].tab === g) out += spRowHtml(SP_ROWS[i]);
         }
+        if (g === 'thought') out += spThoughtDiagHtml();
       }
       out += '</section>';
     }
@@ -358,6 +461,7 @@
       for (var q = 0; q < opts.length; q++) if (String(opts[q].v) === cur) idx = q;
       c.setAttribute('data-active', String(idx));
     }
+    if (r.font && typeof zpFontSyncRow === 'function') zpFontSyncRow(r, c); // input visibility + error hint (19e)
   }
 
   function spSyncLightWarn(card) {
@@ -382,6 +486,154 @@
     }
   }
 
+  /* ---- thought channel diagnostics sub-card ----------------------------- */
+
+  function spDiagProbeText(ps) {
+    if (ps.pending) {
+      return { state: 'probing', cls: '', badge: uiT('thDiagProbing'), text: uiT('thDiagProbing') };
+    }
+    var r = ps.result;
+    if (!r) {
+      return { state: 'idle', cls: '', badge: uiT('thDiagIdle'), text: uiT('thDiagIdle') };
+    }
+    if (r.state === 'ok') {
+      var rtt = r.rtt != null ? r.rtt + 'ms' : '';
+      var ver = r.version ? 'v' + r.version : '';
+      var parts = [uiT('thDiagOk')];
+      if (ver) parts.push(ver);
+      if (rtt) parts.push(rtt);
+      return {
+        state: 'ok',
+        cls: 'zp-sc-diag-ok',
+        badge: uiT('thDiagBadgeOk') + (rtt ? ' · ' + rtt : ''),
+        text: parts.join(' · ')
+      };
+    }
+    if (r.state === 'auth') {
+      return {
+        state: 'auth',
+        cls: 'zp-sc-diag-err',
+        badge: uiT('thDiagBadgeAuth'),
+        text: uiT('thDiagAuth')
+      };
+    }
+    if (r.state === 'disabled') {
+      return {
+        state: 'disabled',
+        cls: '',
+        badge: uiT('thDiagBadgeOff'),
+        text: uiT('thDiagDisabled')
+      };
+    }
+    var errDetail = r.error ? (uiLang === 'zh' ? '（' + r.error + '）' : ' (' + r.error + ')') : '';
+    return {
+      state: 'unreachable',
+      cls: 'zp-sc-diag-err',
+      badge: uiT('thDiagBadgeUnreach'),
+      text: uiT('thDiagUnreach') + errDetail
+    };
+  }
+
+  function spSyncThoughtDiag(card) {
+    if (!card || !card.isConnected) return;
+    var root = card.querySelector('[data-diag="root"]');
+    if (!root) return;
+    root.classList.toggle('zp-sc-diag-open', spDiagOpen);
+    var toggle = root.querySelector('[data-diag="toggle"]');
+    if (toggle) toggle.setAttribute('aria-expanded', spDiagOpen ? 'true' : 'false');
+    var body = root.querySelector('[data-diag="body"]');
+    if (body) body.hidden = !spDiagOpen;
+
+    var ps = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.probeState === 'function')
+      ? __zpApi.thought.probeState()
+      : { pending: false, result: null };
+    var pView = spDiagProbeText(ps);
+    var badge = root.querySelector('[data-diag="badge"]');
+    if (badge) {
+      if (badge.textContent !== pView.badge) badge.textContent = pView.badge;
+      badge.classList.toggle('zp-sc-diag-ok', pView.cls === 'zp-sc-diag-ok');
+      badge.classList.toggle('zp-sc-diag-err', pView.cls === 'zp-sc-diag-err');
+    }
+    if (!spDiagOpen) return; // zero stats DOM churn while folded
+
+    var status = root.querySelector('[data-diag="status"]');
+    if (status) {
+      if (status.textContent !== pView.text) status.textContent = pView.text;
+      if (status.getAttribute('data-state') !== pView.state) status.setAttribute('data-state', pView.state);
+      status.classList.toggle('zp-sc-diag-ok', pView.cls === 'zp-sc-diag-ok');
+      status.classList.toggle('zp-sc-diag-err', pView.cls === 'zp-sc-diag-err');
+    }
+    var btn = root.querySelector('[data-diag="reprobe"]');
+    if (btn) btn.disabled = !!ps.pending;
+
+    var st = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.stats === 'function')
+      ? __zpApi.thought.stats()
+      : null;
+    if (!st) return;
+    var numKeys = ['seg', 'req', 'cacheHit', 'fails', 'chars', 'skipped'];
+    for (var i = 0; i < numKeys.length; i++) {
+      var k = numKeys[i];
+      var sv = root.querySelector('[data-diag-stat="' + k + '"]');
+      if (!sv) continue;
+      var valTxt = String(st[k] != null ? st[k] : 0);
+      if (sv.textContent !== valTxt) sv.textContent = valTxt;
+    }
+    var errEl = root.querySelector('[data-diag="lastError"]');
+    if (errEl) {
+      var hasErr = !!(st.lastError && String(st.lastError).length);
+      var errTxt = hasErr ? String(st.lastError).slice(0, 120) : uiT('thDiagNone');
+      if (errEl.textContent !== errTxt) errEl.textContent = errTxt;
+      errEl.classList.toggle('zp-sc-diag-haserr', hasErr);
+    }
+    var lines = Array.isArray(st.lines) ? st.lines.slice(-8) : [];
+    var cntEl = root.querySelector('[data-diag="linesCount"]');
+    var cntTxt = lines.length + '/8';
+    if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt;
+    var listEl = root.querySelector('[data-diag="linesList"]');
+    if (listEl) {
+      var sig = uiLang + '|' + lines.length;
+      for (var j = 0; j < lines.length; j++) {
+        sig += '|' + (lines[j] && lines[j].src || '') + '\u0001' + (lines[j] && lines[j].dst || '');
+      }
+      if (listEl._zpSig !== sig) {
+        listEl._zpSig = sig;
+        if (!lines.length) {
+          listEl.innerHTML = '<div class="zp-sc-diag-empty">' + wbEsc(uiT('thDiagNoLines')) + '</div>';
+        } else {
+          var lh = '';
+          for (var q = lines.length - 1; q >= 0; q--) {
+            var item = lines[q] || {};
+            lh += '<div class="zp-sc-diag-line">' +
+              '<div class="zp-sc-diag-src">' + wbEsc(String(item.src || '')) + '</div>' +
+              '<div class="zp-sc-diag-dst">' + wbEsc(String(item.dst || '')) + '</div></div>';
+          }
+          listEl.innerHTML = lh;
+        }
+      }
+    }
+  }
+
+  function spRunThoughtProbe() {
+    var card = document.getElementById('zprism-settings-card');
+    if (typeof __zpApi === 'undefined' || !__zpApi.thought || typeof __zpApi.thought.probe !== 'function') return;
+    __zpApi.thought.probe().then(function () {
+      if (zpStale()) return;
+      var c = document.getElementById('zprism-settings-card');
+      if (c && c.isConnected) spSyncThoughtDiag(c);
+    });
+    if (card && card.isConnected) spSyncThoughtDiag(card);
+  }
+
+  function spToggleThoughtDiag() {
+    spDiagOpen = !spDiagOpen;
+    var card = document.getElementById('zprism-settings-card');
+    if (card && card.isConnected) spSyncThoughtDiag(card);
+    if (spDiagOpen && !spDiagProbed) {
+      spDiagProbed = true;
+      spRunThoughtProbe();
+    }
+  }
+
   /* cheap sync: push current module state into the controls without a
    * repaint; skips writes when nothing drifted (settings page may coexist
    * with CDP API changes) */
@@ -399,6 +651,7 @@
     }
     spSyncLightWarn(card);
     if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
+    spSyncThoughtDiag(card);
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
@@ -477,6 +730,13 @@
     }
     var cfg = t.closest('[data-cfg]');
     if (cfg) { spCfgAction(cfg.getAttribute('data-cfg')); return; }
+    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"]');
+    if (diag) {
+      var da = diag.getAttribute('data-diag');
+      if (da === 'toggle') spToggleThoughtDiag();
+      else if (da === 'reprobe' && !diag.disabled) { spDiagProbed = true; spRunThoughtProbe(); }
+      return;
+    }
     var link = t.closest('.zp-sc-link');
     if (link) spOpenLink(link.getAttribute('data-link'));
   }
@@ -491,6 +751,19 @@
     }
     if (t.classList && t.classList.contains('zp-sc-sw')) {
       spApplyRowValue(spRowById(t.id), !!t.checked);
+      return;
+    }
+    /* font stack input (19e): change fires on blur-with-edit; focusout below
+     * covers blur-without-edit so both paths commit idempotently */
+    if (t.classList && t.classList.contains('zp-sc-fontin') && typeof zpFontInputCommit === 'function') {
+      zpFontInputCommit(t);
+    }
+  }
+
+  function spOnCardFontBlur(e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('zp-sc-fontin') && typeof zpFontInputCommit === 'function') {
+      zpFontInputCommit(t);
     }
   }
 
@@ -526,6 +799,7 @@
     card.addEventListener('click', spOnCardClick);
     card.addEventListener('change', spOnCardChange);
     card.addEventListener('keydown', spOnCardKeydown);
+    card.addEventListener('focusout', spOnCardFontBlur);
   }
 
   /* ---- config footnote: export / import / reset -------------------------- */
@@ -596,6 +870,8 @@
   function spUnmountCard() {
     var card = document.getElementById('zprism-settings-card');
     if (card) card.remove();
+    spDiagOpen = false;
+    spDiagProbed = false;
   }
 
   /* tick body: mount when the host shows Settings → Appearance, sync when

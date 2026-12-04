@@ -113,6 +113,10 @@
       engBtnTitle: 'translation engine: MT = free machine translation, GLM = coding-plan model',
       engMt: 'MT',
       engGlm: 'GLM',
+      triggerLab: 'trigger',
+      triggerTitle: 'when to translate: stream = live subtitles while thinking streams; expand = buffer silently during the stream, translate only when the thought block is expanded',
+      trigStream: 'stream',
+      trigExpand: 'expand',
       beamLabel: 'beam',
       beamTitle: 'composer working beam (opt-in): off / theme color / quota color',
       beamOff: 'off',
@@ -129,6 +133,8 @@
       rimOffTitle: 'disable cursor border glow (0 GPU)',
       rimPrismTitle: 'iridescent prism spectrum following cursor',
       rimThemeTitle: 'follow active theme brand color (--color-brand)',
+      auraLabel: 'aura',
+      auraTitle: 'Persistent static under-glow beneath the composer, sharing the beam color source. Alpha budget: beam ×0.66 · aura ×0.42 × fx intensity (0% kills both).',
       hideHud: 'hide HUD',
       showHudTitle: 'show HUD',
       /* native settings page card (upstream-aligned) */
@@ -164,6 +170,8 @@
       sumBeam: 'beam',
       sumRim: 'rim',
       sumBeamRim: 'beam+rim',
+      sumAura: 'aura',
+      sumAuraSuffix: '+aura',
       sumSilent: 'silent',
       lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
       cfgLab: 'config backup & reset',
@@ -187,6 +195,14 @@
       cfgSaveFail: 'save failed',
       customCssLab: 'custom.css',
       customCssTitle: 'Hot-reload ~/Library/Application Support/zcode-prism/custom.css into host & sandbox iframes (≤256KB, non-symlink).',
+      fontBodyLab: 'body font',
+      fontBodyTitle: 'Override the host UI font (--font-sans) with a custom stack. KaTeX formula fonts are kept; PRISM floating chrome (HUD etc.) intentionally does not follow.',
+      fontCodeLab: 'code font',
+      fontCodeTitle: 'Override the host code font (--font-mono) with a custom stack. KaTeX formula fonts are kept.',
+      fontHost: 'host',
+      fontCustom: 'custom',
+      fontInputPh: 'font stack, e.g. "SF Pro", system-ui, sans-serif',
+      fontErrInvalid: 'invalid font stack — letters, digits, spaces, , - _ . quotes, parens only; ≤160 chars',
       peakBadgeLab: 'peak badges',
       peakBadgeTitle: 'Peak/off-peak reference credit & multiplier pills on Coding Plan GLM rows in the model selector.',
       unreadLab: 'unread title badge',
@@ -200,6 +216,28 @@
       tmLab: 'GLM subtitle model',
       tmTitle: 'Model for the GLM subtitle translation engine (coding plan quota). Default = glm-5.3-flash with thinking disabled.',
       tmDefault: 'default (glm-5.3-flash)',
+      thDiagTitle: 'channel diagnostics',
+      thDiagIdle: 'expand to check',
+      thDiagProbing: 'probing gateway…',
+      thDiagBadgeOk: 'OK',
+      thDiagBadgeAuth: '401 auth',
+      thDiagBadgeUnreach: 'unreachable',
+      thDiagBadgeOff: 'disabled',
+      thDiagOk: 'gateway reachable',
+      thDiagAuth: 'authentication failed (HTTP 401)',
+      thDiagUnreach: 'gateway unreachable',
+      thDiagDisabled: 'gateway disabled (Omni module is off)',
+      thDiagReprobe: 're-probe',
+      thDiagStatSeg: 'segments',
+      thDiagStatReq: 'requests',
+      thDiagStatCache: 'cache hits',
+      thDiagStatFails: 'failures',
+      thDiagStatChars: 'chars',
+      thDiagStatSkip: 'skipped',
+      thDiagLastErr: 'last error',
+      thDiagNone: 'none',
+      thDiagLines: 'recent lines',
+      thDiagNoLines: 'no translated lines yet',
       aboutBuilt: 'build',
       aboutRepoLab: 'repo',
       aboutDocLab: 'docs',
@@ -384,6 +422,10 @@
       engBtnTitle: '翻译引擎：机翻 = 免费机翻，GLM = Coding Plan 模型',
       engMt: '机翻',
       engGlm: 'GLM',
+      triggerLab: '触发时机',
+      triggerTitle: '字幕触发时机：流式实时 = 思考流式期间实时翻译；按需档：展开思考块才开始翻译，流式期只缓存。',
+      trigStream: '流式实时',
+      trigExpand: '展开按需',
       beamLabel: '流光',
       beamTitle: '输入框工作流光（可选）：关 / 主题色 / 配额色',
       beamOff: '关',
@@ -400,6 +442,8 @@
       rimOffTitle: '关闭鼠标跟随边框高光（零 GPU 占用）',
       rimPrismTitle: '跟随鼠标的彩虹棱镜光谱边框',
       rimThemeTitle: '跟随当前主题品牌色（--color-brand）',
+      auraLabel: '底光',
+      auraTitle: '输入框常驻静态底光，与流光共用同一色源。alpha 预算：流光 ×0.66 · 底光 ×0.42 × 光效强度（0 档全灭）。',
       hideHud: '隐藏面板',
       showHudTitle: '唤回面板',
       /* 原生设置页卡（与上游一致） */
@@ -435,6 +479,8 @@
       sumBeam: '流光',
       sumRim: '边框',
       sumBeamRim: '流光+边框',
+      sumAura: '底光',
+      sumAuraSuffix: '+底光',
       sumSilent: '静默',
       lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
       cfgLab: '配置备份与重置',
@@ -458,6 +504,14 @@
       cfgSaveFail: '保存失败',
       customCssLab: 'custom.css',
       customCssTitle: '热重载 ~/Library/Application Support/zcode-prism/custom.css 进宿主与沙盒 iframe（≤256KB，拒绝符号链接）。',
+      fontBodyLab: '正文字体',
+      fontBodyTitle: '用自定义字体栈覆写宿主正文字体（--font-sans）；KaTeX 公式字体保留，PRISM 浮层（HUD 等）字体不随动。',
+      fontCodeLab: '代码字体',
+      fontCodeTitle: '用自定义字体栈覆写宿主代码字体（--font-mono）；KaTeX 公式字体保留。',
+      fontHost: '跟随宿主',
+      fontCustom: '自定义',
+      fontInputPh: '字体栈，如 "PingFang SC", system-ui, sans-serif',
+      fontErrInvalid: '非法字体栈——仅允许字母/数字/空格/，- _ . 引号与括号，≤160 字符',
       peakBadgeLab: '峰谷徽标',
       peakBadgeTitle: '模型选择器中 Coding Plan GLM 行的峰谷参考额度与倍率胶囊。',
       unreadLab: '后台未读标题',
@@ -471,6 +525,28 @@
       tmLab: 'GLM 字幕模型',
       tmTitle: 'GLM 字幕翻译引擎使用的模型（消耗编码套餐额度）。默认 = glm-5.3-flash（关闭思考）。',
       tmDefault: '默认（glm-5.3-flash）',
+      thDiagTitle: '通道诊断',
+      thDiagIdle: '展开检测',
+      thDiagProbing: '探测中…',
+      thDiagBadgeOk: '可达',
+      thDiagBadgeAuth: '鉴权失败',
+      thDiagBadgeUnreach: '不可达',
+      thDiagBadgeOff: '未启用',
+      thDiagOk: '网关可达',
+      thDiagAuth: '鉴权失败（HTTP 401）',
+      thDiagUnreach: '网关不可达',
+      thDiagDisabled: '网关未启用（Omni 模块已关闭）',
+      thDiagReprobe: '重新探测',
+      thDiagStatSeg: '分段',
+      thDiagStatReq: '请求',
+      thDiagStatCache: '缓存命中',
+      thDiagStatFails: '失败',
+      thDiagStatChars: '字符',
+      thDiagStatSkip: '跳过',
+      thDiagLastErr: '最近错误',
+      thDiagNone: '无',
+      thDiagLines: '最近译文',
+      thDiagNoLines: '暂无译文记录',
       aboutBuilt: '构建',
       aboutRepoLab: '仓库',
       aboutDocLab: '文档',
@@ -641,6 +717,13 @@
     var savedAmb = parseInt(localStorage.getItem(LS_AMBIENT_KEY), 10);
     if (savedAmb === 0 || savedAmb === 35 || savedAmb === 70 || savedAmb === 100) ambientIntensity = savedAmb;
   } catch (e) {}
+  /* composer persistent under-glow (C 同源分层): a static layer sharing the
+   * beam color pipeline; 'on' splits the alpha budget (beam ×0.66 / aura
+   * ×0.42 × ambient). Default off. */
+  var auraMode = 'off';
+  try {
+    if (localStorage.getItem(LS_AURA_KEY) === 'on') auraMode = 'on';
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -694,6 +777,13 @@
   var normAmbientIntensity = function (v) {
     var n = typeof v === 'number' ? v : parseInt(String(v), 10);
     if (n === 0 || n === 35 || n === 70 || n === 100) return n;
+    return null;
+  };
+  var normAuraMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'on' || s === '开') return 'on';
+    if (s === 'off' || s === 'none' || s === '关') return 'off';
     return null;
   };
 

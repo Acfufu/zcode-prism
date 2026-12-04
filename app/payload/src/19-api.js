@@ -251,12 +251,13 @@
     thought: {
       get: function () {
         return {
-          mode: thMode, engine: thEngine, active: thActive, skipped: thSkip,
+          mode: thMode, engine: thEngine, trigger: thTrigger, expanded: thExpanded,
+          active: thActive, skipped: thSkip,
           buffered: thBuf.length, lines: thLines.length, queued: thQueue.length,
           busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl)
         };
       },
-      /* set({mode, engine}) with validation; cycle() walks the display modes */
+      /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {
           if (patch.mode === 'off' || patch.mode === 'bilingual' || patch.mode === 'immersive') thMode = patch.mode;
@@ -264,6 +265,7 @@
         if (patch && patch.engine != null) {
           if (patch.engine === 'mt' || patch.engine === 'glm') thEngine = patch.engine;
         }
+        if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
         if (thMode === 'off') thHide();
         return thSettingsApiGet();
@@ -271,8 +273,17 @@
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },
       setEngine: function (e) { return this.set({ engine: e }); },
       stats: function () {
-        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, lastError: thLastError, lines: thLines };
+        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines };
       },
+      /* test-only force trigger of the expand-mode on-demand translation
+       * (production UI relies on the tick's container presence check) */
+      flushExpand: function () {
+        if (thTrigger !== 'expand') return 'not-expand';
+        thExpandTrigger();
+        return 'ok';
+      },
+      probe: function () { return thProbe(); },
+      probeState: function () { return thProbeState(); },
       scan: function () { thoughtTick(); return this.get(); }
     },
     setCustomCss: function (p) { return setCustomCss(p); },
@@ -309,6 +320,15 @@
       set: function (m) { return setRimMode(m); },
       state: function () { return rimDiagnostics(); },
       refresh: function () { rimSync(true); return rimDiagnostics(); }
+    },
+    aura: {
+      /* persistent static composer under-glow (C 同源分层): get/set the
+       * on/off pref, state() = auraDiagnostics() (running/alpha budget
+       * coefficients), refresh() re-syncs the static layer in place */
+      get: function () { return auraMode; },
+      set: function (m) { return setAuraMode(m); },
+      state: function () { return auraDiagnostics(); },
+      refresh: function () { auraSync(true); return auraDiagnostics(); }
     },
     view: {
       /* host view gate (19d): covered() = full-page settings/automations route
@@ -399,6 +419,19 @@
       },
       resetPrefs: function () {
         return typeof spResetSettings === 'function' ? spResetSettings() : { ok: false, error: 'missing' };
+      },
+      /* P3 font override axes (19e): fonts() = live state read;
+       * fontDiagnostics() = per-axis mode/len + injected-style presence;
+       * setFont(axis, mode[, stack]) flips a mode or commits a new stack
+       * (illegal stack → 'invalid', axis falls back to host) */
+      fonts: function () {
+        return typeof zpFontApiState === 'function' ? zpFontApiState() : null;
+      },
+      fontDiagnostics: function () {
+        return typeof zpFontDiagnostics === 'function' ? zpFontDiagnostics() : null;
+      },
+      setFont: function (axis, m, v) {
+        return typeof zpFontApiSet === 'function' ? zpFontApiSet(axis, m, v) : 'missing';
       }
     }
   };
