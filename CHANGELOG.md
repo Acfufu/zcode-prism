@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新增（main 未发版增量）
+- **缓存命中率页签与断崖归因（`4668651`）**：Tier-C 试管弹卡新增第三个页签 `cache`（会话累计 / 上轮 / 谷值与 0–100% SVG 趋势曲线），自动标注 `缓存归零` 与 `切模型重预热` 事件并支持遥测告警徽标直跳；`data-plane-test` 扩至 160 断言。
+- **`/compact` 自动压缩边界与历史面板（`314fffd`）**：`data.mjs` 新增只读 `fetchCompactions()` 配对宿主 `boundaryId` 起止记录与阈值；前端新增 `08i-compact.js`（4 态标题徽标、可切换 `80% / 90% / 95% / off` 纯视觉预警刻度线与压缩历史面板）；`cache` 页签联动展示 4 小时内压缩事件卡。
+- **双语文档重构与离线渲染舞台（`7b3c731`）**：重写 [README.md](README.md) 与 [README.en.md](README.en.md)，新增洁净室离线展示舞台 [poc/showcase-stage/](poc/showcase-stage/) 录制实码动画与高分静态总览图。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 

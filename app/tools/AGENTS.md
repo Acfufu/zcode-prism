@@ -7,12 +7,12 @@
 1. **统一校验入口**：`check.mjs`
    - 维护全部离线测试套件的显式有序清单 `SUITES`，并自动执行**未注册 `*-test.mjs` 孤儿检测**。
    - **新增任何离线测试 `*-test.mjs` 时，必须同步登记到 `check.mjs` 的 `SUITES` 清单中**，否则 `--fast` 与 CI 会直接报错拦截。
-2. **离线测试套件（`*-test.mjs`，17 套）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
+2. **离线测试套件（`*-test.mjs`，29 套）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
    - 凡需浏览器者，必须通过 `find-chrome.mjs` 探测 Chrome/Chromium 与安全启动参数，并用其导出的 `rmRf()` 清理临时 profile（避免 SIGKILL 后 `ENOTEMPTY` 竞态）。
    - 在 `CI=true` 环境下**禁止静默 SKIP**（缺浏览器直接 fail）。
    - 凡经 `evalJson` 注入 `boot.js` 到刚打开的 Headless Chrome 页面，须先等待导航离开 `about:blank` 且夹具 DOM 就绪再 `ev(BOOT_SRC)`（避免注入落进 `about:blank` 后被随即提交的真实页面冲毁），随后等待 `window.__zprism` 挂载完成（`DOMContentLoaded` defer 契约）。
 3. **活体 UI 回归（`uitest-v*.mjs`，12 套）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
-4. **只读/维护探针（`probe*.mjs`，14 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
+4. **只读/维护探针（`probe*.mjs`，15 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
 
 ## 2. 活体测试血泪铁律（来自真实事故复盘）
 
@@ -38,13 +38,15 @@
 - `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf`
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
 
-### 离线测试套件（17 套，均登记于 `check.mjs`）
+### 离线测试套件（29 套，均登记于 `check.mjs`）
 - **极速静态与构建门禁（`--fast` + Linux CI）**：
   - `payload-build-test.mjs` — `src/` 清单完整性、`boot.js` 逐字节新鲜度、注入契约、1200 行棘轮
   - `static-ratchet-test.mjs` — UNMOUNT 对称、`document-start` 纯声明、脚本边界、色值棘轮、文档版本一致性
+  - `config-bridge-test.mjs` — 原生设置中心 ↔ `config.json` 桥接白名单与 outbox 校验（纯 Node）
 - **纯 Node 离线单测（Linux CI）**：
-  - `data-plane-test.mjs` — `data.mjs` SQLite/WAL/速率/重置卡/峰谷/会话跟随/区域家族
-  - `omni-gateway-test.mjs` — `omni.mjs` 鉴权/Host/Range/路径 vetting/sandbox jail/`/session`/`/open-with`
+  - `data-plane-test.mjs` — `data.mjs` SQLite/WAL/速率/重置卡/峰谷/缓存异常/`/compact`/会话跟随/区域家族
+  - `omni-gateway-test.mjs` — `omni.mjs` 鉴权/Host/Range/路径 vetting/sandbox jail/`/session`/`/quota-refresh`/`/open-with`
+  - `omni-linkify-test.mjs` — Omni 路径识别器扩展名白名单门禁
   - `thought-gateway-test.mjs` — `translate.mjs` 掩码/分块/双通道 MT/GLM/并发限流
 - **Headless Chrome 离线套件（Linux CI）**：
   - `sandbox-test.mjs` — OOPIF 跨源沙盒主题注入、reload 持久与卸载
@@ -55,6 +57,16 @@
   - `hud-layer-test.mjs` — 常驻浮件置顶/普通层级切换与遮罩穿透
   - `custom-css-test.mjs` — 用户 `custom.css` TOCTOU 安全读取与热重载
   - `phase-c-ui-test.mjs` — 重启草稿守护、光学工作流光、后台未读标题 `(N)`
+  - `cursor-rim-test.mjs` — 输入框光标跟随棱镜边框辉光
+  - `view-gate-test.mjs` — 宿主设置/自动化全页路由浮层隐身门控
+  - `settings-center-test.mjs` — 原生设置中心页签/预设/置灰/导入导出/重置
+  - `fonts-test.mjs` — 正文与代码字体覆写两轴（sanitize / `html:root` / KaTeX 边界）
+  - `thought-diagnostics-test.mjs` — 思考字幕通道诊断子卡（四态探测 / stats / token 零泄漏）
+  - `thought-trigger-test.mjs` — 思考字幕触发时机双档（stream / expand、64KB 尾窗、热切）
+  - `motion-axis-test.mjs` — P2 动效档位与光效强度轴（beam / rim / vial 泊车）
+  - `aura-test.mjs` — 输入框常驻底光（C 案同源分层预算与生命周期）
+  - `subagent-telemetry-test.mjs` — 子代理遥测明细卡、配额耗尽预测与 HUD 今日统计
+  - `third-party-provider-test.mjs` — 第三方 API Key B+ 融合视图与后台配额浮卡
   - `outline-virtual-test.mjs` — 工作台大纲突破 timeline 虚拟化测试
 - **macOS 专属 CI 套件（`macos-guard` Job）**：
   - `launcher-test.mjs` — macOS 直启包装器与 `uninstall.sh` 保留策略
@@ -65,6 +77,6 @@
 ### 活体 UI 回归（12 套，需真实登录态 ZCode）
 - `uitest-v02.mjs`（基座/HUD/主题）、`uitest-v03.mjs`（双作用域/试管/usageUrl）、`uitest-v04.mjs`（工作台大纲/跳转/折叠）、`uitest-v043.mjs`（折叠记忆/阈值/aria 融合）、`uitest-v044.mjs`（EFFORT 档位条）、`uitest-v05.mjs`（Omni 高亮/菜单/面板）、`uitest-v06.mjs`（思考字幕）、`uitest-v07.mjs`（WebGL2 光学试管）、`uitest-v08.mjs`（wsRoot/媒体/沙盒深化）、`uitest-v09.mjs`（活体 MCP iframe）、`uitest-v10.mjs`（速率/重置卡/峰谷徽标）、`uitest-v15.mjs`（Phase C 光学流光/未读/草稿）
 
-### 诊断与维护探针（14 套）
+### 诊断与维护探针（15 套）
 - 通用/验收/清理：`probe.mjs`（CSS 变量与 `--emulate-light`）、`probe-v093-accept.mjs`（活页 10 项全模块验收）、`probe-wb43-cleanup.mjs`（幂等清扫崩溃残留夹具）
-- 专项 DOM 探针：`probe-workbench.mjs`、`probe-workspace.mjs`、`probe-working-state.mjs`、`probe-hud-pebble.mjs`、`probe-layer-z.mjs`、`probe-thought.mjs`、`probe-thought-slider.mjs`、`probe-thought-levels.mjs`、`probe-thought-setter.mjs`、`probe-model-menu.mjs`、`probe-model-menu2.mjs`
+- 专项 DOM 探针：`probe-cache-tab.mjs`、`probe-workbench.mjs`、`probe-workspace.mjs`、`probe-working-state.mjs`、`probe-hud-pebble.mjs`、`probe-layer-z.mjs`、`probe-thought.mjs`、`probe-thought-slider.mjs`、`probe-thought-levels.mjs`、`probe-thought-setter.mjs`、`probe-model-menu.mjs`、`probe-model-menu2.mjs`

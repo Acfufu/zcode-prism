@@ -21,7 +21,33 @@ LAUNCHER_RES="${LAUNCHER_CONTENTS}/Resources"
 LAUNCHER_BUNDLE_ID="dev.acfufu.zcode-prism.launcher"
 LSREG="/System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister"
 
-set_cfg() { python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]]=json.loads(sys.argv[3]); json.dump(d,open(p,'w'),indent=2)" "$CONFIG" "$1" "$2"; }
+NODE_BIN="${ZPRISM_NODE_BIN:-$(command -v node || true)}"
+if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+  for _cand in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$_cand" ]; then
+      NODE_BIN="$_cand"
+      break
+    fi
+  done
+fi
+
+require_node() {
+  if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+    echo "node not found" >&2
+    exit 1
+  fi
+}
+
+set_cfg() {
+  require_node
+  "$NODE_BIN" -e '
+    const fs = require("node:fs");
+    const [p, k, raw] = process.argv.slice(1);
+    const d = JSON.parse(fs.readFileSync(p, "utf8"));
+    d[k] = JSON.parse(raw);
+    fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+  ' "$CONFIG" "$1" "$2"
+}
 
 is_managed_launcher() {
   [ -d "$LAUNCHER_BUNDLE" ] &&
@@ -59,8 +85,13 @@ launcher_install() {
 
   local icon_plist=""
   if [ -n "$icon_file" ]; then
+    require_node
     local icon_escaped
-    icon_escaped=$(python3 -c "import html,sys; print(html.escape(sys.argv[1]))" "$icon_file")
+    icon_escaped=$("$NODE_BIN" -e '
+      const s = String(process.argv[1] || "");
+      const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "\u0027": "&#39;" };
+      process.stdout.write(s.replace(/[&<>"\u0027]/g, (c) => map[c]));
+    ' "$icon_file")
     icon_plist="  <key>CFBundleIconFile</key><string>${icon_escaped}</string>"
   fi
 
@@ -161,7 +192,8 @@ case "${1:-status}" in
     launchctl print "$DOMAIN" 2>/dev/null | grep -E 'state|pid|last exit' | head -4 || echo "not loaded"
     echo "config: $(cat "$CONFIG" 2>/dev/null | tr -d '\n')"
     if [ -f "$STATE" ]; then
-      if python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get('suspended') else 1)" "$STATE" 2>/dev/null; then
+      require_node
+      if "$NODE_BIN" -e 'const fs=require("node:fs"); process.exit(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).suspended ? 0 : 1)' "$STATE" 2>/dev/null; then
         echo "state: SUSPENDED (injection channel failed repeatedly; daemon will not touch the app)"
       fi
       echo "state: $(cat "$STATE" | tr -d '\n')"
@@ -169,13 +201,30 @@ case "${1:-status}" in
     ;;
   pause)   set_cfg paused true;  launchctl kickstart -k "$DOMAIN"; echo "paused (daemon restarted)" ;;
   suspend)
+    require_node
     mkdir -p "$STATE_DIR"
-    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['suspended']=True; d['suspendedAt']=None; d['suspendedReason']='manual'; json.dump(d,open(p,'w'),indent=2)" "$STATE" 2>/dev/null || echo "{}" > "$STATE"
+    "$NODE_BIN" -e '
+      const fs = require("node:fs");
+      const p = process.argv[1];
+      let d = {};
+      try { d = JSON.parse(fs.readFileSync(p, "utf8")) || {}; } catch {}
+      d.suspended = true;
+      d.suspendedAt = null;
+      d.suspendedReason = "manual";
+      fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+    ' "$STATE"
     launchctl kickstart -k "$DOMAIN"; echo "suspended — daemon 完全不碰 ZCode;prismctl resume 恢复。"
     ;;
   resume)
     set_cfg paused false
-    python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); [d.pop(k,None) for k in ('suspended','suspendedAt','suspendedReason','relaunchFails','nextRetryAt')]; json.dump(d,open(p,'w'),indent=2)" "$STATE" 2>/dev/null || true
+    "$NODE_BIN" -e '
+      const fs = require("node:fs");
+      const p = process.argv[1];
+      if (!fs.existsSync(p)) process.exit(0);
+      const d = JSON.parse(fs.readFileSync(p, "utf8"));
+      for (const k of ["suspended", "suspendedAt", "suspendedReason", "relaunchFails", "nextRetryAt"]) delete d[k];
+      fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+    ' "$STATE" 2>/dev/null || true
     launchctl kickstart -k "$DOMAIN"
     echo "resumed — 若 ZCode 未带调试端口运行,将弹确认框并温和重启一次。"
     ;;

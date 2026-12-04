@@ -7,7 +7,7 @@
   - **硬件 / OS**：Apple Silicon（10 核：`4` P-core + `6` E-core），macOS arm64，Node `v24.19.0`
   - **被测宿主**：ZCode 4.1.2（Electron 44.7.0 / Chromium 152），主进程 `<zcode_main_pid>`（启动于 `<launch_time>`）、GPU Helper `<zcode_gpu_pid>`、Renderer Helper `<zcode_rend_pid>`，CDP 端口 `<cdp_port>`（`~/Library/Application Support/ZCode/session/DevToolsActivePort`）
   - **prism daemon**：launchd `gui/<uid>/dev.acfufu.zcode-prism`，`<daemon_pid>`，`paused = false`，`optIn = true`，`ZCode (Prism).app` 启动器未安装（`./app/prismctl launcher status` 为 `not installed`）
-  - **本机对照 App**：未受 QoS 钳制的对照 Electron 应用（同机另一款桌面 IDE：主进程 / GPU Helper / 主 Renderer / 后台 language_server），以及同机 Chrome / 常见后台桌面常驻应用
+  - **本机对照 App**：未受 QoS 钳制的对照 Electron 应用（同机另一款桌面 IDE：主进程 / GPU Helper / 主 Renderer / 后台 language_server），以及同机 Chrome 与常见后台桌面常驻应用
   - **2×2 因子实验浏览器**：本机 Google Chrome（`--headless=new --window-size=1600,1000 --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`，临时独立 profile，严格 `port=0`）
 - **方法与口径**：零源码改动、零宿主重启；人造饥饿使用 14 个普通优先级（`PRI=31`）纯用户态浮点循环 Python 进程把 10 核打满至 `top` 实测 `0.0% idle`，结束后立即 `SIGKILL` 清理并核验零残留。文中未标注的数字均为**实测**；源码机制分析标「代码推导」。
 
@@ -58,8 +58,8 @@
 关键核验：
 1. `getpriority(PRIO_PROCESS=0)` 与 `getpriority(PRIO_DARWIN_PROCESS=4)` 对所有进程均返回 `0`，证明 ZCode 既不是传统 Unix `nice`，也不是 `PRIO_DARWIN_BG`（那会表现为 `PRI=4`），而是 XNU 内核的 **Task QoS Clamp = `UTILITY`（上限 `PRI=20`）**。
 2. 同机 `~/Library/LaunchAgents/*.plist` 对照：
-   - `<interactive-agent>` 显式声明 `<key>ProcessType</key><string>Interactive</string>` → 实测 常驻进程为 **`PRI = 31`**。
-   - `dev.acfufu.zcode-prism` 与 `<standard-agent>` 均**未声明 `ProcessType`** → 实测均为 **`PRI = 20`**。
+   - `<interactive-agent>` 显式声明 `<key>ProcessType</key><string>Interactive</string>` → 实测常驻进程为 **`PRI = 31`**。
+   - `dev.acfufu.zcode-prism` 与另一未声明 `ProcessType` 的常驻代理 → 实测均为 **`PRI = 20`**。
 3. `~/Library/Logs/zcode-prism.log` 确认 `<zcode_main_pid>` 的出身：
    ```text
    <ts-1> relaunch: quitting pid <old_pid> (TERM)

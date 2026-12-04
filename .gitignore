@@ -14,3 +14,9 @@ app/config.json
 app/evidence/*
 !app/evidence/v05-demo.csv
 poc/evidence/
+
+# 本地交互原型与 QA 截图（HTML/脚本按需归档，生成截图与草稿原型不入库）
+poc/*/shots/*.png
+poc/cache-hit-trend-preview/
+poc/compact-context-preview/
+poc/third-party-provider-preview/
