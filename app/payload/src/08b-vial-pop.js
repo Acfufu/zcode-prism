@@ -1,9 +1,9 @@
   /* ---- context vial popover & composer telemetry dock (upstream-aligned) --
    * Two-column ↔ slim-bar context breakdown popover (left: 46×176 WebGL2
-   * optical vial + capacity tick ruler + live tok/s, toggled on/off via the
-   * header Vial/Bar pill; right: segmented context bar with 80% warning mark,
-   * cache/TTFT telemetry, model+effort row, and a Quota / Trend tab panel)
-   * paired with the in-toolbar composer telemetry pill (dot % + tok/s · cache%).
+   * optical vial + tick ruler + live tok/s; right: segmented context bar,
+   * telemetry, model row, Quota/Trend/Cache tabs — cache tab body & hit
+   * sparkline live in 08h-cache-tab.js) paired with the composer
+   * telemetry pill (dot % + tok/s · cache%).
    *
    * Key invariants:
    *   • Pure declarations at top level (document-start safety).
@@ -16,7 +16,6 @@
    *     parks rAF whenever the popover closes, switches to bar mode, settles,
    *     or document.hidden.
    *   • Zero bare color literals outside var(--*, fallback) (color ratchet). */
-
   var VIAL_BIG_W = 46, VIAL_BIG_H = 176;
   var VIAL_BIG_R_IN = 18.6, VIAL_BIG_CH_TOP = 18, VIAL_BIG_CH_BOT = 158;
   var VIAL_BIG_BUB = 14;
@@ -35,7 +34,7 @@
   var VBP = null; // big-vial physics state (lazy)
   var vialBigGl = null; // big-vial WebGL2 context state (lazy)
   var vialPopAnchor = null; // element the popover is currently anchored to
-  var vialPopTab = 'quota'; // 'quota' | 'trend'
+  var vialPopTab = 'quota'; // 'quota' | 'trend' | 'cache'
   var vialLastNonPlan = false; // tracks plan ↔ non-plan flip to auto-default tab
   var vialDockLastPos = null; // { x, y, w } — skip redundant dock writes
 
@@ -717,14 +716,17 @@
   }
 
   function vialSetTab(refs, tab) {
-    vialPopTab = tab === 'trend' ? 'trend' : 'quota';
+    vialPopTab = tab === 'trend' ? 'trend' : (tab === 'cache' ? 'cache' : 'quota');
     if (!refs) return;
     refs.tabQuota.classList.toggle('on', vialPopTab === 'quota');
     refs.tabTrend.classList.toggle('on', vialPopTab === 'trend');
+    refs.tabCache.classList.toggle('on', vialPopTab === 'cache');
     refs.quotaBox.style.display = vialPopTab === 'quota' ? 'grid' : 'none';
     refs.trendBox.style.display = vialPopTab === 'trend' ? 'grid' : 'none';
+    refs.cacheBox.style.display = vialPopTab === 'cache' ? 'block' : 'none';
     if (vialPopTab !== 'quota') hideResetTip();
     if (vialPopTab !== 'trend' && typeof subCardClose === 'function') subCardClose();
+    if (vialPopTab === 'cache') renderVialCacheTab(refs);
   }
 
   function buildVialPopSkeleton(pop) {
@@ -775,10 +777,12 @@
             '<span class="zp-vc-tabs">' +
               '<button type="button" class="zp-vc-tab on" data-vtab="quota"></button>' +
               '<button type="button" class="zp-vc-tab" data-vtab="trend"></button>' +
+              '<button type="button" class="zp-vc-tab" data-vtab="cache"><span></span><i id="zp-v-tab-dot" style="display:none"></i></button>' +
             '</span>' +
           '</div>' +
           '<div class="zp-vc-quota"></div>' +
           '<div class="zp-vc-trend"></div>' +
+          '<div class="zp-vc-cachetab" id="zp-v-cache" style="display:none"></div>' +
           '<div class="zp-vc-bgslot"></div>' +
         '</div>' +
       '</div>';
@@ -809,8 +813,11 @@
       badge: pop.querySelector('.zp-vc-badge'),
       tabQuota: pop.querySelector('.zp-vc-tab[data-vtab="quota"]'),
       tabTrend: pop.querySelector('.zp-vc-tab[data-vtab="trend"]'),
+      tabCache: pop.querySelector('.zp-vc-tab[data-vtab="cache"]'),
+      tabCacheDot: pop.querySelector('#zp-v-tab-dot'),
       quotaBox: pop.querySelector('.zp-vc-quota'),
       trendBox: pop.querySelector('.zp-vc-trend'),
+      cacheBox: pop.querySelector('.zp-vc-cachetab'),
       bgSlot: pop.querySelector('.zp-vc-bgslot')
     };
     pop._zpvc = refs;
@@ -858,6 +865,11 @@
     refs.tabTrend.addEventListener('click', function (e) {
       e.stopPropagation();
       vialSetTab(refs, 'trend');
+      placeVialPop();
+    });
+    refs.tabCache.addEventListener('click', function (e) {
+      e.stopPropagation();
+      vialSetTab(refs, 'cache');
       placeVialPop();
     });
 
@@ -995,6 +1007,8 @@
     r.tabTrend.textContent = uiT('vialTabTrend');
     r.tabTrend.style.order = nonPlan ? '-1' : '';
     r.tabQuota.style.order = nonPlan ? '1' : '';
+    /* cache tab chrome (label + unread dot) lives in 08h */
+    if (typeof vialSyncCacheTabChrome === 'function') vialSyncCacheTabChrome(r, sp);
     pop.setAttribute('data-zp-vial-mode', vialCardMode());
     vialSyncModeToggle(r);
     vialSetTab(r, vialPopTab);
@@ -1077,13 +1091,24 @@
       var ca = sp.cacheAnomaly;
       var aTip = (ca.kind === 'cleared' ? uiT('vialCacheClearedTip') : uiT('vialCacheDroppedTip')) +
         Number(ca.prevHit || 0) + '% → ' + Number(ca.curHit || 0) + '%' +
-        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's';
+        uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's' +
+        uiT('vialEvtOpenTip');
       var aLabel = (ca.kind === 'cleared' ? uiT('vialCacheClearedBadge') : uiT('vialCacheDroppedBadge')) +
-        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%';
-      anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') + '" title="' + wbEsc(aTip) + '">' + wbEsc(aLabel) + '</span>';
+        ' ' + Number(ca.prevHit || 0) + '→' + Number(ca.curHit || 0) + '%' +
+        (ca.gapSec != null ? ' ' + uiT('vialCacheGapTip') + Number(ca.gapSec || 0) + 's' : '');
+      anomHtml = '<span class="zp-vc-warn" id="zp-v-cache-warn" data-zp-anomaly="' + wbEsc(ca.kind || 'dropped') +
+        '" data-zp-role="cache-evt-open" title="' + wbEsc(aTip) + '" role="button" tabindex="0">' + wbEsc(aLabel) + '</span>';
     }
     r._telRest = (telLeft ? '<span>' + wbEsc(telLeft) + '</span>' : (isEmpty ? '<span>TTFT — · TPS —</span>' : '')) + anomHtml;
     r.telL.innerHTML = r._telRest;
+    var warnEl = r.telL.querySelector('#zp-v-cache-warn');
+    if (warnEl && !warnEl._zpCacheWired) {
+      warnEl._zpCacheWired = true;
+      warnEl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        vialOpenCacheTab();
+      });
+    }
     var ttftStr = (sp && sp.lastTtftMs != null) ? fmtMs(sp.lastTtftMs) : null;
     r.telR.textContent = ttftStr
       ? (uiT('ttft') + ttftStr)

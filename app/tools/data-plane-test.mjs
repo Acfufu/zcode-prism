@@ -1286,6 +1286,69 @@ try {
   const caModelSwitch = runCachePair('sess_ca_mod', { prevModel: 'GLM-5.4', curModel: 'GLM-5.3-Flash', prevCache: 82_000, curCache: 0, gapMs: 20_000 });
   ok(caModelSwitch === null, 'cacheAnomaly exempt when model changed', caModelSwitch);
 
+  // 14e. recent[].hit ratio + cacheEvents scan (v0.20.0 cache tab data plane)
+  const sHit = fetchSpeed('sess_ca_clr'); // cleared pair: 82% -> 0%
+  ok(
+    sHit.recent.length === 2 &&
+    sHit.recent[0].hit === 0.82 &&
+    sHit.recent[1].hit === 0 &&
+    sHit.cacheEvents &&
+    sHit.cacheEvents.latest &&
+    sHit.cacheEvents.latest.kind === 'cleared' &&
+    sHit.cacheEvents.latest.prevHit === 82 &&
+    sHit.cacheEvents.latest.curHit === 0 &&
+    sHit.cacheEvents.latest.gapSec === 42 &&
+    sHit.cacheEvents.events.length === 1,
+    'recent[].hit carries per-turn ratio and cacheEvents scans the cleared cliff',
+    { recent: sHit.recent, events: sHit.cacheEvents },
+  );
+
+  const sSw = fetchSpeed('sess_ca_mod'); // model switch pair: anomaly exempt but event recorded
+  ok(
+    sSw.cacheEvents &&
+    sSw.cacheEvents.latest &&
+    sSw.cacheEvents.latest.kind === 'model_switch' &&
+    sSw.cacheEvents.latest.prevModel === 'GLM-5.4' &&
+    sSw.cacheEvents.latest.model === 'GLM-5.3-Flash' &&
+    sSw.cacheEvents.latest.fromHit === 82 &&
+    sSw.cacheEvents.latest.warmHit === null && // no third turn yet -> no warm evidence
+    sSw.cacheEvents.events.length === 1,
+    'model_switch event recorded with fromHit, no warmHit without a follow-up turn',
+    { events: sSw.cacheEvents.events },
+  );
+
+  // warm evidence: three-turn session switch A -> B -> B picks up turn-3 hit
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_ca_warm', null, '/tmp/ws-14', fakeNow);
+  const tWarm = fakeNow - 150_000;
+  insertUsage({ session_id: 'sess_ca_warm', model_id: 'GLM-5.4', started_at: tWarm, first_token_at: tWarm + 300, completed_at: tWarm + 2300, time_to_first_token_ms: 300, input_tokens: 100_000, output_tokens: 150, cache_read_input_tokens: 90_000 });
+  const tSw = tWarm + 60_000;
+  insertUsage({ session_id: 'sess_ca_warm', model_id: 'GLM-5.3-Flash', started_at: tSw, first_token_at: tSw + 300, completed_at: tSw + 2300, time_to_first_token_ms: 300, input_tokens: 102_000, output_tokens: 150, cache_read_input_tokens: 5_000 });
+  const tWarm2 = tSw + 40_000;
+  insertUsage({ session_id: 'sess_ca_warm', model_id: 'GLM-5.3-Flash', started_at: tWarm2, first_token_at: tWarm2 + 300, completed_at: tWarm2 + 2300, time_to_first_token_ms: 300, input_tokens: 103_000, output_tokens: 150, cache_read_input_tokens: 98_000 });
+  const sWarm = fetchSpeed('sess_ca_warm');
+  const swEvt = sWarm.cacheEvents.latest;
+  ok(
+    swEvt && swEvt.kind === 'model_switch' && swEvt.fromHit === 90 && swEvt.warmHit === 95,
+    'model_switch warmHit reads the next same-model turn (90% -> warm 95%)',
+    swEvt,
+  );
+
+  // events cap: 6 alternating models produce 5 switch events, capped to last 4
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_ca_cap', null, '/tmp/ws-14', fakeNow);
+  for (let i = 0; i < 6; i++) {
+    const st = fakeNow - 300_000 + i * 20_000;
+    insertUsage({ session_id: 'sess_ca_cap', model_id: 'M-' + (i % 2), started_at: st, first_token_at: st + 300, completed_at: st + 2300, time_to_first_token_ms: 300, input_tokens: 50_000, output_tokens: 150, cache_read_input_tokens: 45_000 });
+  }
+  const sCap = fetchSpeed('sess_ca_cap');
+  ok(
+    sCap.cacheEvents.events.length === 4 &&
+    sCap.cacheEvents.events.every((e) => e.kind === 'model_switch'),
+    'cacheEvents caps history to the last 4 entries',
+    { n: sCap.cacheEvents.events.length, kinds: sCap.cacheEvents.events.map((e) => e.kind) },
+  );
+
   const caOverlap = runCachePair('sess_ca_ovl', { prevCache: 82_000, curCache: 0, gapMs: -500 });
   ok(caOverlap === null, 'cacheAnomaly exempt when gapMs < 0 (overlapping turns)', caOverlap);
 

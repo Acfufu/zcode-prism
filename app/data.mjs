@@ -32,6 +32,7 @@ const CACHE_ANOMALY_MIN_PREV_READ = 4000;
 const CACHE_ANOMALY_MIN_PREV_RATIO = 0.5;
 const CACHE_ANOMALY_DROP_PP = 0.4;
 const CACHE_ANOMALY_MAX_CUR_RATIO = 0.2;
+const CACHE_EVENTS_LIMIT = 4;
 const REASONING_OLS_MIN_SAMPLES = 5;
 const REASONING_OLS_SLOPE_THRESHOLD = 2.0; // ms / reasoning_token
 const SUBAGENT_ACTIVE_WINDOW_MS = 30_000;
@@ -1585,6 +1586,7 @@ function emptySpeedSnapshot(sessionId = null) {
     peakTps: null,
     recent: [],
     cacheAnomaly: null,
+    cacheEvents: { events: [], latest: null },
     sampleCount: 0,
     subagentTokens: 0,
     subagentActive: false,
@@ -1604,6 +1606,12 @@ function cloneSpeedValue(v, subagentActive) {
     ...v,
     recent: v.recent.map((pt) => ({ ...pt })),
     cacheAnomaly: v.cacheAnomaly ? { ...v.cacheAnomaly } : null,
+    cacheEvents: v.cacheEvents
+      ? {
+          events: v.cacheEvents.events.map((e) => ({ ...e })),
+          latest: v.cacheEvents.latest ? { ...v.cacheEvents.latest } : null,
+        }
+      : { events: [], latest: null },
     subagentTypes: v.subagentTypes.map((t) => ({ ...t })),
     subagents: v.subagents.map((a) => ({ ...a, ctx: a.ctx ? { ...a.ctx } : null })),
     subagentActive,
@@ -1680,6 +1688,62 @@ function detectCacheAnomaly(samples) {
     return { kind: 'dropped', prevHit, curHit, gapSec };
   }
   return null;
+}
+
+/* Cache-tab event scan (v0.20.0): the latest cliff (existing detectCacheAnomaly
+ * semantics) plus model switches, over the SAME timed sample list fetchSpeed
+ * already builds — no extra queries. Returns { events, latest }:
+ *   events — full recent history, oldest first, capped to the last
+ *            CACHE_EVENTS_LIMIT entries for the vial-pop cache tab cards;
+ *   latest — the most recent event regardless of kind (tab badge dot).
+ * Cliff events reuse the anomaly thresholds but are detected across the whole
+ * sample window (detectCacheAnomaly only judges the final pair). Model switch
+ * events are informational (green card): the turn whose modelId differs from
+ * the previous sample's, with the next turn's hit as the "re-warm" evidence. */
+function detectCacheEvents(samples) {
+  const events = [];
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1];
+    const cur = samples[i];
+    if (prev.modelId !== cur.modelId) {
+      const warm = samples[i + 1] && samples[i + 1].modelId === cur.modelId
+        ? samples[i + 1]
+        : null;
+      events.push({
+        kind: 'model_switch',
+        at: cur.completedAt,
+        model: cur.modelId,
+        prevModel: prev.modelId,
+        fromHit: prev.inputTokens > 0
+          ? Math.round(Math.min(1, Math.max(0, prev.cacheRead / prev.inputTokens)) * 100)
+          : null,
+        warmHit: warm && warm.inputTokens > 0
+          ? Math.round(Math.min(1, Math.max(0, warm.cacheRead / warm.inputTokens)) * 100)
+          : null,
+      });
+      continue; // a switch turn is never also a cliff turn (same guard as anomaly)
+    }
+    if (!cur.modelId || cur.compactEpoch !== prev.compactEpoch) continue;
+    if (prev.completedAt == null || cur.startedAt == null) continue;
+    const gapMs = cur.startedAt - prev.completedAt;
+    if (!Number.isFinite(gapMs) || gapMs < 0 || gapMs > CACHE_ANOMALY_MAX_GAP_MS) continue;
+    if (prev.cacheRead < CACHE_ANOMALY_MIN_PREV_READ || prev.inputTokens <= 0 || cur.inputTokens <= 0) continue;
+    const prevRatio = Math.min(1, Math.max(0, prev.cacheRead / prev.inputTokens));
+    if (prevRatio < CACHE_ANOMALY_MIN_PREV_RATIO) continue;
+    const curRatio = Math.min(1, Math.max(0, cur.cacheRead / cur.inputTokens));
+    const prevHit = Math.round(prevRatio * 100);
+    const curHit = Math.round(curRatio * 100);
+    const gapSec = Math.round(gapMs / 1000);
+    if (cur.cacheRead === 0) {
+      events.push({ kind: 'cleared', at: cur.completedAt, prevHit, curHit: 0, gapSec });
+    } else if (prevRatio - curRatio >= CACHE_ANOMALY_DROP_PP && curRatio < CACHE_ANOMALY_MAX_CUR_RATIO) {
+      events.push({ kind: 'dropped', at: cur.completedAt, prevHit, curHit, gapSec });
+    }
+  }
+  return {
+    events: events.slice(-CACHE_EVENTS_LIMIT),
+    latest: events.length > 0 ? events[events.length - 1] : null,
+  };
 }
 
 /* One completed request → speed sample, or null when it cannot be timed.
@@ -2016,8 +2080,14 @@ function fetchSpeedQuery(sessionId, opts = null) {
     out: s.out,
     ttftMs: s.ttftMs,
     ts: s.completedAt,
+    // per-turn cache hit ratio (0..1) for the vial-pop cache tab sparkline;
+    // null when the row carries no usable input denominator
+    hit: (s.inputTokens > 0 && s.cacheRead >= 0)
+      ? Math.min(1, Math.max(0, s.cacheRead / s.inputTokens))
+      : null,
   }));
   const cacheAnomaly = detectCacheAnomaly(samples);
+  const cacheEvents = detectCacheEvents(samples);
 
   // Two-step lookup: resolve descendant session IDs first (~0.007ms when
   // none), then query model_usage by session_id IN (...) so SQLite picks
@@ -2048,6 +2118,7 @@ function fetchSpeedQuery(sessionId, opts = null) {
     peakTps,
     recent,
     cacheAnomaly,
+    cacheEvents,
     sampleCount,
     subagentTokens: sub.tokens,
     subagentActive,
