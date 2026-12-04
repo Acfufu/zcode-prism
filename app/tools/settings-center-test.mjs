@@ -145,14 +145,14 @@ const SNAP = `(function(){
   var vals = {};
   ['zp-sc-th-dark', 'zp-sc-th-light', 'zp-sc-lang', 'zp-sc-motion', 'zp-sc-ambient',
    'zp-sc-beam', 'zp-sc-rim',
-   'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-eng',
-   'zp-sc-tmodel'].forEach(function (id) {
+   'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-trigger', 'zp-sc-eng',
+   'zp-sc-tmodel', 'zp-sc-font-body', 'zp-sc-font-code'].forEach(function (id) {
     var c = document.getElementById(id);
     vals[id] = c ? c.getAttribute('data-value') : null;
   });
   var switches = {};
   ['zp-sc-hide', 'zp-sc-peak', 'zp-sc-unread', 'zp-sc-quotaref', 'zp-sc-sandbox', 'zp-sc-omnimod',
-   'zp-sc-customcss'].forEach(function (id) {
+   'zp-sc-customcss', 'zp-sc-aura'].forEach(function (id) {
     var sw = document.getElementById(id);
     switches[id] = sw ? sw.checked : null;
   });
@@ -166,6 +166,7 @@ const SNAP = `(function(){
     foldMin: fmin ? fmin.textContent : null,
     summary: document.getElementById('zp-sc-sum') ? document.getElementById('zp-sc-sum').textContent : null,
     engDim: card.querySelector('.zp-sc-row[data-row="zp-sc-eng"]').classList.contains('zp-sc-dim'),
+    trigDim: card.querySelector('.zp-sc-row[data-row="zp-sc-trigger"]').classList.contains('zp-sc-dim'),
     omniDim: card.querySelector('.zp-sc-row[data-row="zp-sc-omni"]').classList.contains('zp-sc-dim'),
     lightWarn: card.querySelector('[data-dsc="zp-sc-th-light"]').classList.contains('zp-sc-warn'),
     lightWarnText: card.querySelector('[data-dsc="zp-sc-th-light"]').textContent,
@@ -238,7 +239,8 @@ try {
   await ev(`(function(){
     ['__zprism-theme-scopes','__zprism-lang','__zprism-quota-mode','__zprism-layer','__zprism-beam',
      '__zprism-rim','__zprism-vial-mode','__zprism-wb-foldmin','__zprism-hud-hidden',
-     '__zprism-thought-mode','__zprism-thought-engine','__zprism-omni-linktarget',
+     '__zprism-thought-mode','__zprism-thought-engine','__zprism-thought-trigger','__zprism-omni-linktarget',
+     '__zprism-font-body','__zprism-font-code',
      '__zprism-settings-open','__zprism-settings-tab','__zprism-cfg-outbox','__zprism-cfg-ack'].forEach(function (k) {
       try { localStorage.removeItem(k); } catch (e) {}
     });
@@ -263,13 +265,14 @@ try {
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' &&
       s.vals['zp-sc-quota'] === 'used' && s.vals['zp-sc-omni'] === 'panel' &&
-      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-eng'] === 'mt' &&
+      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' &&
       s.vals['zp-sc-tmodel'] === '' &&
+      s.vals['zp-sc-font-body'] === 'host' && s.vals['zp-sc-font-code'] === 'host' &&
       s.hideSw === false && s.foldMin === '360px' &&
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
-      s.switches['zp-sc-customcss'] === false,
-      'all 21 rows render with factory defaults via data-value (switch/steps included)',
+      s.switches['zp-sc-customcss'] === false && s.switches['zp-sc-aura'] === false,
+      'all 25 rows render with factory defaults via data-value (switch/steps included)',
       { vals: s.vals, switches: s.switches, hideSw: s.hideSw, foldMin: s.foldMin },
     );
     ok(
@@ -291,7 +294,7 @@ try {
     ok(
       s2.tab === 'thought' && s2.groups.thought && !s2.groups.appearance &&
       (await ev(`document.getElementById('zp-sc-quota') !== null`)).value === true &&
-      s2.rowsInDom === 22,
+      s2.rowsInDom === 26,
       'tab switch hides groups but keeps every row mounted (quota still in DOM)',
       { tab: s2.tab, groups: s2.groups, rowsInDom: s2.rowsInDom },
     );
@@ -365,8 +368,9 @@ try {
       r1 === 'ok' && s.pills.focus && !s.pills.full && !s.pills.silent &&
       s.vals['zp-sc-motion'] === 'subtle' && s.vals['zp-sc-ambient'] === '35' &&
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'theme' && s.vals['zp-sc-vial'] === 'vial' &&
+      s.switches['zp-sc-aura'] === false &&
       s.vals['zp-sc-th-dark'] === 'prism' && s.hideSw === false,
-      'focus preset writes motion/ambient + beam/rim/vial via the real setters and lights up (theme/HUD untouched)',
+      'focus preset writes motion/ambient + beam/rim/vial/aura via the real setters and lights up (theme/HUD untouched)',
       { r1, pills: s.pills, vals: { motion: s.vals['zp-sc-motion'], ambient: s.vals['zp-sc-ambient'], beam: s.vals['zp-sc-beam'], rim: s.vals['zp-sc-rim'], vial: s.vals['zp-sc-vial'] } },
     );
     const ls = (await ev(`({ motion: localStorage.getItem('__zprism-motion'), ambient: localStorage.getItem('__zprism-ambient'), beam: localStorage.getItem('__zprism-beam'), rim: localStorage.getItem('__zprism-rim'), vial: localStorage.getItem('__zprism-vial-mode') })`)).value;
@@ -403,16 +407,16 @@ try {
     await ev('window.__zprism.thought.set({ mode: "off" })');
     await ev('window.__zprism.settings.refresh()');
     let s = (await ev(SNAP)).value;
-    ok(s.engDim === true && s.omniDim === false, 'subtitles off dims the engine row (linkTarget unaffected)', { engDim: s.engDim, omniDim: s.omniDim });
+    ok(s.engDim === true && s.trigDim === true && s.omniDim === false, 'subtitles off dims the engine & trigger rows (linkTarget unaffected)', { engDim: s.engDim, trigDim: s.trigDim, omniDim: s.omniDim });
     await ev('window.__zprism.omni.configure({ enabled: false })');
     await ev('window.__zprism.settings.refresh()');
     s = (await ev(SNAP)).value;
-    ok(s.engDim === true && s.omniDim === true, 'omni disabled also dims the link-target row', { engDim: s.engDim, omniDim: s.omniDim });
+    ok(s.engDim === true && s.trigDim === true && s.omniDim === true, 'omni disabled also dims the link-target row', { engDim: s.engDim, trigDim: s.trigDim, omniDim: s.omniDim });
     await ev('window.__zprism.omni.configure({ enabled: true })');
     await ev('window.__zprism.thought.set({ mode: "bilingual" })');
     await ev('window.__zprism.settings.refresh()');
     s = (await ev(SNAP)).value;
-    ok(s.engDim === false && s.omniDim === false, 'restoring dependencies clears both dims', { engDim: s.engDim, omniDim: s.omniDim });
+    ok(s.engDim === false && s.trigDim === false && s.omniDim === false, 'restoring dependencies clears both dims', { engDim: s.engDim, trigDim: s.trigDim, omniDim: s.omniDim });
 
     // host fixture boots with html.dark → light-theme row shows the warn hint
     s = (await ev(SNAP)).value;
@@ -451,17 +455,19 @@ try {
     })()`)).value;
     ok(
       m.schema === 'zcode-prism-settings-v1' && m.hasExportedAt && typeof m.version === 'string' &&
-      m.keys.length === 21 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
+      m.keys.length === 25 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
       m.keys.indexOf('__zprism-pending-drafts') < 0 && m.keys.indexOf('__zprism-thought-cache') < 0,
-      'export shape {schema, version, exportedAt, settings} with exactly the 21 whitelisted keys (14 prefs + 7 bridge)',
+      'export shape {schema, version, exportedAt, settings} with exactly the 25 whitelisted keys (18 prefs + 7 bridge)',
       { schema: m.schema, keys: m.keys },
     );
     ok(m.leaks === false && !/LEAK-PROBE/.test(exp), 'export contains none of the seeded token/draft/cache probes', m.leaks);
     ok(
       m.keys.indexOf('__zprism-theme-scopes') >= 0 && m.keys.indexOf('__zprism-wb-foldmin') >= 0 &&
       m.keys.indexOf('__zprism-omni-linktarget') >= 0 && m.keys.indexOf('__zprism-hud-hidden') >= 0 &&
-      m.keys.indexOf('__zprism-motion') >= 0 && m.keys.indexOf('__zprism-ambient') >= 0,
-      'theme scopes / foldmin / link target / hud-hidden / motion / ambient are all exported',
+      m.keys.indexOf('__zprism-motion') >= 0 && m.keys.indexOf('__zprism-ambient') >= 0 &&
+      m.keys.indexOf('__zprism-aura') >= 0 &&
+      m.keys.indexOf('__zprism-font-body') >= 0 && m.keys.indexOf('__zprism-font-code') >= 0,
+      'theme scopes / foldmin / link target / hud-hidden / motion / ambient / aura / font axes are all exported',
       m.keys,
     );
     const cfgKeys = (await ev(`(function(){
@@ -554,19 +560,22 @@ try {
     await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); } catch (e) {} return 'outbox-cleared'; })()`);
     const r = (await ev(`window.__zprism.settings.resetPrefs()`)).value;
     const s = (await ev(SNAP)).value;
-    const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), motion: localStorage.getItem('__zprism-motion'), ambient: localStorage.getItem('__zprism-ambient'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer') })`)).value;
+    const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), motion: localStorage.getItem('__zprism-motion'), ambient: localStorage.getItem('__zprism-ambient'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer'), aura: localStorage.getItem('__zprism-aura'), fontBody: localStorage.getItem('__zprism-font-body'), trigger: localStorage.getItem('__zprism-thought-trigger') })`)).value;
     ok(
-      r.ok === true && r.reset === 21 &&
+      r.ok === true && r.reset === 25 &&
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-motion'] === 'full' && s.vals['zp-sc-ambient'] === '100' &&
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
-      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
+      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-th-dark'] === 'prism' && s.hideSw === false && s.foldMin === '360px' &&
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
       s.switches['zp-sc-customcss'] === false && s.switches['zp-sc-quotaref'] === true &&
+      s.switches['zp-sc-aura'] === false &&
       s.vals['zp-sc-tmodel'] === '' &&
-      ls.lang === 'en' && ls.motion === 'full' && ls.ambient === '100' && ls.beam === 'off' && ls.layer === 'top',
+      s.vals['zp-sc-font-body'] === 'host' && s.vals['zp-sc-font-code'] === 'host' &&
+      ls.lang === 'en' && ls.motion === 'full' && ls.ambient === '100' && ls.beam === 'off' && ls.layer === 'top' && ls.aura === 'off' && ls.trigger === 'stream' &&
+      ls.fontBody !== undefined && eq(JSON.parse(ls.fontBody), { m: 'host', v: '' }),
       'reset restores every whitelisted preference (controls + LS) to factory defaults',
       { r, vals: s.vals, switches: s.switches, ls },
     );

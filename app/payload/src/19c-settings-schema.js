@@ -68,6 +68,16 @@
     { id: 'zp-sc-customcss', tab: 'appearance', kind: 'switch', lab: 'customCssLab', dsc: 'customCssTitle',
       get: function () { return spCfgGet('customCss') === 'on'; },
       apply: function (v) { spCfgApply('customCss', v ? 'on' : 'off'); } },
+    /* font override axes (P3, minimal two-axis; module 19e-fonts.js owns the
+     * state/style; kind 'dual' + font marks the dual+input composite control */
+    { id: 'zp-sc-font-body', tab: 'appearance', kind: 'dual', font: 'body', lab: 'fontBodyLab', dsc: 'fontBodyTitle',
+      opts: function () { return [{ v: 'host', t: uiT('fontHost') }, { v: 'custom', t: uiT('fontCustom') }]; },
+      get: function () { return zpFontReadState('body').m; },
+      apply: function (v) { zpFontSetMode('body', v); } },
+    { id: 'zp-sc-font-code', tab: 'appearance', kind: 'dual', font: 'code', lab: 'fontCodeLab', dsc: 'fontCodeTitle',
+      opts: function () { return [{ v: 'host', t: uiT('fontHost') }, { v: 'custom', t: uiT('fontCustom') }]; },
+      get: function () { return zpFontReadState('code').m; },
+      apply: function (v) { zpFontSetMode('code', v); } },
     /* fx */
     { id: 'zp-sc-motion', tab: 'fx', kind: 'seg', lab: 'motionLabel', dsc: 'motionTitle',
       opts: function () { return [{ v: 'off', t: uiT('motionOff') }, { v: 'subtle', t: uiT('motionSubtle') }, { v: 'full', t: uiT('motionFull') }]; },
@@ -85,6 +95,9 @@
       opts: function () { return [{ v: 'off', t: uiT('rimOff') }, { v: 'prism', t: uiT('rimPrism') }, { v: 'theme', t: uiT('rimTheme') }]; },
       get: function () { return rimMode; },
       apply: function (v) { if (typeof setRimMode === 'function') setRimMode(v); } },
+    { id: 'zp-sc-aura', tab: 'fx', kind: 'switch', lab: 'auraLabel', dsc: 'auraTitle',
+      get: function () { return auraMode === 'on'; },
+      apply: function (v) { if (typeof setAuraMode === 'function') setAuraMode(v ? 'on' : 'off'); } },
     { id: 'zp-sc-vial', tab: 'fx', kind: 'dual', lab: 'vialModeLabel', dsc: 'vialModeTip',
       opts: function () { return [{ v: 'vial', t: uiT('vialModeVial') }, { v: 'bar', t: uiT('vialModeBar') }]; },
       get: function () { return vialCardMode(); }, apply: function (v) { vialSetCardMode(v); } },
@@ -136,6 +149,15 @@
       opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
       get: function () { return thMode; },
       apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: v }); } },
+    /* subtitle trigger timing (P3, dual): stream = live while thinking
+     * streams (legacy behaviour); expand = buffer the raw text only, then
+     * translate once the host's thought block is expanded. Greyed out with
+     * the engine row while subtitles are off (same dependency). */
+    { id: 'zp-sc-trigger', tab: 'thought', kind: 'dual', lab: 'triggerLab', dsc: 'triggerTitle',
+      opts: function () { return [{ v: 'stream', t: uiT('trigStream') }, { v: 'expand', t: uiT('trigExpand') }]; },
+      get: function () { return thTrigger; },
+      apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ trigger: v }); },
+      dim: function () { return thMode === 'off'; } },
     { id: 'zp-sc-eng', tab: 'thought', kind: 'dual', lab: 'engLabel', dsc: 'engTitle',
       opts: function () { return [{ v: 'mt', t: uiT('engMt') }, { v: 'glm', t: uiT('engGlm') }]; },
       get: function () { return thEngine; },
@@ -165,11 +187,11 @@
    * ambient axes (full=100 / subtle=35 / off=0, mirroring upstream). */
   var SP_PRESETS = [
     { id: 'full', lab: 'presetFull',
-      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-aura': true, 'zp-sc-vial': 'vial' } },
     { id: 'focus', lab: 'presetFocus',
-      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-aura': false, 'zp-sc-vial': 'vial' } },
     { id: 'silent', lab: 'presetSilent',
-      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
+      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-aura': false, 'zp-sc-vial': 'bar' } },
   ];
 
   function spApplyPreset(pid) {
@@ -185,15 +207,21 @@
   }
 
   /* folded-head summary: 「theme · motion · fx」 (upstream shows the same
-   * three-segment digest; P2 added the motion axis). */
+   * three-segment digest; P2 added the motion axis). The fx segment folds in
+   * the under-glow state: 「beam+rim+aura」 while the aura is on, nothing
+   * appended while off; aura alone (beam/rim off) replaces 「silent」. */
   function spSummaryText() {
     var scope = activeScopeName();
     var themeT = scope === 'none' || !THEMES[scope] ? uiT('themeStock')
       : (uiLang === 'zh' && THEMES[scope].zhLabel ? THEMES[scope].zhLabel : THEMES[scope].label.toLowerCase());
     var motionT = motionLevel === 'off' ? uiT('motionOff')
       : (motionLevel === 'subtle' ? uiT('motionSubtle') : uiT('motionFull'));
-    var fx = beamMode !== 'off' && rimMode !== 'off' ? uiT('sumBeamRim')
-      : (beamMode !== 'off' ? uiT('sumBeam') : (rimMode !== 'off' ? uiT('sumRim') : uiT('sumSilent')));
+    var fx = null;
+    if (beamMode !== 'off' && rimMode !== 'off') fx = uiT('sumBeamRim');
+    else if (beamMode !== 'off') fx = uiT('sumBeam');
+    else if (rimMode !== 'off') fx = uiT('sumRim');
+    if (auraMode === 'on') fx = fx ? fx + uiT('sumAuraSuffix') : uiT('sumAura');
+    if (!fx) fx = uiT('sumSilent');
     return themeT + ' · ' + motionT + ' · ' + fx;
   }
 
@@ -393,6 +421,10 @@
       read: function () { return rimMode; },
       normalize: function (v) { return spOneOf(v, ['prism', 'theme', 'off'], 'prism'); },
       apply: function (n) { if (typeof setRimMode === 'function') setRimMode(n); } },
+    { key: '__zprism-aura', def: 'off',
+      read: function () { return auraMode; },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'off'); },
+      apply: function (n) { if (typeof setAuraMode === 'function') setAuraMode(n); } },
     { key: '__zprism-motion', def: 'full',
       read: function () { return motionLevel; },
       normalize: function (v) { return normMotionLevel(v) || 'full'; },
@@ -430,10 +462,25 @@
       read: function () { return thEngine; },
       normalize: function (v) { return spOneOf(v, ['mt', 'glm'], 'mt'); },
       apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ engine: n }); } },
+    { key: '__zprism-thought-trigger', def: 'stream',
+      read: function () { return thTrigger; },
+      normalize: function (v) { return spOneOf(v, ['stream', 'expand'], 'stream'); },
+      apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ trigger: n }); } },
     { key: '__zprism-omni-linktarget', def: 'panel',
       read: function () { return omniCfg.linkTarget; },
       normalize: function (v) { return spOneOf(v, ['panel', 'external'], 'panel'); },
       apply: function (n) { omniConfigure({ linkTarget: n }); } },
+    /* P3 font override axes: values are {"m":"host"|"custom","v":"<stack>"}
+     * objects; zpFontNormState (19e) folds any illegal shape back to the
+     * host default and zpFontApplyState lands it live + persists */
+    { key: '__zprism-font-body', def: { m: 'host', v: '' },
+      read: function () { return zpFontReadState('body'); },
+      normalize: function (v) { return zpFontNormState(v); },
+      apply: function (n) { zpFontApplyState('body', n); } },
+    { key: '__zprism-font-code', def: { m: 'host', v: '' },
+      read: function () { return zpFontReadState('code'); },
+      normalize: function (v) { return zpFontNormState(v); },
+      apply: function (n) { zpFontApplyState('code', n); } },
     /* P1 bridge keys: config.json through the outbox (daemon re-validates).
      * Import/reset batch them into ONE outbox patch so a single daemon
      * consumption applies the whole snapshot atomically. */

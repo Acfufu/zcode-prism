@@ -114,7 +114,8 @@ var zpBootMain = function () {
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
-     'zprism-settings-style', 'zprism-settings-card', 'zprism-motion-style', 'zprism-view-style'].forEach(function (id) {
+     'zprism-aura-style', 'zprism-aura',
+     'zprism-settings-style', 'zprism-settings-card', 'zprism-motion-style', 'zprism-view-style', 'zprism-font-style'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -130,7 +131,7 @@ var zpBootMain = function () {
       sr.querySelectorAll('pre.zp-wfold').forEach(function (p) { p.classList.remove('zp-wfold'); });
       try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(function (s) { return !s.__zprism; }); } catch (e) {}
     });
-    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient'].forEach(function (a) {
+    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient', 'data-zp-aura'].forEach(function (a) {
       document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
     });
     try {
@@ -159,6 +160,7 @@ var zpBootMain = function () {
   var LS_RIM_KEY = '__zprism-rim'; // composer cursor prism rim: 'prism' | 'theme' | 'off'
   var LS_MOTION_KEY = '__zprism-motion'; // motion level: 'full' | 'subtle' | 'off' (v0.18.0)
   var LS_AMBIENT_KEY = '__zprism-ambient'; // fx intensity: 0 | 35 | 70 | 100 (v0.18.0)
+  var LS_AURA_KEY = '__zprism-aura'; // composer persistent under-glow: 'on' | 'off' (default off)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
   var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
   var DRAFT_TTL_MS = 15 * 60 * 1000;
@@ -759,6 +761,10 @@ var zpBootMain = function () {
       engBtnTitle: 'translation engine: MT = free machine translation, GLM = coding-plan model',
       engMt: 'MT',
       engGlm: 'GLM',
+      triggerLab: 'trigger',
+      triggerTitle: 'when to translate: stream = live subtitles while thinking streams; expand = buffer silently during the stream, translate only when the thought block is expanded',
+      trigStream: 'stream',
+      trigExpand: 'expand',
       beamLabel: 'beam',
       beamTitle: 'composer working beam (opt-in): off / theme color / quota color',
       beamOff: 'off',
@@ -775,6 +781,8 @@ var zpBootMain = function () {
       rimOffTitle: 'disable cursor border glow (0 GPU)',
       rimPrismTitle: 'iridescent prism spectrum following cursor',
       rimThemeTitle: 'follow active theme brand color (--color-brand)',
+      auraLabel: 'aura',
+      auraTitle: 'Persistent static under-glow beneath the composer, sharing the beam color source. Alpha budget: beam ×0.66 · aura ×0.42 × fx intensity (0% kills both).',
       hideHud: 'hide HUD',
       showHudTitle: 'show HUD',
       /* native settings page card (upstream-aligned) */
@@ -810,6 +818,8 @@ var zpBootMain = function () {
       sumBeam: 'beam',
       sumRim: 'rim',
       sumBeamRim: 'beam+rim',
+      sumAura: 'aura',
+      sumAuraSuffix: '+aura',
       sumSilent: 'silent',
       lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
       cfgLab: 'config backup & reset',
@@ -833,6 +843,14 @@ var zpBootMain = function () {
       cfgSaveFail: 'save failed',
       customCssLab: 'custom.css',
       customCssTitle: 'Hot-reload ~/Library/Application Support/zcode-prism/custom.css into host & sandbox iframes (≤256KB, non-symlink).',
+      fontBodyLab: 'body font',
+      fontBodyTitle: 'Override the host UI font (--font-sans) with a custom stack. KaTeX formula fonts are kept; PRISM floating chrome (HUD etc.) intentionally does not follow.',
+      fontCodeLab: 'code font',
+      fontCodeTitle: 'Override the host code font (--font-mono) with a custom stack. KaTeX formula fonts are kept.',
+      fontHost: 'host',
+      fontCustom: 'custom',
+      fontInputPh: 'font stack, e.g. "SF Pro", system-ui, sans-serif',
+      fontErrInvalid: 'invalid font stack — letters, digits, spaces, , - _ . quotes, parens only; ≤160 chars',
       peakBadgeLab: 'peak badges',
       peakBadgeTitle: 'Peak/off-peak reference credit & multiplier pills on Coding Plan GLM rows in the model selector.',
       unreadLab: 'unread title badge',
@@ -846,6 +864,28 @@ var zpBootMain = function () {
       tmLab: 'GLM subtitle model',
       tmTitle: 'Model for the GLM subtitle translation engine (coding plan quota). Default = glm-5.3-flash with thinking disabled.',
       tmDefault: 'default (glm-5.3-flash)',
+      thDiagTitle: 'channel diagnostics',
+      thDiagIdle: 'expand to check',
+      thDiagProbing: 'probing gateway…',
+      thDiagBadgeOk: 'OK',
+      thDiagBadgeAuth: '401 auth',
+      thDiagBadgeUnreach: 'unreachable',
+      thDiagBadgeOff: 'disabled',
+      thDiagOk: 'gateway reachable',
+      thDiagAuth: 'authentication failed (HTTP 401)',
+      thDiagUnreach: 'gateway unreachable',
+      thDiagDisabled: 'gateway disabled (Omni module is off)',
+      thDiagReprobe: 're-probe',
+      thDiagStatSeg: 'segments',
+      thDiagStatReq: 'requests',
+      thDiagStatCache: 'cache hits',
+      thDiagStatFails: 'failures',
+      thDiagStatChars: 'chars',
+      thDiagStatSkip: 'skipped',
+      thDiagLastErr: 'last error',
+      thDiagNone: 'none',
+      thDiagLines: 'recent lines',
+      thDiagNoLines: 'no translated lines yet',
       aboutBuilt: 'build',
       aboutRepoLab: 'repo',
       aboutDocLab: 'docs',
@@ -1030,6 +1070,10 @@ var zpBootMain = function () {
       engBtnTitle: '翻译引擎：机翻 = 免费机翻，GLM = Coding Plan 模型',
       engMt: '机翻',
       engGlm: 'GLM',
+      triggerLab: '触发时机',
+      triggerTitle: '字幕触发时机：流式实时 = 思考流式期间实时翻译；按需档：展开思考块才开始翻译，流式期只缓存。',
+      trigStream: '流式实时',
+      trigExpand: '展开按需',
       beamLabel: '流光',
       beamTitle: '输入框工作流光（可选）：关 / 主题色 / 配额色',
       beamOff: '关',
@@ -1046,6 +1090,8 @@ var zpBootMain = function () {
       rimOffTitle: '关闭鼠标跟随边框高光（零 GPU 占用）',
       rimPrismTitle: '跟随鼠标的彩虹棱镜光谱边框',
       rimThemeTitle: '跟随当前主题品牌色（--color-brand）',
+      auraLabel: '底光',
+      auraTitle: '输入框常驻静态底光，与流光共用同一色源。alpha 预算：流光 ×0.66 · 底光 ×0.42 × 光效强度（0 档全灭）。',
       hideHud: '隐藏面板',
       showHudTitle: '唤回面板',
       /* 原生设置页卡（与上游一致） */
@@ -1081,6 +1127,8 @@ var zpBootMain = function () {
       sumBeam: '流光',
       sumRim: '边框',
       sumBeamRim: '流光+边框',
+      sumAura: '底光',
+      sumAuraSuffix: '+底光',
       sumSilent: '静默',
       lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
       cfgLab: '配置备份与重置',
@@ -1104,6 +1152,14 @@ var zpBootMain = function () {
       cfgSaveFail: '保存失败',
       customCssLab: 'custom.css',
       customCssTitle: '热重载 ~/Library/Application Support/zcode-prism/custom.css 进宿主与沙盒 iframe（≤256KB，拒绝符号链接）。',
+      fontBodyLab: '正文字体',
+      fontBodyTitle: '用自定义字体栈覆写宿主正文字体（--font-sans）；KaTeX 公式字体保留，PRISM 浮层（HUD 等）字体不随动。',
+      fontCodeLab: '代码字体',
+      fontCodeTitle: '用自定义字体栈覆写宿主代码字体（--font-mono）；KaTeX 公式字体保留。',
+      fontHost: '跟随宿主',
+      fontCustom: '自定义',
+      fontInputPh: '字体栈，如 "PingFang SC", system-ui, sans-serif',
+      fontErrInvalid: '非法字体栈——仅允许字母/数字/空格/，- _ . 引号与括号，≤160 字符',
       peakBadgeLab: '峰谷徽标',
       peakBadgeTitle: '模型选择器中 Coding Plan GLM 行的峰谷参考额度与倍率胶囊。',
       unreadLab: '后台未读标题',
@@ -1117,6 +1173,28 @@ var zpBootMain = function () {
       tmLab: 'GLM 字幕模型',
       tmTitle: 'GLM 字幕翻译引擎使用的模型（消耗编码套餐额度）。默认 = glm-5.3-flash（关闭思考）。',
       tmDefault: '默认（glm-5.3-flash）',
+      thDiagTitle: '通道诊断',
+      thDiagIdle: '展开检测',
+      thDiagProbing: '探测中…',
+      thDiagBadgeOk: '可达',
+      thDiagBadgeAuth: '鉴权失败',
+      thDiagBadgeUnreach: '不可达',
+      thDiagBadgeOff: '未启用',
+      thDiagOk: '网关可达',
+      thDiagAuth: '鉴权失败（HTTP 401）',
+      thDiagUnreach: '网关不可达',
+      thDiagDisabled: '网关未启用（Omni 模块已关闭）',
+      thDiagReprobe: '重新探测',
+      thDiagStatSeg: '分段',
+      thDiagStatReq: '请求',
+      thDiagStatCache: '缓存命中',
+      thDiagStatFails: '失败',
+      thDiagStatChars: '字符',
+      thDiagStatSkip: '跳过',
+      thDiagLastErr: '最近错误',
+      thDiagNone: '无',
+      thDiagLines: '最近译文',
+      thDiagNoLines: '暂无译文记录',
       aboutBuilt: '构建',
       aboutRepoLab: '仓库',
       aboutDocLab: '文档',
@@ -1287,6 +1365,13 @@ var zpBootMain = function () {
     var savedAmb = parseInt(localStorage.getItem(LS_AMBIENT_KEY), 10);
     if (savedAmb === 0 || savedAmb === 35 || savedAmb === 70 || savedAmb === 100) ambientIntensity = savedAmb;
   } catch (e) {}
+  /* composer persistent under-glow (C 同源分层): a static layer sharing the
+   * beam color pipeline; 'on' splits the alpha budget (beam ×0.66 / aura
+   * ×0.42 × ambient). Default off. */
+  var auraMode = 'off';
+  try {
+    if (localStorage.getItem(LS_AURA_KEY) === 'on') auraMode = 'on';
+  } catch (e) {}
   var uiT = function (k) {
     var pack = UI_I18N[uiLang] || UI_I18N.en;
     return pack[k] != null ? pack[k] : (UI_I18N.en[k] || k);
@@ -1340,6 +1425,13 @@ var zpBootMain = function () {
   var normAmbientIntensity = function (v) {
     var n = typeof v === 'number' ? v : parseInt(String(v), 10);
     if (n === 0 || n === 35 || n === 70 || n === 100) return n;
+    return null;
+  };
+  var normAuraMode = function (v) {
+    if (typeof v !== 'string') return null;
+    var s = v.trim().toLowerCase();
+    if (s === 'on' || s === '开') return 'on';
+    if (s === 'off' || s === 'none' || s === '关') return 'off';
     return null;
   };
 
@@ -1779,6 +1871,7 @@ var zpBootMain = function () {
   function zpFxRefreshAll() {
     if (typeof beamSync === 'function') beamSync(true);
     if (typeof rimSync === 'function') rimSync(true);
+    if (typeof auraSync === 'function') auraSync(true); // static layer: re-evaluate intensity gate + alpha
     if (typeof vialBigSyncTarget === 'function') vialBigSyncTarget();
   }
 
@@ -7118,18 +7211,38 @@ var zpBootMain = function () {
    * /api/translate; engines (mt = free gtx, glm = coding-plan completion)
    * run daemon-side, the page never sees a key. CJK thinking skips
    * translation entirely (zero requests). LS cache keyed by engine+sha256.
+   *
+   * Trigger axis (P3, dual): 'stream' = everything above, live during the
+   * stream. 'expand' = the ticker is still sampled every tick but the raw
+   * text only lands in a rolling tail buffer (zero /api/translate, zero
+   * subtitle); translation waits for the host's full-text container
+   * ([data-testid="chat-reasoning-content"]) to mount — it only mounts in
+   * the Radix collapsible's OPEN state (HOST_FACTS #19), so "container in
+   * DOM" IS the expanded signal, polled once per tick instead of a
+   * MutationObserver (≤350ms latency is by design). On expand the whole
+   * unconsumed buffer drains through the same sentence chunker once per
+   * segment, and the owned overlay switches to a scrollable full-text list.
+   * The buffer survives the segment end by a few seconds (late expand),
+   * thSegmentStart clears it for the next segment.
    */
   var LS_THOUGHT_MODE_KEY = '__zprism-thought-mode';   // 'off' | 'bilingual' | 'immersive'
   var LS_THOUGHT_ENGINE_KEY = '__zprism-thought-engine'; // 'mt' | 'glm'
+  var LS_THOUGHT_TRIGGER_KEY = '__zprism-thought-trigger'; // 'stream' | 'expand'
   var LS_THOUGHT_CACHE_KEY = '__zprism-thought-cache';   // { [engine|sha24]: {s, d} } FIFO
   var TH_TICK_MS = 350;
   var TH_CHUNK_CHARS = 600;      // max chars per translation request
   var TH_IDLE_FLUSH_MS = 900;    // no ticker growth → flush the remainder
   var TH_MIN_CHUNK = 24;         // don't translate fragments
   var TH_FAIL_GIVEUP = 4;        // consecutive transport failures → idle for this segment
+  /* expand-mode raw buffer is a rolling tail window, not the live source:
+   * 64KB covers any single reasoning segment's visible tail while keeping
+   * the expansion request bounded; the HEAD is dropped when over. */
+  var TH_EXPAND_BUF_MAX = 65536;
 
   var thMode = 'bilingual';
   var thEngine = 'mt';
+  var thTrigger = 'stream';  // 'stream' = live subtitles | 'expand' = buffer until expanded
+  var thExpanded = false;    // expand mode: the auto-translate for THIS segment already fired
   var thCache = {};
   var thCacheOrder = [];
   var thActive = false;
@@ -7146,11 +7259,21 @@ var zpBootMain = function () {
   var thFadeTimer = 0;
   var thStats = { requests: 0, cacheHits: 0, fails: 0, charsIn: 0, segments: 0, skipped: 0 };
   var thLastError = '';
+  var thProbeSeq = 0;
+  var thProbePending = false;
+  var thProbeLast = null; // { ok, state, version, rtt, status, error, at } | null
+  function thSanitizeErr(err, tok) {
+    var s = String(err && err.message || err || '').slice(0, 240);
+    if (tok && s.indexOf(tok) >= 0) s = s.split(tok).join('[redacted]');
+    return s.slice(0, 120);
+  }
   try {
     var thModeSaved = localStorage.getItem(LS_THOUGHT_MODE_KEY);
     if (thModeSaved === 'off' || thModeSaved === 'immersive' || thModeSaved === 'bilingual') thMode = thModeSaved;
     var thEngSaved = localStorage.getItem(LS_THOUGHT_ENGINE_KEY);
     if (thEngSaved === 'glm' || thEngSaved === 'mt') thEngine = thEngSaved;
+    var thTrigSaved = localStorage.getItem(LS_THOUGHT_TRIGGER_KEY);
+    if (thTrigSaved === 'stream' || thTrigSaved === 'expand') thTrigger = thTrigSaved;
     var thCacheSaved = JSON.parse(localStorage.getItem(LS_THOUGHT_CACHE_KEY) || '{}');
     if (thCacheSaved && typeof thCacheSaved === 'object') { thCache = thCacheSaved; thCacheOrder = Object.keys(thCacheSaved); }
   } catch (e) {}
@@ -7158,6 +7281,7 @@ var zpBootMain = function () {
   function thSavePrefs() {
     try { localStorage.setItem(LS_THOUGHT_MODE_KEY, thMode); } catch (e) {}
     try { localStorage.setItem(LS_THOUGHT_ENGINE_KEY, thEngine); } catch (e) {}
+    try { localStorage.setItem(LS_THOUGHT_TRIGGER_KEY, thTrigger); } catch (e) {}
   }
 
   function thSha(s) {
@@ -7203,18 +7327,32 @@ var zpBootMain = function () {
   function thAppendTicker(t) {
     var T = String(t || '');
     if (!T) return;
-    if (!thBuf) { thBuf = T; thLastGrowAt = Date.now(); return; }
-    var maxK = Math.min(thBuf.length, T.length);
-    var best = 0;
-    for (var k = maxK; k >= 8; k--) {
-      if (thBuf.slice(thBuf.length - k) === T.slice(0, k)) { best = k; break; }
-    }
-    if (best > 0 && best < T.length) {
-      thBuf += T.slice(best);
-      thLastGrowAt = Date.now();
-    } else if (!best && thBuf.length < 8) {
+    if (!thBuf) {
       thBuf = T;
       thLastGrowAt = Date.now();
+    } else {
+      var maxK = Math.min(thBuf.length, T.length);
+      var best = 0;
+      for (var k = maxK; k >= 8; k--) {
+        if (thBuf.slice(thBuf.length - k) === T.slice(0, k)) { best = k; break; }
+      }
+      if (best > 0 && best < T.length) {
+        thBuf += T.slice(best);
+        thLastGrowAt = Date.now();
+      } else if (!best && thBuf.length < 8) {
+        thBuf = T;
+        thLastGrowAt = Date.now();
+      }
+    }
+    /* expand-mode rolling tail window (TH_EXPAND_BUF_MAX): the buffer feeds
+     * the on-demand expansion, so cap it and drop the HEAD when over. The
+     * consume pointer shifts with the drop so a post-expand continued stream
+     * never double-counts. stream mode keeps the unbounded buffer (existing
+     * behaviour untouched). */
+    if (thTrigger === 'expand' && thBuf.length > TH_EXPAND_BUF_MAX) {
+      var drop = thBuf.length - TH_EXPAND_BUF_MAX;
+      thBuf = thBuf.slice(drop);
+      thQueuedFrom = thQueuedFrom > drop ? thQueuedFrom - drop : 0;
     }
   }
 
@@ -7284,7 +7422,7 @@ var zpBootMain = function () {
       thBusy = false;
       thFails++;
       thStats.fails++;
-      thLastError = String(e && e.message || e).slice(0, 120);
+      thLastError = thSanitizeErr(e, omniMeta && omniMeta.token);
       if (thFails >= TH_FAIL_GIVEUP) {
         thGiveUp = true; // transport dead: idle until the next segment
         thQueue = [];
@@ -7313,7 +7451,19 @@ var zpBootMain = function () {
       'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:64vw;margin-bottom:2px}' +
       '#zprism-thought-sub .zp-th-zh{white-space:normal;max-height:5.2em;overflow:hidden;' +
       '-webkit-mask-image:linear-gradient(#000 78%,transparent);mask-image:linear-gradient(#000 78%,transparent)}' +
-      '#zprism-thought-sub .zp-th-badge{opacity:.4;font-size:9px;letter-spacing:.08em;margin-right:5px}';
+      '#zprism-thought-sub .zp-th-badge{opacity:.4;font-size:9px;letter-spacing:.08em;margin-right:5px}' +
+      /* full-text scrollable state (expand trigger): the same owned overlay
+       * grows into a scrollable transcript list — no new top-level node */
+      '#zprism-thought-sub.zp-th-expanded{max-width:66vw;max-height:46vh;overflow-y:auto;' +
+      'pointer-events:auto;user-select:text;-webkit-user-select:text}' +
+      '#zprism-thought-sub.zp-th-expanded .zp-th-zh{max-height:none;overflow:visible;' +
+      '-webkit-mask-image:none;mask-image:none}' +
+      '#zprism-thought-sub .zp-th-pair + .zp-th-pair{margin-top:6px;padding-top:6px;' +
+      'border-top:1px solid var(--color-border,#27272a)}' +
+      '#zprism-thought-sub .zp-th-psrc{color:var(--color-foreground-subtle,#8a9a91);' +
+      'white-space:normal;word-break:break-word}' +
+      '#zprism-thought-sub .zp-th-pdst{white-space:normal;word-break:break-word}' +
+      '#zprism-thought-sub .zp-th-pending{opacity:.55;font-style:italic}';
     document.documentElement.appendChild(st);
     var sub = document.createElement('div');
     sub.id = 'zprism-thought-sub';
@@ -7343,14 +7493,149 @@ var zpBootMain = function () {
 
   /* Late pump responses and cache hits must not resurrect a hidden subtitle:
    * renders from the async paths are gated on the live-visibility state
-   * (active segment, mode on, not language-skipped). */
+   * (active segment, mode on, not language-skipped). expand mode shows
+   * nothing during the sample-only stream phase — visibility starts only
+   * once the segment's expansion has fired (full-text list), and it stays
+   * renderable after the segment ends (late-expand window) until the next
+   * segment or a mode/trigger switch retires it. */
   function thVisibleOk() {
-    return thActive && thMode !== 'off' && !thSkip;
+    if (thMode === 'off' || thSkip) return false;
+    if (thTrigger === 'expand') return thExpanded;
+    return thActive;
+  }
+
+  /* ---- expand trigger: sample-only buffer → on-demand full translation -- */
+
+  /* Drain the whole unconsumed buffer through cap-bounded sentence slicing.
+   * thCut() alone can't be reused for a bulk drain: its scan window only
+   * bounds a terminator-LESS stretch, so sentence-dense text cuts straight
+   * through to the buffer end — fine for the live stream where the 350ms
+   * cadence bounds each chunk naturally, but a one-shot drain would post
+   * the whole 64KB tail as a single giant request. Here every chunk is
+   * TH_CHUNK_CHARS..2×TH_CHUNK_CHARS: cut at the first terminator past the
+   * cap, hard-cap when a terminator-less stretch runs long. Terminator set
+   * mirrors thCut exactly. */
+  function thExpandDrain() {
+    var guard = 0;
+    while (thQueuedFrom < thBuf.length && guard++ < 8192) {
+      var to = thQueuedFrom + TH_CHUNK_CHARS;
+      if (to >= thBuf.length) {
+        to = thBuf.length;
+      } else {
+        var found = 0;
+        var hardEnd = Math.min(thBuf.length, to + TH_CHUNK_CHARS);
+        for (var i = to; i < hardEnd; i++) {
+          var ch = thBuf[i];
+          if (ch === '.' || ch === '!' || ch === '?' || ch === ';' || ch === '\n' ||
+              ch === '。' || ch === '!' || ch === '?' || ch === ';') { found = i + 1; break; }
+        }
+        if (found > 0) to = found;
+      }
+      thEnqueue(thQueuedFrom, to);
+    }
+  }
+
+  /* Fires ONCE per segment: on the full-text container mounting (or via
+   * thought.flushExpand() in tests). Fold + re-expand never re-translates;
+   * thSegmentStart resets the flag for the next segment. */
+  function thExpandTrigger() {
+    if (thExpanded) return;
+    thExpanded = true;
+    thExpandDrain();
+    if (thVisibleOk()) thRender(); // routes to the full-text list
+  }
+
+  /* Full-text scrollable render (expand mode): the owned overlay lists every
+   * translated pair — bilingual = src + dst per pair, immersive = dst only
+   * (same semantics as the ticker form). Content rebuilds only when the
+   * signature drifts; the pending tail mirrors thBusy/thQueue like the '…'
+   * in the ticker form. */
+  function thRenderFull() {
+    var sub = document.getElementById('zprism-thought-sub') || thBuildSub();
+    var orig = sub.querySelector('.zp-th-orig');
+    var zhEl = sub.querySelector('.zp-th-zh');
+    var badge = thEngine === 'glm' ? 'GLM' : 'MT';
+    orig.style.display = 'none';
+    sub.classList.add('zp-th-expanded');
+    var sig = thMode + '|' + badge + '|' + thLines.length + '|' + ((thBusy || thQueue.length) ? 'p' : 'i') + '|' + (thFails > 0 && !thLines.length ? 'f' : 'n');
+    for (var i = 0; i < thLines.length; i++) {
+      sig += '|' + thLines[i].dst;
+    }
+    if (zhEl._zpFullSig !== sig) {
+      zhEl._zpFullSig = sig;
+      var h = '<span class="zp-th-badge">' + badge + '</span>';
+      if (!thLines.length && thFails > 0 && !(thBusy || thQueue.length)) {
+        h += '<div class="zp-th-pending">(字幕通道不可用)</div>';
+      } else {
+        var parts = [];
+        for (var q = 0; q < thLines.length; q++) {
+          var l = thLines[q];
+          parts.push('<div class="zp-th-pair">' +
+            (thMode === 'bilingual' ? '<div class="zp-th-psrc">' + wbEsc(String(l.src || '')) + '</div>' : '') +
+            '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
+        }
+        if (thBusy || thQueue.length || (!thLines.length && thBuf.length > thQueuedFrom)) {
+          parts.push('<div class="zp-th-pending">…</div>');
+        }
+        h += parts.join('');
+      }
+      zhEl.innerHTML = h;
+    }
+    thExpandPlace(sub);
+    sub.style.display = 'block';
+    sub.classList.add('show');
+  }
+
+  /* Anchor: the ticker row while it lives, else the expanded full-text
+   * container, else keep the last fixed position (late expand after the
+   * block unmounted). */
+  function thExpandPlace(sub) {
+    var r = null;
+    var row = thTickerRow();
+    if (row) r = row.rect;
+    else {
+      var el = document.querySelector('[data-testid="chat-reasoning-content"]');
+      if (el && el.isConnected) r = el.getBoundingClientRect();
+    }
+    if (!r || (!r.width && !r.height)) return;
+    var x = Math.max(8, Math.min(r.left, window.innerWidth - (sub.offsetWidth || 320) - 8));
+    var y = r.bottom + 6;
+    var h = Math.min(sub.offsetHeight || 120, Math.round(window.innerHeight * 0.46));
+    if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
+    sub.style.left = Math.round(x) + 'px';
+    sub.style.top = Math.round(y) + 'px';
+  }
+
+  /* Trigger-axis hot switch. stream→expand stops the streaming translation
+   * tail: queued-but-unposted chunks are dropped AND the consume pointer is
+   * rewound by exactly their length, so the expand drain re-includes that
+   * raw text (no lost span; completed in-flight requests stay done and
+   * cached). expand→stream retires the full-text list and falls back to the
+   * live subtitle path on the next tick. */
+  function thSetTrigger(t) {
+    if (t !== 'stream' && t !== 'expand') return thTrigger;
+    if (t === thTrigger) return thTrigger;
+    if (t === 'expand') {
+      var back = 0;
+      for (var i = 0; i < thQueue.length; i++) back += thQueue[i].src.length;
+      if (back > 0 && back <= thQueuedFrom) thQueuedFrom -= back;
+      thQueue = [];
+    } else {
+      var sub = document.getElementById('zprism-thought-sub');
+      thExpanded = false;
+      if (sub) sub.classList.remove('zp-th-expanded');
+      thHide();
+    }
+    thTrigger = t;
+    thSavePrefs();
+    return thTrigger;
   }
 
   function thRender() {
+    if (thTrigger === 'expand' && thExpanded) { thRenderFull(); return; }
     var sub = document.getElementById('zprism-thought-sub');
     if (!sub) return;
+    sub.classList.remove('zp-th-expanded'); // mutual exclusion with the full-text form
     var zh = thLines.map(function (l) { return l.dst; }).join(' ');
     if (thBusy || thQueue.length) zh += ' …';
     if (thFails > 0 && !zh) zh = '(字幕通道不可用)';
@@ -7395,6 +7680,16 @@ var zpBootMain = function () {
     thLastGrowAt = 0;
     thStats.segments++;
     clearTimeout(thFadeTimer);
+    /* expand trigger state is per-segment: fold/unfold of the same block
+     * never re-translates, but a fresh segment starts the cycle over (the
+     * full-text list retires — form class included — until the new block
+     * is expanded) */
+    thExpanded = false;
+    if (thTrigger === 'expand') {
+      var thSub = document.getElementById('zprism-thought-sub');
+      if (thSub) thSub.classList.remove('zp-th-expanded');
+      thHide();
+    }
   }
 
   function thoughtTick() {
@@ -7403,11 +7698,25 @@ var zpBootMain = function () {
     var row = thTickerRow();
     if (!row) {
       if (thActive) {
-        // segment ended: flush the remainder, fade the subtitle
+        // segment ended. stream: flush the remainder + fade the subtitle.
+        // expand: no tail flush — the raw buffer stays un-translated until
+        // the block is actually expanded, and an open full-text list keeps
+        // showing while the late-expand window lasts.
         thActive = false;
-        var end = thCut(true);
-        if (end > thQueuedFrom) thEnqueue(thQueuedFrom, end);
-        thHide();
+        if (thTrigger !== 'expand') {
+          var end = thCut(true);
+          if (end > thQueuedFrom) thEnqueue(thQueuedFrom, end);
+        }
+        if (!(thTrigger === 'expand' && thExpanded)) thHide();
+      }
+      /* late-expand window: the raw buffer survives until the next segment
+       * starts, so an expansion seconds after the segment ended (block
+       * remount / fold open) still drains the buffer. One presence check
+       * per tick — tick polling over a MutationObserver is by design
+       * (≤350ms detection latency accepted). */
+      if (thTrigger === 'expand' && thMode !== 'off' && !thSkip && !thExpanded && thBuf.length &&
+          document.querySelector('[data-testid="chat-reasoning-content"]')) {
+        thExpandTrigger();
       }
       return;
     }
@@ -7427,6 +7736,16 @@ var zpBootMain = function () {
         thStats.skipped++;
         thHide();
       }
+    }
+    if (thTrigger === 'expand') {
+      /* sample-only phase: zero translate scheduling, zero ticker subtitle.
+       * The same presence check gates the once-per-segment auto trigger. */
+      if (!thSkip && !thExpanded && thBuf.length &&
+          document.querySelector('[data-testid="chat-reasoning-content"]')) {
+        thExpandTrigger();
+      }
+      if (thExpanded && (thLines.length || thQueue.length || thBusy)) thRender();
+      return;
     }
     /* flush scheduling runs EVERY tick (not only on growth): once the ticker
      * freezes the `grew` branch goes quiet and the remainder would sit
@@ -7469,8 +7788,109 @@ var zpBootMain = function () {
     return thEngine;
   }
   function thSettingsApiGet() {
-    return { mode: thMode, engine: thEngine };
+    return { mode: thMode, engine: thEngine, trigger: thTrigger };
   }
+
+  /* On-demand channel health probe (GET {omniMeta.baseUrl}/health with
+   * X-ZPrism-Token header, mirroring 09-session.js). Never runs on a timer;
+   * called when the settings diagnostics sub-card expands or on manual re-probe.
+   * Result shape: { ok, state: 'ok'|'auth'|'unreachable'|'disabled', version,
+   * rtt, status, error, at }. Token is never returned or embedded in errors. */
+  function thNotifyDiag() {
+    if (zpStale()) return;
+    if (typeof spSyncThoughtDiag === 'function') {
+      var card = document.getElementById('zprism-settings-card');
+      if (card && card.isConnected) spSyncThoughtDiag(card);
+    }
+  }
+
+  function thProbe() {
+    var seq = ++thProbeSeq;
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) {
+      var offRes = {
+        ok: false, state: 'disabled', version: null,
+        rtt: null, status: null, error: 'gateway-disabled', at: Date.now()
+      };
+      thProbePending = false;
+      thProbeLast = offRes;
+      thNotifyDiag();
+      return Promise.resolve(Object.assign({}, offRes));
+    }
+    var tok = m.token;
+    var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    thProbePending = true;
+    thNotifyDiag();
+    var finish = function (res) {
+      if (!zpStale() && seq === thProbeSeq) {
+        thProbePending = false;
+        thProbeLast = res;
+        thNotifyDiag();
+      }
+      return Object.assign({}, res);
+    };
+    var elapsed = function () {
+      var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      return Math.max(0, Math.round(now - t0));
+    };
+    try {
+      return fetch(m.baseUrl + '/health', {
+        headers: { 'X-ZPrism-Token': tok },
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(3000) : undefined,
+      }).then(function (r) {
+        var rtt = elapsed();
+        if (r.status === 401 || r.status === 403) {
+          return finish({
+            ok: false, state: 'auth', version: null,
+            rtt: rtt, status: r.status, error: 'HTTP ' + r.status, at: Date.now()
+          });
+        }
+        if (!r.ok) {
+          return finish({
+            ok: false, state: 'unreachable', version: null,
+            rtt: rtt, status: r.status, error: 'HTTP ' + r.status, at: Date.now()
+          });
+        }
+        return r.json().then(function (j) {
+          if (j && j.ok) {
+            return finish({
+              ok: true, state: 'ok',
+              version: j.version != null ? String(j.version) : '',
+              rtt: rtt, status: r.status, error: '', at: Date.now()
+            });
+          }
+          return finish({
+            ok: false, state: 'unreachable', version: null,
+            rtt: rtt, status: r.status,
+            error: thSanitizeErr(j && j.error || 'bad-health', tok), at: Date.now()
+          });
+        }, function (je) {
+          return finish({
+            ok: false, state: 'unreachable', version: null,
+            rtt: rtt, status: r.status, error: thSanitizeErr(je, tok), at: Date.now()
+          });
+        });
+      }).catch(function (e) {
+        return finish({
+          ok: false, state: 'unreachable', version: null,
+          rtt: elapsed(), status: null, error: thSanitizeErr(e, tok), at: Date.now()
+        });
+      });
+    } catch (e) {
+      return Promise.resolve(finish({
+        ok: false, state: 'unreachable', version: null,
+        rtt: elapsed(), status: null, error: thSanitizeErr(e, tok), at: Date.now()
+      }));
+    }
+  }
+
+  function thProbeState() {
+    return {
+      pending: thProbePending,
+      result: thProbeLast ? Object.assign({}, thProbeLast) : null
+    };
+  }
+
 
   /* ---- model selector peak/off-peak rate badges (v0.10.1 / v0.16+) ----- */
   /* Pure local time calculation (zero network requests). Injects compact
@@ -8736,12 +9156,12 @@ var zpBootMain = function () {
       gl.uniform1f(u.rad, beamRect.radius);
       if (u.exp) gl.uniform1f(u.exp, beamRect.exp || 2);
       gl.uniform1f(u.time, beamClock);
-      gl.uniform1f(u.alpha, beamFade * fx.alpha);
+      gl.uniform1f(u.alpha, beamFade * fx.alpha * zpAuraBeamScale());
       gl.uniform3fv(u.color, beamRgb);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       beamEl.style.opacity = '1';
     } else {
-      beamEl.style.opacity = (beamFade * fx.alpha).toFixed(3);
+      beamEl.style.opacity = (beamFade * fx.alpha * zpAuraBeamScale()).toFixed(3);
     }
     beamDraws++;
   }
@@ -8847,6 +9267,7 @@ var zpBootMain = function () {
       throttledUnfocused: Boolean(typeof document.hasFocus === 'function' && !document.hasFocus() && !document.hidden),
       backend: (beamGl && !beamGl.lost) ? 'webgl2' : 'svg',
       draws: beamDraws,
+      beamAlphaScale: zpAuraBeamScale(), // C-case aura budget: ×0.66 while the under-glow is on
       color: beamRgb.slice(),
       colorVar: beamCssExpr,
       rect: beamRect
@@ -8857,6 +9278,7 @@ var zpBootMain = function () {
     zpBeamRefresh = function () {
       if (beamMode !== 'off') beamSampleColor();
       if (beamActive || beamFade > 0) beamSync(false);
+      if (typeof auraSync === 'function') auraSync(false); // aura shares this color source
     };
     if (typeof ResizeObserver === 'function') {
       beamRo = zpAddObserver(new ResizeObserver(function () {
@@ -9472,6 +9894,178 @@ var zpBootMain = function () {
       rimResolveTarget(true);
     }
   }
+  /* ---- ComposerAura (persistent static composer under-glow, C 同源分层) --
+   * A pure-CSS static glow layer anchored to the composer card, always lit
+   * while the switch is on (no rAF, no WebGL — motion level intentionally
+   * does not gate it; only fx intensity 0 kills it). It shares the 17-beam
+   * color pipeline (beamSampleColor → beamRgb / beamCssExpr) and splits the
+   * alpha budget with the animated beam exactly as decided in the C case of
+   * poc/aura-preview: aura ON → beam alpha ×0.66, aura ×0.42 × ambient;
+   * aura OFF → beam ×1.0, aura 0. The gradient body peak (AURA_BODY_PEAK
+   * ≈0.30, mirroring the beam halo order of magnitude) is painted at runtime
+   * from beamRgb as 8-digit hex strings (zero source-level color literals),
+   * so a theme or quota-threshold flip re-tints the layer via the beam
+   * refresh hook. DOM contract: #zprism-aura-style + #zprism-aura (both in
+   * zpSweepStale/UNMOUNT_SNIPPET) and html[data-zp-aura] (symmetric attr
+   * sweep), hidden on covered host routes by the 19d view-gate rule. */
+  var AURA_PAD_X = 40;      // horizontal bleed beyond the composer card, px
+  var AURA_PAD_BOTTOM = 30; // glow extends this far below the card, px
+  var AURA_ALPHA = 0.42;    // aura layer multiplier from the C-case budget
+  var AURA_BEAM_DIM = 0.66; // beam alpha multiplier while the aura is on
+  var AURA_BODY_PEAK = 0.30; // gradient body peak alpha (pre-multiplier)
+  var auraEl = null;
+  var auraBand = null;
+  var auraRo = null;
+  var auraObsTarget = null;
+  var auraRect = null;
+
+  function zpAuraBeamScale() {
+    return auraMode === 'on' ? AURA_BEAM_DIM : 1;
+  }
+  function zpAuraAlphaScale() {
+    return auraMode === 'on' ? AURA_ALPHA * (ambientIntensity / 100) : 0;
+  }
+  function auraCss(rgb, a) {
+    var h2 = function (v) {
+      var n = Math.max(0, Math.min(255, Math.round(v * 255)));
+      return (n < 16 ? '0' : '') + n.toString(16);
+    };
+    return '#' + h2(rgb[0]) + h2(rgb[1]) + h2(rgb[2]) + h2(a);
+  }
+  function auraEnsureDom() {
+    if (!document.getElementById('zprism-aura-style')) {
+      var stEl = document.createElement('style');
+      stEl.id = 'zprism-aura-style';
+      stEl.textContent =
+        '#zprism-aura{position:fixed;z-index:2147483643;pointer-events:none;display:none;overflow:visible}' +
+        '[data-zp-layer="normal"] #zprism-aura{z-index:' + (ZP_LAYER_NORMAL_Z - 2) + '}' +
+        '#zprism-aura .zp-aura-band{position:absolute;inset:0;filter:blur(22px) saturate(1.15)}';
+      document.documentElement.appendChild(stEl);
+    }
+    var el = document.getElementById('zprism-aura');
+    if (el && auraEl === el) return el;
+    if (el) el.remove();
+    el = document.createElement('div');
+    el.id = 'zprism-aura';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<div class="zp-aura-band"></div>';
+    document.documentElement.appendChild(el);
+    auraEl = el;
+    auraBand = el.querySelector('.zp-aura-band');
+    return el;
+  }
+  function auraPaint() {
+    if (!auraBand) return;
+    var c = beamRgb;
+    var hi = [0.34 + 0.66 * c[0], 0.34 + 0.66 * c[1], 0.34 + 0.66 * c[2]];
+    auraBand.style.background =
+      'radial-gradient(52% 96% at 50% 110%,' + auraCss(c, AURA_BODY_PEAK) + ' 0%,' + auraCss(c, 0) + ' 68%),' +
+      'radial-gradient(34% 72% at 24% 116%,' + auraCss(hi, 0.18) + ' 0%,' + auraCss(hi, 0) + ' 70%),' +
+      'radial-gradient(34% 72% at 78% 116%,' + auraCss(c, 0.15) + ' 0%,' + auraCss(c, 0) + ' 72%)';
+  }
+  function auraSyncObserver(target) {
+    if (!auraRo) return;
+    if (auraObsTarget !== target) {
+      if (auraObsTarget) { try { auraRo.unobserve(auraObsTarget); } catch (e) {} }
+      if (target) { try { auraRo.observe(target); } catch (e) {} }
+      auraObsTarget = target;
+    }
+  }
+  function auraPlace() {
+    var target = zpComposerCardTarget();
+    auraSyncObserver(target);
+    if (!target || !target.isConnected) { auraRect = null; return null; }
+    var r = target.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) { auraRect = null; return null; }
+    var w = Math.round(r.width + AURA_PAD_X * 2);
+    var h = Math.round(Math.max(190, Math.min(window.innerHeight * 0.30, 280)));
+    var left = Math.round(r.left - AURA_PAD_X);
+    var top = Math.round(r.bottom + AURA_PAD_BOTTOM - h);
+    auraRect = { left: left, top: top, width: w, height: h };
+    if (auraEl) {
+      auraEl.style.left = left + 'px';
+      auraEl.style.top = top + 'px';
+      auraEl.style.width = w + 'px';
+      auraEl.style.height = h + 'px';
+    }
+    return auraRect;
+  }
+  function auraPark() {
+    auraRect = null;
+    if (auraEl) auraEl.style.display = 'none';
+    try {
+      if (document.documentElement.getAttribute('data-zp-aura') === 'on') {
+        document.documentElement.removeAttribute('data-zp-aura');
+      }
+    } catch (e) {}
+  }
+  /* one sync = re-read the shared color pipeline, repaint, re-place, light
+   * the root attr. Called from the setter, the P2 refresh fan-out, the beam
+   * refresh hook (theme/quota/custom.css re-tints), layout listeners and
+   * boot — never from a timer (the layer is static between those events). */
+  function auraSync(force) {
+    if (zpStale()) return;
+    if (auraMode !== 'on' || ambientIntensity <= 0) { auraPark(); return; }
+    if (!zpComposerCardTarget()) { auraPark(); return; }
+    beamSampleColor(); // shared color source: refresh beamRgb / beamCssExpr
+    auraEnsureDom();
+    auraPaint();
+    auraPlace();
+    if (!auraRect) { auraPark(); return; }
+    if (auraEl) {
+      if (auraEl.style.display !== 'block') auraEl.style.display = 'block';
+      auraEl.style.opacity = zpAuraAlphaScale().toFixed(3);
+    }
+    try { document.documentElement.setAttribute('data-zp-aura', 'on'); } catch (e) {}
+  }
+  function setAuraMode(mode) {
+    var next = normAuraMode(mode);
+    if (!next) return auraMode;
+    auraMode = next;
+    try { localStorage.setItem(LS_AURA_KEY, auraMode); } catch (e) {}
+    if (typeof spSync === 'function') spSync(); // settings-page card follows
+    auraSync(true);
+    return auraMode;
+  }
+  function auraDiagnostics() {
+    var fx = zpFxScale();
+    return {
+      mode: auraMode,
+      running: Boolean(auraEl && auraEl.isConnected && auraEl.style.display === 'block'),
+      covered: zpViewCovered(),
+      motion: fx.motion,
+      ambient: fx.ambient,
+      alphaScale: +zpAuraAlphaScale().toFixed(3),
+      auraPeakAlpha: +(zpAuraAlphaScale() * AURA_BODY_PEAK).toFixed(3),
+      beamAlphaScale: zpAuraBeamScale(),
+      colorVar: beamCssExpr,
+      color: beamRgb.slice(),
+      rect: auraRect
+    };
+  }
+  function auraBuild() {
+    if (typeof ResizeObserver === 'function') {
+      auraRo = zpAddObserver(new ResizeObserver(function () {
+        if (!zpStale() && auraMode === 'on' && ambientIntensity > 0) auraSync(false);
+      }));
+    }
+    zpAddListener(window, 'resize', function () {
+      if (auraMode === 'on' && ambientIntensity > 0) auraSync(false);
+    });
+    zpAddListener(document, 'visibilitychange', function () {
+      if (!document.hidden) auraSync(false);
+    });
+    zpAddDisposer(function () {
+      auraObsTarget = null;
+      auraRo = null;
+      auraBand = null;
+      if (auraEl) { auraEl.remove(); auraEl = null; }
+      var stEl = document.getElementById('zprism-aura-style');
+      if (stEl) stEl.remove();
+      try { document.documentElement.removeAttribute('data-zp-aura'); } catch (e) {}
+    });
+    auraSync(false);
+  }
   function workSync() {
     if (zpStale()) return false;
     draftBindInputObserver();
@@ -9771,12 +10365,13 @@ var zpBootMain = function () {
     thought: {
       get: function () {
         return {
-          mode: thMode, engine: thEngine, active: thActive, skipped: thSkip,
+          mode: thMode, engine: thEngine, trigger: thTrigger, expanded: thExpanded,
+          active: thActive, skipped: thSkip,
           buffered: thBuf.length, lines: thLines.length, queued: thQueue.length,
           busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl)
         };
       },
-      /* set({mode, engine}) with validation; cycle() walks the display modes */
+      /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {
           if (patch.mode === 'off' || patch.mode === 'bilingual' || patch.mode === 'immersive') thMode = patch.mode;
@@ -9784,6 +10379,7 @@ var zpBootMain = function () {
         if (patch && patch.engine != null) {
           if (patch.engine === 'mt' || patch.engine === 'glm') thEngine = patch.engine;
         }
+        if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
         if (thMode === 'off') thHide();
         return thSettingsApiGet();
@@ -9791,8 +10387,17 @@ var zpBootMain = function () {
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },
       setEngine: function (e) { return this.set({ engine: e }); },
       stats: function () {
-        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, lastError: thLastError, lines: thLines };
+        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines };
       },
+      /* test-only force trigger of the expand-mode on-demand translation
+       * (production UI relies on the tick's container presence check) */
+      flushExpand: function () {
+        if (thTrigger !== 'expand') return 'not-expand';
+        thExpandTrigger();
+        return 'ok';
+      },
+      probe: function () { return thProbe(); },
+      probeState: function () { return thProbeState(); },
       scan: function () { thoughtTick(); return this.get(); }
     },
     setCustomCss: function (p) { return setCustomCss(p); },
@@ -9829,6 +10434,15 @@ var zpBootMain = function () {
       set: function (m) { return setRimMode(m); },
       state: function () { return rimDiagnostics(); },
       refresh: function () { rimSync(true); return rimDiagnostics(); }
+    },
+    aura: {
+      /* persistent static composer under-glow (C 同源分层): get/set the
+       * on/off pref, state() = auraDiagnostics() (running/alpha budget
+       * coefficients), refresh() re-syncs the static layer in place */
+      get: function () { return auraMode; },
+      set: function (m) { return setAuraMode(m); },
+      state: function () { return auraDiagnostics(); },
+      refresh: function () { auraSync(true); return auraDiagnostics(); }
     },
     view: {
       /* host view gate (19d): covered() = full-page settings/automations route
@@ -9919,6 +10533,19 @@ var zpBootMain = function () {
       },
       resetPrefs: function () {
         return typeof spResetSettings === 'function' ? spResetSettings() : { ok: false, error: 'missing' };
+      },
+      /* P3 font override axes (19e): fonts() = live state read;
+       * fontDiagnostics() = per-axis mode/len + injected-style presence;
+       * setFont(axis, mode[, stack]) flips a mode or commits a new stack
+       * (illegal stack → 'invalid', axis falls back to host) */
+      fonts: function () {
+        return typeof zpFontApiState === 'function' ? zpFontApiState() : null;
+      },
+      fontDiagnostics: function () {
+        return typeof zpFontDiagnostics === 'function' ? zpFontDiagnostics() : null;
+      },
+      setFont: function (axis, m, v) {
+        return typeof zpFontApiSet === 'function' ? zpFontApiSet(axis, m, v) : 'missing';
       }
     }
   };
@@ -9950,6 +10577,8 @@ var zpBootMain = function () {
   var SET_TICK_MS = 1000; // placement poll; 700/900ms periods are forbidden by persist-orphan F1
   var setCardNavSel = '[data-testid="settings-section-nav-appearance"]';
   var setCardPageSel = '[data-testid="settings-page"]';
+  var spDiagOpen = false;   // thought diagnostics sub-card fold state (default folded)
+  var spDiagProbed = false; // auto-probe once on first expand per card mount
 
   function spMouseClick(el) {
     if (!el || !el.getBoundingClientRect) return false;
@@ -10084,10 +10713,71 @@ var zpBootMain = function () {
       '#zprism-settings-card .zp-sc-about code{font-size:11px;color:var(--color-foreground,#e5e5e5)}' +
       '#zprism-settings-card .zp-sc-link{color:var(--color-brand,#2dd4bf);cursor:pointer;' +
       'border-bottom:1px dashed color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag{border-top:1px solid var(--color-border,#27272a)}' +
+      '#zprism-settings-card .zp-sc-diag-head{appearance:none;-webkit-appearance:none;width:100%;box-sizing:border-box;' +
+      'display:flex;align-items:center;gap:8px;padding:10px 14px;border:none;background:transparent;color:inherit;' +
+      'font:inherit;text-align:left;cursor:pointer}' +
+      '#zprism-settings-card .zp-sc-diag-head:hover{background:var(--color-surface-hover,rgba(255,255,255,.06))}' +
+      '#zprism-settings-card .zp-sc-diag-title{font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-badge{margin-left:auto;font:11px/1.4 ui-monospace,Menlo,monospace;' +
+      'padding:1px 8px;border-radius:999px;border:1px solid var(--color-border,#27272a);' +
+      'color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-diag-badge.zp-sc-diag-ok{color:var(--color-brand,#2dd4bf);' +
+      'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent);' +
+      'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-badge.zp-sc-diag-err{color:var(--color-destructive,#ef4444);' +
+      'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 45%,transparent);' +
+      'background:color-mix(in srgb,var(--color-destructive,#ef4444) 12%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-chev{width:12px;height:12px;position:relative;flex:none;transition:transform .16s ease;' +
+      'transform:rotate(-90deg)}' +
+      '#zprism-settings-card .zp-sc-diag-chev::after{content:"";position:absolute;left:2px;top:3px;width:6px;height:6px;' +
+      'border-right:1.6px solid var(--color-foreground-subtle,#a1a1aa);border-bottom:1.6px solid var(--color-foreground-subtle,#a1a1aa);' +
+      'transform:rotate(45deg)}' +
+      '#zprism-settings-card .zp-sc-diag.zp-sc-diag-open .zp-sc-diag-chev{transform:rotate(0deg)}' +
+      '#zprism-settings-card .zp-sc-diag-body{padding:2px 14px 12px;display:grid;gap:10px}' +
+      '#zprism-settings-card .zp-sc-diag-body[hidden]{display:none}' +
+      '#zprism-settings-card .zp-sc-diag-health{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' +
+      'padding:8px 10px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 55%,transparent)}' +
+      '#zprism-settings-card .zp-sc-diag-status{font-size:12px;color:var(--color-foreground-subtle,#a1a1aa);min-width:0;word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-status.zp-sc-diag-ok{color:var(--color-brand,#2dd4bf);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-status.zp-sc-diag-err{color:var(--color-destructive,#ef4444);font-weight:500}' +
+      '#zprism-settings-card .zp-sc-diag-btn:disabled{opacity:.5;cursor:default}' +
+      '#zprism-settings-card .zp-sc-diag-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-stat{padding:6px 9px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 40%,transparent);display:flex;align-items:baseline;justify-content:space-between;gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-sl{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);white-space:nowrap}' +
+      '#zprism-settings-card .zp-sc-diag-sv{font:12px/1.3 ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;' +
+      'color:var(--color-foreground,#e5e5e5);font-weight:600}' +
+      '#zprism-settings-card .zp-sc-diag-errbox{padding:7px 10px;border-radius:8px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 35%,transparent);font-size:11px;display:grid;gap:2px}' +
+      '#zprism-settings-card .zp-sc-diag-subt{font-size:11px;font-weight:600;color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-diag-errtxt{font:11px/1.45 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa);word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-errtxt.zp-sc-diag-haserr{color:var(--color-destructive,#ef4444)}' +
+      '#zprism-settings-card .zp-sc-diag-lines{display:grid;gap:5px}' +
+      '#zprism-settings-card .zp-sc-diag-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px}' +
+      '#zprism-settings-card .zp-sc-diag-lcnt{font:11px/1.3 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa)}' +
+      '#zprism-settings-card .zp-sc-diag-llist{display:grid;gap:4px;max-height:160px;overflow-y:auto}' +
+      '#zprism-settings-card .zp-sc-diag-empty{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);padding:4px 0}' +
+      '#zprism-settings-card .zp-sc-diag-line{padding:6px 8px;border-radius:7px;border:1px solid var(--color-border,#27272a);' +
+      'background:color-mix(in srgb,var(--color-input,#1f1f23) 35%,transparent);display:grid;gap:2px;font-size:11px;line-height:1.45}' +
+      '#zprism-settings-card .zp-sc-diag-src{color:var(--color-foreground-subtle,#a1a1aa);word-break:break-word}' +
+      '#zprism-settings-card .zp-sc-diag-dst{color:var(--color-foreground,#e5e5e5);word-break:break-word}' +
       '#zprism-settings-card.zp-sc-flash{animation:zp-sc-flash .9s ease-out 2}' +
       '@keyframes zp-sc-flash{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent)}' +
       '70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}' +
+      '#zprism-settings-card .zp-sc-fontctl{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0}' +
+      '#zprism-settings-card .zp-sc-fontctl .zp-sc-dual::before{transform:none}' +
+      '#zprism-settings-card .zp-sc-fontctl[data-active="1"] .zp-sc-dual::before{transform:translateX(100%)}' +
+      '#zprism-settings-card .zp-sc-fontin{box-sizing:border-box;width:260px;max-width:100%;height:30px;padding:0 9px;' +
+      'border-radius:8px;border:1px solid var(--color-input-border,#3f3f46);background:var(--color-input,#1f1f23);' +
+      'color:var(--color-foreground,#e5e5e5);font:12px/1.3 ui-monospace,Menlo,monospace;outline:none}' +
+      '#zprism-settings-card .zp-sc-fontin:focus{border-color:var(--color-input-border-focused,var(--color-brand,#2dd4bf))}' +
+      '#zprism-settings-card .zp-sc-fontin.zp-sc-font-bad{border-color:var(--color-destructive,#ef4444)}' +
+      '#zprism-settings-card .zp-sc-fontin[hidden]{display:none}' +
       '@media (max-width:860px){#zprism-settings-card .zp-sc-row{grid-template-columns:1fr}' +
+      '#zprism-settings-card .zp-sc-diag-grid{grid-template-columns:repeat(2,minmax(0,1fr))}' +
+      '#zprism-settings-card .zp-sc-fontctl{align-items:stretch}' +
       '#zprism-settings-card .zp-sc-selwrap,#zprism-settings-card .zp-sc-sw,#zprism-settings-card .zp-sc-seg,' +
       '#zprism-settings-card .zp-sc-dual,#zprism-settings-card .zp-sc-steps{justify-self:start}}';
     document.documentElement.appendChild(st);
@@ -10118,6 +10808,9 @@ var zpBootMain = function () {
       return h + '</select></span>';
     }
     var cls = r.kind === 'dual' ? 'zp-sc-dual' : 'zp-sc-seg';
+    if (r.kind === 'dual' && r.font && typeof zpFontControlHtml === 'function') {
+      return zpFontControlHtml(r); // dual+font composite: toggle + inline stack input (19e)
+    }
     var opts2 = r.opts(), cur2 = String(r.get()), idx = 0;
     var h2 = '<span class="' + cls + '" id="' + r.id + '" role="group" aria-label="' + labEsc +
       '" data-value="' + cur2 + '"';
@@ -10173,6 +10866,42 @@ var zpBootMain = function () {
       '</div>';
   }
 
+  function spThoughtDiagHtml() {
+    var stats = [
+      ['seg', 'thDiagStatSeg'],
+      ['req', 'thDiagStatReq'],
+      ['cacheHit', 'thDiagStatCache'],
+      ['fails', 'thDiagStatFails'],
+      ['chars', 'thDiagStatChars'],
+      ['skipped', 'thDiagStatSkip'],
+    ];
+    var cells = '';
+    for (var i = 0; i < stats.length; i++) {
+      cells += '<div class="zp-sc-diag-stat">' +
+        '<span class="zp-sc-diag-sl">' + wbEsc(uiT(stats[i][1])) + '</span>' +
+        '<span class="zp-sc-diag-sv" data-diag-stat="' + stats[i][0] + '">0</span></div>';
+    }
+    return '<div class="zp-sc-diag' + (spDiagOpen ? ' zp-sc-diag-open' : '') + '" data-diag="root">' +
+      '<button type="button" class="zp-sc-diag-head" data-diag="toggle" aria-expanded="' + (spDiagOpen ? 'true' : 'false') + '">' +
+      '<span class="zp-sc-diag-title">' + wbEsc(uiT('thDiagTitle')) + '</span>' +
+      '<span class="zp-sc-diag-badge" data-diag="badge">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
+      '<span class="zp-sc-diag-chev" aria-hidden="true"></span></button>' +
+      '<div class="zp-sc-diag-body" data-diag="body"' + (spDiagOpen ? '' : ' hidden') + '>' +
+      '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-status" data-diag="status" data-state="idle" role="status">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
+      '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="reprobe">' + wbEsc(uiT('thDiagReprobe')) + '</button>' +
+      '</div>' +
+      '<div class="zp-sc-diag-grid" data-diag="stats">' + cells + '</div>' +
+      '<div class="zp-sc-diag-errbox">' +
+      '<div class="zp-sc-diag-subt">' + wbEsc(uiT('thDiagLastErr')) + '</div>' +
+      '<div class="zp-sc-diag-errtxt" data-diag="lastError">' + wbEsc(uiT('thDiagNone')) + '</div></div>' +
+      '<div class="zp-sc-diag-lines" data-diag="lines">' +
+      '<div class="zp-sc-diag-lhead"><span class="zp-sc-diag-subt">' + wbEsc(uiT('thDiagLines')) + '</span>' +
+      '<span class="zp-sc-diag-lcnt" data-diag="linesCount">0/8</span></div>' +
+      '<div class="zp-sc-diag-llist" data-diag="linesList"><div class="zp-sc-diag-empty">' + wbEsc(uiT('thDiagNoLines')) + '</div></div>' +
+      '</div></div></div>';
+  }
+
   function spGroupsHtml() {
     var out = '';
     for (var g in SP_GROUPS) {
@@ -10184,6 +10913,7 @@ var zpBootMain = function () {
         for (var i = 0; i < SP_ROWS.length; i++) {
           if (SP_ROWS[i].tab === g) out += spRowHtml(SP_ROWS[i]);
         }
+        if (g === 'thought') out += spThoughtDiagHtml();
       }
       out += '</section>';
     }
@@ -10282,6 +11012,7 @@ var zpBootMain = function () {
       for (var q = 0; q < opts.length; q++) if (String(opts[q].v) === cur) idx = q;
       c.setAttribute('data-active', String(idx));
     }
+    if (r.font && typeof zpFontSyncRow === 'function') zpFontSyncRow(r, c); // input visibility + error hint (19e)
   }
 
   function spSyncLightWarn(card) {
@@ -10306,6 +11037,154 @@ var zpBootMain = function () {
     }
   }
 
+  /* ---- thought channel diagnostics sub-card ----------------------------- */
+
+  function spDiagProbeText(ps) {
+    if (ps.pending) {
+      return { state: 'probing', cls: '', badge: uiT('thDiagProbing'), text: uiT('thDiagProbing') };
+    }
+    var r = ps.result;
+    if (!r) {
+      return { state: 'idle', cls: '', badge: uiT('thDiagIdle'), text: uiT('thDiagIdle') };
+    }
+    if (r.state === 'ok') {
+      var rtt = r.rtt != null ? r.rtt + 'ms' : '';
+      var ver = r.version ? 'v' + r.version : '';
+      var parts = [uiT('thDiagOk')];
+      if (ver) parts.push(ver);
+      if (rtt) parts.push(rtt);
+      return {
+        state: 'ok',
+        cls: 'zp-sc-diag-ok',
+        badge: uiT('thDiagBadgeOk') + (rtt ? ' · ' + rtt : ''),
+        text: parts.join(' · ')
+      };
+    }
+    if (r.state === 'auth') {
+      return {
+        state: 'auth',
+        cls: 'zp-sc-diag-err',
+        badge: uiT('thDiagBadgeAuth'),
+        text: uiT('thDiagAuth')
+      };
+    }
+    if (r.state === 'disabled') {
+      return {
+        state: 'disabled',
+        cls: '',
+        badge: uiT('thDiagBadgeOff'),
+        text: uiT('thDiagDisabled')
+      };
+    }
+    var errDetail = r.error ? (uiLang === 'zh' ? '（' + r.error + '）' : ' (' + r.error + ')') : '';
+    return {
+      state: 'unreachable',
+      cls: 'zp-sc-diag-err',
+      badge: uiT('thDiagBadgeUnreach'),
+      text: uiT('thDiagUnreach') + errDetail
+    };
+  }
+
+  function spSyncThoughtDiag(card) {
+    if (!card || !card.isConnected) return;
+    var root = card.querySelector('[data-diag="root"]');
+    if (!root) return;
+    root.classList.toggle('zp-sc-diag-open', spDiagOpen);
+    var toggle = root.querySelector('[data-diag="toggle"]');
+    if (toggle) toggle.setAttribute('aria-expanded', spDiagOpen ? 'true' : 'false');
+    var body = root.querySelector('[data-diag="body"]');
+    if (body) body.hidden = !spDiagOpen;
+
+    var ps = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.probeState === 'function')
+      ? __zpApi.thought.probeState()
+      : { pending: false, result: null };
+    var pView = spDiagProbeText(ps);
+    var badge = root.querySelector('[data-diag="badge"]');
+    if (badge) {
+      if (badge.textContent !== pView.badge) badge.textContent = pView.badge;
+      badge.classList.toggle('zp-sc-diag-ok', pView.cls === 'zp-sc-diag-ok');
+      badge.classList.toggle('zp-sc-diag-err', pView.cls === 'zp-sc-diag-err');
+    }
+    if (!spDiagOpen) return; // zero stats DOM churn while folded
+
+    var status = root.querySelector('[data-diag="status"]');
+    if (status) {
+      if (status.textContent !== pView.text) status.textContent = pView.text;
+      if (status.getAttribute('data-state') !== pView.state) status.setAttribute('data-state', pView.state);
+      status.classList.toggle('zp-sc-diag-ok', pView.cls === 'zp-sc-diag-ok');
+      status.classList.toggle('zp-sc-diag-err', pView.cls === 'zp-sc-diag-err');
+    }
+    var btn = root.querySelector('[data-diag="reprobe"]');
+    if (btn) btn.disabled = !!ps.pending;
+
+    var st = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.stats === 'function')
+      ? __zpApi.thought.stats()
+      : null;
+    if (!st) return;
+    var numKeys = ['seg', 'req', 'cacheHit', 'fails', 'chars', 'skipped'];
+    for (var i = 0; i < numKeys.length; i++) {
+      var k = numKeys[i];
+      var sv = root.querySelector('[data-diag-stat="' + k + '"]');
+      if (!sv) continue;
+      var valTxt = String(st[k] != null ? st[k] : 0);
+      if (sv.textContent !== valTxt) sv.textContent = valTxt;
+    }
+    var errEl = root.querySelector('[data-diag="lastError"]');
+    if (errEl) {
+      var hasErr = !!(st.lastError && String(st.lastError).length);
+      var errTxt = hasErr ? String(st.lastError).slice(0, 120) : uiT('thDiagNone');
+      if (errEl.textContent !== errTxt) errEl.textContent = errTxt;
+      errEl.classList.toggle('zp-sc-diag-haserr', hasErr);
+    }
+    var lines = Array.isArray(st.lines) ? st.lines.slice(-8) : [];
+    var cntEl = root.querySelector('[data-diag="linesCount"]');
+    var cntTxt = lines.length + '/8';
+    if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt;
+    var listEl = root.querySelector('[data-diag="linesList"]');
+    if (listEl) {
+      var sig = uiLang + '|' + lines.length;
+      for (var j = 0; j < lines.length; j++) {
+        sig += '|' + (lines[j] && lines[j].src || '') + '\u0001' + (lines[j] && lines[j].dst || '');
+      }
+      if (listEl._zpSig !== sig) {
+        listEl._zpSig = sig;
+        if (!lines.length) {
+          listEl.innerHTML = '<div class="zp-sc-diag-empty">' + wbEsc(uiT('thDiagNoLines')) + '</div>';
+        } else {
+          var lh = '';
+          for (var q = lines.length - 1; q >= 0; q--) {
+            var item = lines[q] || {};
+            lh += '<div class="zp-sc-diag-line">' +
+              '<div class="zp-sc-diag-src">' + wbEsc(String(item.src || '')) + '</div>' +
+              '<div class="zp-sc-diag-dst">' + wbEsc(String(item.dst || '')) + '</div></div>';
+          }
+          listEl.innerHTML = lh;
+        }
+      }
+    }
+  }
+
+  function spRunThoughtProbe() {
+    var card = document.getElementById('zprism-settings-card');
+    if (typeof __zpApi === 'undefined' || !__zpApi.thought || typeof __zpApi.thought.probe !== 'function') return;
+    __zpApi.thought.probe().then(function () {
+      if (zpStale()) return;
+      var c = document.getElementById('zprism-settings-card');
+      if (c && c.isConnected) spSyncThoughtDiag(c);
+    });
+    if (card && card.isConnected) spSyncThoughtDiag(card);
+  }
+
+  function spToggleThoughtDiag() {
+    spDiagOpen = !spDiagOpen;
+    var card = document.getElementById('zprism-settings-card');
+    if (card && card.isConnected) spSyncThoughtDiag(card);
+    if (spDiagOpen && !spDiagProbed) {
+      spDiagProbed = true;
+      spRunThoughtProbe();
+    }
+  }
+
   /* cheap sync: push current module state into the controls without a
    * repaint; skips writes when nothing drifted (settings page may coexist
    * with CDP API changes) */
@@ -10323,6 +11202,7 @@ var zpBootMain = function () {
     }
     spSyncLightWarn(card);
     if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
+    spSyncThoughtDiag(card);
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
@@ -10401,6 +11281,13 @@ var zpBootMain = function () {
     }
     var cfg = t.closest('[data-cfg]');
     if (cfg) { spCfgAction(cfg.getAttribute('data-cfg')); return; }
+    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"]');
+    if (diag) {
+      var da = diag.getAttribute('data-diag');
+      if (da === 'toggle') spToggleThoughtDiag();
+      else if (da === 'reprobe' && !diag.disabled) { spDiagProbed = true; spRunThoughtProbe(); }
+      return;
+    }
     var link = t.closest('.zp-sc-link');
     if (link) spOpenLink(link.getAttribute('data-link'));
   }
@@ -10415,6 +11302,19 @@ var zpBootMain = function () {
     }
     if (t.classList && t.classList.contains('zp-sc-sw')) {
       spApplyRowValue(spRowById(t.id), !!t.checked);
+      return;
+    }
+    /* font stack input (19e): change fires on blur-with-edit; focusout below
+     * covers blur-without-edit so both paths commit idempotently */
+    if (t.classList && t.classList.contains('zp-sc-fontin') && typeof zpFontInputCommit === 'function') {
+      zpFontInputCommit(t);
+    }
+  }
+
+  function spOnCardFontBlur(e) {
+    var t = e.target;
+    if (t && t.classList && t.classList.contains('zp-sc-fontin') && typeof zpFontInputCommit === 'function') {
+      zpFontInputCommit(t);
     }
   }
 
@@ -10450,6 +11350,7 @@ var zpBootMain = function () {
     card.addEventListener('click', spOnCardClick);
     card.addEventListener('change', spOnCardChange);
     card.addEventListener('keydown', spOnCardKeydown);
+    card.addEventListener('focusout', spOnCardFontBlur);
   }
 
   /* ---- config footnote: export / import / reset -------------------------- */
@@ -10520,6 +11421,8 @@ var zpBootMain = function () {
   function spUnmountCard() {
     var card = document.getElementById('zprism-settings-card');
     if (card) card.remove();
+    spDiagOpen = false;
+    spDiagProbed = false;
   }
 
   /* tick body: mount when the host shows Settings → Appearance, sync when
@@ -10694,6 +11597,16 @@ var zpBootMain = function () {
     { id: 'zp-sc-customcss', tab: 'appearance', kind: 'switch', lab: 'customCssLab', dsc: 'customCssTitle',
       get: function () { return spCfgGet('customCss') === 'on'; },
       apply: function (v) { spCfgApply('customCss', v ? 'on' : 'off'); } },
+    /* font override axes (P3, minimal two-axis; module 19e-fonts.js owns the
+     * state/style; kind 'dual' + font marks the dual+input composite control */
+    { id: 'zp-sc-font-body', tab: 'appearance', kind: 'dual', font: 'body', lab: 'fontBodyLab', dsc: 'fontBodyTitle',
+      opts: function () { return [{ v: 'host', t: uiT('fontHost') }, { v: 'custom', t: uiT('fontCustom') }]; },
+      get: function () { return zpFontReadState('body').m; },
+      apply: function (v) { zpFontSetMode('body', v); } },
+    { id: 'zp-sc-font-code', tab: 'appearance', kind: 'dual', font: 'code', lab: 'fontCodeLab', dsc: 'fontCodeTitle',
+      opts: function () { return [{ v: 'host', t: uiT('fontHost') }, { v: 'custom', t: uiT('fontCustom') }]; },
+      get: function () { return zpFontReadState('code').m; },
+      apply: function (v) { zpFontSetMode('code', v); } },
     /* fx */
     { id: 'zp-sc-motion', tab: 'fx', kind: 'seg', lab: 'motionLabel', dsc: 'motionTitle',
       opts: function () { return [{ v: 'off', t: uiT('motionOff') }, { v: 'subtle', t: uiT('motionSubtle') }, { v: 'full', t: uiT('motionFull') }]; },
@@ -10711,6 +11624,9 @@ var zpBootMain = function () {
       opts: function () { return [{ v: 'off', t: uiT('rimOff') }, { v: 'prism', t: uiT('rimPrism') }, { v: 'theme', t: uiT('rimTheme') }]; },
       get: function () { return rimMode; },
       apply: function (v) { if (typeof setRimMode === 'function') setRimMode(v); } },
+    { id: 'zp-sc-aura', tab: 'fx', kind: 'switch', lab: 'auraLabel', dsc: 'auraTitle',
+      get: function () { return auraMode === 'on'; },
+      apply: function (v) { if (typeof setAuraMode === 'function') setAuraMode(v ? 'on' : 'off'); } },
     { id: 'zp-sc-vial', tab: 'fx', kind: 'dual', lab: 'vialModeLabel', dsc: 'vialModeTip',
       opts: function () { return [{ v: 'vial', t: uiT('vialModeVial') }, { v: 'bar', t: uiT('vialModeBar') }]; },
       get: function () { return vialCardMode(); }, apply: function (v) { vialSetCardMode(v); } },
@@ -10762,6 +11678,15 @@ var zpBootMain = function () {
       opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
       get: function () { return thMode; },
       apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: v }); } },
+    /* subtitle trigger timing (P3, dual): stream = live while thinking
+     * streams (legacy behaviour); expand = buffer the raw text only, then
+     * translate once the host's thought block is expanded. Greyed out with
+     * the engine row while subtitles are off (same dependency). */
+    { id: 'zp-sc-trigger', tab: 'thought', kind: 'dual', lab: 'triggerLab', dsc: 'triggerTitle',
+      opts: function () { return [{ v: 'stream', t: uiT('trigStream') }, { v: 'expand', t: uiT('trigExpand') }]; },
+      get: function () { return thTrigger; },
+      apply: function (v) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ trigger: v }); },
+      dim: function () { return thMode === 'off'; } },
     { id: 'zp-sc-eng', tab: 'thought', kind: 'dual', lab: 'engLabel', dsc: 'engTitle',
       opts: function () { return [{ v: 'mt', t: uiT('engMt') }, { v: 'glm', t: uiT('engGlm') }]; },
       get: function () { return thEngine; },
@@ -10791,11 +11716,11 @@ var zpBootMain = function () {
    * ambient axes (full=100 / subtle=35 / off=0, mirroring upstream). */
   var SP_PRESETS = [
     { id: 'full', lab: 'presetFull',
-      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'full', 'zp-sc-ambient': '100', 'zp-sc-beam': 'theme', 'zp-sc-rim': 'prism', 'zp-sc-aura': true, 'zp-sc-vial': 'vial' } },
     { id: 'focus', lab: 'presetFocus',
-      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-vial': 'vial' } },
+      patch: { 'zp-sc-motion': 'subtle', 'zp-sc-ambient': '35', 'zp-sc-beam': 'off', 'zp-sc-rim': 'theme', 'zp-sc-aura': false, 'zp-sc-vial': 'vial' } },
     { id: 'silent', lab: 'presetSilent',
-      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-vial': 'bar' } },
+      patch: { 'zp-sc-motion': 'off', 'zp-sc-ambient': '0', 'zp-sc-beam': 'off', 'zp-sc-rim': 'off', 'zp-sc-aura': false, 'zp-sc-vial': 'bar' } },
   ];
 
   function spApplyPreset(pid) {
@@ -10811,15 +11736,21 @@ var zpBootMain = function () {
   }
 
   /* folded-head summary: 「theme · motion · fx」 (upstream shows the same
-   * three-segment digest; P2 added the motion axis). */
+   * three-segment digest; P2 added the motion axis). The fx segment folds in
+   * the under-glow state: 「beam+rim+aura」 while the aura is on, nothing
+   * appended while off; aura alone (beam/rim off) replaces 「silent」. */
   function spSummaryText() {
     var scope = activeScopeName();
     var themeT = scope === 'none' || !THEMES[scope] ? uiT('themeStock')
       : (uiLang === 'zh' && THEMES[scope].zhLabel ? THEMES[scope].zhLabel : THEMES[scope].label.toLowerCase());
     var motionT = motionLevel === 'off' ? uiT('motionOff')
       : (motionLevel === 'subtle' ? uiT('motionSubtle') : uiT('motionFull'));
-    var fx = beamMode !== 'off' && rimMode !== 'off' ? uiT('sumBeamRim')
-      : (beamMode !== 'off' ? uiT('sumBeam') : (rimMode !== 'off' ? uiT('sumRim') : uiT('sumSilent')));
+    var fx = null;
+    if (beamMode !== 'off' && rimMode !== 'off') fx = uiT('sumBeamRim');
+    else if (beamMode !== 'off') fx = uiT('sumBeam');
+    else if (rimMode !== 'off') fx = uiT('sumRim');
+    if (auraMode === 'on') fx = fx ? fx + uiT('sumAuraSuffix') : uiT('sumAura');
+    if (!fx) fx = uiT('sumSilent');
     return themeT + ' · ' + motionT + ' · ' + fx;
   }
 
@@ -11019,6 +11950,10 @@ var zpBootMain = function () {
       read: function () { return rimMode; },
       normalize: function (v) { return spOneOf(v, ['prism', 'theme', 'off'], 'prism'); },
       apply: function (n) { if (typeof setRimMode === 'function') setRimMode(n); } },
+    { key: '__zprism-aura', def: 'off',
+      read: function () { return auraMode; },
+      normalize: function (v) { return spOneOf(v, ['on', 'off'], 'off'); },
+      apply: function (n) { if (typeof setAuraMode === 'function') setAuraMode(n); } },
     { key: '__zprism-motion', def: 'full',
       read: function () { return motionLevel; },
       normalize: function (v) { return normMotionLevel(v) || 'full'; },
@@ -11056,10 +11991,25 @@ var zpBootMain = function () {
       read: function () { return thEngine; },
       normalize: function (v) { return spOneOf(v, ['mt', 'glm'], 'mt'); },
       apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ engine: n }); } },
+    { key: '__zprism-thought-trigger', def: 'stream',
+      read: function () { return thTrigger; },
+      normalize: function (v) { return spOneOf(v, ['stream', 'expand'], 'stream'); },
+      apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ trigger: n }); } },
     { key: '__zprism-omni-linktarget', def: 'panel',
       read: function () { return omniCfg.linkTarget; },
       normalize: function (v) { return spOneOf(v, ['panel', 'external'], 'panel'); },
       apply: function (n) { omniConfigure({ linkTarget: n }); } },
+    /* P3 font override axes: values are {"m":"host"|"custom","v":"<stack>"}
+     * objects; zpFontNormState (19e) folds any illegal shape back to the
+     * host default and zpFontApplyState lands it live + persists */
+    { key: '__zprism-font-body', def: { m: 'host', v: '' },
+      read: function () { return zpFontReadState('body'); },
+      normalize: function (v) { return zpFontNormState(v); },
+      apply: function (n) { zpFontApplyState('body', n); } },
+    { key: '__zprism-font-code', def: { m: 'host', v: '' },
+      read: function () { return zpFontReadState('code'); },
+      normalize: function (v) { return zpFontNormState(v); },
+      apply: function (n) { zpFontApplyState('code', n); } },
     /* P1 bridge keys: config.json through the outbox (daemon re-validates).
      * Import/reset batch them into ONE outbox patch so a single daemon
      * consumption applies the whole snapshot atomically. */
@@ -11207,6 +12157,7 @@ var zpBootMain = function () {
       'html[data-zp-view="cover"] #zprism-vial-pop,' +
       'html[data-zp-view="cover"] #zprism-beam,' +
       'html[data-zp-view="cover"] #zprism-rim,' +
+      'html[data-zp-view="cover"] #zprism-aura,' +
       'html[data-zp-view="cover"] #zprism-thought-sub,' +
       'html[data-zp-view="cover"] #zprism-subagent-card,' +
       'html[data-zp-view="cover"] #zprism-bgquota-card,' +
@@ -11258,6 +12209,217 @@ var zpBootMain = function () {
     zpAddInterval(viewGateSync, 1000, { pauseWhenHidden: true });
   }
 
+  /* ---- font override axes (settings center P3, minimal two-axis) ------- */
+  /* The host is a Tailwind v4 font-token system: @layer theme defines
+   * --font-sans / --font-mono, --default-font-family / --default-mono-
+   * font-family are var() references to them, and the base html/:host rule,
+   * the code/kbd/samp/pre rule and the .font-sans/.font-mono utilities all
+   * read those two variables. Overriding the two root variables therefore
+   * re-fonts the whole host UI. #zprism-font-style carries unlayered
+   * `html:root{--font-sans:...}` / `--font-mono:...` lines (written only for
+   * axes in custom mode with a legal stack) — unlayered rules beat the
+   * host's layered @layer theme definitions and their :root:lang(ja)/ko
+   * siblings regardless of specificity. Two hard boundaries by design:
+   * KaTeX (.katex*) keeps its hardcoded formula fonts, and PRISM's own
+   * floating chrome (HUD etc.) keeps its monospace (not synced).
+   *
+   * Per-axis storage: __zprism-font-body / __zprism-font-code hold
+   * {"m":"host"|"custom","v":"<stack>"}; host keeps v so flipping back to
+   * custom restores the last stack. Registered in SP_PREFS (19c) so export/
+   * import/reset cover both keys; illegal values fall back to the host
+   * state. zpFontSanitizeStack/zpFontNormState are pure functions, pinned
+   * by app/tools/fonts-test.mjs (style mirrors the config-bridge validator). */
+
+  var LS_FONT_BODY_KEY = '__zprism-font-body';
+  var LS_FONT_CODE_KEY = '__zprism-font-code';
+  var FONT_STACK_MAX = 160; // stack chars; longer is rejected, not truncated
+  var FONT_STACK_CHAR_RE = /^[A-Za-z0-9 \t,._\-' "()]+$/;
+  var FONT_STACK_BAD_RE = /[{};@\\]|url\s*\(/i;
+  var fontStates = { body: { m: 'host', v: '' }, code: { m: 'host', v: '' } };
+  var fontErrs = { body: false, code: false }; // inline invalid-input hint state
+
+  /* pure: legal stack → trimmed string; anything hostile/empty/oversize →
+   * null (caller folds it back to the host state). Allows letters/digits/
+   * spaces/tabs/, - _ . quotes/parens; rejects {}, ;, @, backslash and url(. */
+  function zpFontSanitizeStack(v) {
+    if (typeof v !== 'string') return null;
+    var s = v.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+    if (!s.length || s.length > FONT_STACK_MAX) return null;
+    if (FONT_STACK_BAD_RE.test(s)) return null;
+    if (!FONT_STACK_CHAR_RE.test(s)) return null;
+    return s;
+  }
+  /* pure: raw parsed LS/import payload → legal {m, v}; custom without a
+   * legal stack folds to host ("empty stack == host") */
+  function zpFontNormState(raw) {
+    var src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+    var m = src && src.m === 'custom' ? 'custom' : 'host';
+    var v = zpFontSanitizeStack(src ? src.v : null);
+    if (m === 'custom' && !v) m = 'host';
+    return { m: m, v: v || '' };
+  }
+  function zpFontLoadState(key) {
+    var out = { m: 'host', v: '' };
+    try {
+      var raw = localStorage.getItem(key);
+      if (raw) out = zpFontNormState(JSON.parse(raw));
+    } catch (e) {}
+    return out;
+  }
+  fontStates.body = zpFontLoadState(LS_FONT_BODY_KEY);
+  fontStates.code = zpFontLoadState(LS_FONT_CODE_KEY);
+
+  function zpFontReadState(axis) {
+    var s = fontStates[axis];
+    return s ? { m: s.m, v: s.v } : { m: 'host', v: '' };
+  }
+  function zpFontSaveState(axis) {
+    try {
+      localStorage.setItem(axis === 'body' ? LS_FONT_BODY_KEY : LS_FONT_CODE_KEY,
+        JSON.stringify(zpFontReadState(axis)));
+    } catch (e) {}
+  }
+  function zpFontApplyStyle() {
+    var el = document.getElementById('zprism-font-style');
+    var css = '';
+    var body = zpFontSanitizeStack(fontStates.body.v);
+    var code = zpFontSanitizeStack(fontStates.code.v);
+    if (fontStates.body.m === 'custom' && body) css += 'html:root{--font-sans:' + body + '}';
+    if (fontStates.code.m === 'custom' && code) css += 'html:root{--font-mono:' + code + '}';
+    if (!css) {
+      if (el) el.remove(); // host state on every axis → zero injected style
+      return false;
+    }
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'zprism-font-style';
+      (document.head || document.documentElement).appendChild(el);
+    }
+    if (el.textContent !== css) el.textContent = css;
+    return true;
+  }
+  function zpFontSetMode(axis, m) {
+    var s = fontStates[axis];
+    if (!s) return 'no-axis';
+    s.m = m === 'custom' ? 'custom' : 'host';
+    fontErrs[axis] = false;
+    zpFontSaveState(axis);
+    zpFontApplyStyle(); // custom with an empty/stale v writes nothing yet
+    if (typeof spSync === 'function') spSync();
+    return zpFontReadState(axis);
+  }
+  /* commit from the row input (change / blur). Legal → custom + live style;
+   * illegal → the axis falls back to the host state and the row shows the
+   * error hint (input stays visible until fixed or re-flipped). */
+  function zpFontCommitInput(axis, raw) {
+    var s = fontStates[axis];
+    if (!s) return 'no-axis';
+    var clean = zpFontSanitizeStack(typeof raw === 'string' ? raw : '');
+    if (!clean) {
+      fontErrs[axis] = true;
+      s.m = 'host';
+      zpFontSaveState(axis);
+      zpFontApplyStyle();
+      if (typeof spSync === 'function') spSync();
+      return 'invalid';
+    }
+    fontErrs[axis] = false;
+    s.v = clean;
+    s.m = 'custom';
+    zpFontSaveState(axis);
+    var applied = zpFontApplyStyle();
+    if (typeof spSync === 'function') spSync();
+    return applied ? 'applied' : 'custom';
+  }
+  /* SP_PREFS apply hook (import / reset): normalized payload lands directly */
+  function zpFontApplyState(axis, n) {
+    var s = fontStates[axis];
+    if (!s) return;
+    fontStates[axis] = zpFontNormState(n);
+    fontErrs[axis] = false;
+    zpFontSaveState(axis);
+    zpFontApplyStyle();
+  }
+  function zpFontInputCommit(el) { // delegated change/focusout target from 19b
+    var axis = el && el.getAttribute ? el.getAttribute('data-axis') : null;
+    if (axis !== 'body' && axis !== 'code') return 'no-axis';
+    return zpFontCommitInput(axis, el.value);
+  }
+  /* 19b spSyncRow hook for the dual+font rows: input visibility/value and
+   * the row description error hint (text mirrors spSyncCfg's err pattern) */
+  function zpFontSyncRow(r, c) {
+    var axis = r.font;
+    var s = fontStates[axis];
+    if (!s || !c) return;
+    var inp = c.querySelector('.zp-sc-fontin');
+    var show = s.m === 'custom' || fontErrs[axis];
+    if (inp) {
+      if (inp.hidden !== !show) inp.hidden = !show;
+      if (show && document.activeElement !== inp && inp.value !== s.v) inp.value = s.v;
+      inp.classList.toggle('zp-sc-font-bad', !!fontErrs[axis]);
+    }
+    var dsc = document.querySelector('[data-dsc="' + r.id + '"]');
+    if (dsc) {
+      var txt = fontErrs[axis] ? uiT('fontErrInvalid') : uiT(r.dsc);
+      if (dsc.textContent !== txt) dsc.textContent = txt;
+      dsc.classList.toggle('zp-sc-err', !!fontErrs[axis]);
+    }
+  }
+  /* 19b spControlHtml hook for kind 'dual' + font axis: two-segment toggle
+   * plus the inline stack input (shown in custom mode or on an error) */
+  function zpFontControlHtml(r) {
+    var axis = r.font;
+    var s = fontStates[axis];
+    var labEsc = wbEsc(uiT(r.lab));
+    var showInp = s.m === 'custom' || fontErrs[axis];
+    return '<span class="zp-sc-fontctl" id="' + r.id + '" data-value="' + s.m +
+      '" data-active="' + (s.m === 'custom' ? '1' : '0') + '">' +
+      '<span class="zp-sc-dual" role="group" aria-label="' + labEsc + '">' +
+      '<button type="button" data-v="host" aria-pressed="' + (s.m === 'host' ? 'true' : 'false') + '">' +
+      wbEsc(uiT('fontHost')) + '</button>' +
+      '<button type="button" data-v="custom" aria-pressed="' + (s.m === 'custom' ? 'true' : 'false') + '">' +
+      wbEsc(uiT('fontCustom')) + '</button>' +
+      '</span>' +
+      '<input type="text" class="zp-sc-fontin" data-axis="' + axis + '" spellcheck="false"' +
+      (showInp ? '' : ' hidden') +
+      ' aria-label="' + labEsc + '" placeholder="' + wbEsc(uiT('fontInputPh')) +
+      '" value="' + wbEsc(s.v) + '" /></span>';
+  }
+  function zpFontApiState() {
+    var el = document.getElementById('zprism-font-style');
+    return {
+      body: { mode: fontStates.body.m, value: fontStates.body.v },
+      code: { mode: fontStates.code.m, value: fontStates.code.v },
+      applied: Boolean(el && el.isConnected)
+    };
+  }
+  function zpFontDiagnostics() {
+    var el = document.getElementById('zprism-font-style');
+    var len = function (axis) {
+      return zpFontSanitizeStack(fontStates[axis].v) ? fontStates[axis].v.length : 0;
+    };
+    return {
+      body: { mode: fontStates.body.m, len: len('body') },
+      code: { mode: fontStates.code.m, len: len('code') },
+      applied: Boolean(el && el.isConnected),
+      styleLen: el ? el.textContent.length : 0
+    };
+  }
+  /* API setter (settings.setFont): optional stack first (validated), then mode */
+  function zpFontApiSet(axis, m, v) {
+    if (axis !== 'body' && axis !== 'code') return 'no-axis';
+    if (typeof v === 'string') {
+      var clean = zpFontSanitizeStack(v);
+      if (!clean) return 'invalid';
+      fontStates[axis].v = clean;
+      zpFontSaveState(axis);
+    }
+    return zpFontSetMode(axis, m === 'custom' ? 'custom' : 'host');
+  }
+  function fontsBuild() {
+    zpFontApplyStyle(); // idempotent: re-boot / re-mount / sweep recovery
+  }
+
   /* ---- mount --------------------------------------------------------- */
   /* One boot = guard → gen bump → API → DOM mount. Persist-scripts evaluate
    * at document start, before <body> exists — the wb/omni init observe
@@ -11294,7 +12456,9 @@ var zpBootMain = function () {
     workBuild();
     beamBuild();
     rimBuild();
+    auraBuild(); // persistent static composer under-glow (C-case alpha budget)
     settingsCardBuild(); // native settings page card (upstream-aligned)
+    fontsBuild(); // font override axes: restore #zprism-font-style (19e)
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
     applyMotionAxes(); // P2 motion/intensity axes: root attrs + --zp-ambient scale
     viewGateBuild(); // hide every overlay while a full-page host route covers the chat
