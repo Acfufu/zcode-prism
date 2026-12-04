@@ -193,9 +193,9 @@ try {
   const port = await until(() => {
     const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
     return m ? Number(m[1]) : null;
-  }, { label: 'headless chrome port' });
+  }, { ms: 20_000, label: 'headless chrome port' });
 
-  const bwsUrl = await getBrowserWsUrl(port);
+  const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 15_000, every: 120, label: 'browser WS url' });
   ok(Boolean(bwsUrl), 'getBrowserWsUrl returns browser WS');
 
   // Verify Browser-WS Target.setDiscoverTargets event routing via CdpClient
@@ -226,7 +226,9 @@ try {
   await childClient.connect();
 
   // Boot main payload in host page & install sandbox payload in OOPIF
+  await until(async () => (await hostClient.evalJson(`document.readyState !== 'loading' && Boolean(document.getElementById('root'))`)).value === true, { label: 'host page DOM ready' });
   const bootRes = await hostClient.evalJson(BOOT_SRC);
+  await until(async () => (await hostClient.evalJson(`Boolean(window.__zprism && window.__zprism.sandboxTheme)`)).value === true, { label: 'boot.js mounted in host' });
   ok(!bootRes.error, 'boot.js runs cleanly in host', bootRes.error);
 
   // Attach MutationObserver on host style to prove --zprism-sync wakes ZCode's native Gen-UI/Extension observer
