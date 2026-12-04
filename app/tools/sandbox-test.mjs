@@ -212,7 +212,13 @@ try {
     return hp && cf ? { hp, cf } : null;
   }, { label: 'host page and OOPIF target' });
 
-  ok(seenTargets.some((t) => t.type === 'iframe'), 'Target.setDiscoverTargets delivers OOPIF targetCreated event');
+  // Target.targetCreated arrives asynchronously over the browser WS and may trail
+  // the HTTP /json/list poll above by a few ticks under CI CPU contention.
+  const sawIframeEvent = await until(
+    () => seenTargets.some((t) => t.type === 'iframe'),
+    { ms: 3_000, every: 40, label: 'OOPIF Target.targetCreated event' },
+  ).catch(() => false);
+  ok(sawIframeEvent, 'Target.setDiscoverTargets delivers OOPIF targetCreated event', seenTargets.map((t) => t.type));
 
   const hostClient = new CdpClient(targets.hp.webSocketDebuggerUrl);
   const childClient = new CdpClient(targets.cf.webSocketDebuggerUrl);
