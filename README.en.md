@@ -16,7 +16,10 @@
   <a href="./README.md">简体中文</a> ·
   <a href="./README.en.md"><b>English</b></a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
-  <a href="./HANDOFF.md">Engineering Handoff</a> ·
+  <a href="./CONTRIBUTING.md">Contributing</a> ·
+  <a href="./SECURITY.md">Security</a> ·
+  <a href="./HANDOFF.md">Handoff</a> ·
+  <a href="https://github.com/Acfufu/zcode-prism/discussions">Discussions</a> ·
   <a href="https://github.com/Acfufu/zcode-prism/issues">Issues</a>
 </p>
 
@@ -292,6 +295,7 @@ Run `./app/uninstall.sh`. It unloads the LaunchAgent, deletes runtime state file
 - **Unofficial Project & Non-Affiliation**: `zcode-prism` is an independent, unofficial open-source project and is not affiliated with, authorized by, sponsored by, or endorsed by **ZCode**, **Zhipu AI**, **BigModel**, or **Z.ai**. All product names and trademarks remain the property of their respective owners and are cited solely for compatibility (see [`NOTICE`](./NOTICE)).
 - **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — Inspiration for the visual language and presentation format. Any upstream clone under `reference/` is strictly read-only study material; `app/` and `poc/` are independent clean-room implementations with zero copied code.
 - Built in **Zero-Dependency Node 24 ESM** with offline verification automated in [`app/tools/check.mjs`](./app/tools/check.mjs). Consult [`HANDOFF.md`](./HANDOFF.md) and [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md) for host-behavior notes and engineering logs.
+- **Contributing & Community**: See [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a PR and [`.github/SUPPORT.md`](./.github/SUPPORT.md) / [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) for Q&A or `custom.css` sharing. Participation is governed by [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md); report security issues privately via [`SECURITY.md`](./SECURITY.md).
 
 ## License & Citation
 

@@ -1,20 +1,27 @@
 name: 功能建议 (Feature Request)
-description: 提出新能力、交互优化或适配增强想法
+description: 提出新能力、交互优化或跨平台适配提案 / Propose a scoped feature, UX improvement, or cross-platform design
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        开放式想法或 `custom.css` 个性化皮肤建议发往 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions)；如果你打算提交大功能或 Linux/Windows 跨平台 PR，请先在此对齐设计方案（Please align non-trivial features or cross-platform designs here before opening a large PR）。
+
   - type: checkboxes
     id: precheck
     attributes:
-      label: 提交前确认
+      label: 提交前确认 / Pre-submission Checks
       options:
-        - label: 我已浏览过 CHANGELOG.md 与 HANDOFF.md 的「下一步」，确认非重复需求
+        - label: 我已浏览过 CHANGELOG.md 与 HANDOFF.md 的「下一步」，确认非重复需求 (Checked CHANGELOG.md and HANDOFF.md to avoid duplicates)
+          required: true
+        - label: 我已阅读 CONTRIBUTING.md 的范围与红线（零依赖、零磁盘篡改、只读数据面、净室原创）(Confirmed fit with zero-dep, zero-disk-patching, read-only, clean-room invariants)
           required: true
 
   - type: textarea
     id: problem
     attributes:
-      label: 痛点或使用场景
+      label: 痛点或使用场景 / Problem & Use Case
       description: 你在日常使用 ZCode 时遇到了什么不便，希望解决什么问题？
     validations:
       required: true
@@ -22,7 +29,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: 期望方案与产品克制说明
-      description: 简述期望交互或技术思路。本项目坚持零 npm 依赖、零宿主磁盘篡改（不碰 app.asar）、数据面只读与产品克制。
+      label: 期望方案与克制说明 / Proposed Solution & Restraint
+      description: 简述期望交互、技术思路与最小改动范围；如涉及跨平台或渲染层，请说明离线测试方案。
     validations:
       required: true

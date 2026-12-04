@@ -1,0 +1,256 @@
+name: PR Triage
+
+# SECURITY INVARIANT (mechanically locked by app/tools/static-ratchet-test.mjs):
+# This workflow runs on `pull_request_target` so first-time fork PRs can be
+# triaged and labeled automatically before full CI approval. Therefore:
+#   1. NEVER run actions/checkout or execute any code from the PR branch.
+#   2. NEVER interpolate untrusted PR title/body/ref via ${{ ... }} in shell.
+#   3. Read PR metadata and changed-file lists strictly via GitHub REST API.
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-triage-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  triage:
+    name: PR Template, AI Disclosure & Screenshot Triage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect PR metadata via API (no checkout)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) return;
+
+            const author = (pr.user && pr.user.login) || '';
+            const authorType = (pr.user && pr.user.type) || '';
+            // Skip automated dependency bots and Draft PRs until ready for review.
+            if (authorType === 'Bot' || author.endsWith('[bot]') || pr.draft) {
+              core.info(`Skipping triage for author=${author} type=${authorType} draft=${pr.draft}`);
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const pull_number = pr.number;
+            const rawBody = pr.body || '';
+            const strippedBody = rawBody.replace(/<!--[\s\S]*?-->/g, '');
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number,
+              per_page: 100,
+            });
+            const filenames = files.map((f) => f.filename);
+
+            // Helper: extract markdown section content by heading pattern.
+            function getSection(text, headingRe) {
+              const lines = text.split(/\r?\n/);
+              let inSec = false;
+              const out = [];
+              for (const line of lines) {
+                if (/^##\s+/.test(line)) {
+                  if (inSec) break;
+                  if (headingRe.test(line)) {
+                    inSec = true;
+                    continue;
+                  }
+                } else if (inSec) {
+                  out.push(line);
+                }
+              }
+              return out.join('\n').trim();
+            }
+
+            const issues = [];
+
+            // 1. Forbidden / clean-room / zero-dependency files check (early feedback before CI approval)
+            const forbiddenRules = [
+              { re: /^reference(?:\/|$)/, reason: 'clean-room boundary (`reference/`)' },
+              { re: /^app\/config\.json$/, reason: 'machine-local config (`app/config.json`)' },
+              { re: /^app\/evidence\/(?!v05-demo\.csv$)/, reason: 'local test evidence (`app/evidence/*`)' },
+              { re: /^poc\/evidence\//, reason: 'local test evidence (`poc/evidence/`)' },
+              { re: /^poc\/[^/]+\/shots\/.+\.png$/, reason: 'local prototype screenshot (`poc/*/shots/*.png`)' },
+              { re: /(?:^|\/)(?:\.env(?:\..+)?|.*\.log|.*\.sqlite(?:-.*)?|.*\.key|.*\.pem)$/, reason: 'sensitive local artifact (`.env`/`.log`/`.sqlite`/`.key`/`.pem`)' },
+              { re: /(?:^|\/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|node_modules\/)/, reason: 'zero-dependency invariant (`package.json` / lockfile / `node_modules`)' },
+            ];
+            const forbiddenHits = [];
+            for (const f of filenames) {
+              for (const rule of forbiddenRules) {
+                if (rule.re.test(f)) {
+                  forbiddenHits.push(`\`${f}\` (${rule.reason})`);
+                  break;
+                }
+              }
+            }
+            if (forbiddenHits.length > 0) {
+              issues.push(
+                `**检测到禁入文件 / Forbidden file(s) detected**：${forbiddenHits.slice(0, 6).join('、')} — 请移除后再提交（详见 \`CONTRIBUTING.md\`）。`
+              );
+            }
+
+            // 2. Direct hand-edit of mechanical build artifact boot.js without src/ edits
+            const touchedBoot = filenames.includes('app/payload/boot.js');
+            const touchedSrc = filenames.some((f) => f.startsWith('app/payload/src/'));
+            if (touchedBoot && !touchedSrc && !filenames.includes('app/payload/build.mjs')) {
+              issues.push(
+                `**严禁手改 \`app/payload/boot.js\` / Do not hand-edit \`boot.js\`**：请编辑 \`app/payload/src/\` 下的源模块后运行 \`node app/payload/build.mjs\` 重建。`
+              );
+            }
+
+            // 3. Summary check
+            const summarySec = getSection(strippedBody, /^##\s+(?:变更摘要|Summary)/i);
+            const nonChecklistBody = strippedBody.replace(/^\s*[-*]\s+\[[ xX]\].*$/gm, '').trim();
+            if ((summarySec ? summarySec.length : nonChecklistBody.length) < 12) {
+              issues.push(
+                `**缺少变更摘要 / Missing summary**：请在「变更摘要 / Summary」简述问题动机与用户可感知变化。`
+              );
+            }
+
+            // 4. AI Assistance Disclosure check (exact model & agent required when assisted)
+            const aiSec = getSection(strippedBody, /^##\s+(?:AI\s*辅助披露|AI Assistance)/i);
+            const extractField = (sec, re) => {
+              const m = sec.match(re);
+              return m ? m[1].trim() : '';
+            };
+            const usageVal = extractField(aiSec, /(?:使用情况\s*\/\s*Usage|Usage)\*{0,2}\s*[:：]\s*(.+)/i);
+            const modelVal = extractField(aiSec, /(?:具体模型\s*\/\s*Model|Model)\*{0,2}\s*[:：]\s*(.+)/i);
+            const agentVal = extractField(aiSec, /(?:Agent\s*\/\s*工具|Agent)\*{0,2}\s*[:：]\s*(.+)/i);
+            const isNoneLike = (v) => /^(?:none|no|n\/a|na|无|纯手写|手写|手动|manual|-|—)$/i.test(v.trim());
+
+            let isAiAssisted = false;
+            if (!aiSec || (!usageVal && !modelVal && !agentVal)) {
+              issues.push(
+                `**缺少 AI 辅助披露 / Missing AI disclosure**：请填写「AI 辅助披露」栏（纯手写请填 \`None\` / \`N/A\`；若使用 AI，请注明**具体模型型号**与 **Agent/工具名称**）。`
+              );
+            } else if (isNoneLike(usageVal) && (!modelVal || isNoneLike(modelVal)) && (!agentVal || isNoneLike(agentVal))) {
+              isAiAssisted = false;
+            } else {
+              isAiAssisted = true;
+              const missingParts = [];
+              if (!modelVal || isNoneLike(modelVal)) missingParts.push('具体模型型号（Model）');
+              if (!agentVal || isNoneLike(agentVal)) missingParts.push('Agent / 工具名称（Agent）');
+              if (missingParts.length > 0) {
+                issues.push(
+                  `**AI 披露信息不完整 / Incomplete AI disclosure**：已使用 AI 辅助，请补充 ${missingParts.join(' 与 ')}（例如 \`Claude Sonnet 4.6\` + \`Claude Code\`）。`
+                );
+              }
+            }
+
+            // 5. UI / renderer changes require human-reviewable redacted before/after screenshots
+            const uiChanged = filenames.some(
+              (f) =>
+                f.startsWith('app/payload/src/') ||
+                f === 'app/payload/sandbox.js' ||
+                f === 'app/omni-workbench.mjs'
+            );
+            const hasImage =
+              /!\[[^\]]*\]\([^)]+\)/.test(strippedBody) ||
+              /<img\b[^>]*\bsrc\s*=/i.test(strippedBody) ||
+              /https:\/\/github\.com\/user-attachments\/assets\//i.test(strippedBody);
+            const needsScreenshot = uiChanged && !hasImage;
+            if (needsScreenshot) {
+              issues.push(
+                `**涉及 UI / 渲染层改动，请附前后对比截图 / UI screenshots required**：本 PR 修改了渲染层或检视台代码，请补充**已打码个人会话与配额**的人类可审 Before / After 对比截图，以及活体 ZCode 验收说明。`
+              );
+            }
+
+            // 6. Large PR without linked Issue / Discussion (exclude generated boot.js)
+            const nonGenFiles = files.filter((f) => f.filename !== 'app/payload/boot.js');
+            const nonGenLines = nonGenFiles.reduce((sum, f) => sum + (f.additions || 0) + (f.deletions || 0), 0);
+            const hasIssueRef = /(?:#\d+|\/(?:issues|discussions)\/\d+)/i.test(strippedBody);
+            const isLargeUnlinked = (nonGenFiles.length >= 10 || nonGenLines >= 500) && !hasIssueRef;
+            if (isLargeUnlinked) {
+              issues.push(
+                `**大体积改动未关联 Issue / Large PR without linked Issue**：除 \`boot.js\` 外本 PR 改动了 ${nonGenFiles.length} 个文件（${nonGenLines} 行），请补充关联的 Issue / Discussion 编号（如 \`Refs #123\`）；非平凡功能请先对齐设计再提大 PR。`
+              );
+            }
+
+            // 7. Required compliance checklist boxes
+            const redlineSec = getSection(strippedBody, /^##\s+(?:红线与合规核对清单|Red-Lines)/i);
+            const hasCheckedRedlines = /^\s*[-*]\s+\[[xX]\]/m.test(redlineSec);
+            const hasUncheckedRedlines = /^\s*[-*]\s+\[\s\]/m.test(redlineSec);
+            if (!redlineSec || !hasCheckedRedlines || hasUncheckedRedlines) {
+              issues.push(
+                `**红线与合规清单未全部勾选 / Compliance checklist incomplete**：请确认并勾选「红线与合规核对清单」中的所有必选项（人工逐行自审、零依赖、净室原创、构建/卸载对称、隐私边界与 \`GPL-3.0-only\` 授权）。`
+              );
+            }
+
+            // Sync managed labels gracefully
+            const currentLabels = new Set((pr.labels || []).map((l) => l.name));
+            const desired = {
+              'ai-assisted': isAiAssisted,
+              'needs-screenshot': needsScreenshot,
+              'needs-triage': issues.length > 0,
+            };
+
+            const toAdd = Object.entries(desired)
+              .filter(([name, want]) => want && !currentLabels.has(name))
+              .map(([name]) => name);
+            const toRemove = Object.entries(desired)
+              .filter(([name, want]) => !want && currentLabels.has(name))
+              .map(([name]) => name);
+
+            if (toAdd.length > 0) {
+              try {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: pull_number, labels: toAdd });
+              } catch (err) {
+                core.warning(`addLabels failed (${toAdd.join(', ')}): ${err.message}`);
+              }
+            }
+            for (const name of toRemove) {
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: pull_number, name });
+              } catch (err) {
+                if (err.status !== 404) core.warning(`removeLabel(${name}) failed: ${err.message}`);
+              }
+            }
+
+            // Maintain a single idempotent triage comment
+            const MARKER = '<!-- zprism-pr-triage -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pull_number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === 'string' && c.body.includes(MARKER));
+
+            if (issues.length > 0) {
+              const body = [
+                MARKER,
+                '### 🚦 PR 前置分流提醒 / PR Triage Checklist',
+                '',
+                '感谢提交 PR！自动分流检查发现以下项目尚待补齐（修改 PR 正文或推送更新后会自动重新检查并清除对应标签）：',
+                '',
+                ...issues.map((item) => `- ${item}`),
+                '',
+                '> 首次外部 Fork 贡献者的完整 CI 回归将在维护者人工确认后触发；规则详见 [`CONTRIBUTING.md`](https://github.com/Acfufu/zcode-prism/blob/main/CONTRIBUTING.md) 与 [`AGENTS.md`](https://github.com/Acfufu/zcode-prism/blob/main/AGENTS.md)。',
+              ].join('\n');
+
+              if (existing) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: pull_number, body });
+              }
+            } else if (existing) {
+              const resolvedBody = [
+                MARKER,
+                '✅ **PR 前置分流项已全部补齐 / All PR triage checks are now satisfied.**',
+                '',
+                '相关 `needs-triage` / `needs-screenshot` 标签已自动清除，等待维护者评审与 CI 校验。',
+              ].join('\n');
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body: resolvedBody });
+            } else {
+              core.info('All PR triage checks passed on first pass; no comment needed.');
+            }

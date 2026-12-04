@@ -16,7 +16,10 @@
   <a href="./README.md"><b>简体中文</b></a> ·
   <a href="./README.en.md">English</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
-  <a href="./HANDOFF.md">工程实测与架构交接</a> ·
+  <a href="./CONTRIBUTING.md">贡献指南</a> ·
+  <a href="./SECURITY.md">安全策略</a> ·
+  <a href="./HANDOFF.md">工程交接</a> ·
+  <a href="https://github.com/Acfufu/zcode-prism/discussions">社区讨论</a> ·
   <a href="https://github.com/Acfufu/zcode-prism/issues">问题反馈</a>
 </p>
 
@@ -293,6 +296,7 @@ zcode-prism/
 - **非官方与无关联声明**：`zcode-prism` 是独立、非官方的个人开源项目，与 **ZCode**、**智谱 AI（Zhipu AI）**、**BigModel** 或 **Z.ai** 之间不存在任何隶属、授权、赞助或背书关系；文中涉及的产品名称与商标仅用于说明兼容性，版权归各自所有者（详见 [`NOTICE`](./NOTICE)）。
 - **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类桌面端光学增强套件，也是本项目早期视觉体系与呈现形式的灵感来源。`reference/` 目录下的上游克隆仅作为架构研读参考（`app/` 与 `poc/` 全部为独立净室实现，零代码拷贝）。
 - 本项目使用 **Zero-Dependency Node 24 ESM** 编写，核心测试体系运行在 [`app/tools/check.mjs`](./app/tools/check.mjs)。详细宿主发现、历史问题复盘与测试细节见 [`HANDOFF.md`](./HANDOFF.md) 与 [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md)。
+- **参与协作**：欢迎通过 [`CONTRIBUTING.md`](./CONTRIBUTING.md) 提交 PR、在 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) 提问或分享 `custom.css`（详见 [`.github/SUPPORT.md`](./.github/SUPPORT.md)）；所有社区互动须遵守 [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)，安全漏洞请按 [`SECURITY.md`](./SECURITY.md) 私密上报。
 
 ## 许可证与引用
 

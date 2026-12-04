@@ -1,19 +1,20 @@
 # 安全策略 (Security Policy)
 
+> **English TL;DR**
+> - Only the **latest `0.x` minor (`0.20.x`)** receives security fixes; please upgrade if you run an older release.
+> - **Do not disclose exploitable details in public Issues.** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/Acfufu/zcode-prism/security/advisories/new) (acknowledged within 48h; fix window 1–2 weeks depending on severity).
+> - Trust boundary: loopback-only random-port CDP, `127.0.0.1` Omni gateway with 32-byte constant-time token + `Host` pinning + `O_NOFOLLOW`/`realpath` vetting, read-only local telemetry, and zero credentials exposed to the renderer or logs.
+
 zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode 桌面版，并运行一个本地 HTTP 网关。我们认真对待这条信任边界。
 
-## 支持版本
+## 支持版本 (Supported Versions)
+
+作为快速演进的 `0.x` 开源项目，我们仅对**当前最新次版本**提供安全修复；旧版请直接升级至最新版本。
 
 | 版本 | 支持状态 |
 | :--- | :--- |
-| 0.20.x | ✅ 支持 |
-| 0.19.x | ✅ 支持 |
-| 0.18.x | ✅ 支持 |
-| 0.17.x | ✅ 支持 |
-| 0.16.x | ✅ 支持 |
-| 0.14.x – 0.15.x | ✅ 支持 |
-| 0.11.x – 0.13.x | ✅ 支持 |
-| < 0.11 | ❌ 请升级 |
+| 0.20.x | ✅ 支持 / Supported |
+| < 0.20 | ❌ 请升级 / Unsupported (please upgrade) |
 
 ## 报告漏洞
 

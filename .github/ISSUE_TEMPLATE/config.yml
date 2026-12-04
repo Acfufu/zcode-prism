@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 报告安全漏洞（Security Advisories）
+  - name: 社区讨论 / Q&A & custom.css Themes (Discussions)
+    url: https://github.com/Acfufu/zcode-prism/discussions
+    about: 安装排障、使用问答、分享 custom.css 皮肤或讨论开放式想法，请发往 GitHub Discussions（Ask questions, share custom.css themes, or discuss ideas）。
+  - name: 报告安全漏洞 / Report a Security Vulnerability
     url: https://github.com/Acfufu/zcode-prism/security/advisories/new
-    about: 请勿在公开 Issue 中披露可利用的安全细节，统一通过 GitHub Security Advisories 私密上报。
+    about: 请勿在公开 Issue 中披露可利用的安全细节，统一通过 GitHub Security Advisories 私密上报（Report vulnerabilities privately; do not open public issues）。

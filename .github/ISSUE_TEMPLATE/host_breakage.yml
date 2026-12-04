@@ -1,5 +1,5 @@
 name: ZCode 官方更新导致失灵 (Host Breakage)
-description: ZCode 桌面版升级后出现注入失败、选择器漂移或模块失能
+description: ZCode 桌面版升级后出现注入失败、选择器漂移或模块失能 / Report breakage caused by a ZCode Desktop update
 title: "[Host Update]: "
 labels: ["host-breakage", "bug"]
 body:
@@ -7,11 +7,12 @@ body:
     attributes:
       value: |
         宿主更新改动 `DevToolsActivePort`、renderer 路径、`v4-composer` testid、`diffs-container` 结构或 `composer-model-panel` 等任一处都会导致对应模块失能——此类反馈极具价值！
+        (Reports when a ZCode Desktop update changes selectors, renderer paths, or CDP behavior are high priority!)
 
   - type: input
     id: new_zcode_version
     attributes:
-      label: 升级后的 ZCode 版本号
+      label: 升级后的 ZCode 版本号 / New ZCode Version
       placeholder: "4.x.x.xxxxx"
     validations:
       required: true
@@ -19,7 +20,7 @@ body:
   - type: input
     id: prev_zcode_version
     attributes:
-      label: 升级前正常工作的 ZCode 版本号（如记得）
+      label: 升级前正常工作的 ZCode 版本号 / Previous Working Version (if known)
       placeholder: "4.1.2"
     validations:
       required: false
@@ -27,24 +28,24 @@ body:
   - type: checkboxes
     id: affected_modules
     attributes:
-      label: 受影响的模块
+      label: 受影响的模块 / Affected Modules
       options:
-        - label: 启动 / 端口发现 / CDP 注入（完全未挂载）
-        - label: 主题引擎 / 双作用域切换
-        - label: 配额 HUD / 重置卡 / 速率遥测
-        - label: 1M 光学上下文试管 / 会话跟随
-        - label: EFFORT 思考强度档位条 / 模型峰谷徽标
-        - label: 工作台（大纲 / 跳转 / 代码块折叠）
-        - label: Omni 检视台 / 外部编辑器打开
-        - label: 思考字幕翻译
-        - label: MCP Apps / Gen UI 沙盒 iframe 主题同步
-        - label: macOS 直启包装器 / custom.css / 光学流光 / 未读标题
+        - label: 启动 / 端口发现 / CDP 注入（完全未挂载 / Startup & CDP injection）
+        - label: 主题引擎 / 双作用域切换（Themes & dark/light scopes）
+        - label: 配额 HUD / 重置卡 / 速率遥测（Quota HUD & telemetry）
+        - label: 1M 光学上下文试管 / 会话跟随（Context vial & session following）
+        - label: EFFORT 思考强度档位条 / 模型峰谷徽标（Effort slider & peak badges）
+        - label: 工作台（大纲 / 跳转 / 代码块折叠 / Outline & code folding）
+        - label: Omni 检视台 / 外部编辑器打开（Omni workbench & open-with）
+        - label: 思考字幕翻译（Thought subtitles）
+        - label: MCP Apps / Gen UI 沙盒 iframe 主题同步（MCP iframe sandbox）
+        - label: macOS 直启包装器 / custom.css / 光学流光 / 未读标题（Launcher, custom.css, optics, unread badge）
 
   - type: textarea
     id: evidence
     attributes:
-      label: 观察到的现象与日志
-      description: 请附上 `./app/prismctl status`、`./app/prismctl logs 100` 或 `node app/tools/probe.mjs` 摘要（注意隐私打码）。
+      label: 观察到的现象与日志 / Observed Behavior & Logs
+      description: 请附上 `./app/prismctl status`、`./app/prismctl logs 100` 或 `node app/tools/probe.mjs` 摘要（注意隐私打码 / redact sensitive data）。
       render: text
     validations:
       required: true
@@ -52,7 +53,7 @@ body:
   - type: checkboxes
     id: privacy
     attributes:
-      label: 隐私自查
+      label: 隐私自查 / Privacy Check
       options:
-        - label: 我已确认日志与截图中不包含个人会话内容、配额数字或凭据
+        - label: 我已确认日志与截图中不包含个人会话内容、配额数字或凭据 (I have redacted personal chats, quota values, and credentials)
           required: true

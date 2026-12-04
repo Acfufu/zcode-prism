@@ -1,0 +1,94 @@
+name: Draft Release
+
+# Triggered ONLY when a version tag (vX.Y.Z) is pushed by a maintainer.
+# Extracts the matching CHANGELOG.md section, appends auto-generated PR and
+# New Contributor attribution (configured via .github/release.yml), and creates
+# a Draft Release for one-click human review & publish.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  draft-release:
+    name: Create Draft GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Draft Release from CHANGELOG.md + auto contributor notes
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { owner, repo } = context.repo;
+            const tag = context.ref.replace(/^refs\/tags\//, '');
+            const version = tag.replace(/^v/, '');
+
+            // Avoid duplicating an existing release or draft for the same tag.
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner,
+              repo,
+              per_page: 50,
+            });
+            if (releases.some((r) => r.tag_name === tag)) {
+              core.info(`Release (or draft) for ${tag} already exists; skipping.`);
+              return;
+            }
+
+            // Extract `## [X.Y.Z]` section from CHANGELOG.md (format locked by static-ratchet-test).
+            let changelogSection = '';
+            if (fs.existsSync('CHANGELOG.md')) {
+              const lines = fs.readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
+              const headerRe = new RegExp(`^## \\[${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\](?:\\s|$)`);
+              let capturing = false;
+              const buf = [];
+              for (const line of lines) {
+                if (headerRe.test(line)) {
+                  capturing = true;
+                  continue;
+                }
+                if (capturing && /^## \[/.test(line)) break;
+                if (capturing) buf.push(line);
+              }
+              changelogSection = buf.join('\n').trim();
+            }
+
+            // Generate categorized PR & New Contributors section via .github/release.yml.
+            let generatedNotes = '';
+            try {
+              const gen = await github.rest.repos.generateReleaseNotes({
+                owner,
+                repo,
+                tag_name: tag,
+              });
+              generatedNotes = (gen.data && gen.data.body ? gen.data.body : '').trim();
+            } catch (err) {
+              core.warning(`generateReleaseNotes failed: ${err.message}`);
+            }
+
+            const parts = [];
+            if (changelogSection) {
+              parts.push(changelogSection);
+            } else {
+              parts.push(`Release \`${tag}\` — see \`CHANGELOG.md\` for details.`);
+            }
+            if (generatedNotes) {
+              parts.push('---\n\n' + generatedNotes);
+            }
+
+            await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              name: tag,
+              body: parts.join('\n\n'),
+              draft: true,
+              prerelease: version.includes('-'),
+            });
+            core.info(`Created Draft Release for ${tag}.`);

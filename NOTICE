@@ -1,10 +1,13 @@
 zcode-prism — Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop
-Copyright (C) 2026 Acfufu (https://github.com/Acfufu/zcode-prism)
+Copyright (C) 2026 Acfufu and zcode-prism contributors (https://github.com/Acfufu/zcode-prism)
+SPDX-License-Identifier: GPL-3.0-only
 
 This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+it under the terms of the GNU General Public License, version 3 only
+(GPL-3.0-only), as published by the Free Software Foundation.
+
+Each contributor retains copyright to their own contributions, licensed
+to the project and the public under GPL-3.0-only (see `CONTRIBUTING.md`).
 
 See the `LICENSE` file in the root directory for the full GNU General Public
 License v3.0 text.

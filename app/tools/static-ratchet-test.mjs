@@ -19,10 +19,15 @@
 //   5. Version & doc consistency: keeps PRISM_VERSION (src/00-header.js)
 //      aligned with CITATION.cff, README.md, README.en.md, CHANGELOG.md top
 //      released heading, and SECURITY.md supported minor row.
+//   6. Public-repo, clean-room, license & workflow security guard: enforces
+//      forbidden/zero-dep tracked paths in CI (mirroring .githooks/pre-commit),
+//      GPL-3.0-only consistency across NOTICE/CITATION/README/CONTRIBUTING,
+//      community health files, and pull_request_target safety invariants.
 //
 // Usage:
 //   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
-import { readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -684,6 +689,112 @@ console.log('5. version & doc consistency:');
     const supportedLines = security.split('\n').filter((l) => l.includes('✅'));
     const minorCovered = supportedLines.some((l) => l.includes(minorTag));
     ok(minorCovered, `SECURITY.md supported table covers ${minorTag}`, supportedLines.join(' | '));
+  }
+}
+
+/* ==== 6. Public-repo, clean-room, license & workflow security guard ======= */
+console.log('6. public-repo, clean-room, license & workflow security guard:');
+{
+  // 6a. Tracked forbidden paths & zero-npm-dependency boundary (enforced in CI, not just opt-in pre-commit)
+  const gitRes = spawnSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  ok(gitRes.status === 0 && gitRes.stdout.length > 0, 'git ls-files lists tracked repository files');
+  if (gitRes.status === 0) {
+    const tracked = gitRes.stdout.split('\0').filter(Boolean);
+    const forbiddenPathRules = [
+      { re: /^reference(?:\/|$)/, tag: 'clean-room:reference' },
+      { re: /^app\/config\.json$/, tag: 'local-config' },
+      { re: /^app\/evidence\/(?!v05-demo\.csv$)/, tag: 'local-evidence' },
+      { re: /^poc\/evidence\//, tag: 'poc-evidence' },
+      { re: /^poc\/[^/]+\/shots\/.+\.png$/, tag: 'poc-shots' },
+      { re: /^poc\/(?:cache-hit-trend-preview|compact-context-preview|third-party-provider-preview)\//, tag: 'poc-draft-preview' },
+      { re: /(?:^|\/)(?:\.env(?:\..+)?|.*\.log|.*\.sqlite(?:-.*)?|.*\.key|.*\.pem)$/, tag: 'sensitive-artifact' },
+    ];
+    const forbiddenHits = [];
+    for (const p of tracked) {
+      for (const r of forbiddenPathRules) {
+        if (r.re.test(p)) {
+          forbiddenHits.push(`${p} [${r.tag}]`);
+          break;
+        }
+      }
+    }
+    ok(forbiddenHits.length === 0, `no forbidden/clean-room/sensitive tracked files (${tracked.length} tracked)`, forbiddenHits);
+
+    const depHits = tracked.filter((p) =>
+      /(?:^|\/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(p) ||
+      /(?:^|\/)node_modules\//.test(p),
+    );
+    ok(depHits.length === 0, 'zero npm/package-manager manifests or node_modules tracked', depHits);
+  }
+
+  // 6b. License consistency (GPL-3.0-only across legal & contributor docs)
+  const notice = readFileSync(join(REPO_ROOT, 'NOTICE'), 'utf8');
+  ok(
+    notice.includes('GPL-3.0-only') && !/or\s+(?:\(at your option\)\s+)?any\s+later\s+version/i.test(notice),
+    'NOTICE specifies GPL-3.0-only without "or any later version" conflict',
+  );
+  const citation = readFileSync(join(REPO_ROOT, 'CITATION.cff'), 'utf8');
+  ok(/^license:\s*GPL-3\.0-only\s*$/m.test(citation), 'CITATION.cff declares license: GPL-3.0-only');
+  for (const docName of ['README.md', 'README.en.md', 'CONTRIBUTING.md']) {
+    const txt = readFileSync(join(REPO_ROOT, docName), 'utf8');
+    ok(txt.includes('GPL-3.0-only'), `${docName} references GPL-3.0-only`);
+  }
+
+  // 6c. Community & collaboration baseline files
+  const requiredCommunityFiles = [
+    'LICENSE',
+    'NOTICE',
+    'CODE_OF_CONDUCT.md',
+    'CONTRIBUTING.md',
+    'SECURITY.md',
+    '.github/CODEOWNERS',
+    '.github/SUPPORT.md',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    '.github/dependabot.yml',
+    '.github/release.yml',
+  ];
+  const missingCommunity = requiredCommunityFiles.filter((rel) => !existsSync(join(REPO_ROOT, rel)));
+  ok(missingCommunity.length === 0, `all ${requiredCommunityFiles.length} community/governance files present`, missingCommunity);
+
+  // 6d. GitHub Actions workflow security invariants
+  const ciYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  ok(
+    /^permissions:\s*\n\s+contents:\s*read\b/m.test(ciYml) && !/:\s*write\b/.test(ciYml),
+    'ci.yml pins least-privilege read-only permissions',
+  );
+
+  const triagePath = join(REPO_ROOT, '.github', 'workflows', 'pr-triage.yml');
+  ok(existsSync(triagePath), 'pr-triage.yml exists');
+  if (existsSync(triagePath)) {
+    const triageYml = readFileSync(triagePath, 'utf8');
+    const triageCode = triageYml
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n');
+    ok(!/\bactions\/checkout\b/.test(triageCode), 'pr-triage.yml never uses actions/checkout (pull_request_target safety)');
+    ok(
+      !/\$\{\{\s*github\.(?:event\.pull_request\.(?:title|body|head\.)|head_ref)/.test(triageCode),
+      'pr-triage.yml never interpolates untrusted PR strings via ${{ ... }}',
+    );
+    ok(
+      /^permissions:/m.test(triageCode) && !/contents:\s*write\b/.test(triageCode),
+      'pr-triage.yml declares minimal permissions without contents: write',
+    );
+  }
+
+  const releasePath = join(REPO_ROOT, '.github', 'workflows', 'release.yml');
+  ok(existsSync(releasePath), 'release.yml exists');
+  if (existsSync(releasePath)) {
+    const relYml = readFileSync(releasePath, 'utf8');
+    const relCode = relYml
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n');
+    ok(
+      /\btags:\s*\n/.test(relCode) && !/\bpull_request(?:_target)?\b/.test(relCode),
+      'release.yml triggers exclusively on version tags (never on PRs)',
+    );
+    ok(/\bdraft:\s*true\b/.test(relCode), 'release.yml creates Draft Releases only (requires maintainer publish)');
   }
 }
 

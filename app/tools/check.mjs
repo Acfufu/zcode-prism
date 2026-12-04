@@ -213,13 +213,15 @@ function parseArgs(argv) {
     } else if (a.startsWith('--suite=')) {
       opts.suites = a.slice('--suite='.length).split(',').map((s) => s.trim()).filter(Boolean);
     } else if (a === '-h' || a === '--help') {
+      const allCount = SUITES.filter((s) => s.platform === 'all').length;
+      const macosCount = SUITES.filter((s) => s.platform === 'macos').length;
       console.log([
         'Usage: node app/tools/check.mjs [options]',
         '  (default)        Run full local offline suites for current OS + syntax + orphan check',
         '  --fast           Run sub-second gate (syntax + orphan check + payload-build + static-ratchet)',
         '  --ci             Auto-select --ci-linux (Linux) or --ci-macos (macOS) with CI=true',
-        '  --ci-linux       Run Linux CI job (JS syntax + orphan check + 14 cross-platform suites)',
-        '  --ci-macos       Run macOS CI job (shell syntax + orphan check + 2 macOS native suites)',
+        `  --ci-linux       Run Linux CI job (JS syntax + orphan check + ${allCount} cross-platform suites)`,
+        `  --ci-macos       Run macOS CI job (shell syntax + orphan check + ${macosCount} macOS native suites)`,
         '  --suite a,b      Run specific suite(s) by id or filename',
         '  --list           Print all registered suites',
         '  --bail           Stop on first failure',

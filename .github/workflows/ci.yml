@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 # a new push on the same ref supersedes the in-flight run (no burn on stale SHAs)
 concurrency:
   group: ci-${{ github.ref }}

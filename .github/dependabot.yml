@@ -1,0 +1,13 @@
+# Keep GitHub Actions dependencies patched automatically.
+# Note: zcode-prism has zero npm/Python runtime dependencies by design.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "chore(ci)"

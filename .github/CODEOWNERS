@@ -1,0 +1,14 @@
+# Default owner for all paths in zcode-prism
+* @Acfufu
+
+# High-sensitivity security, CI/supply-chain, legal, and ratchet boundaries
+/.github/ @Acfufu
+/app/daemon.mjs @Acfufu
+/app/omni.mjs @Acfufu
+/app/data.mjs @Acfufu
+/app/custom-css.mjs @Acfufu
+/app/tools/static-ratchet-test.mjs @Acfufu
+/app/tools/check.mjs @Acfufu
+/LICENSE @Acfufu
+/NOTICE @Acfufu
+/SECURITY.md @Acfufu

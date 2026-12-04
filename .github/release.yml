@@ -1,0 +1,31 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - dependencies
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot
+      - dependabot[bot]
+  categories:
+    - title: "🚨 宿主适配 / Host Compatibility"
+      labels:
+        - host-breakage
+    - title: "✨ 新增功能 / Features"
+      labels:
+        - enhancement
+        - feature
+    - title: "🐛 缺陷修复 / Bug Fixes"
+      labels:
+        - bug
+    - title: "🔒 安全加固 / Security"
+      labels:
+        - security
+    - title: "📚 文档与协作 / Documentation"
+      labels:
+        - documentation
+    - title: "🔧 其他变更 / Other Changes"
+      labels:
+        - "*"
