@@ -8,7 +8,7 @@ body:
     attributes:
       label: 提交前确认
       options:
-        - label: 我已浏览过 CHANGELOG.md 的 [Unreleased] 与 HANDOFF.md 的「下一步」，确认非重复需求
+        - label: 我已浏览过 CHANGELOG.md 与 HANDOFF.md 的「下一步」，确认非重复需求
           required: true
 
   - type: textarea

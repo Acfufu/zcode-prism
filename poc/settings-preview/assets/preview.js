@@ -234,7 +234,7 @@
   function aboutHtml() {
     return '<div class="zp-sc-about">' +
       '<div><b>PRISM v' + PRISM_VERSION + '</b> · 构建 <code>' + BUILD_HASH + '</code> · launchd 常驻 + CDP 注入</div>' +
-      '<div>仓库 <span class="zp-sc-link" data-link="repo"Acfufu/zcode-prism</span>' +
+      '<div>仓库 <span class="zp-sc-link" data-link="repo">Acfufu/zcode-prism</span>' +
       ' · 文档 <span class="zp-sc-link" data-link="doc">README.md</span></div>' +
       '<div>许可 GPL-3.0 · 净室实现，仅研读上游公开机制，不含其任何代码</div>' +
       '<div>致谢 上游 Obsidian Prism 设置中心提供的交互参考</div>' +

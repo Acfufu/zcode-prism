@@ -6,6 +6,7 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
 
 | 版本 | 支持状态 |
 | :--- | :--- |
+| 0.20.x | ✅ 支持 |
 | 0.19.x | ✅ 支持 |
 | 0.18.x | ✅ 支持 |
 | 0.17.x | ✅ 支持 |
@@ -32,9 +33,11 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
   - 目标路径必经 `vetFile()`（或目录目标的敏感路径 + `realpath` 复检 + `isDirectory` 校验），`appId` 必须命中实时白名单，`line`/`column` 仅接受 `1..1_000_000` 正整数；
   - 命令行参数完全由服务端构造，以 `spawn(command, args, { detached: true, stdio: 'ignore', shell: false })` 派生且不经 shell 解释。
 - relaunch 仅温和 TERM「打开文件落在管辖目录」的实例，TERM 前 pid 复检，永不 force-kill；
-- 凭据零落盘：遥测读取的 API key 只存在于宿主自有配置文件，本项目不存储、不转发、不上报任何凭据或用量数据——所有数据面请求都发往官方接口。
+- **凭据隔离与网络边界**：
+  - **只读数据面**：遥测读取的 API Key / JWT 仅存在于宿主自有配置文件（`~/.zcode/v2/config.json`），本项目不存储、不转发、不上报任何凭据至前端渲染层或日志；配额监控与重置状态查询仅发往 ZCode / BigModel / Z.ai 官方接口；
+  - **思考字幕翻译外联（可选开关）**：仅当用户启用思考字幕且遇到非中文思考文本时，才会通过 daemon 网关（`app/translate.mjs`）将已掩码的思考文本切片发往 `translate.googleapis.com`（MT 主路）、`edge.microsoft.com`（Edge 回退）或用户显式切换的 `api.z.ai`（GLM 引擎）。Google/Edge 翻译请求绝不携带用户 API Key；关闭字幕即可保持零第三方外联。
 
 ## 已知取舍
 
 - 注入载荷运行在宿主渲染层（与宿主自身前端同权限），这是 CDP 注入路线的固有形态；
-- 相对路径链接按 daemon 进程 cwd 解析（launchd 下 `/`），解析失败仅 toast，不报错给宿主。
+- 相对路径链接自 `v0.8.0` 起优先基于只读 `db.sqlite` 中当前活跃会话的 `session.directory`（`wsRoot`）解析，缺少会话工作区根时回退并在浮层 toast 提示，不会向宿主抛出异常。

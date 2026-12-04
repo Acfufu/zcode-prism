@@ -175,7 +175,7 @@
       sumSilent: 'silent',
       lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
       cfgLab: 'config backup & reset',
-      cfgDesc: 'Export covers the whitelisted keys only — the preference keys plus the six config.json bridge keys — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
+      cfgDesc: 'Export covers the whitelisted keys only — the preference keys plus the seven config.json bridge keys — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
       cfgExport: 'export JSON',
       cfgImport: 'import restore',
       cfgReset: 'restore defaults',
@@ -189,7 +189,7 @@
       cfgOversize: 'rejected: larger than 64KB',
       cfgNone: 'no legal keys found in the payload',
       cfgResetDone: 'preferences restored to defaults',
-      /* P1 config bridge: receipts + the six config.json rows */
+      /* P1 config bridge: receipts + the seven config.json rows */
       cfgSaving: 'saving… (writing config.json)',
       cfgSaved: 'saved to config.json',
       cfgSaveFail: 'save failed',
@@ -527,7 +527,7 @@
       sumSilent: '静默',
       lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
       cfgLab: '配置备份与重置',
-      cfgDesc: '导出仅含白名单键——偏好键加六个 config.json 桥接键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
+      cfgDesc: '导出仅含白名单键——偏好键加七个 config.json 桥接键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
       cfgExport: '导出配置 JSON',
       cfgImport: '导入恢复',
       cfgReset: '恢复默认',
@@ -541,7 +541,7 @@
       cfgOversize: '已拒绝：超过 64KB',
       cfgNone: '没有可导入的合法键',
       cfgResetDone: '已恢复默认偏好',
-      /* P1 配置桥：回执 + 六个 config.json 行 */
+      /* P1 配置桥：回执 + 七个 config.json 行 */
       cfgSaving: '保存中…（写入 config.json）',
       cfgSaved: '已写入 config.json',
       cfgSaveFail: '保存失败',

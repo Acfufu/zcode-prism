@@ -20,7 +20,7 @@ body:
     id: prev_zcode_version
     attributes:
       label: 升级前正常工作的 ZCode 版本号（如记得）
-      placeholder: "4.0.0.10870"
+      placeholder: "4.1.2"
     validations:
       required: false
 

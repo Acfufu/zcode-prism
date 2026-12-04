@@ -10,13 +10,13 @@ authors:
 repository-code: 'https://github.com/Acfufu/zcode-prism'
 url: 'https://github.com/Acfufu/zcode-prism'
 abstract: >-
-  Optical enhancement suite for the ZCode desktop app (Electron):
-  three scoped theme presets with light/dark dual scopes, a live
-  quota HUD, a 1M context vial, an EFFORT level strip, workbench
-  enhancements (outline popover, turn jumps, code folding), and an
-  Omni file viewer backed by a token-authed local streaming gateway.
-  Clean-room, zero npm dependencies, built on the public Chrome
-  DevTools Protocol.
+  Clean-room enhancement suite for the ZCode desktop app (Electron on macOS
+  Apple Silicon): dual-scope optical theme presets, OOPIF MCP sandbox sync,
+  native Settings Control Center, floating Coding Plan / third-party API
+  telemetry HUD, WebGL2 1M context vial with cache hit-rate cliff and
+  /compact diagnostics, subagent telemetry breakdown, zero-DOM thought
+  subtitles, Omni file workbench via 127.0.0.1 token-authed gateway, and
+  reversible launchd lifecycle without touching app.asar.
 keywords:
   - zcode
   - electron
@@ -27,5 +27,5 @@ keywords:
   - context-window
   - file-viewer
 license: GPL-3.0-only
-version: 0.19.0
+version: 0.20.0
 date-released: '2026-12-04'

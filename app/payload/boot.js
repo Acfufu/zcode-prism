@@ -32,7 +32,7 @@ var zpBootMain = function () {
       /^#\/?update-status\b/i.test((window.location && window.location.hash) || '')) {
     return;
   }
-  var PRISM_VERSION = '0.19.0';
+  var PRISM_VERSION = '0.20.0';
   var PRISM_HASH = '';
   /* generation counter: every full boot increments it; listeners capture
    * their generation and go inert when a newer boot exists. Version sentinels
@@ -823,7 +823,7 @@ var zpBootMain = function () {
       sumSilent: 'silent',
       lightScopeWarn: 'dark mode is active — applies once you switch to the light theme',
       cfgLab: 'config backup & reset',
-      cfgDesc: 'Export covers the whitelisted keys only — the preference keys plus the six config.json bridge keys — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
+      cfgDesc: 'Export covers the whitelisted keys only — the preference keys plus the seven config.json bridge keys — never the gateway token, composer drafts or thought caches. Import accepts the same schema (≤64KB); unknown keys are dropped and illegal values fall back to defaults.',
       cfgExport: 'export JSON',
       cfgImport: 'import restore',
       cfgReset: 'restore defaults',
@@ -837,7 +837,7 @@ var zpBootMain = function () {
       cfgOversize: 'rejected: larger than 64KB',
       cfgNone: 'no legal keys found in the payload',
       cfgResetDone: 'preferences restored to defaults',
-      /* P1 config bridge: receipts + the six config.json rows */
+      /* P1 config bridge: receipts + the seven config.json rows */
       cfgSaving: 'saving… (writing config.json)',
       cfgSaved: 'saved to config.json',
       cfgSaveFail: 'save failed',
@@ -1175,7 +1175,7 @@ var zpBootMain = function () {
       sumSilent: '静默',
       lightScopeWarn: '当前处于深色模式，切换至浅色主题后生效',
       cfgLab: '配置备份与重置',
-      cfgDesc: '导出仅含白名单键——偏好键加六个 config.json 桥接键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
+      cfgDesc: '导出仅含白名单键——偏好键加七个 config.json 桥接键，绝不含网关 token、草稿正文与思考译文缓存；导入接受同一 schema（≤64KB），未知键丢弃，非法值回落默认。',
       cfgExport: '导出配置 JSON',
       cfgImport: '导入恢复',
       cfgReset: '恢复默认',
@@ -1189,7 +1189,7 @@ var zpBootMain = function () {
       cfgOversize: '已拒绝：超过 64KB',
       cfgNone: '没有可导入的合法键',
       cfgResetDone: '已恢复默认偏好',
-      /* P1 配置桥：回执 + 六个 config.json 行 */
+      /* P1 配置桥：回执 + 七个 config.json 行 */
       cfgSaving: '保存中…（写入 config.json）',
       cfgSaved: '已写入 config.json',
       cfgSaveFail: '保存失败',
@@ -11455,7 +11455,7 @@ var zpBootMain = function () {
  * Tab choice, card fold state, scene presets, dependency dimming, the
  * dark-host light-theme hint, config export/import/reset and the about
  * section are all covered here. The P1 config bridge rides the same card:
- * the six config.json rows write optimistic patches into
+ * the seven config.json rows write optimistic patches into
  * __zprism-cfg-outbox and this tick repaints their descriptions from
  * __zprism-cfg-ack receipts (saving → saved/failed). */
 
@@ -12652,7 +12652,7 @@ var zpBootMain = function () {
   }
   function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
 
-  /* ---- config bridge (P1): the six daemon-side keys --------------------
+  /* ---- config bridge (P1): the seven daemon-side keys ------------------
    * get() reads the daemon-pushed snapshot (window.__zprism.config
    * .setSnapshot), an optimistic override while a patch is in flight, or
    * the factory default; apply() enqueues a patch into __zprism-cfg-outbox

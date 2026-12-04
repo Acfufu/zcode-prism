@@ -9,8 +9,16 @@ LOG="$HOME/Library/Logs/zcode-prism.log"
 
 # `|| true` keeps the friendly check below reachable under set -e (without it
 # a missing node exits silently right here, before any message)
-NODE_BIN="$(command -v node || true)"
-[ -x "$NODE_BIN" ] || { echo "node not found"; exit 1; }
+NODE_BIN="${ZPRISM_NODE_BIN:-$(command -v node || true)}"
+if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+  for _cand in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$_cand" ]; then
+      NODE_BIN="$_cand"
+      break
+    fi
+  done
+fi
+[ -x "$NODE_BIN" ] || { echo "node not found" >&2; exit 1; }
 [ -f "$DIR/daemon.mjs" ] || { echo "daemon.mjs missing next to install.sh"; exit 1; }
 
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"

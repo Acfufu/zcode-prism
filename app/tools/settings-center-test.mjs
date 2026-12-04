@@ -477,7 +477,7 @@ try {
     })()`)).value;
     ok(
       cfgKeys.has && cfgKeys.vals.omniModule === 'on' && cfgKeys.vals.customCss === 'off' && cfgKeys.vals.thoughtModel === null,
-      'the six config.json bridge keys ride the export with live values',
+      'the seven config.json bridge keys ride the export with live values',
       cfgKeys,
     );
     await ev(`localStorage.removeItem('__zprism-omni-meta')`);
@@ -549,7 +549,7 @@ try {
       'wrapped {settings} import round-trips the exported snapshot over a drifted state',
       round,
     );
-    // drain the round-trip's bridge patch (it queued the six config keys —
+    // drain the round-trip's bridge patch (it queued the seven config keys —
     // settle like the daemon would so no orphan pending shadows section 9)
     await settleBridge(ev);
   }
@@ -620,7 +620,7 @@ try {
     // belt and braces: nothing should be queued after §6/§7 settled
     await settleBridge(ev);
 
-    // 9a. the daemon snapshot drives the six daemon-key rows
+    // 9a. the daemon snapshot drives the seven daemon-key rows
     await ev(`window.__zprism.config.setSnapshot({ omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'on', unreadBadge: 'on', thoughtModel: 'glm-5.4' })`);
     let s = (await ev(SNAP)).value;
     let b = (await ev(BRIDGE_SNAP)).value;

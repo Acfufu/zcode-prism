@@ -1,13 +1,13 @@
 # HANDOFF — zcode-prism
 
-> **活态交接卡**（最后更新：2026-12-04 · 基准版本：`v0.19.0`）。
+> **活态交接卡**（最后更新：2026-12-04 · 基准版本：`v0.20.0`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
 > - 26 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
 
 ## 当前生产与代码状态
 
-- **已发布基线 `v0.19.0`**（2026-12-04）：设置中心 P3 四项——字幕通道诊断子卡（stats 8 字段 + `/health` 连通性探测）、输入框常驻底光（C 同源分层，流光 ×0.66 / 底光 ×0.42×强度，0 档双灭）、字体覆盖两轴（`html:root` 覆写宿主 Tailwind `--font-sans`/`--font-mono`，KaTeX 不动）、字幕触发时机双档（流式实时 / 展开按需：64KB 尾窗缓冲 + 思考块展开触发 + 全文滚动态）；设置卡扩至 25 行 / 24 键白名单、预设与折叠摘要同步扩键；详见 [CHANGELOG.md](CHANGELOG.md) `[0.19.0]`。生产已零重启热升级（发版 boot `#a2e4911b965d339d`）。
+- **已发布基线 `v0.20.0`**（2026-12-04）：在 `v0.19.0` 设置中心 P3 四项基础上并入 **缓存命中率页签与断崖归因（`08h-cache-tab.js`）**、**`/compact` 自动压缩边界与历史面板（`08i-compact.js` + `fetchCompactions()`）**、**离线展示渲染舞台（`poc/showcase-stage/`）** 与 **转公开全面脱敏/法务安全加固**（[NOTICE](NOTICE)、[SECURITY.md](SECURITY.md) 外联与 `wsRoot` 口径对齐、纯合成测试夹具、7 键配置桥文案统一）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.20.0]`。
 - **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 29 套（26 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁；连同编排器清单/语法前置校验共 32 项）；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
 
 ## 快速上手与常用校验
@@ -64,6 +64,6 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 
 ## 环境快照
 
-- macOS 27.2 arm64 · `ZCode.app 4.0.0.10870`（Electron 44.7.0 / Chromium 152）· Node `v24.19.0` · launchd gui 域
+- macOS Apple Silicon arm64 · `ZCode.app 4.1.2`（Electron 44.7.0 / Chromium 152）· Node `v24.19.0` · launchd gui 域
 - launchd label：`dev.acfufu.zcode-prism` · plist：`~/Library/LaunchAgents/` · 日志：`~/Library/Logs/zcode-prism.log` · 状态：`~/Library/Application Support/zcode-prism/state.json`
 - 端口 `9222` 常被本机 Chrome 占用，所有测试严格 `port=0` 随机分配

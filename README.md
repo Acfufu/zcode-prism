@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.19.0-0f172a?style=flat-square&logo=semver" alt="Version 0.19.0" /></a>
-  <img src="https://img.shields.io/badge/Latest%20Main-Cache%20Tab%20%2B%20%2Fcompact-0d9488?style=flat-square" alt="Latest Main Capabilities" />
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.20.0-0f172a?style=flat-square&logo=semver" alt="Version 0.20.0" /></a>
+  <img src="https://img.shields.io/badge/Checks-32%20Offline%20Suites-0d9488?style=flat-square" alt="32 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -34,7 +34,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.19.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.20.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
 </picture>
 
 <p align="center">
@@ -45,7 +45,7 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.19.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件。主线在 `v0.19.0`（宿主设置页原生控制中心、双轴字体覆写、思考字幕诊断与 P2 动效轴）基础上，已继续合入 **缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉** 以及 **第三方 API Key 悬浮配额卡**。
+**zcode-prism (`v0.20.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
@@ -60,7 +60,7 @@
 ### 1. 暗/亮独立双通道主题与原生设置中心
 - **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
 - **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
-- **原生外观设置中心（P3）**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.19.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（24 键类型白名单校验桥接 `config.json`）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认。
+- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.20.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认。
 - **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
 ### 2. Coding Plan 配额、缓存命中率与 `/compact` 自动压缩遥测
@@ -244,7 +244,7 @@ zcode-prism/
 │   ├── omni-workbench.mjs          # Omni 检视台单页应用生成器（表格/PDF/音视频/字体/HTML 沙盒）
 │   ├── translate.mjs               # 思考字幕翻译引擎（4 遍 Markdown 掩码 + MT / GLM）
 │   ├── custom-css.mjs              # 用户 custom.css TOCTOU 安全热重载读取器
-│   ├── config-bridge.mjs           # 设置中心 ↔ config.json 24 键类型白名单校验桥接
+│   ├── config-bridge.mjs           # 设置中心 ↔ config.json 7 键类型白名单校验桥接
 │   ├── config.default.json         # 默认配置模板
 │   ├── payload/
 │   │   ├── src/                    # 35 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
@@ -255,7 +255,12 @@ zcode-prism/
 │   ├── prismctl                    # 统一命令行控制台（含 macOS launcher 管理）
 │   └── tools/                      # check.mjs 统一编排器 + 全部离线测试 + 活体回归脚本
 ├── poc/
-│   └── showcase-stage/             # Clean-room 离线展示舞台（逐帧录制真实 boot.js 生成文档素材）
+│   ├── showcase-stage/             # Clean-room 离线展示舞台（逐帧录制真实 boot.js 生成文档素材）
+│   ├── settings-preview/           # 设置中心交互原型（三套方案静态预览）
+│   ├── subagent-telemetry-preview/ # 子代理遥测与预测交互原型（纯合成样例）
+│   ├── aura-preview/               # 输入框底光交互原型
+│   ├── vial-align-preview/         # 试管对位交互原型
+│   └── poc.mjs / racer.mjs / badge.mjs / run-poc.sh  # 最小化 CDP 注入原理复现脚本
 ├── docs/                           # 宿主行为实测（HOST_FACTS.md）、设计文档与归档交接记录
 ├── assets/                         # 图标与 README 多分辨率 WebP 素材
 ├── HANDOFF.md                      # 当前工程状态、验收基线与技术债面板
@@ -283,20 +288,21 @@ zcode-prism/
 
 ---
 
-## 净室声明与致谢
+## 净室声明、非官方免责声明与致谢
 
-- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类 Antigravity 光学增强套件，也是本项目早期视觉体系与呈现形式的灵感来源。`reference/` 目录下的上游克隆仅作为架构研读参考（`app/` 与 `poc/` 全部为独立净室实现）。
+- **非官方与无关联声明**：`zcode-prism` 是独立、非官方的个人开源项目，与 **ZCode**、**智谱 AI（Zhipu AI）**、**BigModel** 或 **Z.ai** 之间不存在任何隶属、授权、赞助或背书关系；文中涉及的产品名称与商标仅用于说明兼容性，版权归各自所有者（详见 [`NOTICE`](./NOTICE)）。
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类桌面端光学增强套件，也是本项目早期视觉体系与呈现形式的灵感来源。`reference/` 目录下的上游克隆仅作为架构研读参考（`app/` 与 `poc/` 全部为独立净室实现，零代码拷贝）。
 - 本项目使用 **Zero-Dependency Node 24 ESM** 编写，核心测试体系运行在 [`app/tools/check.mjs`](./app/tools/check.mjs)。详细宿主发现、历史问题复盘与测试细节见 [`HANDOFF.md`](./HANDOFF.md) 与 [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md)。
 
 ## 许可证与引用
 
-本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源。如果在研究或工具链工作中参考了本项目（含 `v0.19.0` 架构），欢迎使用以下 BibTeX 引用：
+Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源（附加声明见 [`NOTICE`](./NOTICE)）。如果在研究或工具链工作中参考了本项目（含 `v0.20.0` 架构），欢迎使用以下 BibTeX 引用：
 
 ```bibtex
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.19.0},
+  version      = {0.20.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

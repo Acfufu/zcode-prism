@@ -145,7 +145,7 @@
 - **事故定性(三次 TERM 误杀,全部 prism 所为)**:11-30 18:52 UTC 杀 99383(26.5h 稳定实例)、18:53 未遂(25s 未退 abort)、12-01 19:45 UTC 杀 20043(宿主日志 `app-quit … count=3` 三个并行任务中断)。根因链:`tick()` 每 3s 同步 `execSync('lsof -p')`(实测 1.2–1.4s 冻结事件循环)→ 与上一 tick 在飞的 `isCdpAlive`(2s 超时)互相踩踏出假超时 → `discoverPort()` 返回 null → 超过 grace/portFileFresh 即 `handleUnflaggedApp` → optIn=true 直接 TERM。误杀签名:`injected.size>0` 时打 `app gone; detaching`;无重入锁的并发 tick 同毫秒双 `injected payload`。
 - **修复 = 三重门**:①确认制 `confirmedCdp`(pid→lstart,应答过 CDP 或本 daemon 拉起即武装,之后探针失败只记 `holding`,永不 TERM 同进程——flag 是 spawn 期属性;lstart 复核防 pid 复用);②两级耐心探针(3s→6s)+未确认实例连续错过 3 次才 condemning;③`relaunchWithCdp` TERM 前最终守卫(端口文件端点此刻有活应答即 abort)。另:全部 `execSync` 改异步 `pexec`,`detectApp` 缓存 30s(signal-0 廉价探活),主循环 `ticking` 串行锁。
 - **隔离回归 `app/tools/relaunch-guard-test.mjs` 12/12**:S1 事故复现(确认 flagged+端点拖 8s→45s 零 TERM 只记 holding);S2 原功能保留(真 unflagged+陈旧死端口文件→连续错过仍温和重启并武装新实例)。mock 隔离,零真实 ZCode 接触。
-- **热升级 0.9.0→0.9.1**:kickstart 零重启(0.2.0 起第二十六度),4 秒内 `app `<zcode_pid>` confirmed flagged; relaunch guard armed`,pushData 无缝续推。payload 不动(0.9.0)。
+- **热升级 0.9.0→0.9.1**:kickstart 零重启(0.2.0 起第二十六度),4 秒内 `app <zcode_pid> confirmed flagged; relaunch guard armed`,pushData 无缝续推。payload 不动(0.9.0)。
 - **新事实**:①`execSync('lsof -p <electron 主进程>')` 在本机实测 1.2–1.4s/次,加 `-n -P` 无改善(lsof 固有开销),同步调用等于每 tick 冻结事件循环;②误杀面在「已注入态」照样发生——冷却文件/退避只挡重试,不挡首次误判(12-01 三连击都在 injected>0 态);③「带调试口但 PPID=1 的 ZCode 实例」= app 自身 relaunch 形态(13:36 用户在更新弹窗点「退出并安装 4.1.2」,安装失败 OSStatus -60006,app 以原 argv 自行重启,flag 保留)——不是 daemon 拉起,勿据此判归属;归属判据仍是 userData 文件持有;④mock 实例扫描可用 `process.title='ZCode'`(ps comm 列认 title;ucomm 仍是 node);⑤mock DevTools HTTP handler 必须挂 `res.on('error')` 吞探针 abort。
 
 ## 验证记录(v0.9.3 技术债 6 收口:persist-script 代际蒸发 + document-start 死锁,2026-12-01,生产活实例)

@@ -153,5 +153,5 @@
 ## 7. 未决项
 
 1. 「通用」短标签是原型提议,未单独拍板。
-2. `poc/subagent-telemetry-preview/` 是否入库:已入库并将 sample-data.js 全部改写为纯合成样例数值(无真实用量、标题、id 与路径)。
+2. `poc/subagent-telemetry-preview/` 是否入库:已入库并将 `sample-data.js` 全部改写为纯合成样例数值(无真实用量、标题、id 与路径)。
 3. 数据面提交时机:`app/daemon.mjs` 里数据面的两处改动与并行会话的设置桥接改动同在一个文件,需等后者稳定后一起提或分开提。

@@ -18,7 +18,7 @@
  * Tab choice, card fold state, scene presets, dependency dimming, the
  * dark-host light-theme hint, config export/import/reset and the about
  * section are all covered here. The P1 config bridge rides the same card:
- * the six config.json rows write optimistic patches into
+ * the seven config.json rows write optimistic patches into
  * __zprism-cfg-outbox and this tick repaints their descriptions from
  * __zprism-cfg-ack receipts (saving → saved/failed). */
 

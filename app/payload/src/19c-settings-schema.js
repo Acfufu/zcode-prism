@@ -237,7 +237,7 @@
   }
   function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
 
-  /* ---- config bridge (P1): the six daemon-side keys --------------------
+  /* ---- config bridge (P1): the seven daemon-side keys ------------------
    * get() reads the daemon-pushed snapshot (window.__zprism.config
    * .setSnapshot), an optimistic override while a patch is in flight, or
    * the factory default; apply() enqueues a patch into __zprism-cfg-outbox

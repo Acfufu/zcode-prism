@@ -23,9 +23,13 @@ if [ -n "$staged" ]; then
       app/evidence/v05-demo.csv)
         # Allowed demo fixture
         ;;
-      app/evidence/*|poc/evidence/*)
+      app/evidence/*|poc/evidence/*|poc/*/shots/*|poc/cache-hit-trend-preview/*|poc/compact-context-preview/*|poc/third-party-provider-preview/*)
         blocked="${blocked}
-  - ${path} (local test evidence / screenshots must not be committed)"
+  - ${path} (local test evidence / draft prototype artifacts must not be committed)"
+        ;;
+      *.log|.env|.env.*|*.sqlite|*.sqlite-*|*.key|*.pem)
+        blocked="${blocked}
+  - ${path} (sensitive local log/env/db/key artifact must not be committed)"
         ;;
     esac
   done <<EOF

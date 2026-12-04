@@ -1,0 +1,37 @@
+zcode-prism — Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop
+Copyright (C) 2026 Acfufu (https://github.com/Acfufu/zcode-prism)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+See the `LICENSE` file in the root directory for the full GNU General Public
+License v3.0 text.
+
+================================================================================
+1. UNOFFICIAL PROJECT & NON-AFFILIATION DISCLAIMER
+================================================================================
+
+zcode-prism is an independent, unofficial open-source project and is NOT
+affiliated with, authorized by, sponsored by, or endorsed by ZCode, Zhipu AI,
+BigModel, or Z.ai.
+
+"ZCode", "BigModel", "Z.ai", and related names or marks are trademarks or
+product names of their respective owners, referenced solely to describe
+interoperability and compatibility.
+
+================================================================================
+2. CLEAN-ROOM ARCHITECTURE & ACKNOWLEDGMENTS
+================================================================================
+
+zcode-prism is written from scratch using only Node.js built-in modules,
+public Chrome DevTools Protocol (CDP) endpoints, and documented browser APIs.
+No code from external GPL/MIT reference repositories is copied into `app/` or
+`poc/` deliverables.
+
+Design and architectural inspiration is gratefully credited to:
+  - RMvdesi/obsidian-prism (https://github.com/RMvdesi/obsidian-prism)
+  - agy-powertools (architecture & UX study reference)
+  - ByteRax/zcode-token-usage-statusbar (status bar study reference)
+  - openchamber/openchamber (session telemetry study reference)

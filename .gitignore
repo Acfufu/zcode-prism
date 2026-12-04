@@ -20,3 +20,12 @@ poc/*/shots/*.png
 poc/cache-hit-trend-preview/
 poc/compact-context-preview/
 poc/third-party-provider-preview/
+
+# 敏感文件与本地运行产物兜底防护
+*.log
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.key
+*.pem

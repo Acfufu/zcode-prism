@@ -4,13 +4,20 @@
 
 ## [Unreleased]
 
-### 新增（main 未发版增量）
-- **缓存命中率页签与断崖归因（`4668651`）**：Tier-C 试管弹卡新增第三个页签 `cache`（会话累计 / 上轮 / 谷值与 0–100% SVG 趋势曲线），自动标注 `缓存归零` 与 `切模型重预热` 事件并支持遥测告警徽标直跳；`data-plane-test` 扩至 160 断言。
-- **`/compact` 自动压缩边界与历史面板（`314fffd`）**：`data.mjs` 新增只读 `fetchCompactions()` 配对宿主 `boundaryId` 起止记录与阈值；前端新增 `08i-compact.js`（4 态标题徽标、可切换 `80% / 90% / 95% / off` 纯视觉预警刻度线与压缩历史面板）；`cache` 页签联动展示 4 小时内压缩事件卡。
-- **双语文档重构与离线渲染舞台（`7b3c731`）**：重写 [README.md](README.md) 与 [README.en.md](README.en.md)，新增洁净室离线展示舞台 [poc/showcase-stage/](poc/showcase-stage/) 录制实码动画与高分静态总览图。
-
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+
+## [0.20.0] - 2026-12-04
+
+### 新增 — 缓存命中率诊断 / `/compact` 自动压缩监控 / 开源规范化整理
+- **缓存命中率页签与断崖归因**：Tier-C 试管弹卡新增第三个页签 `cache`（会话累计 / 上轮 / 谷值与 0–100% SVG 趋势曲线），自动标注 `缓存归零` 与 `切模型重预热` 事件并支持遥测告警徽标直跳；`data-plane-test` 扩至 160 断言。
+- **`/compact` 自动压缩边界与历史面板**：`data.mjs` 新增只读 `fetchCompactions()` 配对宿主 `boundaryId` 起止记录与阈值；前端新增 `08i-compact.js`（4 态标题徽标、可切换 `80% / 90% / 95% / off` 纯视觉预警刻度线与压缩历史面板）；`cache` 页签联动展示 4 小时内压缩事件卡。
+- **双语文档重构与离线渲染舞台**：重写 [README.md](README.md) 与 [README.en.md](README.en.md)，新增洁净室离线展示舞台 [poc/showcase-stage/](poc/showcase-stage/) 录制实码动画与高分静态总览图，消除 `motion-axis-test` `ambient=0` rAF 竞态。
+
+### 修复与安全加固（Public-Release Audit）
+- **隐私与样本脱敏**：重写 [poc/subagent-telemetry-preview/assets/sample-data.js](poc/subagent-telemetry-preview/assets/sample-data.js) 为纯合成构造数据集，清理 [poc/settings-preview/assets/preview.js](poc/settings-preview/assets/preview.js)、[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md) 中残余本地路径与设备进程指纹（`cpu-starvation-lag-audit.md` / `resource-usage-audit.md` / `HOST_FACTS.md` / `CHANGELOG.md`），并将测试夹具自定义提供商 UUID 统一为纯合成 ID。
+- **安全与法务边界对齐**：新增 [NOTICE](NOTICE)（版权归属、净室独立声明与 ZCode / BigModel / Z.ai 非官方免责声明），同步补全 [README.md](README.md) 与 [README.en.md](README.en.md) 免责条款；修正 [SECURITY.md](SECURITY.md) 中思考字幕翻译可选第三方外联通道（`translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai`）与 `v0.8.0+` `wsRoot` 相对路径解析口径。
+- **脚本与文案一致性**：[app/install.sh](app/install.sh) 补充 Homebrew / `/usr/local/bin` Node 探测兜底；修正设置中心配置桥数量描述（`6` → `7` 键，`04-i18n-format.js` / `19b` / `19c` / `settings-center-test.mjs`）；更新 `app/prismctl` launcher 元数据版本、[CITATION.cff](CITATION.cff)、[CONTRIBUTING.md](CONTRIBUTING.md) 与 [.gitignore](.gitignore) / [.githooks/pre-commit](.githooks/pre-commit) 防护规则。
 
 ## [0.19.0] - 2026-12-04
 
@@ -287,7 +294,7 @@
 - **测试与验证**：
   - 语法检查、`ci.yml` YAML 解析、棘轮三态自测（超基线 exit 1 / 低于基线 exit 0 + tighten HINT / `--update-baseline` 自动收紧）全部通过。
   - 9 套离线套件在 `CI=true` 零 SKIP 下全绿（合计 **353/353**）：`static-ratchet-test` **44/44**、`data-plane-test` **52/52**、`omni-gateway-test` **71/71**、`thought-gateway-test` **65/65**、`sandbox-test` **29/29**、`window-filter-test` **20/20**、`persist-orphan-test` **39/39**、`relaunch-guard-test` **12/12**、`omni-viewer-test` **21/21**。
-  - 活体热升级与回归：`0.10.1 → 0.10.2` 经 `launchctl kickstart` 零重启完成（活体 ZCode `<zcode_pid>` 零重启，daemon 重载 通过 `ps -eo` 准确识别并注入）；[probe-v093-accept.mjs](app/tools/probe-v093-accept.mjs) **10/10**、[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿。
+  - 活体热升级与回归：`0.10.1 → 0.10.2` 经 `launchctl kickstart` 零重启完成（活体 ZCode `<zcode_pid>` 零重启，daemon 重载通过 `ps -eo` 准确识别并注入）；[probe-v093-accept.mjs](app/tools/probe-v093-accept.mjs) **10/10**、[uitest-v10.mjs](app/tools/uitest-v10.mjs) **17/17** 全绿。
 
 ## [0.10.1] - 2026-12-01
 
@@ -349,7 +356,7 @@
 - **去阻塞**：`execSync`（ps/lsof/osascript×2）全部改异步 `promisify(execFile)`；`detectApp` 结果缓存 30s（`appCacheMs`，期间 signal-0 探活零开销，进程死即刻重扫）；主循环改串行调度（`ticking` 锁，慢探针/实例扫描不再与下一 tick 重叠）。
 - **cdp.mjs**：`isCdpAlive(port, timeoutMs = 2000)` 超时参数化（默认不变，决策方传耐心值）。
 - **回归**：新增 [app/tools/relaunch-guard-test.mjs](app/tools/relaunch-guard-test.mjs) **12/12**——S1 事故直接复现（确认 flagged + 端点拖到 8s 超两级探针预算，45s 窗口零 TERM、只记 `holding`、实例存活）；S2 原功能保留（真未开 flag + 陈旧死端口文件，连续错过阈值后仍温和重启拉起 flagged 实例并武装守卫）。全程临时目录 + mock app 隔离，不触碰真实 ZCode。
-- **热升级**：`0.9.0 → 0.9.1` daemon kickstart 重载，ZCode 零重启（0.2.0 起第二十六度）；kickstart 后 4 秒 `app `<zcode_pid>` confirmed flagged; relaunch guard armed`，pushData 无缝续推。payload 版本不变（0.9.0，daemon-only 改动）。
+- **热升级**：`0.9.0 → 0.9.1` daemon kickstart 重载，ZCode 零重启（0.2.0 起第二十六度）；kickstart 后 4 秒 `app <zcode_pid> confirmed flagged; relaunch guard armed`，pushData 无缝续推。payload 版本不变（0.9.0，daemon-only 改动）。
 
 ## [0.9.0] - 2026-11-27
 
