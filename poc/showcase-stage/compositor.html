@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>zcode-prism showcase compositor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1440px; height: 810px; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    background: #06090e;
+    color: #e6edf3;
+  }
+  body.light { background: #eef3f9; color: #0f172a; }
+
+  #bg-canvas, #fx-canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
+  #bg-canvas { z-index: 1; }
+  #fx-canvas { z-index: 20; }
+
+  .stage-wrap {
+    position: fixed; inset: 0; z-index: 10;
+    display: flex; align-items: center; justify-content: center;
+    perspective: 1950px;
+  }
+  .stage-win {
+    width: 1248px; height: 734px;
+    border-radius: 14px;
+    overflow: hidden;
+    position: relative;
+    transform-style: preserve-3d;
+    will-change: transform, opacity;
+    box-shadow:
+      0 36px 96px rgba(0, 0, 0, 0.72),
+      0 10px 30px rgba(0, 0, 0, 0.45),
+      0 0 0 1px rgba(255, 255, 255, 0.11);
+    background: #0d0f12;
+  }
+  body.light .stage-win {
+    box-shadow:
+      0 32px 86px rgba(15, 23, 42, 0.18),
+      0 8px 24px rgba(15, 23, 42, 0.10),
+      0 0 0 1px rgba(15, 23, 42, 0.10);
+    background: #f8fafc;
+  }
+  .stage-win img {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    display: block;
+    user-select: none;
+  }
+  #win-b { opacity: 0; }
+  .stage-glint {
+    position: absolute; inset: 0; pointer-events: none; z-index: 5;
+    border-radius: 14px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  body.light .stage-glint {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  }
+
+  /* ---- Static Showcase Grid / Composite Layouts (1600x920) ---- */
+  body.static-mode {
+    width: 1600px; height: 920px;
+    background: radial-gradient(120% 80% at 50% 0%, #101824 0%, #070a0f 65%, #05070b 100%);
+  }
+  #static-root {
+    position: fixed; inset: 0; z-index: 30;
+    display: none;
+    padding: 34px 40px;
+  }
+  body.static-mode #static-root { display: block; }
+  body.static-mode .stage-wrap,
+  body.static-mode #bg-canvas,
+  body.static-mode #fx-canvas { display: none; }
+
+  .sc-grid-6 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 22px 22px;
+    height: 100%;
+  }
+  .sc-tile {
+    display: flex; flex-direction: column; gap: 9px;
+    min-width: 0; min-height: 0;
+  }
+  .sc-frame {
+    flex: 1; min-height: 0;
+    border-radius: 12px; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.55);
+    background: #0d0f12;
+  }
+  .sc-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .sc-cap {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 13px; color: #cbd5e1; padding: 0 4px;
+  }
+  .sc-cap b { color: #f8fafc; font-weight: 600; }
+  .sc-cap span { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #94a3b8; }
+
+  .sc-duo {
+    display: grid;
+    grid-template-columns: 1.48fr 0.72fr;
+    gap: 20px;
+    height: 100%;
+  }
+  .sc-col { display: grid; gap: 16px; min-height: 0; }
+  .sc-col-2 { grid-template-rows: 1fr 1fr; }
+  .sc-badge-top {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; font-weight: 600; color: #e2e8f0;
+    margin-bottom: 6px;
+  }
+  .sc-badge-top i { width: 7px; height: 7px; border-radius: 50%; background: #2dd4bf; display: inline-block; }
+  .sc-card-box {
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .sc-frame img { width: 100%; height: 100%; object-fit: contain; display: block; background: #0c0e12; }
+  .sc-frame.contain img { object-fit: contain; background: #0c0e12; }
+</style>
+</head>
+<body>
+<canvas id="bg-canvas" width="1440" height="810"></canvas>
+<div class="stage-wrap">
+  <div class="stage-win" id="stage-win">
+    <img id="win-a" alt="" />
+    <img id="win-b" alt="" />
+    <div class="stage-glint"></div>
+  </div>
+</div>
+<canvas id="fx-canvas" width="1440" height="810"></canvas>
+<div id="static-root"></div>
+
+<script>
+(function () {
+  var bgCv = document.getElementById('bg-canvas');
+  var bgCtx = bgCv.getContext('2d');
+  var fxCv = document.getElementById('fx-canvas');
+  var fxCtx = fxCv.getContext('2d');
+  var winEl = document.getElementById('stage-win');
+  var imgA = document.getElementById('win-a');
+  var imgB = document.getElementById('win-b');
+
+  // Deterministic pseudo-random glyph grid for ambient backdrop
+  var GLYPHS = '01ABCDEFabcdef#<>/+-=*{}[]';
+  var COLS = 90, ROWS = 34;
+  var grid = [];
+  for (var r = 0; r < ROWS; r++) {
+    for (var c = 0; c < COLS; c++) {
+      var h = Math.sin(r * 12.9898 + c * 78.233) * 43758.5453;
+      var frac = h - Math.floor(h);
+      grid.push({
+        c: c, r: r,
+        ch: GLYPHS[Math.floor(frac * GLYPHS.length)],
+        phase: frac * Math.PI * 2,
+        amp: 0.25 + 0.75 * ((frac * 7) % 1),
+      });
+    }
+  }
+
+  function drawBackdrop(t, light, horizonTint) {
+    var W = 1440, H = 810;
+    bgCtx.clearRect(0, 0, W, H);
+    if (light) {
+      var lg = bgCtx.createRadialGradient(W * 0.5, H * 0.2, 80, W * 0.5, H * 0.55, W * 0.78);
+      lg.addColorStop(0, '#ffffff');
+      lg.addColorStop(0.55, '#eef3f9');
+      lg.addColorStop(1, '#dce5f1');
+      bgCtx.fillStyle = lg;
+    } else {
+      var dg = bgCtx.createRadialGradient(W * 0.5, H * 0.15, 60, W * 0.5, H * 0.55, W * 0.8);
+      dg.addColorStop(0, '#0f1622');
+      dg.addColorStop(0.55, '#070a10');
+      dg.addColorStop(1, '#04060a');
+      bgCtx.fillStyle = dg;
+    }
+    bgCtx.fillRect(0, 0, W, H);
+
+    // Subtle static-phase glyph field (only bottom aurora undulates for lean WebP delta compression)
+    bgCtx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    var ang = t * Math.PI * 2;
+    for (var i = 0; i < grid.length; i++) {
+      var g = grid[i];
+      var yFactor = g.r / ROWS;
+      var alpha = (0.018 + 0.032 * g.amp) * (0.25 + 0.75 * yFactor);
+      bgCtx.fillStyle = light
+        ? 'rgba(15, 118, 110, ' + (alpha * 0.65).toFixed(3) + ')'
+        : 'rgba(148, 184, 206, ' + alpha.toFixed(3) + ')';
+      bgCtx.fillText(g.ch, 12 + g.c * 16, 22 + g.r * 24);
+    }
+
+    // Optical horizon glow along bottom
+    var hx1 = W * (0.32 + 0.16 * Math.sin(ang));
+    var hx2 = W * (0.68 + 0.14 * Math.cos(ang));
+    var col1 = horizonTint || (light ? 'rgba(13, 148, 136, 0.24)' : 'rgba(45, 212, 191, 0.24)');
+    var col2 = light ? 'rgba(99, 102, 241, 0.18)' : 'rgba(139, 92, 246, 0.20)';
+
+    var g1 = bgCtx.createRadialGradient(hx1, H * 0.96, 10, hx1, H * 0.96, 560);
+    g1.addColorStop(0, col1);
+    g1.addColorStop(1, 'rgba(0,0,0,0)');
+    bgCtx.fillStyle = g1;
+    bgCtx.fillRect(0, H * 0.35, W, H * 0.65);
+
+    var g2 = bgCtx.createRadialGradient(hx2, H * 0.98, 10, hx2, H * 0.98, 500);
+    g2.addColorStop(0, col2);
+    g2.addColorStop(1, 'rgba(0,0,0,0)');
+    bgCtx.fillStyle = g2;
+    bgCtx.fillRect(0, H * 0.4, W, H * 0.6);
+  }
+
+  function drawPrismSweep(pos, alpha, light) {
+    var W = 1440, H = 810;
+    fxCtx.clearRect(0, 0, W, H);
+    if (!(alpha > 0.005)) return;
+    fxCtx.save();
+    fxCtx.globalCompositeOperation = light ? 'source-over' : 'screen';
+    var cx = -280 + pos * (W + 560);
+    fxCtx.translate(cx, H * 0.5);
+    fxCtx.rotate(-0.34);
+
+    // Wide chromatic dispersion bloom
+    var bandW = 240;
+    var grad = fxCtx.createLinearGradient(-bandW, 0, bandW, 0);
+    grad.addColorStop(0.00, 'rgba(45, 212, 191, 0)');
+    grad.addColorStop(0.28, 'rgba(45, 212, 191, ' + (0.42 * alpha).toFixed(3) + ')');
+    grad.addColorStop(0.45, 'rgba(255, 255, 255, ' + (0.85 * alpha).toFixed(3) + ')');
+    grad.addColorStop(0.56, 'rgba(139, 92, 246, ' + (0.50 * alpha).toFixed(3) + ')');
+    grad.addColorStop(0.75, 'rgba(245, 158, 11, ' + (0.34 * alpha).toFixed(3) + ')');
+    grad.addColorStop(1.00, 'rgba(245, 158, 11, 0)');
+    fxCtx.fillStyle = grad;
+    fxCtx.fillRect(-bandW, -H, bandW * 2, H * 2);
+
+    // Crisp specular prism spine
+    var spine = fxCtx.createLinearGradient(-28, 0, 28, 0);
+    spine.addColorStop(0, 'rgba(255,255,255,0)');
+    spine.addColorStop(0.5, 'rgba(255,255,255,' + (0.92 * alpha).toFixed(3) + ')');
+    spine.addColorStop(1, 'rgba(255,255,255,0)');
+    fxCtx.fillStyle = spine;
+    fxCtx.fillRect(-28, -H, 56, H * 2);
+    fxCtx.restore();
+  }
+
+  function loadImg(el, url) {
+    return new Promise(function (resolve) {
+      if (!url) { el.removeAttribute('src'); resolve(); return; }
+      if (el.getAttribute('src') === url && el.complete) { resolve(); return; }
+      el.onload = function () { resolve(); };
+      el.onerror = function () { resolve(); };
+      el.src = url;
+    });
+  }
+
+  window.__comp = {
+    renderHeroFrame: async function (cfg) {
+      document.body.classList.remove('static-mode');
+      document.body.classList.toggle('light', !!cfg.light);
+      drawBackdrop(cfg.t || 0, !!cfg.light, cfg.horizonTint || null);
+      await loadImg(imgA, cfg.srcA || '');
+      await loadImg(imgB, cfg.srcB || '');
+      imgA.style.opacity = '1';
+      imgB.style.opacity = String(cfg.mix != null ? cfg.mix : 0);
+
+      var rx = cfg.rx || 0;
+      var ry = cfg.ry || 0;
+      var tx = cfg.tx || 0;
+      var ty = cfg.ty || 0;
+      var sc = cfg.scale != null ? cfg.scale : 1;
+      winEl.style.opacity = String(cfg.winOpacity != null ? cfg.winOpacity : 1);
+      winEl.style.transform =
+        'translate3d(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0) ' +
+        'rotateX(' + rx.toFixed(3) + 'deg) rotateY(' + ry.toFixed(3) + 'deg) ' +
+        'scale(' + sc.toFixed(4) + ')';
+
+      drawPrismSweep(cfg.beamPos != null ? cfg.beamPos : -1, cfg.beamAlpha || 0, !!cfg.light);
+      return true;
+    },
+
+    renderStaticLayout: async function (html) {
+      document.body.classList.add('static-mode');
+      var root = document.getElementById('static-root');
+      root.innerHTML = html;
+      var imgs = Array.prototype.slice.call(root.querySelectorAll('img'));
+      await Promise.all(imgs.map(function (im) {
+        if (im.complete) return Promise.resolve();
+        return new Promise(function (res) { im.onload = res; im.onerror = res; });
+      }));
+      return imgs.length;
+    }
+  };
+})();
+</script>
+</body>
+</html>

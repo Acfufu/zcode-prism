@@ -1,201 +1,303 @@
-<div align="center">
-
-<img src="assets/logo.svg" width="96" height="96" alt="zcode-prism Logo" />
-
-# zcode-prism
-
-**为 ZCode 桌面版打造的光学增强套件**
-
-三套主题 · 亮暗双作用域 · 真实配额 HUD · 1M 光学上下文试管 · EFFORT 档位条 · 工作台增强 · Omni 检视台 · 思考字幕
-
-[**简体中文**](./README.md) · [**English**](./README.en.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**问题反馈 (Issues)**](https://github.com/Acfufu/zcode-prism/issues)
-
-<p>
-  <img src="https://img.shields.io/badge/Version-0.19.0-0f172a?style=flat-square" alt="Version 0.19.0" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-1e293b?style=flat-square" alt="Platform: macOS" />
-  <img src="https://img.shields.io/badge/Node-24.x-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24" />
-  <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
+<p align="center">
+  <img src="./assets/logo.svg" width="96" height="96" alt="zcode-prism logo" />
 </p>
+
+<h1 align="center">zcode-prism</h1>
+
+<p align="center">
+  <strong>ZCode 桌面端（Electron）净室光学增强、只读配额与缓存遥测、Omni 文件检视与思考字幕套件</strong>
+</p>
+
+<p align="center">
+  基于公开 Chrome DevTools Protocol（CDP）与本地 <code>127.0.0.1</code> 网关构建 · 零 npm 依赖 · 零磁盘篡改 · 支持秒级无损卸载
+</p>
+
+<p align="center">
+  <a href="./README.md"><b>简体中文</b></a> ·
+  <a href="./README.en.md">English</a> ·
+  <a href="./CHANGELOG.md">更新日志</a> ·
+  <a href="./HANDOFF.md">工程实测与架构交接</a> ·
+  <a href="https://github.com/Acfufu/zcode-prism/issues">问题反馈</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.19.0-0f172a?style=flat-square&logo=semver" alt="Version 0.19.0" /></a>
+  <img src="https://img.shields.io/badge/Latest%20Main-Cache%20Tab%20%2B%20%2Fcompact-0d9488?style=flat-square" alt="Latest Main Capabilities" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
+  <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
+</p>
+
+<br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-workbench.webp" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/light-theme.webp" />
-  <img src="assets/screenshots/hero-workbench.webp" width="100%" alt="zcode-prism 运行效果：主题化工作台 + 配额 HUD + Omni 检视台浮层面板" />
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
+  <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.19.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
 </picture>
 
-<sub>以上为合成演示截图（假项目 / 假账号 / 假用量；真实截图不入库）：深色为 prism 主题 + Omni 检视台 CSV 面板，浅色为 prism 浅色作用域。左下角 HUD 显示配额与 EFFORT 档位。</sub>
-
-</div>
-
-> **非官方社区项目与商标免责声明 (Non-Affiliation Disclaimer)**
->
-> **zcode-prism is an independent open-source project and is not affiliated with or endorsed by Z.ai.**
-> 本项目为独立的开源社区工程，与 Z.ai 无任何隶属、赞助或官方背书关系；文中提及的 "ZCode"、"Z.ai" 与 "GLM" 仅作兼容性说明用途。
+<p align="center">
+  <sub>以上画面由离线渲染舞台 <a href="./poc/showcase-stage"><code>poc/showcase-stage</code></a> 直接运行本仓库真实前端源码（<code>app/payload/boot.js</code> 与 <code>app/omni-workbench.mjs</code>）逐帧录制，示例工作区（<code>lumen-atelier</code>）与对话内容均为虚构。</sub>
+</p>
 
 ---
 
-## 亮点
+## zcode-prism 是什么？
 
-- **三套主题，亮暗双作用域**：`prism` 冷青、`forest` 松绿、`ember` 暖纸三套预设，深色与浅色各自独立选择，宿主亮暗翻转自动跟随；主题 = 247 个宿主语义 CSS 变量的作用域覆盖，零 DOM 篡改。
-- **看得见的配额**：左下角可拖拽 HUD 实时显示 5 小时 / 周度 / MCP 日池三窗口配额与今日 Token 消耗（含缓存命中率），已用 / 剩余计数模式可切；EN/中文 双语界面，隐藏后缩成 ◆ 珠子一键还原，常驻浮件可选置顶或让位于宿主弹窗；配额与重置卡纯展示，重置走宿主原生面板，官方用量控制台链接按账号家族自动配对。
-- **1M 光学上下文试管**：输入框旁的小试管实时显示当前查看会话的上下文填充（input + output 口径；output 已含 reasoning，不重复叠加），切换会话水位即时随动、空会话 / 草稿自动休眠；WebGL2 光学渲染——玻璃壳折射丝、品牌色液柱、弯月面刀锋、缓升气泡，液色随 60% / 85% 阈值滑向琥珀 / 红；点开可见逐项拆解，点击试管本身还会戳出涟漪；水面静止即泊车 rAF（零空转），无 WebGL2 / 减弱动态 / GPU 上下文丢失自动落回纯 CSS 液柱；容量按模型前缀可配置。
-- **EFFORT 档位条**：桥接宿主原生「思考强度」滑块——HUD 一行显示当前档位，点击即循环 低→高→最高，并提供 `__zprism.effort` 编程 API。
-- **更顺手的工作台**：会话大纲浮层 + 关键词过滤（会话身份直读宿主 `data-session-id`，跨会话不串台）、`Alt+↑` / `Alt+↓` 轮次跳转、长代码块手动折叠（吸顶条 + 折叠签名记忆，重启与流式重渲染后自动恢复）、折叠阈值可调。
-- **Omni 检视台与外部工具联动**：会话里的文件路径 / URL 自动高亮可点，右键直达「在检视台打开 / 用外部编辑器或终端精确跳行打开 / 复制路径 / 作为 @引用插入」；本地流式网关加持，CSV/TSV/JSONL 冻结表头表格、视频/音频/图片/PDF 原生检视，应用内浮层面板与系统浏览器双通道。
-- **思考字幕（沉浸 / 双语）**：AI 思考过程的实时翻译字幕——宿主思考内容只在流式期间存在，prism 差分捕获滚动 ticker、四遍技术 Markdown 掩码保代码与路径不损、句界分块送本地网关翻译，在思考行下方锚定字幕（双语原文+译文 / 沉浸只译文）；默认免费双通道 MT（Google GTX POST + Edge 回退）零配置零配额，可切 GLM 引擎（key 留在 daemon 侧，页面只见译文），中文思考自动跳过。
-- **日常体验与光学增强**：支持 `prismctl launcher` 按需生成 macOS 直启包装器与重启草稿守护；支持用户 `custom.css`（TOCTOU 安全热重载，卸载默认保留）；输入框光学工作流光（WebGL2 SDF，Opt-In）与后台轮次完成标题未读 `(N)`；试管浮层内置微型吞吐折线图与掉缓存异常告警。
-- **版本化 + 内容指纹热升级**：改 payload 不用重启 app——daemon 按版本号与 16 位 SHA-256 指纹自动卸载旧脚本、回收代际资源（含 WebGL2 显式释放）、重注入。自 v0.2.0 起四十余度实战升级，全程零重启，稳态综合 CPU 约 0.55% 个核。
-- **轻、快、守规矩**：零 npm 依赖，纯 Node + Chrome DevTools Protocol；本地网关只监听 `127.0.0.1` 随机端口；激活需显式确认弹窗一次，随时 `prismctl pause` / 一键卸载还原。
+**zcode-prism (`v0.19.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件。主线在 `v0.19.0`（宿主设置页原生控制中心、双轴字体覆写、思考字幕诊断与 P2 动效轴）基础上，已继续合入 **缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉** 以及 **第三方 API Key 悬浮配额卡**。
+
+与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
+
+1. **宿主磁盘零改写**：不修改 `ZCode.app`、`app.asar`、签名或任何扩展包；退出并 `./app/uninstall.sh` 后，重新打开 ZCode 即 100% 还原官方原生状态。
+2. **只读数据面**：仅以只读方式读取本地 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（SQLite WAL 增量探测），严禁触碰任何套餐额度核销或写接口。
+3. **沙盒化运行时**：全部增强通过 macOS `launchd` 常驻代理经由 loopback `127.0.0.1` 随机端口的 **Chrome DevTools Protocol（CDP）** 注入渲染层，本地 Omni 网关以 `32-byte` 一次性令牌 + `Host` 钉死（防止 DNS Rebinding）保护。
 
 ---
 
-## 界面预览
+## 核心特性
 
-### 1. 上下文试管与用量拆解
+### 1. 暗/亮独立双通道主题与原生设置中心
+- **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
+- **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
+- **原生外观设置中心（P3）**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.19.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（24 键类型白名单校验桥接 `config.json`）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认。
+- **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
-光学试管停靠在输入框旁（WebGL2 玻璃 / 液柱 / 弯月面 / 气泡，阈值变色，静止即休眠），实时显示上下文填充比例；点击展开逐项拆解（fill / input / output / cache 读写），底部直达官方用量控制台。
+### 2. Coding Plan 配额、缓存命中率与 `/compact` 自动压缩遥测
+- **悬浮配额 HUD & 宝石胶囊**：实时显示 **5 小时 / 每周 / MCP 今日** 窗口配额，悬停提示重置倒计时、估算耗尽/重置余量（`充裕` vs `偏紧`）与今日 Token / 缓存 / 子代理分类账；支持拖拽定位、折叠为棱镜微标胶囊、一键切换置顶图层与 `跟随系统 / 中文 / EN` 双语界面。
+- **Tier-C WebGL2 1M 上下文实体试管**：工具条常态停靠胶囊（实时展示上下文水位、生成速率与缓存命中率），点击展开 **WebGL2 动态液面试管浮层**（附指针/倾斜液面波纹与阈值刻度线）：
+  - **上下文拆解**：区分对话消息、系统工具与 MCP 工具各自占比。
+  - **趋势页签 & 子代理抽屉**：展示近期吞吐 `tok/s` 与首字延迟 `TTFT` 迷你折线，并支持点开按 Token / 速度 / 最高水位排序的 **子代理明细卡**（`#zprism-subagent-card`）。
+  - **缓存页签 & 异常归因**：SVG 缓存命中率曲线自动标注 `缓存归零（99→0%）`、`切模型重预热` 与间隔断点事件。
+  - **`/compact` 压缩边界与历史面板**：从宿主 compaction 记录读取只读 `autoCompactThreshold`，支持设置 `80% / 90% / 95% / off` 纯视觉阈值预警线，并回溯单会话压缩前后 Token 差额与触发耗时。
+- **第三方 API Key / 异地账号自适应**：检测到当前使用自定义 API Key 或非 Coding Plan 通道时，HUD 与试管自动切换为 **今日用量流水 + 悬浮后台 Coding Plan 配额卡**（B+ 融合布局）。
+- **模型峰谷倍率与思考强度桥接**：模型选择面板自动注入 Coding Plan 各时段倍率徽标（`0.20×`–`1.00×`），HUD 同步桥接原生 `思考强度（^T）` 调节与实时读数。
 
-<p align="center">
-  <img src="assets/screenshots/vial-popover.webp" width="100%" alt="上下文试管浮层：逐项拆解与官方用量页直达" />
-</p>
+### 3. 思考过程双语字幕、Omni 文件检视台与工作区增强
+- **思考字幕翻译引擎**：四遍 Markdown 掩码保护代码块与行内路径，`MT`（GTX POST）与可选 `GLM` 双引擎，支持 **流式实时字幕** 与 **展开即译全量面板**（含 `64 KB` 尾部缓冲与热切换无损回卷）两种触发模式，内置只读 `/health` 连通性探测与脱敏诊断面板。
+- **CSS Highlights 零 DOM 篡改文件超链**：基于浏览器原生 `CSS.highlights` 识别对话气泡与工作流中的 `file:line:col` 路径和 URL（不插 `<a>` / `<span>` 标签，零干扰 React Diff 与选中复制），右键即开 **Omni 原生菜单**：悬浮检视台、复制绝对路径、转为 `@引用`、访达定位或精准跳行直达 **VS Code / Cursor / Zed / Antigravity / iTerm**。
+- **Omni 沙盒检视台**：支持 CSV/TSV/JSONL 冻结表头可排序表格、PDF 双页对照、音频波形预览、视频逐帧步进、字体瀑布流与沙盒隔离 HTML 预览。
+- **长对话导航与虚拟滚动突围**：自动提取用户提问生成可检索 **会话大纲浮层**；利用持久化会话锚点突破虚拟列表滚动限制，一键跳回已卸载的历史轮次；`<diffs-container>` Open Shadow DOM 代码块支持吸顶工具条与一键折叠。
 
-### 2. 工作台增强
-
-左侧导轨独立大纲入口：关键词过滤、点击跳转；`Alt+↑` / `Alt+↓` 在轮次间快速移动，目标气泡脉冲定位。
-
-<p align="center">
-  <img src="assets/screenshots/outline.webp" width="100%" alt="会话大纲浮层与轮次跳转" />
-</p>
-
-### 3. Omni 检视台
-
-裸链接、`@` 引用、`file://`、`路径#L10-L20` 行号尾自动高亮；右键一键在检视台打开、复制绝对路径、作为 `@引用` 填入输入框、在访达中显示。
-
-<p align="center">
-  <img src="assets/screenshots/omni-context-menu.webp" width="100%" alt="Omni 检视台：路径高亮与右键菜单" />
-</p>
-
-<details>
-<summary><strong>技术细节：架构、安全边界与测试覆盖（点击展开）</strong></summary>
-
-**zcode-prism (`v0.19.0`)** 在不改动宿主业务逻辑的前提下，通过 launchd 常驻 daemon + CDP（Chrome DevTools Protocol）为 ZCode 桌面版（Electron）提供主题化界面、配额遥测、工作台增强、本地文件检视与思考字幕能力：
-
-- **三通道架构**：`daemon.mjs`（launchd 状态机：watch → 确认 → 温和重启带 `--remote-debugging-port=0` → 端口发现 → attach → 注入 → WAL 变动 2–3s 局部推送 + 60s 全量周期）+ `payload/boot.js`（幂等注入载荷：主题引擎 / HUD / 试管 / 工作台 / Omni 模块）+ `omni.mjs`（本地流式网关：`127.0.0.1` 随机端口 + 32 字节令牌 + `Range 206` 流式 + 检视台单页）。
-- **主题引擎**：宿主渲染层自带 247 个 shadcn 风格语义 CSS 变量（`--color-*`），主题 = `html.dark[data-zprism-theme="x"]` 作用域变量覆盖，注入 `<style>` 靠后天然赢 cascade；dark / light 各自独立记忆预设，`prefers-color-scheme` 翻转经 `MutationObserver` 自动跟随。
-- **配额遥测**：双接口聚合——监控池（5 小时 + 周度窗口）与 MCP 日池；今日 Token 从本机 `db.sqlite`（WAL 只读）取数；上下文口径经 300 行实测校准：**上下文填充 = input + output**（output 已含 reasoning，不再叠加；`cache_read` 是 input 的子集而非加项）；GLM-5.x 系默认容量 1M（配置键 `contextCapacity` 可按模型前缀覆盖）。
-- **Omni 流式网关**：仅监听 `127.0.0.1`，URL 令牌鉴权（32B hex，constant-time 校验）；`Host` 钉死 + 敏感路径拦截（`.ssh` / `.aws` / `.gnupg` / `.kube` / 密钥类扩展）+ UNC 拒绝 + `realpath` 复检 + NUL 探测 binary 嗅探 + UTF-8 断尾修剪；`/stream` 支持 `Range: bytes=` 四形态与 `416`，检视台页带严格 CSP（裸 HTML/SVG `default-src 'none'; sandbox`）。链接激活走 CSS Custom Highlight API——零 DOM 篡改。
-- **纵深安全边界**：CDP 仅 loopback、随机端口；激活需 osascript 显式确认弹窗一次，拒绝进 30 分钟冷却；daemon paused 启动，`prismctl resume` 才触碰 app；relaunch 只会 TERM「打开文件落在管辖目录」的实例且 TERM 前 pid 复检（TOCTOU 防护），永不 force-kill（25 秒温和退出窗口）；relaunch 失败退避 2min/5min，3 连败自动挂起 + macOS 通知——官方若收紧调试端口，最多 3 次尝试后自动停手。
-- **版本化注入与热升级**：daemon 记录每个 target 的 persist-script identifier，payload 版本或内容指纹（`BOOT_HASH` / `SANDBOX_HASH`）不符 → remove 旧脚本 + `window.__zpCleanup` / UNMOUNT 快照清挂载 + 重注入；文档级代际计数器 `window.__zpGen` 让同版本旧闭包自动变哑，防升级期双绑定。自 0.2.0 起四十余度实战热升级零重启。
-- **测试覆盖**：离线套件 17 套（含静态一致性棘轮、构建新鲜度、数据面、Omni 网关、思考翻译网关、会话跟随、sandbox、窗口过滤、persist 孤儿、检视台、HUD 双语/配额/层级、重启守卫、`custom.css`、macOS launcher、Phase C UI、大纲虚拟滚动穿透）由 GitHub Actions 双 Job CI 机械门禁（`node app/tools/check.mjs`）；生产活实例 UI 回归（uitest 系列）按版本存证。
-- **已知限制**：timeline 虚拟化导致未滚到的轮次不入大纲注册表；流式吐字期间程序化滚动被宿主吸底覆盖，跳转在 turn 结束后执行；EFFORT 档位枚举硬编码当前宿主三档（官方加档需对齐 `EFF_LEVELS`）。
-
-</details>
+### 4. 输入框光学堆叠与日常工作流护航
+- **三层同源光学叠层**：生成期间驱动 **WebGL2 SDF 工作流光（Beam）** + 跟随鼠标高光的 **棱镜边框（Prism Rim）** + 可控透明预算的 **持久同源底光（Aura）**，并受 P2 动效等级（`完整 / 克制 / 关闭`，对应 `full / subtle / off`）与环境光强（`0% / 35% / 70% / 100%`）统一约束。
+- **后台未读提醒 & 草稿守护**：ZCode 后台完成输出时标签页标题自动显示未读计数 `(N)`；可选安装 macOS 直启包装器（`./app/prismctl launcher install`），保障带 `--remote-debugging-port` 启动与重启草稿无感留存。
 
 ---
 
-## 快速上手 (Quick Start)
+## 视觉全景
 
-原生兼容 **ZCode 桌面版（Electron，`4.0.0.10870` 实测）**，需系统预装 Node.js（`24.x` 实测）。刷新或重启客户端均自动生效，随时可无痕卸载还原：
+### 三套光学主题 × 暗/亮双通道自切换
+
+`scopes.dark` 与 `scopes.light` 彼此独立持久化；通过观察宿主根元素暗/亮类自动无缝切换 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，所有浮层与 MCP 插件沙盒同步着墨。
+
+![zcode-prism 三套主题暗亮双通道视觉对比](./assets/screenshots/themes.webp)
+
+### Tier-C 上下文实体试管、缓存命中率曲线与 `/compact` 压缩面板
+
+WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势、按指标排序的 **子代理明细卡**、**缓存命中率异常归因曲线**，以及只读联动宿主阈值的 **`/compact` 自动压缩边界与历史面板**。
+
+![zcode-prism Tier-C 上下文试管与遥测洞察面板](./assets/screenshots/vial-telemetry.webp)
+
+### Omni 文件检视台、会话大纲与双语思考字幕
+
+零 DOM 篡改 `CSS.highlights` 识别文件与 URL，右键精准跳行编辑器或在内置 Omni 检视台直接打开冻结表头 CSV/TSV 数据表、PDF、音视频与字体预览；搭配折叠大纲与双语流式思考字幕。
+
+![zcode-prism Omni 检视台、会话大纲与双语思考字幕](./assets/screenshots/workbench-omni-thought.webp)
+
+### 宿主外观原生设置中心、输入框光学堆叠与峰谷倍率
+
+原生宿主外观页嵌入 `6` 页签设置中心（一键切换 `完整光效 / 专注编码 / 静默省电` 与字体两轴覆写），搭配输入框三层光学动效及模型面板 Coding Plan 峰谷倍率徽标。
+
+![zcode-prism 原生设置中心与输入框光学堆叠](./assets/screenshots/settings-optics.webp)
+
+---
+
+## 原生 ZCode vs. `zcode-prism` 对比
+
+| 能力维度 | 原生 ZCode Desktop | 安装 `zcode-prism` 之后 |
+| :--- | :--- | :--- |
+| **主题与字体** | 仅自带固定浅/深色配色 | **3 套光学主题 × 暗/亮独立记忆**、字体两轴覆写、`custom.css` 热重载、MCP 沙盒全同调 |
+| **额度与缓存观测** | 需打开网页后台手动查看 | **5h / 周 / MCP 配额 + 重置速率预测**、模型**峰谷倍率**、**缓存断崖诊断**与 **`/compact` 阈值历史** |
+| **上下文与子代理** | 仅有限状态数字展示 | **WebGL2 物理液体试管**、上下文三分拆解、TPS / TTFT 趋势曲线、**子代理开销明细排序抽屉** |
+| **思考过程阅读** | 纯英文滚动行 / 长折叠块 | **实时中英双语/沉浸字幕**（4 遍 Markdown 掩码、MT/GLM 双引擎、展开全量面板与通道自检） |
+| **路径与文件预览** | 依赖手工复制路径切换软件 | **零 DOM 篡改高亮 + 右键直跳编辑器精确行号** + 内置表格 / 媒体 / 字体 / HTML 沙盒检视台 |
+| **系统入侵性** | — | **零文件修改**，`app.asar` 与官网签名完好无损，`./app/uninstall.sh` 重启即还原 |
+
+---
+
+## 快速上手
+
+### 运行环境要求
+
+| 依赖项 | 最低要求 | 说明 |
+| :--- | :--- | :--- |
+| **操作系统** | macOS（Apple Silicon） | 通过 `launchd` 管理后台轻量化守护进程与窗口发现 |
+| **宿主软件** | ZCode Desktop（Electron） | 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152） |
+| **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
+| **可选环境变量** | `GLM_API_KEY` | 仅当在思考字幕中选用 GLM 模型翻译时需要 |
+
+### 四步安装与激活
 
 ```bash
 git clone https://github.com/Acfufu/zcode-prism.git
 cd zcode-prism/app
-
-./install.sh        # 注册 launchd 守护进程（默认 paused，不碰 app）
-./prismctl resume   # 激活：弹一次确认框 → 温和重启 ZCode → 注入
-./prismctl status   # 查看 daemon 状态与配置
+./install.sh        # 注册 launchd 守护进程（默认处于 paused 静默状态，不触碰 ZCode）
+./prismctl resume   # 弹一次确认弹窗 -> 温和带 CDP 重启 -> 注入前端载荷
 ```
 
-### 日常控制
-
-| 命令 | 作用 |
-| :--- | :--- |
-| `./prismctl status` | daemon 状态、payload 版本、当前配置 |
-| `./prismctl pause` | 暂停：daemon 留守但不再触碰 app |
-| `./prismctl resume` | 激活：确认弹窗 → 温和重启带 CDP → 注入 |
-| `./prismctl suspend` | 硬停：即使激活态也完全不碰 app，仅 `resume` 可解 |
-| `./prismctl logs [n]` | 查看最近 n 行日志 |
-| `./uninstall.sh` | 完全还原：停 daemon + 删 plist + 清状态，ZCode 重开即净 |
-
-### 配置（`app/config.json`）
-
-| 键值 | 说明 |
-| :--- | :--- |
-| `theme` | `null` = 跟随 HUD 主题选择器（亮暗双作用域各选，持久化）；`"prism"` / `"forest"` / `"ember"` = 每次 attach 强制 |
-| `omniModule` | `"on"` / `"off"`：Omni 检视台与链接激活总开关 |
-| `linkTarget` | `"panel"` = 应用内浮层面板（4.5s 无响应自动降级浏览器）；`"external"` = 始终系统浏览器 |
-| `contextCapacity` | 可选 `{"<模型前缀>": tokens}` 覆盖试管容量；默认 1048576（GLM-5.x 1M） |
-
-改 `config.json` 后 `./prismctl pause && ./prismctl resume` 生效；改 payload 先编辑 `app/payload/src/` 下的源模块（勿手改 `boot.js`，`payload-build-test` 新鲜度检查会拦下），`node app/payload/build.mjs` 重建后 `./prismctl resume` 重启 daemon，下一 tick 即自动热升级（app 零重启）。
-
-> **首次重启说明**：激活时 daemon 会温和退出 ZCode 并自动带本地调试端口重启（仅 `127.0.0.1` 随机端口），你的会话与登录态不受影响。若弹窗被拒绝，30 分钟内不会再次询问。
+激活流程采用严格的人机确认设计：执行 `./prismctl resume` 后，首次接入时 macOS 会弹出一次 `osascript` 原生确认对话框，同意后才以带 CDP 随机调试端口的方式温和重启 ZCode（拒绝则进入 30 分钟冷却，绝不未经同意打断工作）。
 
 <details>
-<summary><strong>仓库目录结构与开发命令（点击展开）</strong></summary>
+<summary>完整 CLI 管理命令速查（<code>./app/prismctl</code> / <code>./app/uninstall.sh</code>）</summary>
 
-#### 仓库核心目录结构
-```text
-zcode-prism/
-├── app/                            # 交付物主体（净室，零 npm 依赖）
-│   ├── daemon.mjs                  # launchd 状态机：watch → 确认 → 重启 → attach → 注入 → 推数据
-│   ├── cdp.mjs                     # 最小 CDP 客户端（/json/list、WS、evaluate、persist script、截图）
-│   ├── data.mjs                    # 配额双接口聚合 + 本机 sqlite 今日用量 + 上下文快照
-│   ├── omni.mjs                    # Omni 本地流式网关（令牌鉴权 / Range 206 / 路径 vetting / CSP）
-│   ├── omni-workbench.mjs          # 检视台单页渲染器（原生查看器 + 冻结表头表格）
-│   ├── payload/                    # 注入载荷：boot.js 为构建产物（勿手改）
-│   │   ├── src/                    # 21 个源模块（00-header…20-boot：主题 / HUD / 试管 / 工作台 / Omni…）
-│   │   ├── build.mjs               # 构建器：有序清单拼接 src/ → boot.js（零依赖零转换，--check 验新鲜度）
-│   │   └── boot.js                 # daemon 注入的单文件载荷（= concat(src/)，由 build.mjs 生成）
-│   ├── prismctl                    # status|pause|resume|suspend|logs|config
-│   ├── install.sh / uninstall.sh   # launchd 生命周期
-│   ├── tools/                      # 探针与回归测试（数据面/网关/思考/会话跟随/HUD 等离线套件 + 各版本活实例 UI 回归）
-│   └── evidence/                   # 测试存证（仅本地不入库；v05-demo.csv 为演示 fixture）
-├── poc/                            # 注入原理 PoC（30 秒复现）
-├── assets/                         # Logo、social preview 与合成演示截图
-├── CHANGELOG.md                    # 版本历史
-└── HANDOFF.md                      # 工程交接日志（实测事实 / 事故复盘 / 测试坑）
-```
-
-#### 常用开发与验证命令
-```bash
-node app/payload/build.mjs             # 修改 app/payload/src/ 后重建 boot.js
-node app/tools/check.mjs --fast        # 亚秒级静态与构建门禁（语法 / 新鲜度 / 棘轮 / 版本一致性）
-node app/tools/check.mjs               # 运行本机全部离线测试套件（17 套）
-node app/tools/probe.mjs               # 对活实例只读探针（变量 / 选择器 / 截图；--emulate-light 抓亮色）
-```
+| 命令 | 作用说明 |
+| :--- | :--- |
+| `./app/prismctl status` | 查看 daemon 状态、已连接 CDP 端口、payload 指纹与当前激活配置 |
+| `./app/prismctl pause` | 暂停增强：daemon 留守但立即停触宿主并卸载前端浮层，不重启 ZCode |
+| `./app/prismctl resume` | 激活 / 热升级：首次弹窗确认后带 CDP 温和重启；开发改完 payload 可直接热重注 |
+| `./app/prismctl suspend` | 硬停模式：即使配置激活也完全不触碰 ZCode，仅 `resume` 可解锁 |
+| `./app/prismctl logs [n]` | 查看最近 `n` 行 daemon / 网关日志 |
+| `./app/prismctl config` | 在终端打印当前活跃配置路径与内容 |
+| `./app/prismctl launcher install\|remove\|status` | 安装、移除或检查 macOS `/Applications` 直启包装器（避免后续手工开调试端口） |
+| `./app/uninstall.sh` | 一键彻底卸载：停用 daemon、移除 LaunchAgent plist、清理运行态并默认保留用户 `custom.css` |
 
 </details>
 
 ---
 
-## 开源协议与引用格式
+## 让你的 AI 助手帮你安装与排障
 
-### GNU General Public License v3.0 (`GPL-3.0-only`)
+如果你正在使用 ZCode、Claude Code、Antigravity 或 Codex CLI，可以直接复制下方指令让助手在本地完成安全检查、安装、自检与验证（`node app/tools/check.mjs`）：
 
-**zcode-prism**（`Copyright (C) 2026 Acfufu`）采用 **[GNU General Public License v3.0](./LICENSE)** 开源发布。基于本项目进行修改、二次开发或再分发时，须遵守 GPL-3.0 的同源开源义务（Copyleft）：任何衍生作品须同样以 `GPL-3.0` 免费开放完整对应源代码，并保留原作者署名与本仓库来源链接。
-
-#### 引用格式 (`CITATION.cff` / BibTeX)
-```bibtex
-@software{acfufu_zcode_prism_2026,
-  author       = {Acfufu},
-  title        = {{zcode-prism: Optical Theme Suite, Quota HUD, Context Vial, Workbench Enhancements & Omni File Viewer for the ZCode Desktop App}},
-  year         = {2026},
-  version      = {0.19.0},
-  license      = {GPL-3.0-only},
-  url          = {https://github.com/Acfufu/zcode-prism}
-}
+```text
+请帮我按以下步骤在本机克隆并安装 zcode-prism，每一步执行前先确认环境路径：
+1. 检查当前系统是否为 macOS，确认 node -v >= 24，并确认已安装 ZCode 桌面端。
+2. 克隆 https://github.com/Acfufu/zcode-prism.git 到本地工程目录并进入仓库根目录。
+3. 运行 `node app/tools/check.mjs --fast` 确认全部静态契约与载荷构建门禁通过。
+4. 运行 `bash app/install.sh` 注册 launchd 守护进程（默认 paused 状态，不会重启 ZCode）。
+5. 告诉我已安装完成，并提示我在方便保存当前对话草稿后亲自运行 `./app/prismctl resume` 并点击 macOS 确认弹窗完成首次激活。
 ```
 
 ---
 
-## 致谢 (Credits)
+## 隐私与安全边界
 
-- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类 Antigravity 光学增强套件，本项目的架构灵感来源。`reference/` 目录下的上游克隆仅作架构研读（思路与机制不受版权限制），`app/` 全部为净室重写，未复制任何上游代码。
-- 宿主调试面基于公开的 **Chrome DevTools Protocol**；数据面只读取 ZCode 本机自有的配置与 sqlite 文件。
+| 防线维度 | 具体工程实现 | 代码依据 |
+| :--- | :--- | :--- |
+| **宿主完整性** | 零修改 `ZCode.app`、`app.asar` 及签名，所有增强只存在于进程内存 | [`app/daemon.mjs`](./app/daemon.mjs) |
+| **本地最小通信面** | CDP 与 Omni 网关严格绑定 `127.0.0.1` 随机空闲端口，拒绝非环回地址访问 | [`app/cdp.mjs`](./app/cdp.mjs) · [`app/omni.mjs`](./app/omni.mjs) |
+| **防 DNS Rebinding & 鉴权** | 网关强制校验 `32-byte` 随机会话令牌（`X-ZPrism-Token`）并钉死请求 `Host` 头 | [`app/omni.mjs`](./app/omni.mjs) |
+| **实例归属 TOCTOU 防护** | 温和重启前通过 `lsof` 校验打开文件是否落在当前用户宿主辖区，发信号前二次校验 PID 与命令路径，25s 优雅等待绝不 `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
+| **只读数据库访问** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考健康探测 `/health` 失败返回永不夹带会话 Token | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
+| **防死循环退避** | 连续重启失败按 `2min / 5min` 退避，3 连败自动 `suspend` 挂起并推送 macOS 通知 | [`app/daemon.mjs`](./app/daemon.mjs) |
+| **防符号链接逃逸** | 读取用户 `custom.css` 使用 POSIX `O_NOFOLLOW` + 打开前后 `dev:ino` 一致性复检及 `256 KB` 上限 | [`app/custom-css.mjs`](./app/custom-css.mjs) |
 
 ---
 
-## 开发日志
+## 配置速查与二次开发
 
-工程实测笔记（宿主行为探明事实、事故复盘、测试坑清单）完整保留在 [`HANDOFF.md`](./HANDOFF.md)；版本历史见 [`CHANGELOG.md`](./CHANGELOG.md)。欢迎通过 [Issues](https://github.com/Acfufu/zcode-prism/issues) 与 [Pull Requests](https://github.com/Acfufu/zcode-prism/pulls) 一起打磨！
+日常偏好建议直接在 ZCode **原生设置页 → PRISM 控制中心** 中实时修改；若需排查底层配置，`app/config.json`（由 `.gitignore` 忽略，模板见 [`app/config.default.json`](./app/config.default.json)）包含如下关键项：
+
+| 配置键 | 默认值 / 可选值 | 职责说明 |
+| :--- | :--- | :--- |
+| `scopes.dark` / `scopes.light` | `"prism"` \| `"forest"` \| `"ember"` | 暗/亮模式各自独立的光学配色主题 |
+| `hudLang` | `"auto"` \| `"zh"` \| `"en"` | HUD 与浮层界面语言 |
+| `omniModule` | `"on"` \| `"off"` | 是否开启 Omni 路径高亮与局部检视网关 |
+| `mcpIframe` | `"on"` \| `"off"` | 是否向 `zcode-sandbox://plugin-*` iframe 注入主题同步载荷 |
+| `peakBadge` | `"on"` \| `"off"` | 是否在模型选择器展示 Coding Plan 峰谷倍率徽标 |
+| `customCss` | `"off"` \| `"on"` | 是否热重载用户 `custom.css` |
+| `unreadBadge` | `"on"` \| `"off"` | 后台生成完成时是否更新标题 `(N)` 未读数 |
+| `quotaRefresh` | `"on"` \| `"off"` | 是否允许人工触发配额数据刷新与 WAL 同步 |
+| `thoughtModel` | `null`（走配置默认）或指定模型 ID | 思考字幕启用 GLM 引擎时的自定义模型覆写 |
+
+### 零重启热升级开发工作流
+
+修改前端渲染层只需遵循 **`src` → `build` → `check` → `resume`** 闭环（**严禁手改 `app/payload/boot.js`**）：
+
+```bash
+# 1. 编辑 app/payload/src/00..20*.js 源模块
+# 2. 机械拼接构建单文件 IIFE 注入载荷
+node app/payload/build.mjs
+
+# 3. 运行亚秒级静态契约、色彩棘轮、构建新鲜度与版本一致性门禁
+node app/tools/check.mjs --fast
+
+# 4. 运行当前系统支持的全部离线自动化测试套件
+node app/tools/check.mjs
+
+# 5. 让 daemon 热重注新代 payload（通过 16 位 SHA-256 指纹识别，ZCode 宿主零重启）
+./app/prismctl resume
+```
+
+---
+
+## 仓库目录结构
+
+```text
+zcode-prism/
+├── app/
+│   ├── daemon.mjs                  # macOS launchd 状态机：实例探测、确认弹窗、CDP 注入、WAL 增量推数
+│   ├── cdp.mjs                     # 极简原生 CDP WebSocket/HTTP 客户端（含辅助弹窗过滤）
+│   ├── data.mjs                    # 只读数据面：Coding Plan 双池、SQLite WAL 上下文/速度/缓存/子代理解析
+│   ├── omni.mjs                    # 127.0.0.1 流式网关（/meta、Range /stream、/viewer、/api/translate、/open-with）
+│   ├── omni-workbench.mjs          # Omni 检视台单页应用生成器（表格/PDF/音视频/字体/HTML 沙盒）
+│   ├── translate.mjs               # 思考字幕翻译引擎（4 遍 Markdown 掩码 + MT / GLM）
+│   ├── custom-css.mjs              # 用户 custom.css TOCTOU 安全热重载读取器
+│   ├── config-bridge.mjs           # 设置中心 ↔ config.json 24 键类型白名单校验桥接
+│   ├── config.default.json         # 默认配置模板
+│   ├── payload/
+│   │   ├── src/                    # 35 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
+│   │   ├── build.mjs               # 无依赖机械构建器（输出 boot.js）
+│   │   ├── boot.js                 # 构建产物（严禁手动编辑）
+│   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe 主题同步载荷
+│   ├── install.sh / uninstall.sh   # launchd 生命周期安装与无损卸载脚本
+│   ├── prismctl                    # 统一命令行控制台（含 macOS launcher 管理）
+│   └── tools/                      # check.mjs 统一编排器 + 全部离线测试 + 活体回归脚本
+├── poc/
+│   └── showcase-stage/             # Clean-room 离线展示舞台（逐帧录制真实 boot.js 生成文档素材）
+├── docs/                           # 宿主行为实测（HOST_FACTS.md）、设计文档与归档交接记录
+├── assets/                         # 图标与 README 多分辨率 WebP 素材
+├── HANDOFF.md                      # 当前工程状态、验收基线与技术债面板
+└── CHANGELOG.md                    # 逐版本发布记录
+```
+
+---
+
+## 常见问题（FAQ）
+
+### zcode-prism 会修改 `ZCode.app` 文件或破坏应用签名吗？
+不会。`zcode-prism` 绝不修改安装包目录或 `app.asar` 内的任何文件；全部视觉、字幕与遥测能力通过 Chrome DevTools Protocol 在宿主进程内存中运行。停止守护进程并运行 `./app/uninstall.sh`，重新打开 ZCode 即可彻底恢复纯净原生状态。
+
+### 它会触碰我的账号登录态或发起额外额度扣除吗？
+不会。配额与会话遥测只通过本地只读文件读取（`~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`）；所有本地网关均限定绑定 `127.0.0.1` 随机端口并校验 `32-byte` 会话令牌与 `Host` 头，凭据永不回传至渲染前端或落盘日志。
+
+### 我使用第三方 API Key（而非官方 Coding Plan）还能用吗？
+可以。数据面检测到非 Coding Plan 通道或 API Key 模式时，会自动切换至 **今日用量精细流水 + 可收纳悬浮 Coding Plan 后台配额卡**（B+ 融合布局），同时保留 Tier-C 1M 上下文实体试管、缓存命中率分析、`/compact` 监控、大纲、Omni 文件检视台与思考字幕全部能力。
+
+### 首次弹框选择“暂不重启”，或未来官方彻底移除调试端口怎么办？
+拒绝重启确认框会立刻进入 30 分钟温和冷却，绝不抢焦点强关进程。即便强行接入失败（连续 3 次重试按 `2min / 5min` 退避后），daemon 也会自动切换到 `suspend` 挂起态并发送一条 macOS 系统通知停手。
+
+### 安装了直启包装器（launcher）之后如何完全移除？
+运行 `./app/uninstall.sh` 会同步清理守护进程、plist、运行状态并按托管标记安全卸载受控 launcher，同时默认保留你编写的用户 `custom.css`。
+
+---
+
+## 净室声明与致谢
+
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类 Antigravity 光学增强套件，也是本项目早期视觉体系与呈现形式的灵感来源。`reference/` 目录下的上游克隆仅作为架构研读参考（`app/` 与 `poc/` 全部为独立净室实现）。
+- 本项目使用 **Zero-Dependency Node 24 ESM** 编写，核心测试体系运行在 [`app/tools/check.mjs`](./app/tools/check.mjs)。详细宿主发现、历史问题复盘与测试细节见 [`HANDOFF.md`](./HANDOFF.md) 与 [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md)。
+
+## 许可证与引用
+
+本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源。如果在研究或工具链工作中参考了本项目（含 `v0.19.0` 架构），欢迎使用以下 BibTeX 引用：
+
+```bibtex
+@software{acfufu_zcode_prism_2026,
+  author       = {Acfufu},
+  title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
+  version      = {0.19.0},
+  year         = {2026},
+  url          = {https://github.com/Acfufu/zcode-prism}
+}
+```
