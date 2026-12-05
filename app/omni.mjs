@@ -447,18 +447,21 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, translate, sessionProvider, openWith, quotaRefresh } = {}) {
+  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     this.srv = null;
     this.port = 0;
     this.baseUrl = '';
     this.sockets = new Set();
     this.renderWorkbench = workbenchRenderer || null;
+    this.renderContextPage = contextRenderer || null;
     /* per-session telemetry for the payload's fast path on session switches
      * (v0.11): async (sessionId) => { ctx, speed, wsRoot } | null, injected
      * daemon-side (fetchContext/fetchSpeed/fetchWorkspaceRoot with an
      * explicit session id). null → GET /session answers 403 (feature off). */
     this.sessionProvider = sessionProvider || null;
+    /* Omni context ledger + events provider (v0.22): async (action, sid, opts) */
+    this.contextProvider = typeof contextProvider === 'function' ? contextProvider : null;
     /* manual quota refresh (v0.17.x): async (mode: 'force'|'access') =>
      * { ok, refreshed, reason? }, injected daemon-side (it owns the remote
      * fetchers, the 60s freshness window and the paused gate). null → POST
@@ -477,6 +480,7 @@ export class OmniGateway {
     this.sandboxes = new Map(); // id → { id, tok, root, at } — live HTML preview jails
     this.hits = 0; // total requests served since start (diagnostics/tests)
     this._wbPromise = null;
+    this._ctxPromise = null;
   }
 
   get running() {
@@ -624,6 +628,18 @@ export class OmniGateway {
       }
       if (route === '/viewer') {
         return await this._viewer(req, res, url);
+      }
+      if (route === '/context') {
+        return await this._contextPage(req, res, url);
+      }
+      if (route === '/api/ctx/summary') {
+        return await this._ctxApi(req, res, url, 'summary');
+      }
+      if (route === '/api/ctx/step') {
+        return await this._ctxApi(req, res, url, 'step');
+      }
+      if (route === '/api/ctx/item') {
+        return await this._ctxApi(req, res, url, 'item');
       }
       return this._json(res, 404, { ok: false, error: 'No such route' });
     } catch (err) {
@@ -1030,5 +1046,73 @@ export class OmniGateway {
     });
     if (req.method === 'HEAD') return void res.end();
     res.end(body);
+  }
+
+  async _contextPage(req, res, url) {
+    const rawSid = String(url.searchParams.get('sessionId') || '').trim();
+    if (rawSid && !/^sess_[A-Za-z0-9-]{6,80}$/.test(rawSid)) {
+      return this._json(res, 400, { ok: false, error: 'Bad sessionId' });
+    }
+    const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
+    const ctx = {
+      version: OMNI_GATEWAY_VERSION,
+      gateway: this.baseUrl,
+      token: this.token,
+      sessionId: rawSid,
+      theme,
+    };
+    let html;
+    try {
+      if (typeof this.renderContextPage === 'function') {
+        html = await Promise.resolve(this.renderContextPage(ctx));
+      } else {
+        if (!this._ctxPromise) {
+          this._ctxPromise = import(path.join(APP_DIR, 'context-page.mjs')).catch(() => null);
+        }
+        const cp = await this._ctxPromise;
+        html = cp && typeof cp.renderContextPageHtml === 'function' ? cp.renderContextPageHtml(ctx) : null;
+      }
+    } catch {
+      html = null;
+    }
+    if (!html) {
+      html = FALLBACK_PAGE('context inspector', rawSid || 'no session');
+    }
+    const body = Buffer.from(String(html), 'utf8');
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy':
+        "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; " +
+        "img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'",
+    });
+    if (req.method === 'HEAD') return void res.end();
+    res.end(body);
+  }
+
+  async _ctxApi(req, res, url, action) {
+    if (!this.contextProvider) {
+      return this._json(res, 403, { ok: false, error: 'Context inspector disabled' });
+    }
+    const sid = String(url.searchParams.get('sessionId') || '').trim();
+    if (!/^sess_[A-Za-z0-9-]{6,80}$/.test(sid)) {
+      return this._json(res, 400, { ok: false, error: 'Bad sessionId' });
+    }
+    const opts = {};
+    for (const [k, v] of url.searchParams.entries()) {
+      if (k === 'sessionId' || k === 'token') continue;
+      opts[k] = v;
+    }
+    let out;
+    try {
+      out = await this.contextProvider(action, sid, opts);
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Context query failed' });
+    }
+    if (!out) return this._json(res, 404, { ok: false, error: 'No context ledger' });
+    return this._json(res, 200, out);
   }
 }

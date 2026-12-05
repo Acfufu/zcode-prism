@@ -245,6 +245,8 @@
           return this.open(raw);
         }
       },
+      contextUrl: function (sid) { return omniContextUrl(sid); },
+      openContext: function (sid) { return omniOpenContext(sid); },
       /* diagnostics: hit-test probe + closure wiring state */
       _debug: function (x, y) {
         var hit = omniHitTest(x, y);

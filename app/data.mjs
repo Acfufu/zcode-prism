@@ -22,6 +22,12 @@ import {
   resetContextAuditCacheForTest,
   rolloutStamp,
 } from './context-audit.mjs';
+import {
+  getContextSummary,
+  getContextStepDetail,
+  getContextItemDetail,
+  resetContextLedgerCacheForTest,
+} from './context-ledger.mjs';
 
 export { rolloutStamp };
 
@@ -113,6 +119,7 @@ export function resetDataPlaneForTest() {
   _cbCache = { at: 0, sid: null, rStamp: 0, value: null };
   _cmpCache = { at: 0, sid: null, value: null };
   resetContextAuditCacheForTest();
+  resetContextLedgerCacheForTest();
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _stats.usageCacheHits = 0;
@@ -2397,4 +2404,41 @@ function fetchSpeedQuery(sessionId, opts = null) {
   };
   _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt: sub.lastAt, runningCount: sub.runningCount };
   return cloneSpeedValue(value, subagentActive);
+}
+
+/* ---- Omni context ledger queries (clean-room phase 2) ----------------
+ * Delegates rollout JSONL ledger parsing to context-ledger.mjs while
+ * sharing usageDb()'s read-only sqlite handle (for tool_usage counts +
+ * session.revert flag) and adhering to the data-plane non-throwing contract. */
+
+function optionalUsageDb() {
+  try {
+    return usageDb();
+  } catch {
+    return null;
+  }
+}
+
+export function fetchContextLedgerSummary(sessionId, opts = {}) {
+  try {
+    return getContextSummary(sessionId, optionalUsageDb(), opts);
+  } catch {
+    return { ok: true, sessionId, available: false, reason: 'error', steps: [], auxSteps: [] };
+  }
+}
+
+export function fetchContextLedgerStep(sessionId, opts = {}) {
+  try {
+    return getContextStepDetail(sessionId, optionalUsageDb(), opts);
+  } catch {
+    return { ok: true, sessionId, available: false, reason: 'error' };
+  }
+}
+
+export function fetchContextLedgerItem(sessionId, opts = {}) {
+  try {
+    return getContextItemDetail(sessionId, optionalUsageDb(), opts);
+  } catch {
+    return { ok: true, sessionId, available: false, reason: 'error' };
+  }
 }

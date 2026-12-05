@@ -1028,6 +1028,10 @@ var zpBootMain = function () {
       caCatModel: 'Model identity',
       caCatDate: 'Current date',
       caCatOther: 'Runtime reminder',
+      caOpenInspector: 'Context Inspector ›',
+      caOpenInspectorTip: 'Open Omni Context Inspector for turn-by-turn growth, buckets & diff',
+      caInspectorPill: 'Inspector ◫',
+      caNoSessionToast: 'No active session ID for Context Inspector',
       vialMark80: '80% warning mark',
       vialBadgeOk: 'healthy',
       vialBadgeMid: 'moderate',
@@ -1446,6 +1450,10 @@ var zpBootMain = function () {
       caCatModel: '模型身份声明',
       caCatDate: '当前日期',
       caCatOther: '其他运行时注入',
+      caOpenInspector: '全景检视 ›',
+      caOpenInspectorTip: '在 Omni 独立检视台查看逐轮增长、增量 Diff 与上下文浏览器',
+      caInspectorPill: '全景检视 ◫',
+      caNoSessionToast: '当前暂无活跃会话 ID，无法打开全景检视',
       vialMark80: '80% 警戒线',
       vialBadgeOk: '充裕',
       vialBadgeMid: '适中',
@@ -4983,6 +4991,16 @@ var zpBootMain = function () {
       pills.push('<button type="button" class="zp-vc-apill" id="zp-v-audit-inj" data-zp-audit-tab="inject">' +
         wbEsc(uiTF('caInjPill', { n: inj.totalCount, g: inj.groupCount, tok: vialFmtK1(inj.estTokens) })) + '</button>');
     }
+    var hasAudit = Boolean(
+      (ta && ((ta.available && ta.totalTools > 0) || (ta.usedOnly && ta.usedOnly.length > 0))) ||
+      (inj && inj.totalCount > 0) ||
+      (cb && (cb.sysPromptChars > 0 || cb.toolSchemaChars > 0))
+    );
+    var hasOmni = Boolean(typeof omniMeta !== 'undefined' && omniMeta && omniMeta.baseUrl);
+    if (cb && cb.sessionId && (hasAudit || hasOmni)) {
+      pills.push('<button type="button" class="zp-vc-apill" id="zp-v-audit-omni" data-zp-audit-omni="1" title="' +
+        wbEsc(uiT('caOpenInspectorTip')) + '">' + wbEsc(uiT('caInspectorPill')) + '</button>');
+    }
     return pills.length ? ('<div class="zp-vc-brk-pills">' + pills.join('') + '</div>') : '';
   }
 
@@ -5062,6 +5080,14 @@ var zpBootMain = function () {
             if (typeof ctxAuditCardToggle === 'function') ctxAuditCardToggle(tab);
           });
         })(auditBtns[ai]);
+      }
+      var omniBtn = r.brk.querySelector('[data-zp-audit-omni]');
+      if (omniBtn) {
+        omniBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (zpStale()) return;
+          if (typeof omniOpenContext === 'function') omniOpenContext(cb && cb.sessionId);
+        });
       }
     } else {
       r.brk.innerHTML = '';
@@ -7113,6 +7139,12 @@ var zpBootMain = function () {
     'font-size:11px;cursor:pointer;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent)}' +
     '#zprism-ctx-audit-card .zp-ca-segs button.on{color:var(--color-foreground,#e5e5e5);font-weight:600;' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-hright{display:inline-flex;align-items:center;gap:6px;flex:none}' +
+    '#zprism-ctx-audit-card .zp-ca-insp{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:3px;' +
+    'padding:0 8px;height:22px;border-radius:999px;font-size:10.5px;font-weight:600;cursor:pointer;' +
+    'color:var(--color-brand,#2dd4bf);background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 34%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-insp:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
     '#zprism-ctx-audit-card .zp-ca-x{all:unset;box-sizing:border-box;width:22px;height:22px;border-radius:999px;flex:none;' +
     'cursor:pointer;font-size:11px;text-align:center;line-height:22px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent);' +
@@ -7354,7 +7386,10 @@ var zpBootMain = function () {
     var headHtml = '<div class="zp-ca-head"><div class="zp-ca-hleft">' +
       '<span class="zp-ca-title">' + wbEsc(uiT('caCardTitle')) + '</span>' +
       '<span class="zp-ca-segs">' + tabBtn('waste', 'caTabWaste') + tabBtn('inject', 'caTabInject') + '</span>' +
-      '</div><button type="button" class="zp-ca-x" data-ca-close title="' + wbEsc(uiT('caCloseTip')) + '">✕</button></div>';
+      '</div><div class="zp-ca-hright">' +
+      '<button type="button" class="zp-ca-insp" data-ca-omni title="' + wbEsc(uiT('caOpenInspectorTip')) + '">' + wbEsc(uiT('caOpenInspector')) + '</button>' +
+      '<button type="button" class="zp-ca-x" data-ca-close title="' + wbEsc(uiT('caCloseTip')) + '">✕</button>' +
+      '</div></div>';
 
     var bodyHtml = CTX_AUDIT_STATE.tab === 'inject'
       ? ctxAuditInjectBodyHtml(cb)
@@ -7363,6 +7398,11 @@ var zpBootMain = function () {
 
     var closeBtn = card.querySelector('[data-ca-close]');
     if (closeBtn) closeBtn.addEventListener('click', function (e) { e.stopPropagation(); ctxAuditCardClose(); });
+    var omniBtn = card.querySelector('[data-ca-omni]');
+    if (omniBtn) omniBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (typeof omniOpenContext === 'function') omniOpenContext(cb && cb.sessionId);
+    });
 
     var tabs = card.querySelectorAll('[data-ca-tab]');
     for (var ti = 0; ti < tabs.length; ti++) {
@@ -9071,6 +9111,46 @@ var zpBootMain = function () {
     return m.baseUrl + '/viewer?' + qs;
   }
 
+  function omniResolveSessionId(explicitSid) {
+    var s = explicitSid != null ? String(explicitSid).trim() : '';
+    if (s) return s;
+    if (typeof ctxBreakData !== 'undefined' && ctxBreakData && ctxBreakData.sessionId) return String(ctxBreakData.sessionId);
+    if (typeof ctxData !== 'undefined' && ctxData && ctxData.sessionId) return String(ctxData.sessionId);
+    return '';
+  }
+
+  function omniContextUrl(explicitSid) {
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) return '';
+    var sid = omniResolveSessionId(explicitSid);
+    if (!sid) return '';
+    var theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    return m.baseUrl + '/context?token=' + encodeURIComponent(m.token) +
+      '&sessionId=' + encodeURIComponent(sid) + '&theme=' + theme;
+  }
+
+  function omniOpenContext(explicitSid) {
+    if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) {
+      omniToast('网关未就绪(daemon 未推送 omni 元数据)');
+      return 'no-meta';
+    }
+    var sid = omniResolveSessionId(explicitSid);
+    if (!sid) {
+      if (typeof uiT === 'function') omniToast(uiT('caNoSessionToast'));
+      return 'no-session';
+    }
+    var url = omniContextUrl(sid);
+    if (!url) return 'no-url';
+    if (omniCfg.linkTarget === 'external' || panelBroken) {
+      omniExternalOpen(url);
+      return 'external';
+    }
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
+    if (typeof vialPopClose === 'function') vialPopClose();
+    omniOpenPanel(url, 'Context · ' + sid.slice(0, 14), { w: 940, h: 660 });
+    return 'panel';
+  }
+
   /* ---- floating workbench panel ---------------------------------------- */
   function omniBuildPanel() {
     var p = document.createElement('div');
@@ -9130,11 +9210,13 @@ var zpBootMain = function () {
     return p;
   }
 
-  function omniPlacePanel(p) {
+  function omniPlacePanel(p, opts) {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LS_OMNI_PANEL_KEY) || 'null'); } catch (e) {}
-    var w = saved && saved.w ? Math.min(saved.w, window.innerWidth - 24) : Math.min(720, window.innerWidth - 48);
-    var h = saved && saved.h ? Math.min(saved.h, window.innerHeight - 24) : Math.min(520, window.innerHeight - 48);
+    var defW = opts && opts.w ? opts.w : 720;
+    var defH = opts && opts.h ? opts.h : 520;
+    var w = saved && saved.w ? Math.min(saved.w, window.innerWidth - 24) : Math.min(defW, window.innerWidth - 48);
+    var h = saved && saved.h ? Math.min(saved.h, window.innerHeight - 24) : Math.min(defH, window.innerHeight - 48);
     var l = saved && saved.l != null ? Math.min(saved.l, window.innerWidth - w) : window.innerWidth - w - 24;
     var t = saved && saved.t != null ? Math.min(saved.t, window.innerHeight - h) : 80;
     p.style.left = Math.max(0, l) + 'px';
@@ -9143,11 +9225,11 @@ var zpBootMain = function () {
     p.style.height = h + 'px';
   }
 
-  function omniOpenPanel(url, title) {
+  function omniOpenPanel(url, title, opts) {
     var api = window.__zprism;
     if (zpStale() || !api || api.version !== PRISM_VERSION) return;
     var p = document.getElementById('zprism-omni-panel') || omniBuildPanel();
-    omniPlacePanel(p);
+    omniPlacePanel(p, opts);
     p.querySelector('#zp-omni-ptitle').textContent = title || url;
     p.querySelector('#zp-omni-frame').src = url;
     p.style.display = 'flex';
@@ -12695,6 +12777,8 @@ var zpBootMain = function () {
           return this.open(raw);
         }
       },
+      contextUrl: function (sid) { return omniContextUrl(sid); },
+      openContext: function (sid) { return omniOpenContext(sid); },
       /* diagnostics: hit-test probe + closure wiring state */
       _debug: function (x, y) {
         var hit = omniHitTest(x, y);

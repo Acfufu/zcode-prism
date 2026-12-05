@@ -353,6 +353,46 @@
     return m.baseUrl + '/viewer?' + qs;
   }
 
+  function omniResolveSessionId(explicitSid) {
+    var s = explicitSid != null ? String(explicitSid).trim() : '';
+    if (s) return s;
+    if (typeof ctxBreakData !== 'undefined' && ctxBreakData && ctxBreakData.sessionId) return String(ctxBreakData.sessionId);
+    if (typeof ctxData !== 'undefined' && ctxData && ctxData.sessionId) return String(ctxData.sessionId);
+    return '';
+  }
+
+  function omniContextUrl(explicitSid) {
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) return '';
+    var sid = omniResolveSessionId(explicitSid);
+    if (!sid) return '';
+    var theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    return m.baseUrl + '/context?token=' + encodeURIComponent(m.token) +
+      '&sessionId=' + encodeURIComponent(sid) + '&theme=' + theme;
+  }
+
+  function omniOpenContext(explicitSid) {
+    if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) {
+      omniToast('网关未就绪(daemon 未推送 omni 元数据)');
+      return 'no-meta';
+    }
+    var sid = omniResolveSessionId(explicitSid);
+    if (!sid) {
+      if (typeof uiT === 'function') omniToast(uiT('caNoSessionToast'));
+      return 'no-session';
+    }
+    var url = omniContextUrl(sid);
+    if (!url) return 'no-url';
+    if (omniCfg.linkTarget === 'external' || panelBroken) {
+      omniExternalOpen(url);
+      return 'external';
+    }
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
+    if (typeof vialPopClose === 'function') vialPopClose();
+    omniOpenPanel(url, 'Context · ' + sid.slice(0, 14), { w: 940, h: 660 });
+    return 'panel';
+  }
+
   /* ---- floating workbench panel ---------------------------------------- */
   function omniBuildPanel() {
     var p = document.createElement('div');
@@ -412,11 +452,13 @@
     return p;
   }
 
-  function omniPlacePanel(p) {
+  function omniPlacePanel(p, opts) {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LS_OMNI_PANEL_KEY) || 'null'); } catch (e) {}
-    var w = saved && saved.w ? Math.min(saved.w, window.innerWidth - 24) : Math.min(720, window.innerWidth - 48);
-    var h = saved && saved.h ? Math.min(saved.h, window.innerHeight - 24) : Math.min(520, window.innerHeight - 48);
+    var defW = opts && opts.w ? opts.w : 720;
+    var defH = opts && opts.h ? opts.h : 520;
+    var w = saved && saved.w ? Math.min(saved.w, window.innerWidth - 24) : Math.min(defW, window.innerWidth - 48);
+    var h = saved && saved.h ? Math.min(saved.h, window.innerHeight - 24) : Math.min(defH, window.innerHeight - 48);
     var l = saved && saved.l != null ? Math.min(saved.l, window.innerWidth - w) : window.innerWidth - w - 24;
     var t = saved && saved.t != null ? Math.min(saved.t, window.innerHeight - h) : 80;
     p.style.left = Math.max(0, l) + 'px';
@@ -425,11 +467,11 @@
     p.style.height = h + 'px';
   }
 
-  function omniOpenPanel(url, title) {
+  function omniOpenPanel(url, title, opts) {
     var api = window.__zprism;
     if (zpStale() || !api || api.version !== PRISM_VERSION) return;
     var p = document.getElementById('zprism-omni-panel') || omniBuildPanel();
-    omniPlacePanel(p);
+    omniPlacePanel(p, opts);
     p.querySelector('#zp-omni-ptitle').textContent = title || url;
     p.querySelector('#zp-omni-frame').src = url;
     p.style.display = 'flex';

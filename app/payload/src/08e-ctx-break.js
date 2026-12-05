@@ -228,6 +228,16 @@
       pills.push('<button type="button" class="zp-vc-apill" id="zp-v-audit-inj" data-zp-audit-tab="inject">' +
         wbEsc(uiTF('caInjPill', { n: inj.totalCount, g: inj.groupCount, tok: vialFmtK1(inj.estTokens) })) + '</button>');
     }
+    var hasAudit = Boolean(
+      (ta && ((ta.available && ta.totalTools > 0) || (ta.usedOnly && ta.usedOnly.length > 0))) ||
+      (inj && inj.totalCount > 0) ||
+      (cb && (cb.sysPromptChars > 0 || cb.toolSchemaChars > 0))
+    );
+    var hasOmni = Boolean(typeof omniMeta !== 'undefined' && omniMeta && omniMeta.baseUrl);
+    if (cb && cb.sessionId && (hasAudit || hasOmni)) {
+      pills.push('<button type="button" class="zp-vc-apill" id="zp-v-audit-omni" data-zp-audit-omni="1" title="' +
+        wbEsc(uiT('caOpenInspectorTip')) + '">' + wbEsc(uiT('caInspectorPill')) + '</button>');
+    }
     return pills.length ? ('<div class="zp-vc-brk-pills">' + pills.join('') + '</div>') : '';
   }
 
@@ -307,6 +317,14 @@
             if (typeof ctxAuditCardToggle === 'function') ctxAuditCardToggle(tab);
           });
         })(auditBtns[ai]);
+      }
+      var omniBtn = r.brk.querySelector('[data-zp-audit-omni]');
+      if (omniBtn) {
+        omniBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (zpStale()) return;
+          if (typeof omniOpenContext === 'function') omniOpenContext(cb && cb.sessionId);
+        });
       }
     } else {
       r.brk.innerHTML = '';

@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -285,6 +285,12 @@ function collectTargetSids() {
 function sessionSnapshotProvider(sessionId) {
   return sessionSnapshot(sessionId);
 }
+function contextInspectorProvider(action, sessionId, opts) {
+  if (action === 'summary') return fetchContextLedgerSummary(sessionId, opts);
+  if (action === 'step') return fetchContextLedgerStep(sessionId, opts);
+  if (action === 'item') return fetchContextLedgerItem(sessionId, opts);
+  return null;
+}
 
 /* OmniGateway quota-refresh provider (POST /quota-refresh, v0.17.x): the
  * popover's ↻ button forces a remote quota + reset-card fetch; the
@@ -363,7 +369,7 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, quotaRefresh: quotaRefreshProvider });
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider });
 
 /* start/stop the gateway to match config.omniModule; also re-wires the
  * translate opts (thoughtModel hot change — omni.mjs reads this.translate

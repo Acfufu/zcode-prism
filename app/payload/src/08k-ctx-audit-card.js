@@ -37,6 +37,12 @@
     'font-size:11px;cursor:pointer;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent)}' +
     '#zprism-ctx-audit-card .zp-ca-segs button.on{color:var(--color-foreground,#e5e5e5);font-weight:600;' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-hright{display:inline-flex;align-items:center;gap:6px;flex:none}' +
+    '#zprism-ctx-audit-card .zp-ca-insp{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:3px;' +
+    'padding:0 8px;height:22px;border-radius:999px;font-size:10.5px;font-weight:600;cursor:pointer;' +
+    'color:var(--color-brand,#2dd4bf);background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 34%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-insp:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 70%,transparent)}' +
     '#zprism-ctx-audit-card .zp-ca-x{all:unset;box-sizing:border-box;width:22px;height:22px;border-radius:999px;flex:none;' +
     'cursor:pointer;font-size:11px;text-align:center;line-height:22px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent);' +
@@ -278,7 +284,10 @@
     var headHtml = '<div class="zp-ca-head"><div class="zp-ca-hleft">' +
       '<span class="zp-ca-title">' + wbEsc(uiT('caCardTitle')) + '</span>' +
       '<span class="zp-ca-segs">' + tabBtn('waste', 'caTabWaste') + tabBtn('inject', 'caTabInject') + '</span>' +
-      '</div><button type="button" class="zp-ca-x" data-ca-close title="' + wbEsc(uiT('caCloseTip')) + '">✕</button></div>';
+      '</div><div class="zp-ca-hright">' +
+      '<button type="button" class="zp-ca-insp" data-ca-omni title="' + wbEsc(uiT('caOpenInspectorTip')) + '">' + wbEsc(uiT('caOpenInspector')) + '</button>' +
+      '<button type="button" class="zp-ca-x" data-ca-close title="' + wbEsc(uiT('caCloseTip')) + '">✕</button>' +
+      '</div></div>';
 
     var bodyHtml = CTX_AUDIT_STATE.tab === 'inject'
       ? ctxAuditInjectBodyHtml(cb)
@@ -287,6 +296,11 @@
 
     var closeBtn = card.querySelector('[data-ca-close]');
     if (closeBtn) closeBtn.addEventListener('click', function (e) { e.stopPropagation(); ctxAuditCardClose(); });
+    var omniBtn = card.querySelector('[data-ca-omni]');
+    if (omniBtn) omniBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (typeof omniOpenContext === 'function') omniOpenContext(cb && cb.sessionId);
+    });
 
     var tabs = card.querySelectorAll('[data-ca-tab]');
     for (var ti = 0; ti < tabs.length; ti++) {
