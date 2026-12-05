@@ -151,6 +151,15 @@ insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', input_toke
 insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', input_tokens: 2000, started_at: BASE_NOW - 4000, completed_at: BASE_NOW - 3000, output_tokens: 350 });
 insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', status: 'running', started_at: BASE_NOW - 2000, completed_at: null, output_tokens: 0 });
 
+// Filler lanes: the dashboard pool lists the whole snapshot, so the fixture
+// needs more lanes than the old six-session speed window — otherwise "every
+// listed lane carries a rate" would pass with a window that is too short.
+for (let i = 0; i < 4; i++) {
+  const at = BASE_NOW - (20 + i) * 60 * 1000;
+  insertSession(`sess_fill_${i}`, null, `filler lane ${i}`, at, { directory: '/tmp/fill' });
+  insertUsage({ session_id: `sess_fill_${i}`, started_at: at, first_token_at: at + 1000, completed_at: at + 3000, time_to_first_token_ms: 1000, output_tokens: 300 });
+}
+
 // The deleted session's rows would keep its lane alive through usage recency
 // alone — the time_deleted IS NULL filter is what excludes it.
 insertUsage({ session_id: 'sess_gone', started_at: BASE_NOW - 3000, completed_at: BASE_NOW - 2000, output_tokens: 10 });
@@ -160,7 +169,7 @@ try {
   console.log('1. catalog window & lane selection:');
   resetDataPlaneForTest();
   const cat = fetchSessionCatalog();
-  ok(cat.sessions.length === 4, '24h window keeps fresh + usage-recent + 2 generating sessions', cat.sessions.map((s) => s.sessionId));
+  ok(cat.sessions.length === 8, '24h window keeps fresh + usage-recent + 2 generating sessions + fillers', cat.sessions.map((s) => s.sessionId));
   const lane = cat.sessions[0];
   ok(lane.sessionId === 'sess_recent', 'newest lane is the fresh main session');
   ok(lane.title === 'recent lane', 'lane carries the session title');
@@ -182,6 +191,10 @@ try {
   ok(lane.speed && lane.speed.lastTps === 200, 'last-segment tps wins (200)', lane.speed);
   ok(lane.speed && lane.speed.sampleCount === 1, 'segment count from main_turn rows only');
   ok(lane.speed && Array.isArray(lane.speed.recent) && lane.speed.recent.length === 1, 'recent series present');
+  // 8 lanes > the old 6-session window: a shorter speed window than the pool
+  // left the older lanes with a bare "— tok/s" (review 2026-12-06)
+  ok(cat.sessions.every((s) => s.speed), 'every listed lane gets a speed pass, not just the newest few',
+    cat.sessions.filter((s) => !s.speed).map((s) => s.sessionId));
 
   /* ---- 3. swarm counters (running/total semantics) ----------------------- */
   console.log('3. swarm counters:');
@@ -413,6 +426,69 @@ try {
         return 'ok';
       })()`);
       ok((await c.evalJson('document.getElementById("zprism-tps-dash").classList.contains("open")')).value === true, 'lane click reopens the dashboard');
+
+      /* ---- pool lists the whole snapshot and scrolls inside the detail card
+       * (review 2026-12-06: the 24h chip counted 11 while the list cut off at
+       * 8, and the overlay grew well past the detail card's height) ---- */
+      await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
+      const poolLaneSpeed = (n) => ({
+        sessionAvgTps: 90 + n, lastTps: 110 + n, lastTtftMs: 800, peakTps: 180 + n, sampleCount: 3,
+        recent: [
+          { idx: 1, tps: 95 + n, out: 300, ttftMs: 800, ts: BASE_NOW - 3000, hit: 0.9 },
+          { idx: 2, tps: 110 + n, out: 320, ttftMs: 800, ts: BASE_NOW - 2000, hit: 0.9 },
+          { idx: 3, tps: 100 + n, out: 310, ttftMs: 800, ts: BASE_NOW - 1000, hit: 0.9 },
+        ],
+      });
+      const manyLanes = Array.from({ length: 11 }, (_, i) => ({
+        sessionId: `sess_pool_${i}`, title: `pool lane ${i}`, directory: '/tmp/pool',
+        updated: pageNow - i * 60000, requests: 3, generating: i === 0,
+        subagentCount: 0, subagentRunning: 0, subagentTokens: 0, subagentActive: false,
+        speed: poolLaneSpeed(i),
+      }));
+      await c.evalJson(`(function(){
+        var api = window.__zprism;
+        var d = JSON.parse(JSON.stringify(api.data));
+        d.catalog.sessions = ${JSON.stringify(manyLanes)};
+        d.catalog.truncated = false;
+        api.setData(d);
+        return 'ok';
+      })()`);
+      const poolRaw = (await c.evalJson(`(function(){
+        var el = document.getElementById('zprism-tps-dash');
+        var pool = el.querySelector('.zp-tpd-pool');
+        var list = el.querySelector('.zp-tpd-pool-list');
+        var det = el.querySelector('.zp-tpd-detail');
+        var chip = el.querySelector('[data-zp-tpd-filter="all"] .zp-tpd-chip-n');
+        return JSON.stringify({
+          rows: el.querySelectorAll('[data-zp-tpd-pool]').length,
+          chip: chip && chip.firstChild ? String(chip.firstChild.textContent).trim() : '',
+          poolH: Math.round(pool.getBoundingClientRect().height),
+          detH: Math.round(det.getBoundingClientRect().height),
+          scrolls: list.scrollHeight - list.clientHeight > 1,
+          noRate: Array.prototype.filter.call(el.querySelectorAll('.zp-tpd-pool-tps'), function (t) {
+            return t.textContent.indexOf('—') >= 0;
+          }).length,
+        });
+      })()`)).value;
+      const poolGeom = JSON.parse(poolRaw);
+      ok(poolGeom.rows === 11, 'pool lists every catalog lane (no silent truncation)', poolGeom.rows);
+      ok(poolGeom.chip === '11', '24h chip counts the same lanes the pool lists', poolGeom.chip);
+      ok(poolGeom.noRate === 0, 'no listed lane falls back to a bare dash', poolGeom.noRate);
+      ok(poolGeom.scrolls, 'overflowing pool scrolls inside its own card', poolGeom);
+      ok(poolGeom.poolH <= poolGeom.detH + 1, 'pool never exceeds the detail card height', poolGeom);
+      // a snapshot that hit the data-layer cap must not read as an exact count
+      await c.evalJson(`(function(){
+        var api = window.__zprism;
+        var d = JSON.parse(JSON.stringify(api.data));
+        d.catalog.truncated = true;
+        api.setData(d);
+        return 'ok';
+      })()`);
+      ok((await c.evalJson(`(function(){
+        var chip = document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="all"] .zp-tpd-chip-n');
+        return String(chip.firstChild.textContent).trim();
+      })()`)).value === '11+', 'capped snapshot marks the 24h chip with a trailing +');
+      await c.send('Emulation.clearDeviceMetricsOverride');
 
       // unmount symmetry (static): new ids listed in both cleanup manifests
       const sweepSrc = readFileSync(join(rootDir, 'payload', 'src', '01-core-runtime.js'), 'utf8');

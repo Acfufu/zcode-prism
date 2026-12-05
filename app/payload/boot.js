@@ -7869,11 +7869,13 @@ var zpBootMain = function () {
    * curve, swarm card). Overlay id #zprism-tps-dash (summoned surface: stays
    * top-tier regardless of the layer switch, like the vial pop). Outside
    * pointerdown closes (never synthetic Escape). All numbers come from
-   * d.catalog + speedData; the pane degrades gracefully lane-by-lane. */
+   * d.catalog + speedData; the pane degrades gracefully lane-by-lane. The
+   * pool lists the whole snapshot and scrolls inside the detail card's height,
+   * so the chips and the list never disagree about how many lanes exist
+   * (review 2026-12-06). */
 
   var TPD_CURVE_W = 380;
   var TPD_CURVE_H = 120;
-  var TPD_MAX_POOL = 8; // pool lanes rendered (newest first); catalog caps at 12
 
   function tpdCurveSvg(pts) {
     var vals = (Array.isArray(pts) ? pts : []).map(function (p) { return Number(p.tps) || 0; });
@@ -8032,8 +8034,11 @@ var zpBootMain = function () {
         for (var k = 0; k < spj.recent.length; k++) totalOut += Number(spj.recent[k].out) || 0;
       }
     }
-    // the three count chips are the pool filter itself (review 2026-12-06)
-    return tpdChip(uiT('dashChip24h'), String(sessions.length), uiT('subUnitCount'), 'fl', 'all') +
+    // the three count chips are the pool filter itself (review 2026-12-06);
+    // a trailing '+' marks that the snapshot hit the data-layer cap, so the
+    // chip never reads as an exact count the list cannot show
+    var n24 = String(sessions.length) + (catalog && catalog.truncated ? '+' : '');
+    return tpdChip(uiT('dashChip24h'), n24, uiT('subUnitCount'), 'fl', 'all') +
       tpdChip(uiT('dashChipGen'), String(gen), uiT('subUnitCount'), 'g fl', 'gen') +
       tpdChip(uiT('dashChipActive'), String(active), uiT('subUnitCount'), 'fl', 'active') +
       tpdChip(uiT('dashChipCum'), fmt(totalOut), ' tok', 'a');
@@ -8057,7 +8062,7 @@ var zpBootMain = function () {
     if (!root) return;
     var d = __zpApi && __zpApi.data;
     var catalog = d && d.catalog;
-    var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions.slice(0, TPD_MAX_POOL) : [];
+    var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions : [];
     if (!sessions.length) {
       root.innerHTML = '<div class="zp-tpd-head"><span class="zp-tpd-title">' + uiT('dashTitle') + '</span>' +
         '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
@@ -8080,11 +8085,15 @@ var zpBootMain = function () {
       '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
       '<div class="zp-tpd-chips">' + tpdChipsHtml(catalog) + '</div>' +
       '<div class="zp-tpd-grid">' +
-      '<div class="zp-tpd-pool"><div class="zp-tpd-pool-lab">' + poolLab + ' · ' + pool.length + '</div>' +
+      // the poolcell carries no height of its own, so the grid row is the
+      // detail card's height and the pool list scrolls inside it
+      '<div class="zp-tpd-poolcell"><div class="zp-tpd-pool">' +
+      '<div class="zp-tpd-pool-lab">' + poolLab + ' · ' + pool.length + '</div>' +
+      '<div class="zp-tpd-pool-list">' +
       (pool.length
         ? pool.map(function (s) { return tpdPoolItemHtml(s, s.sessionId === TPD_STATE.sel); }).join('')
         : '<div class="zp-tpd-pool-empty">' + uiT('dashPoolEmpty') + '</div>') +
-      '</div>' +
+      '</div></div></div>' +
       '<div class="zp-tpd-detail">' +
       '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
       '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '">' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
@@ -8145,11 +8154,24 @@ var zpBootMain = function () {
         '#zprism-tps-dash .zp-tpd-chip-n small{font-size:9px;opacity:.55;font-weight:400;margin-left:2px}' +
         '#zprism-tps-dash .zp-tpd-chip-n.g{color:var(--color-success,#22c55e)}' +
         '#zprism-tps-dash .zp-tpd-chip-n.a{color:var(--color-warning-toast,#e2b34b)}' +
-        '#zprism-tps-dash .zp-tpd-grid{display:grid;grid-template-columns:216px 1fr;gap:10px;align-items:start}' +
-        '@media (max-width:660px){#zprism-tps-dash .zp-tpd-grid{grid-template-columns:1fr}}' +
-        '#zprism-tps-dash .zp-tpd-pool{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
+        '#zprism-tps-dash .zp-tpd-grid{display:grid;grid-template-columns:216px minmax(0,1fr);gap:10px;align-items:stretch}' +
+        '#zprism-tps-dash .zp-tpd-poolcell{min-width:0}' +
+        /* two columns: the poolcell keeps no height of its own, so the row is
+         * the detail card's height and the pool fills it (an in-flow pool would
+         * push the row taller with its own max-content). One column: the pool
+         * returns to normal flow under a fixed ceiling. */
+        '@media (min-width:661px){#zprism-tps-dash .zp-tpd-poolcell{position:relative}' +
+        '#zprism-tps-dash .zp-tpd-pool{position:absolute;inset:0}}' +
+        '@media (max-width:660px){#zprism-tps-dash .zp-tpd-grid{grid-template-columns:minmax(0,1fr);align-items:start}' +
+        '#zprism-tps-dash .zp-tpd-pool{max-height:300px}}' +
+        '#zprism-tps-dash .zp-tpd-pool{display:flex;flex-direction:column;overflow:hidden;min-height:0;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
         'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:12px;padding:9px}' +
-        '#zprism-tps-dash .zp-tpd-pool-lab{font-size:9.5px;opacity:.55;letter-spacing:.08em;margin-bottom:7px}' +
+        '#zprism-tps-dash .zp-tpd-pool-lab{font-size:9.5px;opacity:.55;letter-spacing:.08em;margin-bottom:7px;flex:none}' +
+        '#zprism-tps-dash .zp-tpd-pool-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}' +
+        '#zprism-tps-dash .zp-tpd-pool-list::-webkit-scrollbar{width:4px}' +
+        '#zprism-tps-dash .zp-tpd-pool-list::-webkit-scrollbar-thumb{border-radius:99px;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 18%,transparent)}' +
         '#zprism-tps-dash .zp-tpd-pool-item{border-radius:9px;padding:7px 8px;cursor:pointer;' +
         'border-left:2px solid transparent}' +
         '#zprism-tps-dash .zp-tpd-pool-item:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 7%,transparent)}' +

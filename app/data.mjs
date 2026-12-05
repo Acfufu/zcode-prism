@@ -2418,13 +2418,18 @@ function fetchSpeedQuery(sessionId, opts = null) {
  * One read-only GROUP BY over the same WAL db, no credentials, no writes.
  * Main conversations only (parent_id IS NULL) — subagent child sessions are
  * summed as swarm counters per lane instead of exploding the list. Speed
- * figures reuse the robust per-sample math via a second indexed pass limited
- * to the newest CATALOG_SPEED_SESSIONS sessions (speedSampleFromRow is shared,
- * so lanes and the focused-session pane report the same number). */
+ * figures reuse the robust per-sample math via a second indexed pass per lane
+ * (speedSampleFromRow is shared, so lanes and the focused-session pane report
+ * the same number). */
 
 const CATALOG_WINDOW_MS = 24 * 3600 * 1000;
 const CATALOG_MAX_SESSIONS = 12; // lanes kept in the snapshot (newest first)
-const CATALOG_SPEED_SESSIONS = 6; // of those, the ones that get per-segment speed
+// Every listed lane gets per-segment speed: the dashboard pool lists the whole
+// snapshot, so a shorter window left older lanes with a bare "— tok/s"
+// (review 2026-12-06). Measured on the live db at ~1ms per lane, so the full
+// window adds only a few ms to a catalog rebuild that already costs tens of
+// ms — and that rebuild is watermark-cached, so silent databases pay nothing.
+const CATALOG_SPEED_SESSIONS = CATALOG_MAX_SESSIONS;
 // "still working" freshness window after the last completed main turn: agent
 // turns alternate streaming (a running row exists) with tool execution
 // (no row at all), so the flag must ride the last completion, not the row.
