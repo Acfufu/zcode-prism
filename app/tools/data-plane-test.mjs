@@ -54,6 +54,7 @@ const {
   usageConsoleUrl,
   classifyProvider,
   resolveProviderInfo,
+  providerCatalogSnapshot,
   setCapacityOverride,
 } = data;
 
@@ -1639,7 +1640,31 @@ try {
   const ctx18Ov = fetchContext('s_mm200');
   ok(ctx18Ov.capacity === 128_000 && ctx18Ov.capacitySource === 'override',
     'explicit contextCapacity override takes precedence over v2 config limit', ctx18Ov);
+
+  /* providerCatalogSnapshot (v0.21 draft card): credential-free projection
+   * riding every setData push — name/protocol + pre-resolved per-model
+   * capacity with the same override > config precedence as fetchContext. */
+  const catSnap = providerCatalogSnapshot();
+  ok(catSnap && catSnap[uuidProv] && catSnap[uuidProv].name === 'minimax' &&
+     catSnap[uuidProv].protocol === 'openai-compatible' &&
+     catSnap[uuidProv].models['minimax-m2.7'].capacity === 128_000 &&
+     catSnap[uuidProv].models['minimax-m2.7'].source === 'override' &&
+     catSnap['builtin:bigmodel-coding-plan'].models['GLM-5.3-Flash'].capacity === 1_000_000 &&
+     catSnap['builtin:bigmodel-coding-plan'].models['GLM-5.3-Flash'].source === 'config',
+    'providerCatalogSnapshot projects name/protocol/model capacity with override precedence', catSnap);
+  ok(!JSON.stringify(catSnap).includes('SECRET') && !JSON.stringify(catSnap).includes('.invalid') &&
+     !JSON.stringify(catSnap).includes('apiKey') && !JSON.stringify(catSnap).includes('baseURL'),
+    'providerCatalogSnapshot never carries credentials or baseURL');
   setCapacityOverride(null);
+  const catSnapNoOv = providerCatalogSnapshot();
+  ok(catSnapNoOv[uuidProv].models['minimax-m2.7'].capacity === 200_000 &&
+     catSnapNoOv[uuidProv].models['minimax-m2.7'].source === 'config',
+    'catalog snapshot falls back to config limit once the override is cleared', catSnapNoOv[uuidProv]);
+  const savedCfgEnv = process.env.ZPRISM_V2_CONFIG;
+  process.env.ZPRISM_V2_CONFIG = join(workDir, 'missing-config.json');
+  ok(providerCatalogSnapshot() === null,
+    'missing v2 config → null catalog (daemon omits providerCatalog from the payload)');
+  process.env.ZPRISM_V2_CONFIG = savedCfgEnv;
 
   /* ---- fetchCompactions (v0.21): part-row pairing + threshold + duration --
    * Fixture mirrors the probe-verified live shape: each attempt writes TWO

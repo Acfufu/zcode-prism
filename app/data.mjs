@@ -1113,6 +1113,32 @@ function capacityFor(model, providerInfo = null) {
   return resolveCapacity(model, providerInfo).capacity;
 }
 
+/* Compact, credential-free projection of the v2 provider catalog for the
+ * renderer (v0.21.x draft card). An unsent draft has no model_usage row, so
+ * the daemon cannot resolve provider metadata for it — the page knows the
+ * selected provider/model from the host DOM but not the display name,
+ * protocol, or model context limit. This snapshot rides every setData push:
+ *   { [providerId]: { name, protocol, models: { [modelId]: { capacity, source } } } }
+ * Capacity is pre-resolved with the same precedence as fetchContext
+ * (contextCapacity override > config limit), so the draft card matches the
+ * post-turn card exactly. options/apiKey/baseURL never enter the catalog
+ * cache (readProviderCatalog drops them), and this projection only copies
+ * the three display fields. */
+export function providerCatalogSnapshot() {
+  const cat = readProviderCatalog();
+  if (!cat || cat.size === 0) return null;
+  const out = {};
+  for (const [id, entry] of cat) {
+    const models = {};
+    for (const [mid, ctx] of entry.modelsExact) {
+      const cap = resolveCapacity(mid, { modelContext: ctx });
+      models[mid] = { capacity: cap.capacity, source: cap.source };
+    }
+    out[id] = { name: entry.name, protocol: entry.protocol, models };
+  }
+  return out;
+}
+
 function querySessionTotals(db, sessionId) {
   if (!sessionId) return null;
   try {

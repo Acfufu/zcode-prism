@@ -212,6 +212,7 @@ cd zcode-prism/app
 | `customCss` | `"off"` \| `"on"` | 是否热重载用户 `custom.css` |
 | `unreadBadge` | `"on"` \| `"off"` | 后台生成完成时是否更新标题 `(N)` 未读数 |
 | `quotaRefresh` | `"on"` \| `"off"` | 是否允许人工触发配额数据刷新与 WAL 同步 |
+| `draftCapacity` | `"on"` \| `"off"` | 草稿卡是否跟随所选模型写回目录容量（`off` 仍跟随 provider，仅容量保持 0） |
 | `thoughtModel` | `null`（走配置默认）或指定模型 ID | 思考字幕启用 GLM 引擎时的自定义模型覆写 |
 
 ### 零重启热升级开发工作流

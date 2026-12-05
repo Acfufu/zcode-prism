@@ -180,17 +180,17 @@ console.log('6. snapshot picker (live config → normalized page snapshot):');
   const snap = pickBridgeSnapshot({
     omniModule: 'on', mcpIframe: true, peakBadge: 0, customCss: 'off',
     unreadBadge: 'false', thoughtModel: 'glm-5.3', paused: true, theme: 'prism',
-    linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 },
+    linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 }, draftCapacity: 'off',
   });
   ok(
-    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', thoughtModel: 'glm-5.3', paused: true }),
-    'snapshot carries the seven bridge keys + read-only paused flag, aliases normalized, other non-bridge keys excluded',
+    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', thoughtModel: 'glm-5.3', paused: true, draftCapacity: 'off' }),
+    'snapshot carries the seven bridge keys + read-only paused/draftCapacity flags, aliases normalized, other non-bridge keys excluded',
     snap,
   );
   const empty = pickBridgeSnapshot({});
   const nul = pickBridgeSnapshot(null);
   ok(
-    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null, paused: false }) && eq(nul, empty),
+    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null, paused: false, draftCapacity: 'on' }) && eq(nul, empty),
     'missing keys / null config fall back to the factory snapshot',
     empty,
   );

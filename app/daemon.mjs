@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -63,7 +63,7 @@ const CFG = {
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
 const CONFIG_FILE = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
-const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on' };
+const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', draftCapacity: 'on' };
 function loadConfigFile() {
   try {
     return { ...CONFIG_DEFAULTS, ...JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) };
@@ -312,8 +312,10 @@ async function quotaRefreshProvider(mode) {
 function dataPayloadFor(sid, watermark = null) {
   const snap = sessionSnapshot(sid, watermark);
   // forecast is pure math over the cached counters, so every push carries a
-  // fresh one instead of one that aged with the 5-min quota poll
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, usageUrl: usageConsoleUrl(), ts: Date.now() });
+  // fresh one instead of one that aged with the 5-min quota poll.
+  // providerCatalog: display metadata for the draft card (no model_usage row
+  // exists yet, so the page cannot resolve provider name/protocol/capacity).
+  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), ts: Date.now() });
 }
 
 function peakPushExpr() {

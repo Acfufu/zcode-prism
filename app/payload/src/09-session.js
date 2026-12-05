@@ -39,10 +39,9 @@
    * Projecting that selection onto the draft ctx makes every consumer
    * (vialIsNonPlan / provider tab / model row / bg quota trigger) behave
    * exactly as it will after the first completed turn. Classification mirrors
-   * data.mjs classifyProvider; the display name comes from the provider id
-   * (plan/apikey labels, stripped custom id), matching resolveProviderInfo's
-   * fail-open behavior. Protocol/capacity enrichment ships separately with
-   * the provider-catalog push. */
+   * data.mjs classifyProvider; name/protocol/capacity come from the daemon's
+   * providerCatalog payload when present (otherwise the stripped id is the
+   * label, matching resolveProviderInfo's fail-open behavior). */
   var ZP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   function zpDecodeUri(s) {
     try { return decodeURIComponent(s); } catch (e) { return s; }
@@ -83,23 +82,65 @@
     if (/^(?:account|builtin):(?:bigmodel|zai)$/i.test(pid)) return 'apikey';
     return 'third';
   }
-  function zpProviderInfo(pid) {
+  function zpProviderCatalogEntry(pid) {
+    var d = (__zpApi && __zpApi.data) ? __zpApi.data : null;
+    var cat = d && d.providerCatalog;
+    if (!cat || !pid) return null;
+    if (cat[pid]) return cat[pid];
+    // mirror data.mjs catalogEntryFor: account:*plan ids alias builtin entries
+    if (/^account:bigmodel-.*plan\b/i.test(pid)) {
+      return cat['builtin:bigmodel-coding-plan'] || cat['builtin:bigmodel-start-plan'] || null;
+    }
+    if (/^account:zai-.*plan\b/i.test(pid)) {
+      return cat['builtin:zai-coding-plan'] || cat['builtin:zai-start-plan'] || null;
+    }
+    return null;
+  }
+  function zpProviderInfo(pid, mid) {
     var kind = zpProviderKind(pid);
-    var name = null;
+    var entry = zpProviderCatalogEntry(pid);
+    var name = entry && entry.name ? String(entry.name) : null;
     if (kind === 'plan') name = 'Coding Plan';
     else if (kind === 'apikey') name = /^[^:]+:zai$/i.test(pid || '') ? 'Z.ai API' : 'BigModel API';
-    else if (pid) {
+    else if (!name && pid) {
       var stripped = String(pid).replace(/^(?:account|builtin):/i, '');
       name = ZP_UUID_RE.test(stripped) ? 'custom' : stripped;
     }
-    return { kind: kind, name: name };
+    var cap = null;
+    if (entry && entry.models && mid) {
+      cap = entry.models[mid] || null;
+      // mirror data.mjs modelsLower: config keys and host ids may differ in case
+      if (!cap) {
+        var want = String(mid).toLowerCase();
+        for (var mk in entry.models) {
+          if (mk.toLowerCase() === want) { cap = entry.models[mk]; break; }
+        }
+      }
+    }
+    var hasCap = Boolean(cap && cap.capacity > 0);
+    return {
+      kind: kind,
+      name: name,
+      protocol: entry && entry.protocol ? entry.protocol : null,
+      capacity: hasCap ? cap.capacity : 0,
+      capacitySource: hasCap ? (cap.source || 'config') : null,
+    };
+  }
+  function zpDraftCapacityOn() {
+    // independent switch (config.json draftCapacity, default on): gates only
+    // the capacity write-back, so the empty vial's ticks can stay percent-based
+    try {
+      if (typeof spCfgGet === 'function') return spCfgGet('draftCapacity') !== 'off';
+    } catch (e) {}
+    return true;
   }
   function zpDraftCtxEnrich(ctx) {
     if (!ctx || ctx.sessionId !== 'draft') return ctx;
     var sel = zpModelSelection();
     var pid = sel ? sel.providerId : null;
     var mid = sel ? (sel.modelId || ctx.model) : null;
-    var info = pid ? zpProviderInfo(pid) : null;
+    var info = pid ? zpProviderInfo(pid, mid) : null;
+    var capOn = zpDraftCapacityOn();
     var next = ctx;
     function put(k, v) {
       if (next[k] === v) return;
@@ -109,7 +150,10 @@
     put('providerId', pid);
     put('providerKind', info ? info.kind : null);
     put('providerName', info ? info.name : null);
+    put('protocol', info ? info.protocol : null);
     put('model', mid || null);
+    put('capacity', info && capOn && info.capacity > 0 ? info.capacity : 0);
+    put('capacitySource', info && capOn && info.capacity > 0 ? info.capacitySource : null);
     return next;
   }
   function zpDraftProviderSync() {

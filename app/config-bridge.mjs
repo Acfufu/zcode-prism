@@ -108,9 +108,11 @@ export function parseOutboxBatch(raw) {
 }
 
 /* the snapshot the daemon pushes to the page (normalized from live config).
- * `paused` rides along as a READ-ONLY informational flag (never accepted in a
- * patch — the whitelist above stays the write gate): the vial popover hides
- * its manual-refresh button while paused. */
+ * `paused` and `draftCapacity` ride along as READ-ONLY informational flags
+ * (never accepted in a patch — the whitelist above stays the write gate):
+ * the vial popover hides its manual-refresh button while paused, and the
+ * draft-card enrichment keeps its capacity write-back off when
+ * draftCapacity === 'off' (independent switch for the empty-vial ticks). */
 export function pickBridgeSnapshot(configLike) {
   const snap = {};
   for (const s of CFG_BRIDGE_SPECS) {
@@ -118,5 +120,6 @@ export function pickBridgeSnapshot(configLike) {
     snap[s.key] = s.normalize(v === undefined ? s.def : v);
   }
   snap.paused = configLike && typeof configLike === 'object' ? configLike.paused === true : false;
+  snap.draftCapacity = configLike && typeof configLike === 'object' && configLike.draftCapacity === 'off' ? 'off' : 'on';
   return snap;
 }

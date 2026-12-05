@@ -211,6 +211,7 @@ Most preferences update instantaneously via ZCode's **Settings â†’ Appearance â†
 | `customCss` | `"off"` \| `"on"` | Hot-reload user `custom.css` |
 | `unreadBadge` | `"on"` \| `"off"` | Append `(N)` unread count on background completion |
 | `quotaRefresh` | `"on"` \| `"off"` | Allow manual quota refresh and WAL polling |
+| `draftCapacity` | `"on"` \| `"off"` | Fill the draft vial's capacity from the provider catalog (`off` still follows the selected provider, capacity stays 0) |
 | `thoughtModel` | `null` or model string | Override GLM translation model ID when `engine === 'glm'` |
 
 ### Zero-Restart Hot-Upgrade Workflow
