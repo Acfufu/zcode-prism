@@ -123,9 +123,9 @@ jobs:
               const m = sec.match(re);
               return m ? m[1].trim() : '';
             };
-            const usageVal = extractField(aiSec, /(?:使用情况\s*\/\s*Usage|Usage)\*{0,2}\s*[:：]\s*(.+)/i);
-            const modelVal = extractField(aiSec, /(?:具体模型\s*\/\s*Model|Model)\*{0,2}\s*[:：]\s*(.+)/i);
-            const agentVal = extractField(aiSec, /(?:Agent\s*\/\s*工具|Agent)\*{0,2}\s*[:：]\s*(.+)/i);
+            const usageVal = extractField(aiSec, /(?:使用情况\s*\/\s*Usage|Usage)\*{0,2}[ \t]*[:：][ \t]*(.+)/i);
+            const modelVal = extractField(aiSec, /(?:具体模型\s*\/\s*Model|Model)\*{0,2}[ \t]*[:：][ \t]*(.+)/i);
+            const agentVal = extractField(aiSec, /(?:Agent\s*\/\s*工具|Agent)\*{0,2}[ \t]*[:：][ \t]*(.+)/i);
             const isNoneLike = (v) => /^(?:none|no|n\/a|na|无|纯手写|手写|手动|manual|-|—)$/i.test(v.trim());
 
             let isAiAssisted = false;
@@ -184,6 +184,21 @@ jobs:
               issues.push(
                 `**红线与合规清单未全部勾选 / Compliance checklist incomplete**：请确认并勾选「红线与合规核对清单」中的所有必选项（人工逐行自审、零依赖、净室原创、构建/卸载对称、隐私边界与 \`GPL-3.0-only\` 授权）。`
               );
+            }
+
+            // 8. Explicit "Not run" verification disclosure for any app/ code change
+            const appChanged = filenames.some((f) => f.startsWith('app/'));
+            if (appChanged) {
+              const verifySec = getSection(strippedBody, /^##\s+(?:校验与测试结果|Verification)/i);
+              const notRunVal = extractField(
+                verifySec,
+                /(?:未验证\s*\/\s*Not\s*run|Not\s*run)\*{0,2}[ \t]*[:：][ \t]*(.+)/i,
+              );
+              if (!notRunVal) {
+                issues.push(
+                  `**缺少「未验证 / Not run」声明 / Missing explicit "Not run" disclosure**：本 PR 改动了 \`app/\` 代码，请在「校验与测试结果」中显式填写 \`**未验证 / Not run**\` 栏位（列出未跑的测试面如活体 \`uitest-v*\` / \`omni-viewer-test\` / 浅色模式眼验；若全覆盖请写 \`None\`，严禁省略）。`
+                );
+              }
             }
 
             // Sync managed labels gracefully

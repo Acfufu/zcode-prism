@@ -1,7 +1,9 @@
 # AGENTS.md — zcode-prism
 
-> 本文件是 `zcode-prism` 仓库的**唯一 Agent 规范真源**（`CLAUDE.md` 仅作 `@AGENTS.md` 薄指针）。
+> 本文件是 `zcode-prism` 仓库的**唯一 Agent 规范真源**（`CLAUDE.md` 仅作 `@AGENTS.md` + `@LESSONS.md` 薄指针）。
 > 项目定位：基于公开 Chrome DevTools Protocol（CDP）与本地 `127.0.0.1` 网关的 **ZCode 桌面版（Electron）净室光学增强套件**，运行在 macOS（Apple Silicon），Node.js 24，零外部依赖。
+> - **每次动手改代码前必读**：[LESSONS.md](LESSONS.md)（动态工程错题本，≤150 行，`Seen 3×` 升格进本文件或 `static-ratchet-test.mjs`）。
+> - **改 UI / 交互 / 架构边界前必查**：[docs/DECISIONS.md](docs/DECISIONS.md) 对应模块节（维护者已拍板决策，未经明确指令严禁反转）。
 
 ## 绝对红线（Hard Invariants）
 
@@ -32,7 +34,7 @@
 | `app/payload/src/` + `build.mjs` → `boot.js` | 主渲染层注入载荷（35 个有序模块拼接为单 IIFE 文件；详见 `app/payload/AGENTS.md`） |
 | `app/payload/sandbox.js` | `zcode-sandbox://plugin-*` 独立 iframe 主题同步载荷 |
 | `app/prismctl` / `install.sh` / `uninstall.sh` | macOS launchd 控制、可选直启包装器（`launcher`）与无损卸载脚本 |
-| `app/tools/` | 统一校验编排器 `check.mjs` + 29 套离线测试 + 活体回归 `uitest-*` + 探针 `probe-*`（详见 `app/tools/AGENTS.md`） |
+| `app/tools/` | 统一校验编排器 `check.mjs` + 离线测试套件（以 `check.mjs --list` 为真源）+ 只读复盘采集 `retro-digest.mjs` + 活体回归 `uitest-*` + 探针 `probe-*`（详见 `app/tools/AGENTS.md`） |
 
 ## 常用开发与验证命令
 
@@ -53,6 +55,9 @@ node app/tools/check.mjs --suite static-ratchet
 
 # 5. 启用本机零依赖 pre-commit hook（一次配置）
 git config core.hooksPath .githooks
+
+# 6. 阶段 / 发版前只读复盘信号采集（返工簇 / 漏交代验证 / Seen 3× 待升格）
+node app/tools/retro-digest.mjs
 ```
 
 ### 生产零重启热升级流程
@@ -60,20 +65,29 @@ git config core.hooksPath .githooks
 - **开发期改 payload**：自 `v0.14.0` 起 daemon 通过 16 位 SHA-256 `BOOT_HASH` / `SANDBOX_HASH` 检测变更，开发期改 `src/` 无需急着 bump `PRISM_VERSION`。流程：改 `app/payload/src/*.js` → `node app/payload/build.mjs` → `node app/tools/check.mjs --fast` → `./app/prismctl resume`（kickstart daemon，ZCode 宿主零重启，下一 tick 自动卸载旧代并重注）。
 - **改 `app/config.json`**：`./app/prismctl pause && ./app/prismctl resume`。
 
-## 发版与提交约定
+## 验收纪律与发版约定
 
-- **提交信息风格**（文档约定，中英皆可）：
+- **显式声明未运行项（`Not run` 严禁省略）**：
+  - 每次任务交付汇报、涉及 `app/` 改动的 commit 正文与 PR 正文，必须同时列出已执行的校验（`Ran:`）与未执行的校验（`Not run:`，若全部覆盖则显式写 `None`），不得只报绿灯而省略未覆盖面（如本地 `omni-viewer-test`、活体 `uitest-v*`、浅色模式眼验）。
+- **反假绿验证与同类横扫**：
+  - **所有 `fix` 类 bug 修复**：新增或强化的离线测试必须完成 **Red check**（在旧代码或临时回退修补上验证以预期行为断言精准失败——编译/语法错误或被跳过不算），并顺手做 **同类横扫（Siblings sweep）** 一并修齐同族入口。
+  - **三类高危 `feat` 守卫**：涉及**安全/路径过滤**、**进程/热升级代际隔离**、**缓存/状态失效**的新功能测试，须对核心守卫断言做一次 **Break check**（临时改坏守卫分支确认断言真红）。
+- **提交信息与 PR 合并风格**（中英皆可）：
   - 日常提交：`type(scope): 简洁摘要`（如 `feat(workbench): ...`、`fix(vial): ...`、`perf(daemon): ...`、`docs: ...`）
   - 发版提交：`zcode-prism vX.Y.Z: 摘要`
+  - 外部 PR 合并锁定已审快照：`gh pr merge <num> --squash --match-head-commit <reviewed-sha>`，避免审完到合入间混入未审提交。
 - **发版同步清单**（bump `app/payload/src/00-header.js` 的 `PRISM_VERSION` 时必须同步，否则 `static-ratchet-test.mjs` 版本一致性门禁报错）：
   1. `node app/payload/build.mjs` 重建 `app/payload/boot.js`
   2. 同步版本号：`CITATION.cff`、`README.md`（徽标/正文/BibTeX）、`README.en.md`（徽标/正文/BibTeX）、`CHANGELOG.md`（顶部版本段）
   3. 确认 `SECURITY.md` 支持版本表覆盖当前 `major.minor.x`
   4. 更新 `HANDOFF.md` 顶部当前状态（历史验收细项按需追加到 `docs/archive/HANDOFF_LOG.md`）
-  5. 运行 `node app/tools/check.mjs` 全绿，并按改动范围补跑对应活体回归
+  5. 运行 `node app/tools/retro-digest.mjs` 复盘近期提交并处理 `LESSONS.md` 中达到 `Seen 3×` 的条目
+  6. 运行 `node app/tools/check.mjs` 全绿，按改动范围补跑对应活体回归；推 tag 后由 `.github/workflows/release.yml` 硬校验目标 commit 的 `linux-fast` + `macos-guard` 双绿再生成 Draft Release
 
 ## 局部规则与深度文档导航（按需加载）
 
+- **开工必读错题本**：**[LESSONS.md](LESSONS.md)**（返工/漏测模式、`Done right` 正例与三级升格规则）
+- **已拍板决策账本（改 UI/交互/架构前必查）**：**[docs/DECISIONS.md](docs/DECISIONS.md)**
 - 修改 `app/payload/src/` 或 `sandbox.js` 前，先读 **[app/payload/AGENTS.md](app/payload/AGENTS.md)**
 - 新增或运行测试/探针前，先读 **[app/tools/AGENTS.md](app/tools/AGENTS.md)**
 - 排查宿主 DOM / Electron / CDP / SQLite 怪癖或历史事故，查 **[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**

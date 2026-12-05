@@ -7,12 +7,17 @@
 1. **统一校验入口**：`check.mjs`
    - 维护全部离线测试套件的显式有序清单 `SUITES`，并自动执行**未注册 `*-test.mjs` 孤儿检测**。
    - **新增任何离线测试 `*-test.mjs` 时，必须同步登记到 `check.mjs` 的 `SUITES` 清单中**，否则 `--fast` 与 CI 会直接报错拦截。
-2. **离线测试套件（`*-test.mjs`，29 套）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
+2. **离线测试套件（`*-test.mjs`，以 `check.mjs --list` 为唯一清单）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
    - 凡需浏览器者，必须通过 `find-chrome.mjs` 探测 Chrome/Chromium 与安全启动参数，并用其导出的 `rmRf()` 清理临时 profile（避免 SIGKILL 后 `ENOTEMPTY` 竞态）。
    - 在 `CI=true` 环境下**禁止静默 SKIP**（缺浏览器直接 fail）。
    - 凡经 `evalJson` 注入 `boot.js` 到刚打开的 Headless Chrome 页面，须先等待导航离开 `about:blank` 且夹具 DOM 就绪再 `ev(BOOT_SRC)`（避免注入落进 `about:blank` 后被随即提交的真实页面冲毁），随后等待 `window.__zprism` 挂载完成（`DOMContentLoaded` defer 契约）。
 3. **活体 UI 回归（`uitest-v*.mjs`，12 套）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
 4. **只读/维护探针（`probe*.mjs`，15 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
+
+5. **反假绿验收纪律（Red check / Break check / `Not run`）**：
+   - **所有 `fix` 类 bug 修复**：新增或强化的离线断言必须完成 **Red check**（在未修代码或临时回退修补上验证以预期行为断言精准失败——语法错、环境错或被 skip 都不算），并顺手做 **同类横扫** 检查同族入口是否共病。
+   - **三类高危 `feat` 守卫**：涉及**安全/路径过滤**、**进程/热升级代际隔离**、**缓存/状态失效**的新增测试，必须对核心守卫断言做一次 **Break check**（临时破坏守卫分支确认测试真红）。
+   - **显式列出 `Not run`**：交付汇报、PR 与改 `app/` 的 commit 正文必须诚实写明未运行的检查面（例如 `omni-viewer-test`、活体 `uitest-v*`、浅色模式眼验），全覆盖则显式写 `Not run: none`。
 
 ## 2. 活体测试血泪铁律（来自真实事故复盘）
 
@@ -35,10 +40,11 @@
 
 ### 编排器与公共设施
 - `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / 默认全量 / `--list` / `--suite`）
+- `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中满 `Seen 3×` 的待升格条目）
 - `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf`
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
 
-### 离线测试套件（29 套，均登记于 `check.mjs`）
+### 离线测试套件（均登记于 `check.mjs`，执行 `node app/tools/check.mjs --list` 查看全量最新清单）
 - **极速静态与构建门禁（`--fast` + Linux CI）**：
   - `payload-build-test.mjs` — `src/` 清单完整性、`boot.js` 逐字节新鲜度、注入契约、1200 行棘轮
   - `static-ratchet-test.mjs` — UNMOUNT 对称、`document-start` 纯声明、脚本边界、色值棘轮、文档版本一致性

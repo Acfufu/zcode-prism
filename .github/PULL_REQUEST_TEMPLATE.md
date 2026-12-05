@@ -22,6 +22,8 @@
 - [ ] `node app/tools/check.mjs --fast` 通过（语法 + `boot.js` 新鲜度 + 静态棘轮 + 禁入文件/许可证/版本一致）
 - [ ] `node app/tools/check.mjs` 全量离线套件通过
 - [ ] （若涉及渲染层 UI/DOM 改动）已对活体 ZCode 跑通对应 `uitest-v*.mjs` / 真实 DOM 存在性验收，并已附脱敏前后对比截图
+- **未验证 / Not run**: <!-- 涉及 app/ 改动时必填：显式列出未跑的检查（如 omni-viewer-test、活体 uitest-v*、浅色模式眼验）；若全覆盖请填 None，严禁留空或省略 -->
+- **Red / Break check**: <!-- fix 修复（以及涉及安全/路径过滤、进程/代际隔离、缓存/状态失效的 feat）适用：简述旧代码或破坏守卫后新测试的精确失败信息；不适用可填 N/A -->
 
 ```text
 <!-- 粘贴 check.mjs 汇总或活体回归结果 / Paste check.mjs summary or live verification output -->

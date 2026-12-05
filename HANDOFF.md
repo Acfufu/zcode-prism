@@ -35,6 +35,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 8. **子代理遥测展示（C 案悬浮明细卡）**：已随 `e6ce5ac` 落地（`08d-subagent-card` 悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字，`subagent-telemetry-test` 覆盖），后续按需扩字段。
 9. **配额手动刷新 + 按需同步**：已随 `b7139d7` 落地（弹卡 ↻ force 绕 TTL/退避 + 打开时 access 60s 拉取 + `POST /quota-refresh` + `quotaRefresh` 配置键），落地表与取舍见 [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) §6。
 10. **设置中心 P2 后续（按需）**：可选轴——统计面板三态（显示/珠子/隐藏）、推理档位条开关、强调色倾向、忽略系统减弱动态；P3 已于 2026-12-04 复议拍板并随 `v0.19.0` 落地（通道诊断/触发时机/字体两轴/底光 C），结论见 [docs/absorption-plan-obsidian-prism-settings.md](docs/absorption-plan-obsidian-prism-settings.md) §9 第二表。
+11. **边界视觉压测夹具（按需）**：将高频视觉边界样本（长模型名截断、浅色作用域 DAY 配色、200+ 并发子代理 swarm、冷启动异常卡等）固化进 `poc/showcase-stage/`，便于后续每次改 UI 后离线一次性扫齐边界态。
 
 ## 开放技术债
 
@@ -51,6 +52,8 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 | 文档 | 内容 |
 | :--- | :--- |
 | [AGENTS.md](AGENTS.md) | Agent 唯一规则真源、红线与命令 |
+| [LESSONS.md](LESSONS.md) | 动态工程错题本（≤150 行，`Seen 3×` 三级升格） |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | 已拍板产品/UI/架构决策账本（人类主权，不可擅自反转） |
 | [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 26 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
 | [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md) | 用户 `custom.css` 稳定选择器、语义变量与配方 |
 | [docs/resource-usage-audit.md](docs/resource-usage-audit.md) | 资源占用审计与 `v0.13.1` 五项优化前后实测对照 |

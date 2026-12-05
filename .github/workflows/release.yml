@@ -12,13 +12,97 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 jobs:
   draft-release:
     name: Create Draft GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
+      - name: Verify required CI checks passed on tagged commit
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sha = context.sha;
+            const REQUIRED_CHECKS = [
+              'Linux Fast Path (Node 24 + Headless Chrome)',
+              'macOS Native Relaunch & Launcher Guard',
+            ];
+            const POLL_INTERVAL_MS = 15_000;
+            const REGISTER_GRACE_MS = 45_000;
+            const MAX_WAIT_MS = 8 * 60 * 1000;
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+            const start = Date.now();
+            while (true) {
+              const runs = await github.paginate(github.rest.checks.listForRef, {
+                owner,
+                repo,
+                ref: sha,
+                per_page: 100,
+              });
+
+              // Pick the latest check run (highest id) for each required check name.
+              const latest = new Map();
+              for (const run of runs) {
+                if (!REQUIRED_CHECKS.includes(run.name)) continue;
+                const prev = latest.get(run.name);
+                if (!prev || run.id > prev.id) latest.set(run.name, run);
+              }
+
+              const elapsed = Date.now() - start;
+              const summary = REQUIRED_CHECKS.map((name) => {
+                const r = latest.get(name);
+                return r ? `${name}=${r.status}/${r.conclusion || 'pending'}` : `${name}=missing`;
+              }).join('; ');
+              core.info(`[ci-gate ${Math.round(elapsed / 1000)}s] ${sha.slice(0, 12)}: ${summary}`);
+
+              const failed = [];
+              const missing = [];
+              let allPassed = true;
+
+              for (const name of REQUIRED_CHECKS) {
+                const r = latest.get(name);
+                if (!r) {
+                  allPassed = false;
+                  missing.push(name);
+                } else if (r.status === 'completed') {
+                  if (r.conclusion !== 'success') {
+                    allPassed = false;
+                    failed.push(`${name} (${r.conclusion})`);
+                  }
+                } else {
+                  allPassed = false;
+                }
+              }
+
+              if (allPassed) {
+                core.info('All required CI checks completed with success on tagged commit.');
+                break;
+              }
+              if (failed.length > 0) {
+                core.setFailed(
+                  `Refusing to create Draft Release for ${sha.slice(0, 12)}: required CI check(s) did not succeed — ${failed.join(', ')}. (Cancelled runs never count as passing.)`
+                );
+                return;
+              }
+              if (missing.length > 0 && elapsed >= REGISTER_GRACE_MS) {
+                core.setFailed(
+                  `Refusing to create Draft Release for ${sha.slice(0, 12)}: missing required CI check run(s) — ${missing.join(', ')}. Ensure main CI ran on this commit before tagging.`
+                );
+                return;
+              }
+              if (elapsed >= MAX_WAIT_MS) {
+                core.setFailed(
+                  `Timed out after 8 minutes waiting for required CI checks on ${sha.slice(0, 12)}: ${summary}`
+                );
+                return;
+              }
+              await sleep(POLL_INTERVAL_MS);
+            }
+
       - uses: actions/checkout@v7
 
       - name: Build Draft Release from CHANGELOG.md + auto contributor notes

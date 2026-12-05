@@ -23,6 +23,10 @@
 //      forbidden/zero-dep tracked paths in CI (mirroring .githooks/pre-commit),
 //      GPL-3.0-only consistency across NOTICE/CITATION/README/CONTRIBUTING,
 //      community health files, and pull_request_target safety invariants.
+//   7. Engineering governance ratchet: enforces LESSONS.md <= 150 lines hard
+//      cap, parses active Seen N× counts (emitting non-blocking promotion HINT
+//      at Seen 3×), verifies CLAUDE.md/AGENTS.md/DECISIONS.md wiring, checks
+//      PR Not-run disclosure & ci.yml <-> release.yml CI gate alignment.
 //
 // Usage:
 //   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
@@ -796,6 +800,119 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
     );
     ok(/\bdraft:\s*true\b/.test(relCode), 'release.yml creates Draft Releases only (requires maintainer publish)');
   }
+}
+
+/* ==== 7. Engineering governance ratchet (LESSONS / DECISIONS / CI gate) === */
+console.log('7. engineering governance ratchet (LESSONS.md cap, Seen 3x hint, DECISIONS & CI gate):');
+{
+  const LESSONS_MAX_LINES = 150;
+
+  function parseActiveLessons(md) {
+    const activeIdx = md.search(/^##\s+Active Lessons\b/m);
+    if (activeIdx < 0) return { hasSection: false, entries: [] };
+    const activeSec = md.slice(activeIdx);
+    const entries = [];
+    let currentTitle = '';
+    for (const line of activeSec.split(/\r?\n/)) {
+      const tm = line.match(/^\s*\d+\.\s+\*\*(.+?)\*\*/);
+      if (tm) {
+        currentTitle = tm[1].trim();
+        continue;
+      }
+      const sm = line.match(/^\s*-\s*Seen\s+(\d+)×\s*\(([^)]+)\)/i);
+      if (sm) {
+        const count = Number.parseInt(sm[1], 10);
+        const dates = [...new Set(sm[2].match(/\d{4}-\d{2}-\d{2}/g) || [])];
+        entries.push({ title: currentTitle || '(untitled)', count, dates });
+      }
+    }
+    return { hasSection: true, entries };
+  }
+
+  // 7a. Self-test Active Lessons parser (header prose mentioning Seen 3x must not false-trigger)
+  const syntheticLessons = [
+    '# LESSONS',
+    '> Rule: promote at Seen 3× (2026-01-01, 2026-01-02, 2026-01-03).',
+    '## Active Lessons',
+    '1. **Sample A**',
+    '   - Seen 2× (2026-12-04, 2026-12-05).',
+    '2. **Sample B**',
+    '   - Seen 3× (2026-12-01, 2026-12-02, 2026-12-03).',
+  ].join('\n');
+  const parsedSelf = parseActiveLessons(syntheticLessons);
+  ok(
+    parsedSelf.hasSection &&
+      parsedSelf.entries.length === 2 &&
+      parsedSelf.entries[0].count === 2 &&
+      parsedSelf.entries[1].count === 3 &&
+      parsedSelf.entries[1].dates.length === 3,
+    'Active Lessons parser ignores header prose and extracts active Seen N× counts/dates',
+    parsedSelf,
+  );
+
+  // 7b. LESSONS.md existence, hard <= 150-line cap & non-blocking Seen 3x promotion HINT
+  const lessonsPath = join(REPO_ROOT, 'LESSONS.md');
+  ok(existsSync(lessonsPath), 'LESSONS.md exists at repository root');
+  if (existsSync(lessonsPath)) {
+    const lessonsMd = readFileSync(lessonsPath, 'utf8');
+    const lineCount = lessonsMd.split(/\r?\n/).length - (lessonsMd.endsWith('\n') ? 1 : 0);
+    ok(
+      lineCount <= LESSONS_MAX_LINES,
+      `LESSONS.md line budget: ${lineCount} <= ${LESSONS_MAX_LINES}`,
+      lineCount > LESSONS_MAX_LINES ? `exceeded by +${lineCount - LESSONS_MAX_LINES} lines; promote or archive entries` : undefined,
+    );
+    const parsed = parseActiveLessons(lessonsMd);
+    ok(parsed.hasSection, 'LESSONS.md contains "## Active Lessons" section');
+    const invalidEntries = parsed.entries.filter((e) => !(e.count >= 1 && e.dates.length >= 1));
+    ok(invalidEntries.length === 0, `all ${parsed.entries.length} active LESSONS entries have valid Seen N× (YYYY-MM-DD) metadata`, invalidEntries);
+    const promoteReady = parsed.entries.filter((e) => e.count >= 3 || e.dates.length >= 3);
+    for (const e of promoteReady) {
+      console.log(
+        `  HINT LESSONS.md promotion candidate (Seen ${e.count}× on ${e.dates.join(', ')}): "${e.title}" -> promote to AGENTS.md or static-ratchet-test.mjs and remove from LESSONS.md`,
+      );
+    }
+  }
+
+  // 7c. docs/DECISIONS.md existence & CLAUDE.md / AGENTS.md wiring
+  const decisionsPath = join(REPO_ROOT, 'docs', 'DECISIONS.md');
+  ok(existsSync(decisionsPath), 'docs/DECISIONS.md exists');
+  const claudeMd = readFileSync(join(REPO_ROOT, 'CLAUDE.md'), 'utf8');
+  ok(
+    /^\s*@AGENTS\.md\s*$/m.test(claudeMd) && /^\s*@LESSONS\.md\s*$/m.test(claudeMd),
+    'CLAUDE.md imports both @AGENTS.md and @LESSONS.md',
+  );
+  const agentsMd = readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  ok(
+    agentsMd.includes('LESSONS.md') && agentsMd.includes('docs/DECISIONS.md'),
+    'AGENTS.md routes to both LESSONS.md and docs/DECISIONS.md',
+  );
+
+  // 7d. Explicit Not-run verification disclosure in PR template & pr-triage.yml
+  const prTpl = readFileSync(join(REPO_ROOT, '.github', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
+  ok(/Not\s*run/i.test(prTpl), 'PULL_REQUEST_TEMPLATE.md includes explicit "Not run" disclosure field');
+  const triageYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'pr-triage.yml'), 'utf8');
+  ok(
+    triageYml.includes("f.startsWith('app/')") && /Not\\s\*run/i.test(triageYml),
+    'pr-triage.yml enforces explicit "Not run" field for PRs touching app/',
+  );
+
+  // 7e. ci.yml <-> release.yml required CI check alignment (locks against cancelled/failed CI releases)
+  const ciYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const jobsIdx = ciYml.search(/^jobs:\s*$/m);
+  const jobsBody = jobsIdx >= 0 ? ciYml.slice(jobsIdx) : '';
+  const ciJobNames = [...jobsBody.matchAll(/^ {4}name:\s*(.+)$/gm)].map((m) => m[1].trim());
+  ok(ciJobNames.length >= 2, `ci.yml exposes ${ciJobNames.length} named CI jobs`, ciJobNames);
+  const relYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+  ok(
+    /\bchecks:\s*read\b/.test(relYml) && relYml.includes('checks.listForRef'),
+    'release.yml requests checks: read and queries checks.listForRef before creating Draft Release',
+  );
+  const missingInRelease = ciJobNames.filter((name) => !relYml.includes(name));
+  ok(
+    missingInRelease.length === 0,
+    'release.yml CI gate checks every named job in ci.yml',
+    missingInRelease,
+  );
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
