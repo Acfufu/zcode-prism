@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -88,7 +88,7 @@ const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-compact-style','zprism-compact-card','zprism-compact-submit-style','zprism-compact-submit','zprism-ctx-audit-style','zprism-ctx-audit-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-compact-style','zprism-compact-card','zprism-compact-submit-style','zprism-compact-submit','zprism-ctx-audit-style','zprism-ctx-audit-card','zprism-tpd-style','zprism-tps-dash','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
@@ -322,7 +322,9 @@ function dataPayloadFor(sid, watermark = null) {
   // fresh one instead of one that aged with the 5-min quota poll.
   // providerCatalog: display metadata for the draft card (no model_usage row
   // exists yet, so the page cannot resolve provider name/protocol/capacity).
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), ts: Date.now() });
+  // catalog: 24h per-session lane list for the HUD swimlanes / TPS dashboard;
+  // watermark-cached in the data plane, one extra read-only GROUP BY per tick.
+  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, catalog: fetchSessionCatalog(watermark), usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), ts: Date.now() });
 }
 
 function peakPushExpr() {

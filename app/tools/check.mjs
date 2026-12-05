@@ -34,6 +34,7 @@ export const SUITES = [
   { id: 'payload-build',   file: 'payload-build-test.mjs',   platform: 'all',         fast: true,  label: 'Payload build freshness & modularity ratchet' },
   { id: 'static-ratchet',  file: 'static-ratchet-test.mjs',  platform: 'all',         fast: true,  label: 'Static architecture, color & version ratchet' },
   { id: 'data-plane',      file: 'data-plane-test.mjs',      platform: 'all',         fast: false, label: 'Data plane (SQLite / WAL / speed / region)' },
+  { id: 'session-catalog', file: 'session-catalog-test.mjs', platform: 'all',         fast: false, label: 'Session catalog lanes + swarm (3/5) + TPS dashboard' },
   { id: 'config-bridge',   file: 'config-bridge-test.mjs',   platform: 'all',         fast: true,  label: 'Settings ↔ config.json bridge validator (pure Node)' },
   { id: 'omni-gateway',    file: 'omni-gateway-test.mjs',    platform: 'all',         fast: false, label: 'Omni streaming gateway & security vetting' },
   { id: 'omni-linkify',    file: 'omni-linkify-test.mjs',    platform: 'all',         fast: false, label: 'Omni chat linkifier token recognition (ext whitelist gate)' },

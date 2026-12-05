@@ -113,6 +113,7 @@ var zpBootMain = function () {
      'zprism-bgquota-style', 'zprism-bgquota-card', 'zprism-compact-style', 'zprism-compact-card',
      'zprism-compact-submit-style', 'zprism-compact-submit',
      'zprism-ctx-audit-style', 'zprism-ctx-audit-card',
+     'zprism-tpd-style', 'zprism-tps-dash',
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
@@ -1100,6 +1101,35 @@ var zpBootMain = function () {
       quotaFcPaceSuffix: '% by reset',
       quotaFcIdle: 'no usage in this window',
       hudSubToday: 'subagents ',
+      hudLanesLab: 'session speed',
+      hudLanesOpen: 'dashboard',
+      hudLanesEmpty: 'no sessions in 24h',
+      hudLanesNone: 'no sessions generating',
+      dashPoolEmpty: 'no sessions in this view',
+      laneSegsSuffix: ' segs',
+      laneCumSuffix: ' · ',
+      laneSwarmTip: 'subagent swarm: ',
+      swarmOf: '/',
+      swarmUnit: ' swarm',
+      dashTitle: 'token speed · per session',
+      dashLive: 'live',
+      dashChip24h: 'sessions (24h)',
+      dashChipGen: 'generating',
+      dashChipActive: 'active (<10min)',
+      dashChipCum: 'cumulative output',
+      dashPoolLab: 'session lanes',
+      dashBigSuffix: 'tok/s · last segment',
+      dashMetaPeak: 'peak ',
+      dashCardAvg: 'recent avg',
+      dashCardPeak: 'recent peak',
+      dashCardCum: 'session output',
+      dashCardReqs: 'session requests',
+      dashCurveLab: 'generation speed',
+      dashCurveSpan: 'last ',
+      dashCurveSegs: ' segments',
+      dashSwarmLab: 'subagent swarm',
+      dashSwarmRunSuffix: ' running',
+      dashClose: 'collapse',
       subCardTitle: 'SUBAGENTS',
       subSortTokens: 'tokens',
       subSortSpeed: 'speed',
@@ -1522,6 +1552,35 @@ var zpBootMain = function () {
       quotaFcPaceSuffix: '%',
       quotaFcIdle: '本窗口暂无用量',
       hudSubToday: '子代理 ',
+      hudLanesLab: '会话速率',
+      hudLanesOpen: '仪表盘',
+      hudLanesEmpty: '24h 内无会话',
+      hudLanesNone: '暂无生成中的会话',
+      dashPoolEmpty: '当前视图无会话',
+      laneSegsSuffix: ' 段',
+      laneCumSuffix: ' · 累计 ',
+      laneSwarmTip: '子代理蜂群：',
+      swarmOf: '/',
+      swarmUnit: ' 蜂群',
+      dashTitle: 'token 速率 · 每会话',
+      dashLive: '实时',
+      dashChip24h: '24h 内会话',
+      dashChipGen: '生成中',
+      dashChipActive: '活跃 (10 分钟内)',
+      dashChipCum: '各会话累计输出',
+      dashPoolLab: '会话泳道',
+      dashBigSuffix: 'tok/s · 最近一段速率',
+      dashMetaPeak: '峰 ',
+      dashCardAvg: '近段均值',
+      dashCardPeak: '近段峰值',
+      dashCardCum: '会话累计输出',
+      dashCardReqs: '会话请求数',
+      dashCurveLab: '生成速率曲线',
+      dashCurveSpan: '近 ',
+      dashCurveSegs: ' 段',
+      dashSwarmLab: '子代理蜂群',
+      dashSwarmRunSuffix: ' 运行中',
+      dashClose: '收起',
       subCardTitle: '子代理明细',
       subSortTokens: 'token',
       subSortSpeed: '速度',
@@ -2232,7 +2291,49 @@ var zpBootMain = function () {
       /* fully hidden (settings switch): display:none — invisible by design.
        * The visible way back is the settings switch, surfaced via the HUD
        * gear → spOpenNative() jump and the settings-center row. */
-      '#zprism-hud.zp-gone{display:none}';
+      '#zprism-hud.zp-gone{display:none}' +
+      /* session swimlanes (v0.22, 08l): two recent conversations under TODAY;
+       * swarm pill (running/total) expands an inline per-agent drawer */
+      '#zprism-hud .zp-lanes-head{display:flex;justify-content:space-between;align-items:baseline;' +
+      'margin-top:3px;font-size:9px;letter-spacing:.14em;opacity:.62;' +
+      'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:5px}' +
+      '#zprism-hud .zp-lanes-empty{font-size:9.5px;opacity:.4;padding:3px 0 1px}' +
+      '#zprism-hud .zp-lanes-open{opacity:.7;cursor:pointer;letter-spacing:.04em;color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-hud .zp-lanes-open:hover{opacity:1}' +
+      '#zprism-hud .zp-lane{display:flex;align-items:center;gap:5px;padding:3px 4px;margin:0 -4px;' +
+      'border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
+      '#zprism-hud .zp-lane:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 8%,transparent)}' +
+      '#zprism-hud .zp-lane-dot{width:6px;height:6px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-dot.gen{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:0;overflow:hidden;' +
+      'text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}' +
+      '#zprism-hud .zp-lane-spark{flex:none}' +
+      '#zprism-hud .zp-lane-right{text-align:right;flex:none;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-tps b{font-weight:800;font-size:11px;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-tps small{font-size:8.5px;opacity:.55}' +
+      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-swarm{display:inline-flex;align-items:center;gap:3px;flex:none;' +
+      'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);border-radius:999px;' +
+      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap;max-width:88px;overflow:hidden}' +
+      '#zprism-hud .zp-lane-swarm:hover{opacity:1;border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent)}' +
+      '#zprism-hud .zp-lane-swarm i{width:5px;height:5px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-swarm.run i{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-swarm.open{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent);opacity:1}' +
+      '#zprism-hud .zp-lane-drawer{margin:1px 0 3px 16px;border-left:2px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 35%,transparent);' +
+      'padding:1px 0 1px 8px;display:none}' +
+      '#zprism-hud .zp-lane-drawer.on{display:block}' +
+      '#zprism-hud .zp-lane-swrow{display:flex;align-items:center;gap:6px;padding:1.5px 0;font-size:9.5px}' +
+      '#zprism-hud .zp-lane-swdot{width:5px;height:5px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-swrow.run .zp-lane-swdot{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-swname{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+      '#zprism-hud .zp-lane-swtok{opacity:.55}' +
+      '#zprism-hud .zp-lane-swctx{opacity:.4;font-size:8.5px}' +
+      '#zprism-hud .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-swtps small{font-size:8px;opacity:.55;font-weight:400}' +
+      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
@@ -2439,6 +2540,11 @@ var zpBootMain = function () {
     }
     html.push('<div class="zp-age" id="zp-age"></div>');
     body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">' + uiT('noData') + '</div>';
+    // lanes (v0.22) live between the rows and the age line; renderBody runs on
+    // every push, so the catalog must repaint here or the next wipe drops it
+    renderLanes(d);
+    lanesWire();
+    if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
     renderAge();
     watchAgeGuard();
     effortRowSync(); // renderBody wipes the body; re-add the effort row now
@@ -7572,6 +7678,566 @@ var zpBootMain = function () {
     ctxAuditCardRender(card);
     ctxAuditCardPlace(card);
   }
+
+  /* ---- HUD session lanes (v0.22, C-case from poc/hud-tps-upgrade-preview)
+   * Two swimlanes under the TODAY block: one per recent main conversation
+   * (title / model-free path / last-segment tps / seg count / sparkline), the
+   * focused one first. Subagent swarms never get their own lane (one task can
+   * spawn a dozen child sessions) — they ride the parent lane as a compact
+   * `run/total swarm` pill (3/5 semantics: running/total) that expands an
+   * inline drawer with the per-agent rows. Deep details stay in the TPS
+   * dashboard (08m) and the 08d subagent card; both consume the same
+   * speed.subagents snapshot. Data source: d.catalog from the daemon push
+   * (fetchSessionCatalog: watermark-cached read-only GROUP BY). Everything
+   * degrades to "no lanes" on absence — the module never throws. */
+
+  var LANES_SHOW = 2;       // visible lanes in the HUD body
+  var LANE_SPARK_W = 54;    // sparkline svg width, px
+  var LANE_SPARK_H = 16;
+  var LANE_TITLE_MAX = 16;  // chars before ellipsis (grid-safe, no overflow)
+  var LANE_DRAWER_MAX = 5;  // per-agent rows before "see the subagent card"
+
+  function laneSparkSvg(pts) {
+    if (!Array.isArray(pts) || pts.length < 2) return '';
+    var vals = pts.map(function (p) { return Number(p.tps) || 0; });
+    var max = Math.max.apply(null, vals);
+    var min = Math.min.apply(null, vals);
+    var span = max - min || 1;
+    var w = LANE_SPARK_W, h = LANE_SPARK_H;
+    var coords = vals.map(function (v, i) {
+      return ((w * i) / (vals.length - 1)).toFixed(1) + ',' +
+        (h - 2 - (h - 4) * (v - min) / span).toFixed(1);
+    }).join(' ');
+    return '<svg class="zp-lane-spark" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+      '<polyline points="' + coords + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.2" opacity=".78"/>' +
+      '</svg>';
+  }
+
+  function laneShortTitle(title, sid) {
+    var t = String(title || '').trim();
+    if (!t || t === '—') return sid ? sid.slice(5, 13) : '—';
+    // CJK glyphs are ~2em wide in the mono HUD font: 16 chars keeps the name
+    // inside the flex cell without squeezing the sparkline (overflow review)
+    return t.length > LANE_TITLE_MAX ? t.slice(0, LANE_TITLE_MAX - 1) + '…' : t;
+  }
+
+  function laneTpsText(lane) {
+    var sp = lane && lane.speed;
+    if (!sp) return null;
+    // last completed segment wins (the "≈" semantics from the poc); fall back
+    // to the session average only when no last-segment figure exists
+    var v = (sp.lastTps != null && isFinite(sp.lastTps)) ? sp.lastTps : sp.sessionAvgTps;
+    return (v != null && isFinite(v) && v > 0) ? Number(v).toFixed(1) : null;
+  }
+
+  function laneActive(lane) {
+    var sid = zpReadSessionId();
+    return Boolean(sid && lane && lane.sessionId === sid);
+  }
+
+  function laneSwarmPillHtml(lane) {
+    if (!(lane.subagentCount > 0)) return '';
+    var running = Math.max(0, Number(lane.subagentRunning) || 0);
+    var total = Number(lane.subagentCount);
+    var tip = uiT('laneSwarmTip') + running + uiT('swarmOf') + total;
+    if (lane.subagentTokens > 0) tip += ' · ' + fmt(lane.subagentTokens) + ' tok';
+    return '<span class="zp-lane-swarm' + (running > 0 ? ' run' : '') + '" data-zp-swarm="1" title="' + wbEsc(tip) + '">' +
+      '<i></i>' + running + uiT('swarmOf') + total + uiT('swarmUnit') + '›</span>';
+  }
+
+  function laneDrawerHtml(lane) {
+    if (!(lane.subagentCount > 0)) return '';
+    var agents = (speedData && Array.isArray(speedData.subagents)) ? speedData.subagents : [];
+    if (!agents.length || !laneActive(lane)) {
+      // swarm exists but per-agent rows only cover the focused session: keep
+      // the drawer honest instead of showing another session's agents
+      return '<div class="zp-lane-drawer" data-zp-lane-drawer="1">' +
+        '<div class="zp-lane-draw-more">' + fmt(lane.subagentTokens) + ' tok</div></div>';
+    }
+    var rows = agents.slice(0, LANE_DRAWER_MAX).map(function (a) {
+      var tps = (a.avgTps != null && isFinite(a.avgTps)) ? Number(a.avgTps).toFixed(1) : '—';
+      var ctx = (a.ctx && a.ctx.usedPct != null && isFinite(a.ctx.usedPct))
+        ? Math.round(a.ctx.usedPct) + '%' : '—';
+      return '<div class="zp-lane-swrow' + (a.running ? ' run' : '') + '">' +
+        '<span class="zp-lane-swdot"></span>' +
+        '<span class="zp-lane-swname">' + wbEsc(subAgentShort(a.agent)) + '</span>' +
+        '<span class="zp-lane-swtok">' + wbEsc(fmt(a.tokens)) + '</span>' +
+        '<span class="zp-lane-swctx">ctx ' + wbEsc(ctx) + '</span>' +
+        '<span class="zp-lane-swtps">' + wbEsc(tps) + '<small> t/s</small></span>' +
+        '</div>';
+    });
+    var more = agents.length > LANE_DRAWER_MAX
+      ? '<div class="zp-lane-draw-more">+' + (agents.length - LANE_DRAWER_MAX) + ' · 08d</div>'
+      : '';
+    return '<div class="zp-lane-drawer" data-zp-lane-drawer="1">' + rows.join('') + more + '</div>';
+  }
+
+  function laneHtml(lane, idx) {
+    var cls = 'zp-lane' + (idx === 0 ? ' first' : '');
+    if (laneActive(lane)) cls += ' cur';
+    var tps = laneTpsText(lane);
+    var segs = (lane.speed && lane.speed.sampleCount > 0) ? lane.speed.sampleCount : null;
+    var right = tps
+      ? '<div class="zp-lane-tps"><b>' + tps + '</b><small> t/s</small></div>' +
+        '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
+        (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>'
+      : '<div class="zp-lane-meta">—</div>';
+    var genDot = '<span class="zp-lane-dot' + (lane.generating || lane.subagentActive ? ' gen' : '') + '"></span>';
+    var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
+    var dir = lane.directory ? titleAttrPath(lane.directory) : '';
+    return '<div class="' + cls + '" data-zp-lane="' + wbEsc(String(lane.sessionId || '')) + '" ' +
+      (dir ? 'title="' + wbEsc(dir) + '" ' : '') + 'data-zp-clickable="1">' +
+      genDot +
+      '<div class="zp-lane-name">' + title + '</div>' +
+      laneSparkSvg(lane.speed && lane.speed.recent) +
+      '<div class="zp-lane-right">' + right + '</div>' +
+      laneSwarmPillHtml(lane) +
+      '</div>' +
+      laneDrawerHtml(lane);
+  }
+
+  function titleAttrPath(dir) {
+    // bare basename is enough in a tooltip; the full path lives in the dashboard
+    var parts = String(dir || '').split('/');
+    return parts[parts.length - 1] || String(dir);
+  }
+
+  /* called from renderBody after the TODAY block. The lanes HEADER is
+   * permanent since the review round: it is the dashboard's only entry while
+   * no session is generating (the user picked "泳道头常驻"). Lane rows show
+   * ONLY generating sessions; an idle host renders header + empty hint. */
+  function renderLanes(d) {
+    var body = document.getElementById('zp-body');
+    if (!body) return;
+    var old = document.getElementById('zp-lanes');
+    if (old) { try { old.remove(); } catch (e) {} }
+    var catalog = d && d.catalog;
+    var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions : [];
+    var lanes = sessions.filter(function (s) { return s && s.generating; }).slice(0, LANES_SHOW);
+    if (!sessions.length) return; // no catalog data at all (fresh install)
+    var html = '<div id="zp-lanes" data-zp-lanes="1">' +
+      '<div class="zp-lanes-head"><span>' + uiT('hudLanesLab') + '</span>' +
+      '<span class="zp-lanes-open" id="zp-lanes-open" data-zp-clickable="1">' + uiT('hudLanesOpen') + '⤢</span></div>' +
+      (lanes.length ? lanes.map(laneHtml).join('') : '<div class="zp-lanes-empty">' + uiT('hudLanesNone') + '</div>') +
+      '</div>';
+    var age = document.getElementById('zp-age');
+    if (age) age.insertAdjacentHTML('beforebegin', html);
+    else body.insertAdjacentHTML('beforeend', html);
+  }
+
+  /* swarm pill click: expand/collapse the inline drawer (outside pointerdown
+   * close follows the 08d pattern; Escape is forbidden on live hosts) */
+  function lanesWire(root) {
+    var body = document.getElementById('zp-body');
+    if (!body || body.dataset.lanesWired === '1') return;
+    body.dataset.lanesWired = '1';
+    zpAddListener(body, 'click', function (e) {
+      if (zpStale()) return;
+      var pill = e.target && e.target.closest ? e.target.closest('.zp-lane-swarm') : null;
+      if (pill) {
+        var laneEl = pill.closest('.zp-lane');
+        if (!laneEl) return;
+        var drawer = laneEl.nextElementSibling;
+        if (drawer && drawer.hasAttribute('data-zp-lane-drawer')) {
+          var open = drawer.classList.toggle('on');
+          pill.classList.toggle('open', open);
+        }
+        e.stopPropagation();
+        return;
+      }
+      var openBtn = e.target && e.target.closest ? e.target.closest('#zp-lanes-open') : null;
+      if (openBtn) {
+        if (typeof tpsDashOpen === 'function') tpsDashOpen(null);
+        e.stopPropagation();
+        return;
+      }
+      var lane = e.target && e.target.closest ? e.target.closest('.zp-lane') : null;
+      if (lane && lane.getAttribute('data-zp-lane')) {
+        if (typeof tpsDashOpen === 'function') tpsDashOpen(lane.getAttribute('data-zp-lane'));
+      }
+    });
+  }
+
+  /* ---- TPS dashboard overlay (v0.22, poc C-case) ------------------------
+   * Summoned from the HUD lanes header (⤢), a lane click (preselected sid) or
+   * the speed row. Full poc layout: 4 stat chips, session lane pool + detail
+   * pane (big last-segment tps, meta line, 4 stat cards, recent-segments
+   * curve, swarm card). Overlay id #zprism-tps-dash (summoned surface: stays
+   * top-tier regardless of the layer switch, like the vial pop). Outside
+   * pointerdown closes (never synthetic Escape). All numbers come from
+   * d.catalog + speedData; the pane degrades gracefully lane-by-lane. */
+
+  var TPD_CURVE_W = 380;
+  var TPD_CURVE_H = 120;
+  var TPD_MAX_POOL = 8; // pool lanes rendered (newest first); catalog caps at 12
+
+  function tpdCurveSvg(pts) {
+    var vals = (Array.isArray(pts) ? pts : []).map(function (p) { return Number(p.tps) || 0; });
+    if (vals.length < 2) return '<div class="zp-tpd-nocurve">—</div>';
+    var w = TPD_CURVE_W, h = TPD_CURVE_H;
+    var padR = 30, padT = 10, padB = 8;
+    var iw = w - padR, ih = h - padT - padB;
+    var max = Math.max.apply(null, vals);
+    var nice = Math.max(1, Math.ceil(max / 50) * 50);
+    var x = function (i) { return (iw * i) / (vals.length - 1); };
+    var y = function (v) { return padT + ih * (1 - v / nice); };
+    var line = vals.map(function (v, i) {
+      return (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
+    }).join(' ');
+    var area = line + ' L' + x(vals.length - 1).toFixed(1) + ',' + (padT + ih) + ' L0,' + (padT + ih) + ' Z';
+    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    var end = vals[vals.length - 1];
+    var grid = [nice, nice / 2, 0].map(function (v) {
+      return '<line x1="0" y1="' + y(v) + '" x2="' + iw + '" y2="' + y(v) + '" stroke="currentColor" stroke-opacity=".08"/>' +
+        '<text x="' + (w - 2) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="8" fill="currentColor" fill-opacity=".4">' + Math.round(v) + '</text>';
+    }).join('');
+    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+      '<path d="' + area + '" fill="var(--color-brand,#2dd4bf)" fill-opacity=".1"/>' + grid +
+      '<path d="' + line + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '<line x1="0" y1="' + y(avg) + '" x2="' + iw + '" y2="' + y(avg) + '" stroke="var(--color-brand,#2dd4bf)" stroke-opacity=".4" stroke-dasharray="3 3"/>' +
+      '<circle cx="' + x(vals.length - 1) + '" cy="' + y(end) + '" r="2.6" fill="var(--color-brand,#2dd4bf)"/>' +
+      '<text x="' + (x(vals.length - 1) + 5) + '" y="' + (y(end) + 3) + '" font-size="9" fill="currentColor" fill-opacity=".75">' + end + '</text>' +
+      '</svg>';
+  }
+
+  function tpdChip(label, value, unit, cls, filter) {
+    var fl = filter ? ' data-zp-tpd-filter="' + filter + '" data-zp-clickable="1"' : '';
+    return '<div class="zp-tpd-chip' + (filter ? ' zp-tpd-chip-fl' : '') + (TPD_STATE.filter && TPD_STATE.filter === filter ? ' on' : '') + '"' + fl + '><div class="zp-tpd-chip-k">' + label + '</div>' +
+      '<div class="zp-tpd-chip-n' + (cls ? ' ' + cls : '') + '">' + value +
+      (unit ? '<small>' + unit + '</small>' : '') + '</div></div>';
+  }
+
+  function tpdLaneTps(lane) {
+    var sp = lane.speed;
+    if (!sp) return null;
+    var v = (sp.lastTps != null && isFinite(sp.lastTps)) ? sp.lastTps : sp.sessionAvgTps;
+    return (v != null && isFinite(v) && v > 0) ? Number(v).toFixed(1) : null;
+  }
+
+  function tpdPoolItemHtml(lane, sel) {
+    var tps = tpdLaneTps(lane);
+    var spark = '';
+    var pts = (lane.speed && Array.isArray(lane.speed.recent)) ? lane.speed.recent.slice(-8) : [];
+    if (pts.length >= 2) {
+      var vals = pts.map(function (p) { return Number(p.tps) || 0; });
+      var max = Math.max.apply(null, vals), min = Math.min.apply(null, vals);
+      var span = max - min || 1;
+      var w = 56, h = 18;
+      var coords = vals.map(function (v, i) {
+        return ((w * i) / (vals.length - 1)).toFixed(1) + ',' + (h - 2 - (h - 4) * (v - min) / span).toFixed(1);
+      }).join(' ');
+      spark = '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+        '<polyline points="' + coords + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.2" opacity=".7"/>' +
+        '</svg>';
+    }
+    var swarm = lane.subagentCount > 0
+      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 ? ' run' : '') + '">⚡' +
+        (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount + '</span>'
+      : '';
+    var meta = (lane.speed && lane.speed.sampleCount > 0 ? lane.speed.sampleCount + uiT('laneSegsSuffix') : '') + swarm;
+    return '<div class="zp-tpd-pool-item' + (sel ? ' sel' : '') + '" data-zp-tpd-pool="' + wbEsc(String(lane.sessionId || '')) + '">' +
+      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"></span>' +
+      '<span class="zp-tpd-pool-name">' + wbEsc(laneShortTitle(lane.title, lane.sessionId)) + '</span></div>' +
+      '<div class="zp-tpd-pool-r2"><span class="zp-tpd-pool-path">' + wbEsc(lane.directory ? titleAttrPath(lane.directory) : '') + '</span>' +
+      spark + '<span class="zp-tpd-pool-tps">' + (tps || '—') + '<small> tok/s</small></span></div>' +
+      '<div class="zp-tpd-pool-r3"><span>' + meta + '</span><span>' + (lane.updated ? fmtMDHM(lane.updated) : '') + '</span></div>' +
+      '</div>';
+  }
+
+  function fmtMDHM(ts) {
+    try {
+      var dt = new Date(Number(ts));
+      if (isNaN(dt.getTime())) return '';
+      return pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+    } catch (e) { return ''; }
+  }
+
+  function tpdSwarmCard(lane) {
+    if (!(lane.subagentCount > 0)) return '';
+    var agents = (laneActive(lane) && speedData && Array.isArray(speedData.subagents)) ? speedData.subagents : [];
+    var head = uiT('dashSwarmLab') + ' · ' + lane.subagentCount +
+      (lane.subagentRunning > 0 ? '（' + (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('dashSwarmRunSuffix') + '）' : '');
+    var rows;
+    if (agents.length) {
+      rows = agents.slice(0, LANE_DRAWER_MAX).map(function (a) {
+        var tps = (a.avgTps != null && isFinite(a.avgTps)) ? Number(a.avgTps).toFixed(1) : '—';
+        var ctx = (a.ctx && a.ctx.usedPct != null && isFinite(a.ctx.usedPct)) ? Math.round(a.ctx.usedPct) + '%' : '—';
+        return '<div class="zp-lane-swrow' + (a.running ? ' run' : '') + '">' +
+          '<span class="zp-lane-swdot"></span>' +
+          '<span class="zp-lane-swname">' + wbEsc(subAgentShort(a.agent)) + '</span>' +
+          '<span class="zp-lane-swtok">' + wbEsc(fmt(a.tokens)) + '</span>' +
+          '<span class="zp-lane-swctx">ctx ' + wbEsc(ctx) + '</span>' +
+          '<span class="zp-lane-swtps">' + wbEsc(tps) + '<small> t/s</small></span></div>';
+      }).join('');
+      if (agents.length > LANE_DRAWER_MAX) {
+        rows += '<div class="zp-lane-draw-more">+' + (agents.length - LANE_DRAWER_MAX) + ' · 08d</div>';
+      }
+    } else {
+      rows = '<div class="zp-lane-draw-more">' + fmt(lane.subagentTokens) + ' tok</div>';
+    }
+    return '<div class="zp-tpd-card zp-tpd-swarm"><div class="zp-tpd-card-k"><span>' + head + '</span></div>' + rows + '</div>';
+  }
+
+  function tpdDetailHtml(lane) {
+    var sp = lane.speed;
+    var tps = tpdLaneTps(lane);
+    var big = '<div class="zp-tpd-big"><span class="zp-tpd-big-n">≈' + (tps || '—') + '</span>' +
+      '<span class="zp-tpd-big-u">' + uiT('dashBigSuffix') + '</span></div>';
+    if (!sp) {
+      // lane beyond the per-segment speed window: folded swarm tokens still
+      // tell the story (per-agent rows need the focused-session snapshot)
+      var hasSwarm = lane.subagentCount > 0;
+      var meta0 = (hasSwarm || lane.subagentTokens > 0)
+        ? fmt(lane.subagentTokens) + ' tok'
+        : '—';
+      if (hasSwarm) {
+        meta0 += ' · ' + uiT('dashSwarmLab').replace(/ ·.*$/, '') + ' ' +
+          (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount;
+      }
+      return big + '<div class="zp-tpd-meta">' + meta0 + '</div>' + tpdSwarmCard(lane);
+    }
+    var meta = [];
+    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push(uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b>');
+    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push(uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b>');
+    meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
+    var cum = lane.subagentTokens > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '';
+    var stat4 =
+      tpdChip(uiT('dashCardAvg'), sp.sessionAvgTps != null ? Number(sp.sessionAvgTps).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardPeak'), sp.peakTps != null ? Number(sp.peakTps).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardCum'), fmt(lane.subagentTokens), ' tok') +
+      tpdChip(uiT('dashCardReqs'), String(sp.sampleCount || 0), uiT('reqUnit'));
+    return big +
+      '<div class="zp-tpd-meta">' + meta.join(' · ') + cum + '</div>' +
+      '<div class="zp-tpd-stat4">' + stat4 + '</div>' +
+      '<div class="zp-tpd-card"><div class="zp-tpd-card-k"><span>' + uiT('dashCurveLab') + '</span>' +
+      '<span>' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
+      tpdCurveSvg(sp.recent) + '</div>' +
+      tpdSwarmCard(lane);
+  }
+
+  function tpdChipsHtml(catalog) {
+    var sessions = catalog && Array.isArray(catalog.sessions) ? catalog.sessions : [];
+    var gen = 0, active = 0, totalOut = 0;
+    var now = Date.now();
+    for (var i = 0; i < sessions.length; i++) {
+      var s = sessions[i];
+      if (s.generating) gen++;
+      if (s.updated && now - Number(s.updated) < 10 * 60 * 1000) active++;
+      var spj = s.speed;
+      if (spj && Array.isArray(spj.recent)) {
+        for (var k = 0; k < spj.recent.length; k++) totalOut += Number(spj.recent[k].out) || 0;
+      }
+    }
+    // the three count chips are the pool filter itself (review 2026-12-06)
+    return tpdChip(uiT('dashChip24h'), String(sessions.length), uiT('subUnitCount'), 'fl', 'all') +
+      tpdChip(uiT('dashChipGen'), String(gen), uiT('subUnitCount'), 'g fl', 'gen') +
+      tpdChip(uiT('dashChipActive'), String(active), uiT('subUnitCount'), 'fl', 'active') +
+      tpdChip(uiT('dashChipCum'), fmt(totalOut), ' tok', 'a');
+  }
+
+  function tpdFilterLanes(sessions) {
+    var now = Date.now();
+    if (TPD_STATE.filter === 'gen') {
+      return sessions.filter(function (s) { return s.generating; });
+    }
+    if (TPD_STATE.filter === 'active') {
+      return sessions.filter(function (s) { return s.updated && now - Number(s.updated) < 10 * 60 * 1000; });
+    }
+    return sessions;
+  }
+
+  var TPD_STATE = { sel: null, filter: 'all' };
+
+  function tpdRender() {
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) return;
+    var d = __zpApi && __zpApi.data;
+    var catalog = d && d.catalog;
+    var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions.slice(0, TPD_MAX_POOL) : [];
+    if (!sessions.length) {
+      root.innerHTML = '<div class="zp-tpd-head"><span class="zp-tpd-title">' + uiT('dashTitle') + '</span>' +
+        '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
+        '<div class="zp-tpd-empty">' + uiT('hudLanesEmpty') + '</div>';
+      return;
+    }
+    var pool = tpdFilterLanes(sessions);
+    if (!pool.some(function (s) { return s.sessionId === TPD_STATE.sel; })) {
+      var cur = pool.filter(function (s) { return laneActive(s); });
+      TPD_STATE.sel = (cur[0] || pool[0] || sessions[0]).sessionId;
+    }
+    // detail always renders a real lane even when the current filter empties
+    // the pool (e.g. 生成中 tab with everything idle): keep the last selection
+    var sel = sessions.filter(function (s) { return s.sessionId === TPD_STATE.sel; })[0] || sessions[0];
+    var poolLab = TPD_STATE.filter === 'gen' ? uiT('dashChipGen')
+      : TPD_STATE.filter === 'active' ? uiT('dashChipActive') : uiT('dashChip24h');
+    root.innerHTML =
+      '<div class="zp-tpd-head"><span class="zp-tpd-title">' + uiT('dashTitle') + '</span>' +
+      '<span class="zp-tpd-live"><i></i>' + uiT('dashLive') + '</span>' +
+      '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
+      '<div class="zp-tpd-chips">' + tpdChipsHtml(catalog) + '</div>' +
+      '<div class="zp-tpd-grid">' +
+      '<div class="zp-tpd-pool"><div class="zp-tpd-pool-lab">' + poolLab + ' · ' + pool.length + '</div>' +
+      (pool.length
+        ? pool.map(function (s) { return tpdPoolItemHtml(s, s.sessionId === TPD_STATE.sel); }).join('')
+        : '<div class="zp-tpd-pool-empty">' + uiT('dashPoolEmpty') + '</div>') +
+      '</div>' +
+      '<div class="zp-tpd-detail">' +
+      '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
+      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '">' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
+      '<span class="zp-tpd-dpath">' + wbEsc(sel.directory ? titleAttrPath(sel.directory) : '') + '</span></div>' +
+      tpdDetailHtml(sel) +
+      '</div>' +
+      '</div>';
+  }
+
+  function tpsDashOpen(sid) {
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) return;
+    if (sid) TPD_STATE.sel = sid;
+    tpdRender();
+    root.classList.add('open');
+    if (typeof vialSchedulePlace === 'function') vialSchedulePlace();
+  }
+
+  function tpsDashClose() {
+    var root = document.getElementById('zprism-tps-dash');
+    if (root) root.classList.remove('open');
+  }
+
+  function tpsDashEnsure() {
+    var st = document.getElementById('zprism-tpd-style');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'zprism-tpd-style';
+      st.textContent =
+        '#zprism-tps-dash{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;' +
+        'width:640px;max-width:calc(100vw - 24px);max-height:calc(100vh - 60px);overflow-y:auto;' +
+        'left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 16px;border-radius:14px;' +
+        'color:var(--color-foreground,#e5e5e5);' +
+        'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 96%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent);' +
+        'box-shadow:var(--zp-tip-shadow,0 18px 60px rgba(0,0,0,.55));backdrop-filter:blur(10px);' +
+        'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+        'user-select:none;-webkit-user-select:none}' +
+        '#zprism-tps-dash.open{display:block}' +
+        '#zprism-tps-dash .zp-tpd-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}' +
+        '#zprism-tps-dash .zp-tpd-title{font-size:13px;font-weight:800;letter-spacing:.02em}' +
+        '#zprism-tps-dash .zp-tpd-live{display:inline-flex;align-items:center;gap:5px;font-size:10px;' +
+        'color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-live i{width:6px;height:6px;border-radius:50%;background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-close{margin-left:auto;opacity:.55;cursor:pointer;padding:0 4px;font-size:13px}' +
+        '#zprism-tps-dash .zp-tpd-close:hover{opacity:.95}' +
+        '#zprism-tps-dash .zp-tpd-empty{opacity:.6;padding:24px 0;text-align:center}' +
+        '#zprism-tps-dash .zp-tpd-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}' +
+        '#zprism-tps-dash .zp-tpd-chip{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:7px 11px}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl{cursor:pointer}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl.on{border-color:var(--color-brand,#2dd4bf);' +
+        'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-pool-empty{opacity:.5;text-align:center;padding:18px 0;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-chip-k{font-size:9.5px;opacity:.6}' +
+        '#zprism-tps-dash .zp-tpd-chip-n{font-size:16px;font-weight:800;margin-top:1px;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-chip-n small{font-size:9px;opacity:.55;font-weight:400;margin-left:2px}' +
+        '#zprism-tps-dash .zp-tpd-chip-n.g{color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-chip-n.a{color:var(--color-warning-toast,#e2b34b)}' +
+        '#zprism-tps-dash .zp-tpd-grid{display:grid;grid-template-columns:216px 1fr;gap:10px;align-items:start}' +
+        '@media (max-width:660px){#zprism-tps-dash .zp-tpd-grid{grid-template-columns:1fr}}' +
+        '#zprism-tps-dash .zp-tpd-pool{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:12px;padding:9px}' +
+        '#zprism-tps-dash .zp-tpd-pool-lab{font-size:9.5px;opacity:.55;letter-spacing:.08em;margin-bottom:7px}' +
+        '#zprism-tps-dash .zp-tpd-pool-item{border-radius:9px;padding:7px 8px;cursor:pointer;' +
+        'border-left:2px solid transparent}' +
+        '#zprism-tps-dash .zp-tpd-pool-item:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 7%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-pool-item.sel{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 11%,transparent);' +
+        'border-left-color:var(--color-brand,#2dd4bf)}' +
+        '#zprism-tps-dash .zp-tpd-pool-r1{display:flex;align-items:center;gap:6px}' +
+        '#zprism-tps-dash .zp-tpd-pool-name{font-weight:700;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-pool-dot{width:6px;height:6px;border-radius:50%;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+        '#zprism-tps-dash .zp-tpd-pool-dot.gen{background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-pool-r2{display:flex;align-items:center;gap:7px;margin-top:3px}' +
+        '#zprism-tps-dash .zp-tpd-pool-path{opacity:.45;font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-pool-tps{font-weight:800;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-pool-tps small{font-size:8.5px;opacity:.55;font-weight:400}' +
+        '#zprism-tps-dash .zp-tpd-pool-r3{display:flex;justify-content:space-between;opacity:.4;font-size:9px;margin-top:3px;gap:8px}' +
+        '#zprism-tps-dash .zp-tpd-pool-swarm.run{color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-detail{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:12px;padding:12px 14px;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-dhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
+        '#zprism-tps-dash .zp-tpd-dname{font-size:14px;font-weight:800}' +
+        '#zprism-tps-dash .zp-tpd-badge{font-size:9px;border-radius:999px;padding:1px 8px;opacity:.6;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-badge.gen{color:var(--color-sidebar,#0a0a0a);background:var(--color-success,#22c55e);opacity:1;font-weight:700}' +
+        '#zprism-tps-dash .zp-tpd-dpath{margin-left:auto;opacity:.45;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-big{display:flex;align-items:baseline;gap:8px;margin:9px 0 2px}' +
+        '#zprism-tps-dash .zp-tpd-big-n{font-size:30px;font-weight:800;letter-spacing:-.02em;' +
+        'color:var(--color-brand,#2dd4bf);font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-big-u{opacity:.55;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-meta{opacity:.65;font-size:10px;margin-bottom:9px}' +
+        '#zprism-tps-dash .zp-tpd-meta b{font-weight:600;color:var(--color-foreground,#e5e5e5)}' +
+        '#zprism-tps-dash .zp-tpd-stat4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}' +
+        '#zprism-tps-dash .zp-tpd-card{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:9px 11px}' +
+        '#zprism-tps-dash .zp-tpd-card-k{display:flex;justify-content:space-between;font-size:9.5px;opacity:.6;margin-bottom:6px}' +
+        '#zprism-tps-dash .zp-tpd-nocurve{opacity:.4;text-align:center;padding:14px 0}' +
+        '#zprism-tps-dash .zp-tpd-swarm{margin-top:8px}' +
+        '#zprism-tps-dash svg{display:block;max-width:100%}' +
+        /* drawer rows shared with the HUD lanes (08l) */
+        '#zprism-tps-dash .zp-lane-swrow{display:flex;align-items:center;gap:7px;padding:2.5px 0;font-size:10px}' +
+        '#zprism-tps-dash .zp-lane-swdot{width:5px;height:5px;border-radius:50%;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+        '#zprism-tps-dash .zp-lane-swrow.run .zp-lane-swdot{background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-lane-swname{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+        '#zprism-tps-dash .zp-lane-swtok{opacity:.55}' +
+        '#zprism-tps-dash .zp-lane-swctx{opacity:.4;font-size:9px}' +
+        '#zprism-tps-dash .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-lane-swtps small{font-size:8.5px;opacity:.55;font-weight:400}' +
+        '#zprism-tps-dash .zp-lane-draw-more{opacity:.4;font-size:9px;padding:2px 0}' +
+        '@media (max-width:440px){#zprism-tps-dash{width:calc(100vw - 20px);padding:11px 12px}}';
+      document.documentElement.appendChild(st);
+    }
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'zprism-tps-dash';
+      document.documentElement.appendChild(root);
+    }
+    if (!TPD_STATE.wired) {
+      TPD_STATE.wired = true;
+      zpAddListener(document, 'pointerdown', function (e) {
+        var el = document.getElementById('zprism-tps-dash');
+        if (!el || !el.classList.contains('open')) return;
+        if (el.contains(e.target)) return;
+        // HUD lane clicks open the dash — do not let the same click close it
+        if (e.target && e.target.closest && e.target.closest('#zp-lanes')) return;
+        tpsDashClose();
+      }, true);
+      zpAddListener(document, 'click', function (e) {
+        if (zpStale()) return;
+        var el = document.getElementById('zprism-tps-dash');
+        if (!el || !el.classList.contains('open')) return;
+        var fl = e.target && e.target.closest ? e.target.closest('[data-zp-tpd-filter]') : null;
+        if (fl) {
+          var next = fl.getAttribute('data-zp-tpd-filter');
+          TPD_STATE.filter = (next === 'gen' || next === 'active') ? next : 'all';
+          tpdRender();
+          return;
+        }
+        var pool = e.target && e.target.closest ? e.target.closest('[data-zp-tpd-pool]') : null;
+        if (pool) {
+          TPD_STATE.sel = pool.getAttribute('data-zp-tpd-pool');
+          tpdRender();
+          return;
+        }
+        if (e.target && e.target.closest && e.target.closest('#zp-tpd-close')) {
+          tpsDashClose();
+        }
+      });
+      zpAddDisposer(function () { TPD_STATE.wired = false; });
+    }
+    return root;
+  }
   /* ---- session following (v0.11) ---------------------------------------
    * The host's main pane carries data-session-id (probe-verified 2026-12-02:
    * exactly one live node, wraps composer+timeline, flips on switch; the URL
@@ -12698,6 +13364,15 @@ var zpBootMain = function () {
       // d.speed directly, so a stale push would still repaint the previous
       // session's SPEED row even with the module var protected
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      // catalog lanes (v0.22): global (not session-scoped) — repaint after
+      // renderBody wiped #zp-body; open dash follows when visible
+      if (d && 'catalog' in d) {
+        renderLanes(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+        lanesWire();
+        if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
+        var tpd = document.getElementById('zprism-tps-dash');
+        if (tpd && tpd.classList.contains('open')) tpdRender();
+      }
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
       if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
       if (d && 'compact' in d) {

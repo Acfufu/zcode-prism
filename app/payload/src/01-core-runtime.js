@@ -69,6 +69,7 @@
      'zprism-bgquota-style', 'zprism-bgquota-card', 'zprism-compact-style', 'zprism-compact-card',
      'zprism-compact-submit-style', 'zprism-compact-submit',
      'zprism-ctx-audit-style', 'zprism-ctx-audit-card',
+     'zprism-tpd-style', 'zprism-tps-dash',
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',

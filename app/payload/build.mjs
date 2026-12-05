@@ -53,6 +53,8 @@ export const MODULES = [
   '08i-compact.js', // compaction badge (4-state) + panel popover + warn-line mark
   '08j-compact-submit.js', // C-case submit: confirm card + panel CTA + fiber onSendCompressionCommand channel
   '08k-ctx-audit-card.js', // P1 stacked context audit card: unused tool schemas + synthetic injections
+  '08l-hud-lanes.js', // HUD session swimlanes + swarm pill/drawer (3/5 semantics)
+  '08m-tps-dash.js', // TPS dashboard overlay: chips + lane pool + big tps + curve + swarm card
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu

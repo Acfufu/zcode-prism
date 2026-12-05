@@ -240,7 +240,49 @@
       /* fully hidden (settings switch): display:none — invisible by design.
        * The visible way back is the settings switch, surfaced via the HUD
        * gear → spOpenNative() jump and the settings-center row. */
-      '#zprism-hud.zp-gone{display:none}';
+      '#zprism-hud.zp-gone{display:none}' +
+      /* session swimlanes (v0.22, 08l): two recent conversations under TODAY;
+       * swarm pill (running/total) expands an inline per-agent drawer */
+      '#zprism-hud .zp-lanes-head{display:flex;justify-content:space-between;align-items:baseline;' +
+      'margin-top:3px;font-size:9px;letter-spacing:.14em;opacity:.62;' +
+      'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:5px}' +
+      '#zprism-hud .zp-lanes-empty{font-size:9.5px;opacity:.4;padding:3px 0 1px}' +
+      '#zprism-hud .zp-lanes-open{opacity:.7;cursor:pointer;letter-spacing:.04em;color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-hud .zp-lanes-open:hover{opacity:1}' +
+      '#zprism-hud .zp-lane{display:flex;align-items:center;gap:5px;padding:3px 4px;margin:0 -4px;' +
+      'border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
+      '#zprism-hud .zp-lane:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 8%,transparent)}' +
+      '#zprism-hud .zp-lane-dot{width:6px;height:6px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-dot.gen{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:0;overflow:hidden;' +
+      'text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}' +
+      '#zprism-hud .zp-lane-spark{flex:none}' +
+      '#zprism-hud .zp-lane-right{text-align:right;flex:none;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-tps b{font-weight:800;font-size:11px;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-tps small{font-size:8.5px;opacity:.55}' +
+      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-swarm{display:inline-flex;align-items:center;gap:3px;flex:none;' +
+      'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);border-radius:999px;' +
+      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap;max-width:88px;overflow:hidden}' +
+      '#zprism-hud .zp-lane-swarm:hover{opacity:1;border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent)}' +
+      '#zprism-hud .zp-lane-swarm i{width:5px;height:5px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-swarm.run i{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-swarm.open{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent);opacity:1}' +
+      '#zprism-hud .zp-lane-drawer{margin:1px 0 3px 16px;border-left:2px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 35%,transparent);' +
+      'padding:1px 0 1px 8px;display:none}' +
+      '#zprism-hud .zp-lane-drawer.on{display:block}' +
+      '#zprism-hud .zp-lane-swrow{display:flex;align-items:center;gap:6px;padding:1.5px 0;font-size:9.5px}' +
+      '#zprism-hud .zp-lane-swdot{width:5px;height:5px;border-radius:50%;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
+      '#zprism-hud .zp-lane-swrow.run .zp-lane-swdot{background:var(--color-success,#22c55e)}' +
+      '#zprism-hud .zp-lane-swname{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+      '#zprism-hud .zp-lane-swtok{opacity:.55}' +
+      '#zprism-hud .zp-lane-swctx{opacity:.4;font-size:8.5px}' +
+      '#zprism-hud .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-swtps small{font-size:8px;opacity:.55;font-weight:400}' +
+      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
@@ -447,6 +489,11 @@
     }
     html.push('<div class="zp-age" id="zp-age"></div>');
     body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">' + uiT('noData') + '</div>';
+    // lanes (v0.22) live between the rows and the age line; renderBody runs on
+    // every push, so the catalog must repaint here or the next wipe drops it
+    renderLanes(d);
+    lanesWire();
+    if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
     renderAge();
     watchAgeGuard();
     effortRowSync(); // renderBody wipes the body; re-add the effort row now

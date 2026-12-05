@@ -25,6 +25,15 @@
       // d.speed directly, so a stale push would still repaint the previous
       // session's SPEED row even with the module var protected
       renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      // catalog lanes (v0.22): global (not session-scoped) — repaint after
+      // renderBody wiped #zp-body; open dash follows when visible
+      if (d && 'catalog' in d) {
+        renderLanes(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+        lanesWire();
+        if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
+        var tpd = document.getElementById('zprism-tps-dash');
+        if (tpd && tpd.classList.contains('open')) tpdRender();
+      }
       if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
       if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
       if (d && 'compact' in d) {

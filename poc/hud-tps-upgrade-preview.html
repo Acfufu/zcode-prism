@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRISM HUD · Token 速率升级预览（mock）</title>
+<style>
+  :root{
+    --brand:#2dd4bf; --fg:#e5e5e5; --dim:#98a2a3; --faint:#5c6668;
+    --card:rgba(10,10,10,.92); --line:rgba(45,212,191,.28);
+    --hair:rgba(255,255,255,.07); --amber:#e8b34b; --green:#34d399;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 50% -10%,#101614 0%,#0b0d0c 55%);
+    color:var(--fg); font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;
+    min-height:100vh; padding:22px 26px 30px;
+  }
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+  .pill{display:inline-block;font-size:10px;letter-spacing:.14em;color:var(--brand);
+    border:1px solid var(--line);border-radius:999px;padding:3px 12px;background:rgba(45,212,191,.06)}
+  h1{font-size:20px;font-weight:800;letter-spacing:-.01em;margin-top:8px}
+  h1 small{font-size:11px;font-weight:400;color:var(--dim);margin-left:10px;letter-spacing:0}
+  .tabs{display:flex;gap:8px}
+  .tabs button{font:inherit;font-size:11px;color:var(--dim);background:rgba(255,255,255,.03);
+    border:1px solid var(--hair);border-radius:8px;padding:7px 14px;cursor:pointer}
+  .tabs button:hover{color:var(--fg)}
+  .tabs button.on{color:#062f2a;background:var(--brand);border-color:var(--brand);font-weight:700}
+  #stage{position:relative;border:1px solid var(--hair);border-radius:14px;
+    background:rgba(0,0,0,.25);min-height:720px;padding:34px;display:flex;justify-content:center;align-items:flex-start}
+  .v{display:none;width:100%;justify-content:center;gap:26px;flex-wrap:wrap}
+  .v.on{display:flex}
+  .mocktag{position:absolute;top:10px;right:14px;font-size:9px;letter-spacing:.18em;color:var(--faint);
+    border:1px dashed var(--hair);border-radius:6px;padding:2px 8px}
+  /* ---------- HUD 卡（现状样式复刻） ---------- */
+  .hud{position:relative;width:300px;color:var(--fg);
+    background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 10px;
+    box-shadow:0 6px 22px rgba(0,0,0,.45);backdrop-filter:blur(8px);
+    user-select:none;cursor:default}
+  .hud.w340{width:340px}
+  .zp-head{display:flex;align-items:center;gap:6px;letter-spacing:.09em;font-weight:700;padding-bottom:4px}
+  .zp-gem{color:var(--brand)}
+  .zp-dot{width:7px;height:7px;border-radius:50%;background:var(--brand);color:var(--brand);
+    box-shadow:0 0 6px currentColor;flex:none}
+  .zp-actions{margin-left:auto;display:flex;gap:4px;align-items:center;color:var(--dim)}
+  .zp-btn{padding:0 3px;cursor:pointer}
+  .zp-row{padding:3px 0}
+  .zp-lab{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+  .zp-val{color:var(--fg)}
+  .zp-sub{color:var(--dim);font-size:11px}
+  .zp-age{color:var(--faint);font-size:10px;text-align:right;padding-top:2px}
+  .zp-effort{border-top:1px solid var(--hair);margin-top:5px;padding-top:6px;
+    display:flex;justify-content:space-between;align-items:baseline}
+  .zp-effort b{font-weight:700;letter-spacing:.05em}
+  .divider{border-top:1px solid var(--hair);margin:6px 0 2px}
+  /* ---------- 新增速率区（A/C） ---------- */
+  .sec-lab{font-size:9px;letter-spacing:.16em;color:var(--brand);margin:7px 0 3px}
+  .tps-big{font-size:21px;font-weight:800;letter-spacing:-.02em;color:#eafffb;
+    text-shadow:0 0 14px rgba(45,212,191,.25)}
+  .tps-big small{font-size:10px;font-weight:400;color:var(--dim);letter-spacing:0;margin-left:5px}
+  .tps-meta{color:var(--dim);font-size:10.5px;margin-top:1px}
+  .curve-wrap{margin:5px 0 2px}
+  /* 泳道 */
+  .lane{display:flex;align-items:center;gap:7px;padding:5px 6px;border-radius:8px;cursor:pointer;
+    border:1px solid transparent}
+  .lane:hover{background:rgba(45,212,191,.06);border-color:var(--hair)}
+  .lane .st{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:none}
+  .lane .st.gen{background:var(--green);animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(52,211,153,.5)}50%{box-shadow:0 0 0 4px rgba(52,211,153,0)}}
+  .lane .nm{font-weight:700;font-size:11px}
+  .lane .md{color:var(--faint);font-size:9.5px}
+  .lane .tp{margin-left:auto;font-weight:800;font-size:12px;color:#eafffb;white-space:nowrap}
+  .lane .tp small{font-size:9px;color:var(--dim);font-weight:400}
+  .lane .sg{color:var(--faint);font-size:9.5px;white-space:nowrap}
+  /* 子代理蜂群胶囊（HUD 泳道尾部） */
+  .swarm{display:inline-flex;align-items:center;gap:4px;margin-left:6px;
+    border:1px solid var(--hair);border-radius:999px;padding:1px 7px;
+    color:var(--dim);font-size:9px;cursor:pointer;flex:none}
+  .swarm:hover{border-color:var(--line);color:var(--fg)}
+  .swarm i{width:5px;height:5px;border-radius:50%;background:var(--green);
+    animation:pulse 1.6s infinite;flex:none}
+  .swarm.idle i{background:var(--faint);animation:none}
+  /* 子代理抽屉（泳道下方展开） */
+  .swarm-drawer{display:none;margin:2px 0 4px 13px;border-left:2px solid var(--line);
+    padding:2px 0 2px 9px}
+  .swarm-drawer.on{display:block}
+  .sw-row{display:flex;align-items:center;gap:7px;padding:2.5px 0;font-size:10px}
+  .sw-row .st{width:5px;height:5px;border-radius:50%;background:var(--faint);flex:none}
+  .sw-row .st.run{background:var(--green);animation:pulse 1.6s infinite}
+  .sw-row .nm{font-weight:700}
+  .sw-row .tk{color:var(--dim)}
+  .sw-row .cx{color:var(--faint);font-size:9px}
+  .sw-row .tp{margin-left:auto;font-weight:700;color:#eafffb;white-space:nowrap}
+  .sw-row .tp small{font-size:8.5px;color:var(--dim);font-weight:400}
+  .sw-more{color:var(--faint);font-size:9px;padding:2px 0}
+  .open-dash{margin-top:6px;width:100%;font:inherit;font-size:10.5px;color:var(--brand);
+    background:rgba(45,212,191,.07);border:1px solid var(--line);border-radius:8px;
+    padding:6px 0;cursor:pointer;letter-spacing:.06em}
+  .open-dash:hover{background:rgba(45,212,191,.14)}
+  .click-hint{color:var(--faint);font-size:9.5px;text-align:center;margin-top:6px}
+  .spd-row{cursor:pointer;border-radius:6px;padding:3px 0}
+  .spd-row:hover{background:rgba(45,212,191,.07)}
+  .spd-row .zp-val{color:var(--brand)}
+  /* ---------- 仪表盘浮层（B/C） ---------- */
+  .dash-back{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.55);backdrop-filter:blur(3px);z-index:10;border-radius:14px}
+  .dash-back.on{display:flex}
+  .dash{width:700px;max-width:96%;background:rgba(9,12,11,.97);border:1px solid var(--line);
+    border-radius:14px;padding:18px 20px;box-shadow:0 18px 60px rgba(0,0,0,.6)}
+  .dash-top{display:flex;align-items:center;gap:10px}
+  .dash-top .clk{margin-left:auto;color:var(--dim);font-size:11px}
+  .live{display:inline-flex;align-items:center;gap:5px;color:var(--green);font-size:10px}
+  .live i{width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 1.6s infinite}
+  .dash h2{font-size:17px;font-weight:800;margin:8px 0 12px;letter-spacing:-.01em}
+  .chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .chip{background:rgba(255,255,255,.03);border:1px solid var(--hair);border-radius:10px;padding:8px 12px}
+  .chip .k{font-size:9.5px;color:var(--dim)}
+  .chip .n{font-size:17px;font-weight:800;margin-top:1px}
+  .chip .n small{font-size:9.5px;color:var(--dim);font-weight:400;margin-left:2px}
+  .chip .n.g{color:var(--green)} .chip .n.a{color:var(--amber)}
+  .dash-grid{display:grid;grid-template-columns:225px 1fr;gap:12px;align-items:start}
+  .pool{background:rgba(255,255,255,.025);border:1px solid var(--hair);border-radius:12px;padding:10px}
+  .pool h3{font-size:10px;color:var(--dim);font-weight:400;letter-spacing:.08em;margin-bottom:8px}
+  .pitem{border-radius:9px;padding:8px 9px;cursor:pointer;border-left:2px solid transparent}
+  .pitem:hover{background:rgba(45,212,191,.05)}
+  .pitem.sel{background:rgba(45,212,191,.09);border-left-color:var(--brand)}
+  .pitem .r1{display:flex;align-items:center;gap:6px}
+  .pitem .nm{font-weight:700;font-size:11.5px}
+  .pitem .tag{font-size:8.5px;color:var(--dim);border:1px solid var(--hair);border-radius:5px;padding:0 4px}
+  .pitem .r2{display:flex;align-items:center;gap:8px;margin-top:4px}
+  .pitem .path{color:var(--faint);font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .pitem .tps{font-weight:800;font-size:12.5px;color:#eafffb;white-space:nowrap}
+  .pitem .tps small{font-size:8.5px;color:var(--dim);font-weight:400}
+  .pitem .r3{display:flex;justify-content:space-between;color:var(--faint);font-size:9px;margin-top:3px}
+  .detail{background:rgba(255,255,255,.025);border:1px solid var(--hair);border-radius:12px;padding:13px 15px}
+  .d-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .d-head .nm{font-size:15px;font-weight:800}
+  .badge{font-size:9px;border-radius:999px;padding:2px 8px;letter-spacing:.05em}
+  .badge.gen{color:#062f2a;background:var(--green)}
+  .badge.idle{color:var(--dim);background:rgba(255,255,255,.06)}
+  .d-head .mdl{color:var(--dim);font-size:10.5px}
+  .d-head .pth{margin-left:auto;color:var(--faint);font-size:10px}
+  .d-big{display:flex;align-items:baseline;gap:8px;margin:10px 0 2px}
+  .d-big .n{font-size:34px;font-weight:800;letter-spacing:-.03em;color:#eafffb;
+    text-shadow:0 0 18px rgba(45,212,191,.3)}
+  .d-big .u{color:var(--dim);font-size:11px}
+  .d-meta{color:var(--dim);font-size:10px;margin-bottom:10px}
+  .d-meta b{color:var(--fg);font-weight:600}
+  .stat4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .ccard{background:rgba(255,255,255,.03);border:1px solid var(--hair);border-radius:12px;padding:12px 14px}
+  .ccard .k{display:flex;justify-content:space-between;font-size:10px;color:var(--dim)}
+  .ccard svg{display:block;margin-top:8px}
+  .dash-close{margin-top:12px;text-align:center}
+  .dash-close button{font:inherit;font-size:10.5px;color:var(--dim);background:none;
+    border:1px solid var(--hair);border-radius:8px;padding:5px 18px;cursor:pointer}
+  .dash-close button:hover{color:var(--fg)}
+  /* ---------- footer ---------- */
+  footer{margin-top:16px;display:grid;gap:6px;font-size:11px;color:var(--dim)}
+  footer b{color:var(--fg)}
+  footer .ok{color:var(--brand)}
+  footer .warn{color:var(--amber)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <span class="pill">PRISM · 面板升级预览</span>
+    <h1>Token 速率 · 每会话<small>参考 zcode-tps-monitor 图2 形式 · mock 数据 · 三方案</small></h1>
+  </div>
+  <nav class="tabs">
+    <button data-v="a" class="on">A · 原地增强</button>
+    <button data-v="b">B · 入口 + 仪表盘</button>
+    <button data-v="c">C · 混合（推荐）</button>
+  </nav>
+</header>
+
+<main id="stage">
+  <span class="mocktag">MOCK · 非真值</span>
+
+  <!-- ============ A：原地增强 ============ -->
+  <section class="v on" id="v-a">
+    <div class="hud" id="hud-a" style="width:320px"></div>
+    <div style="max-width:250px;color:var(--dim);font-size:11px;line-height:1.8;padding-top:8px">
+      <b style="color:var(--fg)">做法：</b>不新增入口，全部塞进 HUD 卡。<br>
+      · 速率行升格为大字 + 近 12 段 mini 曲线<br>
+      · 新增两条会话泳道（点·名·速率·spark）<br><br>
+      <b style="color:var(--amber)">代价：</b>卡高约 430px+，超过宿主左下安全区，
+      长会话列表要内部滚动；300px 宽度里曲线辨识度低。
+    </div>
+  </section>
+
+  <!-- ============ B：入口 + 仪表盘 ============ -->
+  <section class="v" id="v-b">
+    <div>
+      <div class="hud" id="hud-b"></div>
+      <div class="click-hint">↑ 点「速率」行（或 ⤢ 钮）打开仪表盘</div>
+    </div>
+    <div style="max-width:250px;color:var(--dim);font-size:11px;line-height:1.8;padding-top:8px">
+      <b style="color:var(--fg)">做法：</b>HUD 保持现状几乎不动，仅速率行可点；
+      点开 700px 仪表盘浮层（图2 全套：统计 chips + 泳道池 + 大字详情 + 曲线）。<br><br>
+      <b style="color:var(--green)">优点：</b>HUD 零增高，信息密度全放浮层。<br>
+      <b style="color:var(--amber)">代价：</b>日常不看 HUD 就完全无感知，
+      泳道要点一层才见。
+    </div>
+  </section>
+
+  <!-- ============ C：混合 ============ -->
+  <section class="v" id="v-c">
+    <div>
+      <div class="hud w340" id="hud-c"></div>
+      <div class="click-hint">↑ 泳道点击 → 仪表盘定位该会话；⤢ 开完整仪表盘</div>
+    </div>
+    <div style="max-width:250px;color:var(--dim);font-size:11px;line-height:1.8;padding-top:8px">
+      <b style="color:var(--fg)">做法：</b>HUD 增高约 66px：今日区保持不变 +
+      「会话速率」区块放两条泳道（名/模型/速率/段数/spark，正在生成的一条呼吸点），
+      曲线与统计 chips 收进仪表盘浮层。<br><br>
+      <b style="color:var(--green)">优点：</b>日常 glance 可见速率与并发会话，
+      深细节一层可达；高度增量可控。
+    </div>
+  </section>
+
+  <!-- 仪表盘浮层挂载点（B/C 共用一套渲染） -->
+  <div class="dash-back" id="dash-back"><div class="dash" id="dash-root"></div></div>
+</main>
+
+<footer>
+  <div><b>数据面可行性（已对 app/data.mjs 复核）</b></div>
+  <div><span class="ok">① 零新查询直接可用</span> — fetchSpeed 现成：会话均速 / 末段速率 lastTps / TTFT / 鲁棒峰值 / 近 14 段序列（每段 tps·输出·TTFT·缓存命中）/ 子代理活跃；fetchUsage 现成：今日聚合 + 模型计数。</div>
+  <div><span class="ok">② 需新增一条只读聚合</span> — 近 24h 会话目录（每会话：段数 / 累计输出 / 末速率 / 模型 / wsRoot），与 fetchUsage 同款 WAL 只读姿势，不碰红线。</div>
+  <div><span class="warn">③ 口径待拍板</span> — 「生成中」大字实时速率：tps-monitor 是宿主流式上报；PRISM 目前只吃完成段，先按「最近一段速率」+ 呼吸点标生成中，流式大字需 daemon 侧估算（后评估）。</div>
+  <div><span class="ok">④ 实现落点</span> — 全在 app/payload/src/ + app/data.mjs，纯 SVG 无新依赖，不触 asar / 零依赖红线。</div>
+</footer>
+
+<script>
+'use strict';
+/* ---------------- mock 数据（口径对齐真值字段名） ---------------- */
+const SESSIONS = [
+  {
+    id:'s1', name:'api-service', model:'GLM-5.3-HighSpeed', path:'~/Projects/api-service',
+    gen:true, tps:184.2, avg:181.7, peak:223.6, cumOut:'16k', reqs:16, segs:2,
+    ttft:'0.8s', outTok:'2,890', think:'+420', dur:'18.4s', lastAt:'13:06:45',
+    curve:[124,158,142,171,166,187,203,178,164,152,196,167],
+    swarm:{count:5, running:3, avg:96.2, peak:141.8, tok:'18.4k',
+      types:[{n:'Explore', c:2}, {n:'general-purpose', c:1}, {n:'qa-executor', c:2}],
+      rows:[
+        {n:'Explore', tok:'6.2k', tps:102.4, ctx:'34%', run:true},
+        {n:'general-purpose', tok:'4.8k', tps:96.2, ctx:'22%', run:true},
+        {n:'qa-executor', tok:'3.9k', tps:88.1, ctx:'41%', run:true},
+        {n:'Explore', tok:'2.1k', tps:79.6, ctx:'12%', run:false},
+        {n:'docs-writer', tok:'1.4k', tps:71.2, ctx:'9%', run:false},
+      ]},
+  },
+  {
+    id:'s2', name:'web-app', model:'GLM-5.3', path:'~/Projects/web-app',
+    gen:false, tps:146.7, avg:139.2, peak:171.4, cumOut:'9.6k', reqs:9, segs:3,
+    ttft:'1.1s', outTok:'1,540', think:'+210', dur:'11.2s', lastAt:'13:03:12',
+    curve:[98,121,110,134,128,141,152,147,133,128,150,147],
+    swarm:null,
+  },
+];
+const TODAY = {
+  tin:'113.1M', tout:'1.0M', cache:'110.0M', reqs:'1099', sub:'1.1M',
+  models:'glm-5.3-flash ×381 · deepseek-v4.1-flash ×475 · glm-5.3-flash ×243',
+};
+const $ = (s, r) => (r||document).querySelector(s);
+const $$ = (s, r) => Array.from((r||document).querySelectorAll(s));
+
+/* ---------------- SVG 构建器 ---------------- */
+function curveSvg(data, w, h, opt) {
+  opt = opt || {};
+  const max = Math.max.apply(null, data);
+  const nice = Math.ceil(max / 50) * 50 || 50;
+  const padR = 26, padT = 8, padB = 6;
+  const iw = w - padR, ih = h - padT - padB;
+  const x = (i) => (iw * i) / (data.length - 1);
+  const y = (v) => padT + ih * (1 - v / nice);
+  const line = data.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+  const area = line + ' L' + x(data.length - 1).toFixed(1) + ',' + (padT + ih) +
+               ' L0,' + (padT + ih) + ' Z';
+  const avg = data.reduce((a, b) => a + b, 0) / data.length;
+  const end = data[data.length - 1];
+  const grid = [nice, nice / 2, 0].map((v) =>
+    '<line x1="0" y1="' + y(v) + '" x2="' + iw + '" y2="' + y(v) + '" stroke="rgba(255,255,255,.06)"/>' +
+    '<text x="' + (w - 2) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="8" fill="#5c6668">' + Math.round(v) + '</text>'
+  ).join('');
+  return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+    '<path d="' + area + '" fill="rgba(45,212,191,.12)"/>' + grid +
+    '<path d="' + line + '" fill="none" stroke="#2dd4bf" stroke-width="1.6" stroke-linejoin="round"/>' +
+    '<line x1="0" y1="' + y(avg) + '" x2="' + iw + '" y2="' + y(avg) + '" stroke="rgba(45,212,191,.4)" stroke-dasharray="3 3"/>' +
+    '<circle cx="' + x(data.length - 1) + '" cy="' + y(end) + '" r="2.6" fill="#2dd4bf"/>' +
+    '<text x="' + (x(data.length - 1) + 5) + '" y="' + (y(end) + 3) + '" font-size="9" fill="#eafffb">' + end + '</text>' +
+    '</svg>';
+}
+function sparkSvg(data, w, h) {
+  const max = Math.max.apply(null, data), min = Math.min.apply(null, data);
+  const span = max - min || 1;
+  const pts = data.map((v, i) =>
+    ((w * i) / (data.length - 1)).toFixed(1) + ',' + (h - 2 - (h - 4) * (v - min) / span).toFixed(1)).join(' ');
+  return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+    '<polyline points="' + pts + '" fill="none" stroke="rgba(45,212,191,.75)" stroke-width="1.2"/>' +
+    '</svg>';
+}
+
+/* ---------------- HUD 三方案渲染 ---------------- */
+function hudHead() {
+  return '<div class="zp-head"><span class="zp-gem">◆</span> PRISM <span class="zp-dot"></span>' +
+    '<span class="zp-actions"><span class="zp-btn">⚙</span><span class="zp-btn">–</span></span></div>';
+}
+function hudToday() {
+  return '<div class="zp-row"><div class="zp-lab"><span>今日</span>' +
+    '<span class="zp-val">输入 ' + TODAY.tin + ' · 输出 ' + TODAY.tout + '</span></div>' +
+    '<div class="zp-sub">缓存 ' + TODAY.cache + ' · ' + TODAY.reqs + ' 次</div>' +
+    '<div class="zp-sub">子代理 ' + TODAY.sub + '</div>' +
+    '<div class="zp-sub">' + TODAY.models + '</div></div>';
+}
+function hudTail(ageTxt) {
+  return '<div class="zp-age">' + ageTxt + '同步</div>' +
+    '<div class="zp-effort"><b>思考强度</b><span>最高</span></div>';
+}
+const S1 = SESSIONS[0], S2 = SESSIONS[1];
+
+/* A：大字 + mini 曲线 + 极简泳道 */
+$('#hud-a').innerHTML =
+  hudHead() + hudToday() +
+  '<div class="divider"></div><div class="sec-lab">会话速率 · 近 12 段</div>' +
+  '<div class="zp-row"><span class="tps-big">≈' + S1.tps.toFixed(1) +
+    '<small>t/s · 最近一段</small></span>' +
+    '<div class="curve-wrap">' + curveSvg(S1.curve, 282, 62) + '</div>' +
+    '<div class="tps-meta">首字 ' + S1.ttft + ' · 峰 ' + S1.peak + ' · 均值 ' + S1.avg + '</div></div>' +
+  '<div class="divider"></div><div class="sec-lab">会话泳道</div>' +
+  SESSIONS.map((s) =>
+    '<div class="lane"><span class="st' + (s.gen ? ' gen' : '') + '"></span>' +
+    '<div><div class="nm">' + s.name + '</div><div class="md">' + s.model + '</div></div>' +
+    sparkSvg(s.curve.slice(-8), 54, 18) +
+    '<div style="text-align:right"><div class="tp">' + s.tps.toFixed(1) + '<small> t/s</small></div>' +
+    '<div class="sg">' + s.segs + ' 段' + (s.gen ? ' · 生成中' : '') + '</div></div></div>').join('') +
+  hudTail('34秒前');
+
+/* B：现状 HUD + 可点速率行 */
+$('#hud-b').innerHTML =
+  hudHead() + hudToday() +
+  '<div class="zp-row spd-row" id="spd-open"><div class="zp-lab"><span>速率 <span style="color:var(--faint)">⤢</span></span>' +
+    '<span class="zp-val">' + S1.tps.toFixed(1) + ' t/s</span></div>' +
+    '<div class="zp-sub">首字 ' + S1.ttft + ' · 峰 ' + S1.peak + ' · 2 段 · 均值 ' + S1.avg + '</div></div>' +
+  hudTail('34秒前');
+
+/* C：今日区 + 泳道区块 + ⤢ + 子代理蜂群胶囊 */
+$('#hud-c').innerHTML =
+  hudHead() + hudToday() +
+  '<div class="divider"></div>' +
+  '<div class="sec-lab" style="display:flex;justify-content:space-between">会话速率' +
+    '<span class="zp-btn" id="dash-open" style="cursor:pointer;color:var(--brand)">⤢ 仪表盘</span></div>' +
+  SESSIONS.map((s, i) => {
+    const sw = s.swarm;
+    const laneHtml =
+      '<div class="lane" data-sid="' + s.id + '"><span class="st' + (s.gen ? ' gen' : '') + '"></span>' +
+      '<div style="min-width:0"><div class="nm">' + s.name +
+        ' <span class="md">' + s.model + '</span></div>' +
+        '<div class="md">' + s.path + '</div></div>' +
+      sparkSvg(s.curve.slice(-8), 54, 18) +
+      '<div style="text-align:right"><div class="tp">' + s.tps.toFixed(1) + '<small> t/s</small></div>' +
+      '<div class="sg">' + s.segs + ' 段 · 累计 ' + s.cumOut + '</div></div></div>';
+    const swarmHtml = sw
+      ? '<div class="swarm' + (sw.running ? '' : ' idle') + '" data-sw="s' + i + '" title="子代理蜂群">' +
+        '<i></i>' + sw.running + '/' + sw.count + ' 蜂群 · ' + sw.avg + ' t/s ›</div>' +
+        '<div class="swarm-drawer" id="sw-drawer-s' + i + '">' +
+          sw.rows.map((r) =>
+            '<div class="sw-row"><span class="st' + (r.run ? ' run' : '') + '"></span>' +
+            '<span class="nm">' + r.n + '</span><span class="tk">' + r.tok + '</span>' +
+            '<span class="cx">ctx ' + r.cx + '</span>' +
+            '<span class="tp">' + r.tps + '<small> t/s</small></span></div>').join('') +
+          '<div class="sw-more">完整明细沿用 08d 子代理明细卡（悬浮/点击既有入口）</div>' +
+        '</div>'
+      : '';
+    return laneHtml + swarmHtml;
+  }).join('') +
+  hudTail('34秒前');
+
+/* 蜂群胶囊点开抽屉（演示） */
+document.addEventListener('click', (e) => {
+  const sw = e.target.closest && e.target.closest('.swarm');
+  $$('.swarm-drawer').forEach((d) => {
+    if (!sw || d.id !== 'sw-drawer-' + sw.dataset.sw) d.classList.remove('on');
+  });
+  if (sw) $('#sw-drawer-' + sw.dataset.sw).classList.toggle('on');
+});
+
+/* ---------------- 仪表盘浮层 ---------------- */
+const back = $('#dash-back'), dashRoot = $('#dash-root');
+let dashSel = 's1';
+
+function chipHtml(k, n, unit, cls) {
+  return '<div class="chip"><div class="k">' + k + '</div><div class="n ' + (cls||'') + '">' + n +
+    (unit ? '<small>' + unit + '</small>' : '') + '</div></div>';
+}
+function renderDash() {
+  const s = SESSIONS.find((x) => x.id === dashSel) || SESSIONS[0];
+  const genN = SESSIONS.filter((x) => x.gen).length;
+  const cum = '25.6k';
+  dashRoot.innerHTML =
+    '<div class="dash-top"><span class="pill">PRISM · 实时监控</span>' +
+      '<span class="clk" id="dash-clk"></span><span class="live"><i></i>实时</span></div>' +
+    '<h2>Token 速率 · 每会话</h2>' +
+    '<div class="chips">' +
+      chipHtml('24h 内会话', SESSIONS.length, '个') +
+      chipHtml('生成中', genN, '个', 'g') +
+      chipHtml('活跃(10 分钟内)', SESSIONS.length, '个') +
+      chipHtml('各会话累计输出', cum, 'tok', 'a') +
+    '</div>' +
+    '<div class="dash-grid">' +
+      '<div class="pool"><h3>会话泳道 · ' + SESSIONS.length + '</h3>' +
+        SESSIONS.map((p) => {
+          const sw = p.swarm;
+          return '<div class="pitem' + (p.id === dashSel ? ' sel' : '') + '" data-sid="' + p.id + '">' +
+            '<div class="r1"><span class="st' + (p.gen ? ' gen' : '') + '" style="width:6px;height:6px;border-radius:50%;background:' + (p.gen ? 'var(--green)' : 'var(--faint)') + '"></span>' +
+              '<span class="nm">' + p.name + '</span><span class="tag">' + p.model + '</span></div>' +
+            '<div class="r2"><span class="path">' + p.path + '</span>' + sparkSvg(p.curve.slice(-8), 56, 18) +
+              '<span class="tps">' + p.tps.toFixed(1) + '<small> tok/s</small></span></div>' +
+            '<div class="r3"><span>' + p.segs + ' 段 · 累计 ' + p.cumOut + (sw
+              ? ' · <span style="color:var(--green)">蜂群 ' + sw.running + '/' + sw.count + '</span>' : '') +
+              '</span><span>' + p.lastAt.slice(0,5) + '</span></div>' +
+          '</div>';
+        }).join('') +
+      '</div>' +
+      '<div class="detail">' +
+        '<div class="d-head"><span class="nm">' + s.name + '</span>' +
+          '<span class="badge ' + (s.gen ? 'gen">生成中' : 'idle">空闲') + '</span>' +
+          '<span class="mdl">· ' + s.model + '</span><span class="pth">' + s.path + '</span></div>' +
+        '<div class="d-big"><span class="n">≈' + s.tps.toFixed(1) + '</span>' +
+          '<span class="u">tok/s · 最近一段速率</span></div>' +
+        '<div class="d-meta">首字 <b>' + s.ttft + '</b> · 输出 <b>' + s.outTok + '</b> <b>' + s.think + '</b> 思考 tok · 生成 <b>' + s.dur +
+          '</b> · ' + s.segs + ' 段 · 峰 <b>' + s.peak + '</b> · 🕐 ' + s.lastAt + '</div>' +
+        '<div class="stat4">' +
+          chipHtml('近段均值', s.avg, '') + chipHtml('近段峰值', s.peak, '') +
+          chipHtml('会话累计输出', s.cumOut, 'tok') + chipHtml('会话请求数', s.reqs, '次') +
+        '</div>' +
+        '<div class="ccard"><div class="k"><span>生成速率曲线</span><span>近 ' + s.curve.length + ' 段</span></div>' +
+          curveSvg(s.curve, 380, 130) + '</div>' +
+        (s.swarm
+          ? '<div class="ccard" style="margin-top:8px"><div class="k"><span>子代理蜂群 · ' + s.swarm.count +
+            ' 个（' + s.swarm.running + ' 运行中）</span><span>均 ' + s.swarm.avg + ' · 峰 ' + s.swarm.peak + ' t/s</span></div>' +
+            '<div style="margin-top:7px">' + s.swarm.rows.map((r) =>
+              '<div class="sw-row"><span class="st' + (r.run ? ' run' : '') + '"></span>' +
+              '<span class="nm">' + r.n + '</span><span class="tk">' + r.tok + '</span>' +
+              '<span class="cx">ctx ' + r.cx + '</span>' +
+              '<span class="tp">' + r.tps + '<small> t/s</small></span></div>').join('') +
+            '</div></div>'
+          : '') +
+      '</div>' +
+    '</div>' +
+    '<div class="dash-close"><button id="dash-close">收起</button></div>';
+  const clk = $('#dash-clk');
+  if (clk) clk.textContent = new Date().toTimeString().slice(0, 8);
+  $$('.pitem', dashRoot).forEach((el) => {
+    el.addEventListener('click', () => { dashSel = el.dataset.sid; renderDash(); });
+  });
+  $('#dash-close').addEventListener('click', closeDash);
+}
+function openDash(sid) {
+  if (sid) dashSel = sid;
+  renderDash();
+  back.classList.add('on');
+}
+function closeDash() { back.classList.remove('on'); }
+back.addEventListener('click', (e) => { if (e.target === back) closeDash(); });
+
+$('#spd-open').addEventListener('click', () => openDash());
+$('#dash-open').addEventListener('click', () => openDash());
+$$('#hud-c .lane').forEach((el) =>
+  el.addEventListener('click', () => openDash(el.dataset.sid)));
+
+/* ---------------- 页签与时钟 ---------------- */
+$$('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  $$('.tabs button').forEach((x) => x.classList.remove('on'));
+  b.classList.add('on');
+  closeDash();
+  $$('.v').forEach((v) => v.classList.remove('on'));
+  $('#v-' + b.dataset.v).classList.add('on');
+}));
+setInterval(() => {
+  const c = $('#dash-clk');
+  if (c && back.classList.contains('on')) c.textContent = new Date().toTimeString().slice(0, 8);
+}, 1000);
+</script>
+</body>
+</html>

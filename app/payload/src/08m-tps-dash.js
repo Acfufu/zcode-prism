@@ -1,0 +1,381 @@
+
+  /* ---- TPS dashboard overlay (v0.22, poc C-case) ------------------------
+   * Summoned from the HUD lanes header (⤢), a lane click (preselected sid) or
+   * the speed row. Full poc layout: 4 stat chips, session lane pool + detail
+   * pane (big last-segment tps, meta line, 4 stat cards, recent-segments
+   * curve, swarm card). Overlay id #zprism-tps-dash (summoned surface: stays
+   * top-tier regardless of the layer switch, like the vial pop). Outside
+   * pointerdown closes (never synthetic Escape). All numbers come from
+   * d.catalog + speedData; the pane degrades gracefully lane-by-lane. */
+
+  var TPD_CURVE_W = 380;
+  var TPD_CURVE_H = 120;
+  var TPD_MAX_POOL = 8; // pool lanes rendered (newest first); catalog caps at 12
+
+  function tpdCurveSvg(pts) {
+    var vals = (Array.isArray(pts) ? pts : []).map(function (p) { return Number(p.tps) || 0; });
+    if (vals.length < 2) return '<div class="zp-tpd-nocurve">—</div>';
+    var w = TPD_CURVE_W, h = TPD_CURVE_H;
+    var padR = 30, padT = 10, padB = 8;
+    var iw = w - padR, ih = h - padT - padB;
+    var max = Math.max.apply(null, vals);
+    var nice = Math.max(1, Math.ceil(max / 50) * 50);
+    var x = function (i) { return (iw * i) / (vals.length - 1); };
+    var y = function (v) { return padT + ih * (1 - v / nice); };
+    var line = vals.map(function (v, i) {
+      return (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
+    }).join(' ');
+    var area = line + ' L' + x(vals.length - 1).toFixed(1) + ',' + (padT + ih) + ' L0,' + (padT + ih) + ' Z';
+    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    var end = vals[vals.length - 1];
+    var grid = [nice, nice / 2, 0].map(function (v) {
+      return '<line x1="0" y1="' + y(v) + '" x2="' + iw + '" y2="' + y(v) + '" stroke="currentColor" stroke-opacity=".08"/>' +
+        '<text x="' + (w - 2) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="8" fill="currentColor" fill-opacity=".4">' + Math.round(v) + '</text>';
+    }).join('');
+    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+      '<path d="' + area + '" fill="var(--color-brand,#2dd4bf)" fill-opacity=".1"/>' + grid +
+      '<path d="' + line + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linejoin="round"/>' +
+      '<line x1="0" y1="' + y(avg) + '" x2="' + iw + '" y2="' + y(avg) + '" stroke="var(--color-brand,#2dd4bf)" stroke-opacity=".4" stroke-dasharray="3 3"/>' +
+      '<circle cx="' + x(vals.length - 1) + '" cy="' + y(end) + '" r="2.6" fill="var(--color-brand,#2dd4bf)"/>' +
+      '<text x="' + (x(vals.length - 1) + 5) + '" y="' + (y(end) + 3) + '" font-size="9" fill="currentColor" fill-opacity=".75">' + end + '</text>' +
+      '</svg>';
+  }
+
+  function tpdChip(label, value, unit, cls, filter) {
+    var fl = filter ? ' data-zp-tpd-filter="' + filter + '" data-zp-clickable="1"' : '';
+    return '<div class="zp-tpd-chip' + (filter ? ' zp-tpd-chip-fl' : '') + (TPD_STATE.filter && TPD_STATE.filter === filter ? ' on' : '') + '"' + fl + '><div class="zp-tpd-chip-k">' + label + '</div>' +
+      '<div class="zp-tpd-chip-n' + (cls ? ' ' + cls : '') + '">' + value +
+      (unit ? '<small>' + unit + '</small>' : '') + '</div></div>';
+  }
+
+  function tpdLaneTps(lane) {
+    var sp = lane.speed;
+    if (!sp) return null;
+    var v = (sp.lastTps != null && isFinite(sp.lastTps)) ? sp.lastTps : sp.sessionAvgTps;
+    return (v != null && isFinite(v) && v > 0) ? Number(v).toFixed(1) : null;
+  }
+
+  function tpdPoolItemHtml(lane, sel) {
+    var tps = tpdLaneTps(lane);
+    var spark = '';
+    var pts = (lane.speed && Array.isArray(lane.speed.recent)) ? lane.speed.recent.slice(-8) : [];
+    if (pts.length >= 2) {
+      var vals = pts.map(function (p) { return Number(p.tps) || 0; });
+      var max = Math.max.apply(null, vals), min = Math.min.apply(null, vals);
+      var span = max - min || 1;
+      var w = 56, h = 18;
+      var coords = vals.map(function (v, i) {
+        return ((w * i) / (vals.length - 1)).toFixed(1) + ',' + (h - 2 - (h - 4) * (v - min) / span).toFixed(1);
+      }).join(' ');
+      spark = '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+        '<polyline points="' + coords + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.2" opacity=".7"/>' +
+        '</svg>';
+    }
+    var swarm = lane.subagentCount > 0
+      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 ? ' run' : '') + '">⚡' +
+        (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount + '</span>'
+      : '';
+    var meta = (lane.speed && lane.speed.sampleCount > 0 ? lane.speed.sampleCount + uiT('laneSegsSuffix') : '') + swarm;
+    return '<div class="zp-tpd-pool-item' + (sel ? ' sel' : '') + '" data-zp-tpd-pool="' + wbEsc(String(lane.sessionId || '')) + '">' +
+      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"></span>' +
+      '<span class="zp-tpd-pool-name">' + wbEsc(laneShortTitle(lane.title, lane.sessionId)) + '</span></div>' +
+      '<div class="zp-tpd-pool-r2"><span class="zp-tpd-pool-path">' + wbEsc(lane.directory ? titleAttrPath(lane.directory) : '') + '</span>' +
+      spark + '<span class="zp-tpd-pool-tps">' + (tps || '—') + '<small> tok/s</small></span></div>' +
+      '<div class="zp-tpd-pool-r3"><span>' + meta + '</span><span>' + (lane.updated ? fmtMDHM(lane.updated) : '') + '</span></div>' +
+      '</div>';
+  }
+
+  function fmtMDHM(ts) {
+    try {
+      var dt = new Date(Number(ts));
+      if (isNaN(dt.getTime())) return '';
+      return pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
+    } catch (e) { return ''; }
+  }
+
+  function tpdSwarmCard(lane) {
+    if (!(lane.subagentCount > 0)) return '';
+    var agents = (laneActive(lane) && speedData && Array.isArray(speedData.subagents)) ? speedData.subagents : [];
+    var head = uiT('dashSwarmLab') + ' · ' + lane.subagentCount +
+      (lane.subagentRunning > 0 ? '（' + (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('dashSwarmRunSuffix') + '）' : '');
+    var rows;
+    if (agents.length) {
+      rows = agents.slice(0, LANE_DRAWER_MAX).map(function (a) {
+        var tps = (a.avgTps != null && isFinite(a.avgTps)) ? Number(a.avgTps).toFixed(1) : '—';
+        var ctx = (a.ctx && a.ctx.usedPct != null && isFinite(a.ctx.usedPct)) ? Math.round(a.ctx.usedPct) + '%' : '—';
+        return '<div class="zp-lane-swrow' + (a.running ? ' run' : '') + '">' +
+          '<span class="zp-lane-swdot"></span>' +
+          '<span class="zp-lane-swname">' + wbEsc(subAgentShort(a.agent)) + '</span>' +
+          '<span class="zp-lane-swtok">' + wbEsc(fmt(a.tokens)) + '</span>' +
+          '<span class="zp-lane-swctx">ctx ' + wbEsc(ctx) + '</span>' +
+          '<span class="zp-lane-swtps">' + wbEsc(tps) + '<small> t/s</small></span></div>';
+      }).join('');
+      if (agents.length > LANE_DRAWER_MAX) {
+        rows += '<div class="zp-lane-draw-more">+' + (agents.length - LANE_DRAWER_MAX) + ' · 08d</div>';
+      }
+    } else {
+      rows = '<div class="zp-lane-draw-more">' + fmt(lane.subagentTokens) + ' tok</div>';
+    }
+    return '<div class="zp-tpd-card zp-tpd-swarm"><div class="zp-tpd-card-k"><span>' + head + '</span></div>' + rows + '</div>';
+  }
+
+  function tpdDetailHtml(lane) {
+    var sp = lane.speed;
+    var tps = tpdLaneTps(lane);
+    var big = '<div class="zp-tpd-big"><span class="zp-tpd-big-n">≈' + (tps || '—') + '</span>' +
+      '<span class="zp-tpd-big-u">' + uiT('dashBigSuffix') + '</span></div>';
+    if (!sp) {
+      // lane beyond the per-segment speed window: folded swarm tokens still
+      // tell the story (per-agent rows need the focused-session snapshot)
+      var hasSwarm = lane.subagentCount > 0;
+      var meta0 = (hasSwarm || lane.subagentTokens > 0)
+        ? fmt(lane.subagentTokens) + ' tok'
+        : '—';
+      if (hasSwarm) {
+        meta0 += ' · ' + uiT('dashSwarmLab').replace(/ ·.*$/, '') + ' ' +
+          (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount;
+      }
+      return big + '<div class="zp-tpd-meta">' + meta0 + '</div>' + tpdSwarmCard(lane);
+    }
+    var meta = [];
+    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push(uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b>');
+    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push(uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b>');
+    meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
+    var cum = lane.subagentTokens > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '';
+    var stat4 =
+      tpdChip(uiT('dashCardAvg'), sp.sessionAvgTps != null ? Number(sp.sessionAvgTps).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardPeak'), sp.peakTps != null ? Number(sp.peakTps).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardCum'), fmt(lane.subagentTokens), ' tok') +
+      tpdChip(uiT('dashCardReqs'), String(sp.sampleCount || 0), uiT('reqUnit'));
+    return big +
+      '<div class="zp-tpd-meta">' + meta.join(' · ') + cum + '</div>' +
+      '<div class="zp-tpd-stat4">' + stat4 + '</div>' +
+      '<div class="zp-tpd-card"><div class="zp-tpd-card-k"><span>' + uiT('dashCurveLab') + '</span>' +
+      '<span>' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
+      tpdCurveSvg(sp.recent) + '</div>' +
+      tpdSwarmCard(lane);
+  }
+
+  function tpdChipsHtml(catalog) {
+    var sessions = catalog && Array.isArray(catalog.sessions) ? catalog.sessions : [];
+    var gen = 0, active = 0, totalOut = 0;
+    var now = Date.now();
+    for (var i = 0; i < sessions.length; i++) {
+      var s = sessions[i];
+      if (s.generating) gen++;
+      if (s.updated && now - Number(s.updated) < 10 * 60 * 1000) active++;
+      var spj = s.speed;
+      if (spj && Array.isArray(spj.recent)) {
+        for (var k = 0; k < spj.recent.length; k++) totalOut += Number(spj.recent[k].out) || 0;
+      }
+    }
+    // the three count chips are the pool filter itself (review 2026-12-06)
+    return tpdChip(uiT('dashChip24h'), String(sessions.length), uiT('subUnitCount'), 'fl', 'all') +
+      tpdChip(uiT('dashChipGen'), String(gen), uiT('subUnitCount'), 'g fl', 'gen') +
+      tpdChip(uiT('dashChipActive'), String(active), uiT('subUnitCount'), 'fl', 'active') +
+      tpdChip(uiT('dashChipCum'), fmt(totalOut), ' tok', 'a');
+  }
+
+  function tpdFilterLanes(sessions) {
+    var now = Date.now();
+    if (TPD_STATE.filter === 'gen') {
+      return sessions.filter(function (s) { return s.generating; });
+    }
+    if (TPD_STATE.filter === 'active') {
+      return sessions.filter(function (s) { return s.updated && now - Number(s.updated) < 10 * 60 * 1000; });
+    }
+    return sessions;
+  }
+
+  var TPD_STATE = { sel: null, filter: 'all' };
+
+  function tpdRender() {
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) return;
+    var d = __zpApi && __zpApi.data;
+    var catalog = d && d.catalog;
+    var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions.slice(0, TPD_MAX_POOL) : [];
+    if (!sessions.length) {
+      root.innerHTML = '<div class="zp-tpd-head"><span class="zp-tpd-title">' + uiT('dashTitle') + '</span>' +
+        '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
+        '<div class="zp-tpd-empty">' + uiT('hudLanesEmpty') + '</div>';
+      return;
+    }
+    var pool = tpdFilterLanes(sessions);
+    if (!pool.some(function (s) { return s.sessionId === TPD_STATE.sel; })) {
+      var cur = pool.filter(function (s) { return laneActive(s); });
+      TPD_STATE.sel = (cur[0] || pool[0] || sessions[0]).sessionId;
+    }
+    // detail always renders a real lane even when the current filter empties
+    // the pool (e.g. 生成中 tab with everything idle): keep the last selection
+    var sel = sessions.filter(function (s) { return s.sessionId === TPD_STATE.sel; })[0] || sessions[0];
+    var poolLab = TPD_STATE.filter === 'gen' ? uiT('dashChipGen')
+      : TPD_STATE.filter === 'active' ? uiT('dashChipActive') : uiT('dashChip24h');
+    root.innerHTML =
+      '<div class="zp-tpd-head"><span class="zp-tpd-title">' + uiT('dashTitle') + '</span>' +
+      '<span class="zp-tpd-live"><i></i>' + uiT('dashLive') + '</span>' +
+      '<span class="zp-tpd-close" id="zp-tpd-close" data-zp-clickable="1">✕</span></div>' +
+      '<div class="zp-tpd-chips">' + tpdChipsHtml(catalog) + '</div>' +
+      '<div class="zp-tpd-grid">' +
+      '<div class="zp-tpd-pool"><div class="zp-tpd-pool-lab">' + poolLab + ' · ' + pool.length + '</div>' +
+      (pool.length
+        ? pool.map(function (s) { return tpdPoolItemHtml(s, s.sessionId === TPD_STATE.sel); }).join('')
+        : '<div class="zp-tpd-pool-empty">' + uiT('dashPoolEmpty') + '</div>') +
+      '</div>' +
+      '<div class="zp-tpd-detail">' +
+      '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
+      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '">' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
+      '<span class="zp-tpd-dpath">' + wbEsc(sel.directory ? titleAttrPath(sel.directory) : '') + '</span></div>' +
+      tpdDetailHtml(sel) +
+      '</div>' +
+      '</div>';
+  }
+
+  function tpsDashOpen(sid) {
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) return;
+    if (sid) TPD_STATE.sel = sid;
+    tpdRender();
+    root.classList.add('open');
+    if (typeof vialSchedulePlace === 'function') vialSchedulePlace();
+  }
+
+  function tpsDashClose() {
+    var root = document.getElementById('zprism-tps-dash');
+    if (root) root.classList.remove('open');
+  }
+
+  function tpsDashEnsure() {
+    var st = document.getElementById('zprism-tpd-style');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'zprism-tpd-style';
+      st.textContent =
+        '#zprism-tps-dash{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;' +
+        'width:640px;max-width:calc(100vw - 24px);max-height:calc(100vh - 60px);overflow-y:auto;' +
+        'left:50%;top:50%;transform:translate(-50%,-50%);padding:14px 16px;border-radius:14px;' +
+        'color:var(--color-foreground,#e5e5e5);' +
+        'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 96%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent);' +
+        'box-shadow:var(--zp-tip-shadow,0 18px 60px rgba(0,0,0,.55));backdrop-filter:blur(10px);' +
+        'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;' +
+        'user-select:none;-webkit-user-select:none}' +
+        '#zprism-tps-dash.open{display:block}' +
+        '#zprism-tps-dash .zp-tpd-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}' +
+        '#zprism-tps-dash .zp-tpd-title{font-size:13px;font-weight:800;letter-spacing:.02em}' +
+        '#zprism-tps-dash .zp-tpd-live{display:inline-flex;align-items:center;gap:5px;font-size:10px;' +
+        'color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-live i{width:6px;height:6px;border-radius:50%;background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-close{margin-left:auto;opacity:.55;cursor:pointer;padding:0 4px;font-size:13px}' +
+        '#zprism-tps-dash .zp-tpd-close:hover{opacity:.95}' +
+        '#zprism-tps-dash .zp-tpd-empty{opacity:.6;padding:24px 0;text-align:center}' +
+        '#zprism-tps-dash .zp-tpd-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}' +
+        '#zprism-tps-dash .zp-tpd-chip{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:7px 11px}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl{cursor:pointer}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-chip-fl.on{border-color:var(--color-brand,#2dd4bf);' +
+        'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-pool-empty{opacity:.5;text-align:center;padding:18px 0;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-chip-k{font-size:9.5px;opacity:.6}' +
+        '#zprism-tps-dash .zp-tpd-chip-n{font-size:16px;font-weight:800;margin-top:1px;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-chip-n small{font-size:9px;opacity:.55;font-weight:400;margin-left:2px}' +
+        '#zprism-tps-dash .zp-tpd-chip-n.g{color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-chip-n.a{color:var(--color-warning-toast,#e2b34b)}' +
+        '#zprism-tps-dash .zp-tpd-grid{display:grid;grid-template-columns:216px 1fr;gap:10px;align-items:start}' +
+        '@media (max-width:660px){#zprism-tps-dash .zp-tpd-grid{grid-template-columns:1fr}}' +
+        '#zprism-tps-dash .zp-tpd-pool{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:12px;padding:9px}' +
+        '#zprism-tps-dash .zp-tpd-pool-lab{font-size:9.5px;opacity:.55;letter-spacing:.08em;margin-bottom:7px}' +
+        '#zprism-tps-dash .zp-tpd-pool-item{border-radius:9px;padding:7px 8px;cursor:pointer;' +
+        'border-left:2px solid transparent}' +
+        '#zprism-tps-dash .zp-tpd-pool-item:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 7%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-pool-item.sel{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 11%,transparent);' +
+        'border-left-color:var(--color-brand,#2dd4bf)}' +
+        '#zprism-tps-dash .zp-tpd-pool-r1{display:flex;align-items:center;gap:6px}' +
+        '#zprism-tps-dash .zp-tpd-pool-name{font-weight:700;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-pool-dot{width:6px;height:6px;border-radius:50%;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+        '#zprism-tps-dash .zp-tpd-pool-dot.gen{background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-pool-r2{display:flex;align-items:center;gap:7px;margin-top:3px}' +
+        '#zprism-tps-dash .zp-tpd-pool-path{opacity:.45;font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-pool-tps{font-weight:800;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-pool-tps small{font-size:8.5px;opacity:.55;font-weight:400}' +
+        '#zprism-tps-dash .zp-tpd-pool-r3{display:flex;justify-content:space-between;opacity:.4;font-size:9px;margin-top:3px;gap:8px}' +
+        '#zprism-tps-dash .zp-tpd-pool-swarm.run{color:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-tpd-detail{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 3%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:12px;padding:12px 14px;min-width:0}' +
+        '#zprism-tps-dash .zp-tpd-dhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}' +
+        '#zprism-tps-dash .zp-tpd-dname{font-size:14px;font-weight:800}' +
+        '#zprism-tps-dash .zp-tpd-badge{font-size:9px;border-radius:999px;padding:1px 8px;opacity:.6;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
+        '#zprism-tps-dash .zp-tpd-badge.gen{color:var(--color-sidebar,#0a0a0a);background:var(--color-success,#22c55e);opacity:1;font-weight:700}' +
+        '#zprism-tps-dash .zp-tpd-dpath{margin-left:auto;opacity:.45;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-big{display:flex;align-items:baseline;gap:8px;margin:9px 0 2px}' +
+        '#zprism-tps-dash .zp-tpd-big-n{font-size:30px;font-weight:800;letter-spacing:-.02em;' +
+        'color:var(--color-brand,#2dd4bf);font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-tpd-big-u{opacity:.55;font-size:10px}' +
+        '#zprism-tps-dash .zp-tpd-meta{opacity:.65;font-size:10px;margin-bottom:9px}' +
+        '#zprism-tps-dash .zp-tpd-meta b{font-weight:600;color:var(--color-foreground,#e5e5e5)}' +
+        '#zprism-tps-dash .zp-tpd-stat4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}' +
+        '#zprism-tps-dash .zp-tpd-card{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:9px 11px}' +
+        '#zprism-tps-dash .zp-tpd-card-k{display:flex;justify-content:space-between;font-size:9.5px;opacity:.6;margin-bottom:6px}' +
+        '#zprism-tps-dash .zp-tpd-nocurve{opacity:.4;text-align:center;padding:14px 0}' +
+        '#zprism-tps-dash .zp-tpd-swarm{margin-top:8px}' +
+        '#zprism-tps-dash svg{display:block;max-width:100%}' +
+        /* drawer rows shared with the HUD lanes (08l) */
+        '#zprism-tps-dash .zp-lane-swrow{display:flex;align-items:center;gap:7px;padding:2.5px 0;font-size:10px}' +
+        '#zprism-tps-dash .zp-lane-swdot{width:5px;height:5px;border-radius:50%;' +
+        'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
+        '#zprism-tps-dash .zp-lane-swrow.run .zp-lane-swdot{background:var(--color-success,#22c55e)}' +
+        '#zprism-tps-dash .zp-lane-swname{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}' +
+        '#zprism-tps-dash .zp-lane-swtok{opacity:.55}' +
+        '#zprism-tps-dash .zp-lane-swctx{opacity:.4;font-size:9px}' +
+        '#zprism-tps-dash .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}' +
+        '#zprism-tps-dash .zp-lane-swtps small{font-size:8.5px;opacity:.55;font-weight:400}' +
+        '#zprism-tps-dash .zp-lane-draw-more{opacity:.4;font-size:9px;padding:2px 0}' +
+        '@media (max-width:440px){#zprism-tps-dash{width:calc(100vw - 20px);padding:11px 12px}}';
+      document.documentElement.appendChild(st);
+    }
+    var root = document.getElementById('zprism-tps-dash');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'zprism-tps-dash';
+      document.documentElement.appendChild(root);
+    }
+    if (!TPD_STATE.wired) {
+      TPD_STATE.wired = true;
+      zpAddListener(document, 'pointerdown', function (e) {
+        var el = document.getElementById('zprism-tps-dash');
+        if (!el || !el.classList.contains('open')) return;
+        if (el.contains(e.target)) return;
+        // HUD lane clicks open the dash — do not let the same click close it
+        if (e.target && e.target.closest && e.target.closest('#zp-lanes')) return;
+        tpsDashClose();
+      }, true);
+      zpAddListener(document, 'click', function (e) {
+        if (zpStale()) return;
+        var el = document.getElementById('zprism-tps-dash');
+        if (!el || !el.classList.contains('open')) return;
+        var fl = e.target && e.target.closest ? e.target.closest('[data-zp-tpd-filter]') : null;
+        if (fl) {
+          var next = fl.getAttribute('data-zp-tpd-filter');
+          TPD_STATE.filter = (next === 'gen' || next === 'active') ? next : 'all';
+          tpdRender();
+          return;
+        }
+        var pool = e.target && e.target.closest ? e.target.closest('[data-zp-tpd-pool]') : null;
+        if (pool) {
+          TPD_STATE.sel = pool.getAttribute('data-zp-tpd-pool');
+          tpdRender();
+          return;
+        }
+        if (e.target && e.target.closest && e.target.closest('#zp-tpd-close')) {
+          tpsDashClose();
+        }
+      });
+      zpAddDisposer(function () { TPD_STATE.wired = false; });
+    }
+    return root;
+  }

@@ -100,6 +100,7 @@ export function setDbIdleMs(ms) {
 const _stats = {
   usageCacheHits: 0,
   speedCacheHits: 0,
+  catalogCacheHits: 0,
   credReloads: 0,
   resetCacheHits: 0,
   watermarkFastReads: 0,
@@ -118,6 +119,7 @@ export function resetDataPlaneForTest() {
   _wmState = { dbPath: null, lastMaxRowid: 0, fullCompletedAt: 0, lastFullAt: 0 };
   _usageCache = null;
   _speedCache = null;
+  _catalogCache = null;
   _providerSlopeCache = { dbPath: null, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
   _cbCache = { at: 0, sid: null, rStamp: 0, value: null };
@@ -129,6 +131,7 @@ export function resetDataPlaneForTest() {
   capacityOverride = null;
   _stats.usageCacheHits = 0;
   _stats.speedCacheHits = 0;
+  _stats.catalogCacheHits = 0;
   _stats.credReloads = 0;
   _stats.resetCacheHits = 0;
   _stats.watermarkFastReads = 0;
@@ -2409,6 +2412,184 @@ function fetchSpeedQuery(sessionId, opts = null) {
   };
   _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt: sub.lastAt, runningCount: sub.runningCount };
   return cloneSpeedValue(value, subagentActive);
+}
+
+/* ---- session catalog: per-session lane list for the TPS dashboard ------
+ * One read-only GROUP BY over the same WAL db, no credentials, no writes.
+ * Main conversations only (parent_id IS NULL) — subagent child sessions are
+ * summed as swarm counters per lane instead of exploding the list. Speed
+ * figures reuse the robust per-sample math via a second indexed pass limited
+ * to the newest CATALOG_SPEED_SESSIONS sessions (speedSampleFromRow is shared,
+ * so lanes and the focused-session pane report the same number). */
+
+const CATALOG_WINDOW_MS = 24 * 3600 * 1000;
+const CATALOG_MAX_SESSIONS = 12; // lanes kept in the snapshot (newest first)
+const CATALOG_SPEED_SESSIONS = 6; // of those, the ones that get per-segment speed
+// "still working" freshness window after the last completed main turn: agent
+// turns alternate streaming (a running row exists) with tool execution
+// (no row at all), so the flag must ride the last completion, not the row.
+// 90s covers long tool calls (Bash 120s cap minus streaming overlap) without
+// lighting the lane for someone reading results.
+const CATALOG_GEN_FRESH_MS = 90_000;
+
+let _catalogCache = null; // { dbPath, watermark, value }
+
+export function fetchSessionCatalog(opts = null) {
+  try {
+    return fetchSessionCatalogQuery(opts);
+  } catch {
+    return emptySessionCatalog(); // module contract: failures are returned, never thrown
+  }
+}
+
+function emptySessionCatalog() {
+  return { sessions: [], truncated: false, windowMs: CATALOG_WINDOW_MS };
+}
+
+function fetchSessionCatalogQuery(opts = null) {
+  const db = usageDb();
+  const dbPath = _dbPath;
+  const watermark =
+    typeof opts === 'string'
+      ? opts
+      : (opts && typeof opts.watermark === 'string' ? opts.watermark : readWatermark(db, dbPath));
+  if (_catalogCache && _catalogCache.dbPath === dbPath && _catalogCache.watermark === watermark) {
+    _stats.catalogCacheHits++;
+    return cloneSessionCatalog(_catalogCache.value);
+  }
+  const since = nowMs() - CATALOG_WINDOW_MS;
+  // Main conversations only: child (subagent) sessions hang off parent_id and
+  // would flood the list; their burn is folded into the parent's swarm fields.
+  // time_deleted IS NULL keeps wiped sessions out; draft rows (no session row)
+  // never appear here since the JOIN is on the session table.
+  const rows = db.prepare(
+    `SELECT s.id AS sessionId,
+            COALESCE(NULLIF(s.title, ''), '—') AS title,
+            s.directory AS directory,
+            MAX(s.time_updated, COALESCE(MAX(m.completed_at), 0)) AS updated,
+            COUNT(CASE WHEN m.status NOT IN ('completed', 'error', 'cancelled')
+                        AND (m.query_source IS NULL OR m.query_source = '' OR m.query_source = 'main_turn')
+                        THEN 1 END) AS mainRunning,
+            COUNT(CASE WHEN m.query_source = 'subagent' THEN 1 END) AS subReqs,
+            COUNT(CASE WHEN m.query_source = 'subagent'
+                        AND m.status NOT IN ('completed', 'error', 'cancelled') THEN 1 END) AS subRunning,
+            COUNT(CASE WHEN m.query_source = 'subagent' THEN m.output_tokens END) AS subOutTmp
+       FROM session s
+       JOIN model_usage m ON m.session_id = s.id
+      WHERE m.started_at >= ? AND m.status IN ('completed', 'running', 'pending')
+        AND s.parent_id IS NULL AND s.time_deleted IS NULL
+      GROUP BY s.id
+      ORDER BY updated DESC
+      LIMIT ?`,
+  ).all(since, CATALOG_MAX_SESSIONS);
+  const seen = new Map();
+  for (const r of rows) seen.set(r.sessionId, r);
+  const sids = rows.map((r) => r.sessionId);
+  // Swarm rollup for the lanes: exact same accounting as subagentRollup but
+  // keyed off parent_id directly, so adopted/renamed parents still line up.
+  const swarm = new Map(); // parentSid -> { count, running, tokens, lastAt }
+  for (let i = 0; i < sids.length; i += SUBAGENT_IN_CHUNK) {
+    const chunk = sids.slice(i, i + SUBAGENT_IN_CHUNK);
+    const marks = chunk.map(() => '?').join(',');
+    const groups = db.prepare(
+      `SELECT parent.id AS parentSid,
+              COUNT(DISTINCT child.id) AS kids,
+              COUNT(CASE WHEN m.status NOT IN ('completed', 'error', 'cancelled') THEN 1 END) AS running,
+              COALESCE(SUM(CASE WHEN m.status = 'completed'
+                                THEN COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)
+                                ELSE 0 END), 0) AS tokens,
+              MAX(COALESCE(m.completed_at, m.started_at)) AS lastAt
+         FROM session child
+         JOIN session parent ON parent.id = child.parent_id
+         JOIN model_usage m ON m.session_id = child.id
+        WHERE child.parent_id IN (${marks}) AND child.time_deleted IS NULL
+        GROUP BY parent.id`,
+    ).all(...chunk);
+    for (const g of groups) {
+      const prev = swarm.get(g.parentSid);
+      if (!prev || (g.lastAt || 0) > (prev.lastAt || 0)) swarm.set(g.parentSid, g);
+      else {
+        prev.kids += g.kids;
+        prev.running += g.running;
+        prev.tokens += g.tokens;
+      }
+    }
+  }
+  const value = { sessions: [], truncated: rows.length >= CATALOG_MAX_SESSIONS, windowMs: CATALOG_WINDOW_MS };
+  const speedSids = sids.slice(0, CATALOG_SPEED_SESSIONS);
+  for (const r of rows) {
+    const sw = swarm.get(r.sessionId) || null;
+    const fast = speedSids.includes(r.sessionId)
+      ? fetchSpeed(r.sessionId, watermark)
+      : null;
+    value.sessions.push({
+      sessionId: r.sessionId,
+      title: String(r.title || '—'),
+      directory: typeof r.directory === 'string' ? r.directory : null,
+      updated: Number(r.updated || 0),
+      requests: null, // filled below for speed-covered lanes
+      generating: Number(r.mainRunning || 0) > 0,
+      subagentCount: sw ? Number(sw.kids || 0) : 0,
+      subagentRunning: sw ? Number(sw.running || 0) : 0,
+      subagentTokens: sw ? Number(sw.tokens || 0) : 0,
+      subagentActive: false,
+      speed: fast
+        ? {
+            sessionAvgTps: fast.sessionAvgTps,
+            lastTps: fast.lastTps,
+            lastTtftMs: fast.lastTtftMs,
+            peakTps: fast.peakTps,
+            sampleCount: fast.sampleCount,
+            recent: fast.recent,
+          }
+        : null,
+    });
+  }
+  // focused-session subagentActive flag rides the existing speed snapshot
+  // focused-session subagentActive flag rides the existing speed snapshot;
+  // generating: host-verified liveness — the session is present in
+  // session_runtime_presence AND is actively working. "Working" cannot be a
+  // bare in-flight model_usage row: the host keeps a running row only while
+  // tokens stream, and a working agent spends most of its time in tool
+  // execution with every row already UPDATEd to 'completed' (verified live
+  // 2026-12-06: 0 running rows mid-tool-call, HUD lane vanished). So the
+  // window is: in-flight row OR newest main-turn completion inside
+  // CATALOG_GEN_FRESH_MS. A bare presence row alone is not enough either —
+  // an idle focused session stays "present" between turns.
+  const liveIds = readLiveSessionIds(db);
+  const liveSet = new Set(Array.isArray(liveIds) ? liveIds : []);
+  const genSet = new Set();
+  if (liveSet.size) {
+    const now = nowMs();
+    for (const sid of liveSet) {
+      const r = db.prepare(
+        `SELECT COUNT(CASE WHEN status NOT IN ('completed', 'error', 'cancelled') THEN 1 END) AS running,
+                MAX(CASE WHEN status = 'completed'
+                          AND (query_source IS NULL OR query_source = '' OR query_source = 'main_turn')
+                          AND started_at >= ? THEN completed_at END) AS lastDone
+           FROM model_usage
+          WHERE session_id = ? AND started_at >= ?`,
+      ).get(now - CATALOG_GEN_FRESH_MS, sid, since);
+      if (!r) continue;
+      const fresh = Number(r.lastDone || 0) >= now - CATALOG_GEN_FRESH_MS;
+      if (Number(r.running || 0) > 0 || fresh) genSet.add(sid);
+    }
+  }
+  for (const lane of value.sessions) {
+    if (lane.speed) lane.requests = lane.speed.sampleCount;
+    lane.generating = Boolean(genSet.has(lane.sessionId));
+  }
+  void seen; // reserved: narrowing swimlane highlight (phase 2)
+  _catalogCache = { dbPath, watermark, value };
+  return cloneSessionCatalog(value);
+}
+
+function cloneSessionCatalog(v) {
+  return {
+    sessions: v.sessions.map((s) => ({ ...s, speed: s.speed ? { ...s.speed, recent: s.speed.recent.map((p) => ({ ...p })) } : null })),
+    truncated: v.truncated,
+    windowMs: v.windowMs,
+  };
 }
 
 /* ---- Omni context ledger queries (clean-room phase 2) ----------------
