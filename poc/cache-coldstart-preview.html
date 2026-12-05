@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缓存冷启动提示 · 设计方向与溢出预览</title>
+<style>
+  :root{
+    color-scheme:dark;
+    --bg-page:#0b0b0b;
+    --bg-panel:#161616;
+    --bg-inset:#111111;
+    --fg:#e5e5e5;
+    --subtle:#9ca3af;
+    --brand:#2dd4bf;
+    --destructive:#ef4444;
+    --warning:#f59e0b;
+    --border:rgba(255,255,255,.08);
+    --popover:#161616;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
+  html{color-scheme:dark}
+  body{
+    background:var(--bg-page);color:var(--fg);
+    font-family:system-ui,-apple-system,"PingFang SC","Segoe UI","Helvetica Neue",sans-serif;
+    padding:34px 16px 44px;display:flex;justify-content:center;
+    -webkit-font-smoothing:antialiased;
+  }
+  .col{width:408px;display:flex;flex-direction:column;gap:30px}
+
+  /* ---- page header / legend ---- */
+  .pagehead h1{font-size:16px;font-weight:700;letter-spacing:.2px}
+  .pagehead .intro{font-size:11.5px;line-height:1.65;color:var(--subtle);margin-top:8px}
+  .pagehead .intro code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:var(--fg);
+    background:rgba(255,255,255,.06);border:1px solid var(--border);border-radius:5px;padding:1px 5px}
+  .legend{display:flex;gap:16px;margin-top:10px;font-size:10.5px;color:var(--subtle);flex-wrap:wrap;align-items:center}
+  .legend .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+
+  /* ---- variant frame ---- */
+  .variant{display:flex;flex-direction:column}
+  .vhead{display:flex;gap:11px;align-items:flex-start;margin-bottom:10px}
+  .vbadge{
+    flex:none;width:26px;height:26px;border-radius:8px;
+    background:rgba(255,255,255,.07);border:1px solid var(--border);
+    display:flex;align-items:center;justify-content:center;
+    font-weight:700;font-size:13px;color:var(--fg)}
+  .vhead h2{font-size:13.5px;font-weight:650}
+  .vhead p{font-size:11px;color:var(--subtle);margin-top:3px;line-height:1.5}
+
+  /* ---- vial pop panel replica ---- */
+  .panel{
+    position:relative;
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:12px;
+    padding:12px 14px 14px;box-shadow:0 10px 30px rgba(0,0,0,.38)}
+  .phead{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .ptitle{font-weight:700;font-size:13px;letter-spacing:.2px}
+  .pill{
+    font-size:9.5px;color:var(--subtle);border:1px solid var(--border);
+    border-radius:999px;padding:1.5px 7px;background:rgba(255,255,255,.04);white-space:nowrap}
+  .ptabs{margin-left:auto;display:flex;gap:2px}
+  .ptabs span{font-size:11px;color:var(--subtle);padding:3.5px 10px;border-radius:8px;white-space:nowrap}
+  .ptabs span.on{background:rgba(255,255,255,.09);color:var(--fg)}
+
+  /* ---- event cards (mirrors .zp-vc-cevt; base = red, .ok = green, .warn = amber) ---- */
+  .evt{
+    display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;
+    font-size:11px;padding:6px 9px;border-radius:9px;margin-bottom:6px;cursor:default;
+    background:color-mix(in srgb,var(--destructive) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--destructive) 22%,transparent);
+    transition:filter .12s ease}
+  .evt:hover{filter:brightness(1.25)}
+  .evt .t{font-weight:600;font-variant-numeric:tabular-nums;color:var(--destructive);white-space:nowrap}
+  .evt .d{color:color-mix(in srgb,var(--fg) 62%,transparent);font-size:10.5px;line-height:1.35;min-width:0}
+  .evt .g{font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--fg) 45%,transparent);font-size:10px;white-space:nowrap}
+  .evt.ok{background:color-mix(in srgb,var(--brand) 7%,transparent);border-color:color-mix(in srgb,var(--brand) 20%,transparent)}
+  .evt.ok .t{color:var(--brand)}
+  .evt.warn{background:color-mix(in srgb,var(--warning) 9%,transparent);border-color:color-mix(in srgb,var(--warning) 24%,transparent)}
+  .evt.warn .t{color:var(--warning)}
+
+  /* ---- stat rows (mirrors .zp-vc-trow / .zp-vc-hitrow) ---- */
+  .trow{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;padding:4px 2px;color:var(--subtle)}
+  .trow .val{font-variant-numeric:tabular-nums;color:var(--fg);font-weight:500}
+  .trow .val.bad{color:var(--destructive)}
+  .cbadge{
+    display:inline-flex;align-items:center;margin-left:5px;
+    font-size:9.5px;line-height:1;padding:2.5px 6px;border-radius:999px;
+    color:var(--warning);font-variant-numeric:tabular-nums;cursor:help;
+    background:color-mix(in srgb,var(--warning) 12%,transparent);
+    border:1px solid color-mix(in srgb,var(--warning) 30%,transparent)}
+  .cbadge.red{
+    color:var(--destructive);
+    background:color-mix(in srgb,var(--destructive) 12%,transparent);
+    border-color:color-mix(in srgb,var(--destructive) 30%,transparent)}
+
+  /* ---- D: fold-away more row ---- */
+  .more-row{
+    display:flex;align-items:center;justify-content:center;gap:6px;
+    font-size:10.5px;padding:4.5px 9px;margin-bottom:6px;cursor:pointer;border-radius:9px;
+    color:color-mix(in srgb,var(--fg) 50%,transparent);
+    background:color-mix(in srgb,var(--fg) 4%,transparent);
+    border:1px dashed color-mix(in srgb,var(--fg) 14%,transparent);
+    user-select:none}
+  .more-row:hover{filter:brightness(1.35);color:color-mix(in srgb,var(--fg) 72%,transparent)}
+  .more-row .chev{font-size:9px}
+
+  /* ---- E: mini timeline ---- */
+  .timeline{
+    position:relative;display:flex;align-items:center;justify-content:space-between;
+    margin:2px 6px 8px;padding:7px 10px}
+  .timeline::before{
+    content:'';position:absolute;left:26px;right:26px;top:50%;height:1px;
+    background:color-mix(in srgb,var(--fg) 16%,transparent)}
+  .tl-dot{
+    position:relative;z-index:1;width:11px;height:11px;border-radius:50%;cursor:pointer;
+    transition:transform .12s ease}
+  .tl-dot:hover,.tl-dot.on{transform:scale(1.3)}
+  .tl-dot.cliff{background:var(--destructive);box-shadow:0 0 0 3px color-mix(in srgb,var(--destructive) 18%,transparent)}
+  .tl-dot.cold{background:var(--popover);border:2px solid var(--warning)}
+  .tl-dot.switch{background:var(--popover);border:2px solid var(--brand)}
+  .timeline .cap{position:relative;z-index:1;font-size:9px;color:var(--subtle)}
+
+  /* ---- F: tab count badge + overflow popup ---- */
+  .ptabs .cnt{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:15px;height:15px;padding:0 4px;margin-left:5px;border-radius:999px;
+    background:color-mix(in srgb,var(--warning) 18%,transparent);
+    border:1px solid color-mix(in srgb,var(--warning) 42%,transparent);
+    color:var(--warning);font-size:9.5px;font-weight:700;cursor:pointer;vertical-align:1px}
+  .ov-pop{
+    position:absolute;left:12px;right:12px;top:46px;z-index:20;
+    background:#1b1b1b;border:1px solid var(--border);border-radius:10px;
+    padding:8px;box-shadow:0 14px 30px rgba(0,0,0,.55)}
+  .ov-row{display:flex;gap:9px;align-items:flex-start;padding:5px 7px;border-radius:7px;font-size:10.5px}
+  .ov-row:hover{background:rgba(255,255,255,.05)}
+  .ov-row .tl-dot{margin-top:3px;flex:none;cursor:default;width:9px;height:9px}
+  .ov-row .tl-dot:hover{transform:none}
+  .ov-row b{font-weight:600;font-size:10.5px;white-space:nowrap}
+  .ov-row .od{display:block;color:color-mix(in srgb,var(--fg) 55%,transparent);font-size:10px;margin-top:1px;line-height:1.35}
+  .ov-foot{font-size:9.5px;color:var(--subtle);text-align:center;padding:5px 0 1px;border-top:1px solid var(--border);margin-top:5px}
+
+  /* ---- hit sparkline (mirrors vialHitSparkSpec, fixed 0-100% axis) ---- */
+  .chart{position:relative;margin-top:8px}
+  .chart-head{
+    display:flex;justify-content:space-between;
+    font-size:10px;color:var(--subtle);padding:3px 2px;font-variant-numeric:tabular-nums}
+  .chart-head .hit-info{color:var(--subtle)}
+  .svgbox svg{display:block;width:100%;height:auto}
+  .tip{
+    position:absolute;display:none;pointer-events:none;z-index:5;
+    background:#1f1f1f;border:1px solid var(--border);border-radius:7px;
+    padding:4px 8px;font-size:10px;color:var(--fg);white-space:nowrap;
+    box-shadow:0 4px 14px rgba(0,0,0,.45);
+    transform:translate(-50%,-100%)}
+  .tip.below{transform:translate(-50%,0)}
+  .tip .cliff{color:var(--destructive);font-weight:600}
+  .tip .cold{color:var(--warning);font-weight:600}
+  .tip .switch{color:var(--brand);font-weight:600}
+
+  .pfoot{font-size:10.5px;color:var(--subtle);text-align:center;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="col">
+
+  <header class="pagehead">
+    <h1>缓存冷启动提示 · 设计方向对比</h1>
+    <p class="intro">
+      「缓存冷启动」拟新增信息类事件 <code>kind:'cold'</code>：同模型相邻两轮、间隔 &gt;3 分钟、
+      上轮命中 ≥50%、本轮命中 ≤20% 时触发——属预期行为、非异常。模型切换轮缓存按模型隔离，
+      首轮必 miss、次轮回暖，绿色切换卡补充成因说明。红色卡语义不变：仅表示 3 分钟内的真异常断崖/缓存清空。
+      Mock 固定 14 轮：第 9 轮 = 空闲 41 分钟冷启动（0%），第 12 轮 = 切换 DeepSeek-V3.2（0%）。
+    </p>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--destructive)"></i>红=异常断崖</span>
+      <span><i class="dot" style="background:var(--warning)"></i>琥珀=冷启动(预期)</span>
+      <span><i class="dot" style="background:var(--brand)"></i>绿=切换/平稳</span>
+    </div>
+  </header>
+
+  <!-- ============ Variant A: amber info card ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">A</span>
+      <div class="vtxt">
+        <h2>琥珀信息卡</h2>
+        <p>冷启动升级为第三类琥珀事件卡——红(异常)/琥珀(预期冷启动)/绿(切换)三色语义并存，成因最醒目。</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on">缓存</span><span>提供商</span></nav>
+      </div>
+      <div class="pbody">
+        <div class="evt ok">
+          <span class="t">切换模型</span>
+          <span class="d">→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%</span>
+          <span class="g"></span>
+        </div>
+        <div class="evt warn">
+          <span class="t">缓存冷启动</span>
+          <span class="d">空闲 41 分钟 · 本轮全量重算 48.2K · 次轮回暖 97.3%</span>
+          <span class="g"></span>
+        </div>
+        <div class="trow"><span>平均命中率</span><span class="val">85.8%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">96.4%</span></div>
+        <div class="trow"><span>谷值</span><span class="val bad">0.0%</span></div>
+        <div class="trow"><span>近 5 轮</span><span class="val">min 0.0%</span></div>
+        <div class="chart" data-chart="a">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 85.8%</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Variant B: green family ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">B</span>
+      <div class="vtxt">
+        <h2>绿色家族</h2>
+        <p>冷启动直接复用现有绿色 .ok 卡族，零新增色彩、改动最小，语义靠标题文案补齐。</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on">缓存</span><span>提供商</span></nav>
+      </div>
+      <div class="pbody">
+        <div class="evt ok">
+          <span class="t">切换模型</span>
+          <span class="d">→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%</span>
+          <span class="g"></span>
+        </div>
+        <div class="evt ok">
+          <span class="t">缓存冷启动 · 空闲 41 分钟</span>
+          <span class="d">本轮全量重算 48.2K · 次轮回暖 97.3%</span>
+          <span class="g"></span>
+        </div>
+        <div class="trow"><span>平均命中率</span><span class="val">85.8%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">96.4%</span></div>
+        <div class="trow"><span>谷值</span><span class="val bad">0.0%</span></div>
+        <div class="trow"><span>近 5 轮</span><span class="val">min 0.0%</span></div>
+        <div class="chart" data-chart="b">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 85.8%</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Variant C: no-card lightweight ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">C</span>
+      <div class="vtxt">
+        <h2>无卡轻量</h2>
+        <p>事件区保持无卡静默，成因收纳进 notice 文案与谷值行小徽标，信息密度最低。</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on">缓存</span><span>提供商</span></nav>
+      </div>
+      <div class="pbody">
+        <div class="evt ok">
+          <span class="t">近期无异常事件</span>
+          <span class="d">最近冷启动 ×2：空闲 41 分钟 · 切换模型</span>
+          <span class="g"></span>
+        </div>
+        <div class="trow"><span>平均命中率</span><span class="val">85.8%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">96.4%</span></div>
+        <div class="trow">
+          <span>谷值</span>
+          <span class="val bad">0.0%<span class="cbadge" title="冷启动 · 空闲 41 分钟">⏸41m</span><span class="cbadge" title="切换模型 · 缓存按模型隔离">⇄</span></span>
+        </div>
+        <div class="trow"><span>近 5 轮</span><span class="val">min 0.0%</span></div>
+        <div class="chart" data-chart="c">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 85.8%</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Overflow mock: 4 events in 14 turns ============ -->
+  <!-- HITS2: 99.7 99.8 97.0 0.0 99.9 97.4 0.0 97.3 98.8 0.0 93.3 96.4 99.2 98.1
+       events (old→new): #4 cliff / #7 cold(23m) / #10 cold(41m) / #11 switch -->
+
+  <!-- ============ Variant D: three cards + fold-away more row ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">D</span>
+      <div class="vtxt">
+        <h2>更多卡片（3 张）+ 收纳行</h2>
+        <p>卡区上限 2→3，最老事件只活在曲线标记上；底部「+1 更早」一行点击展开全部 4 张、再点收起。</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on">缓存</span><span>提供商</span></nav>
+      </div>
+      <div class="pbody" id="d-body">
+        <div class="evt ok"><span class="t">切换模型</span><span class="d">→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%</span><span class="g"></span></div>
+        <div class="evt warn"><span class="t">缓存冷启动</span><span class="d">空闲 41 分钟 · 本轮全量重算 48.2K · 次轮回暖 97.3%</span><span class="g"></span></div>
+        <div class="evt warn"><span class="t">缓存冷启动</span><span class="d">空闲 23 分钟 · 本轮全量重算 31.4K · 次轮回暖 97.3%</span><span class="g"></span></div>
+        <div class="evt" data-cliff hidden><span class="t">命中断崖</span><span class="d">99.0% → 0.0% · 间隔 42 秒 · 缓存被清空/失效</span><span class="g"></span></div>
+        <div class="more-row" id="d-more"><span>＋1 更早 · <b style="font-weight:600;color:var(--destructive)">断崖 99.0→0</b></span><span class="chev">▼</span></div>
+        <div class="trow"><span>平均命中率</span><span class="val">78.5%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">98.1%</span></div>
+        <div class="trow">
+          <span>谷值</span>
+          <span class="val bad">0.0%<span class="cbadge red" title="命中断崖 · 99.0→0 · 间隔 42 秒">⚠</span><span class="cbadge" title="冷启动 · 空闲 23 分钟">⏸23m</span><span class="cbadge" title="冷启动 · 空闲 41 分钟">⏸41m</span><span class="cbadge" title="切换模型 · 缓存按模型隔离">⇄</span></span>
+        </div>
+        <div class="chart" data-chart="d">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 78.5%</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Variant E: latest card + mini timeline ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">E</span>
+      <div class="vtxt">
+        <h2>时间线收纳</h2>
+        <p>只出最新 1 张卡，其余 4 事件压成一条色点时间线；hover 色点联动卡片临时切换为该事件详情。</p>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on">缓存</span><span>提供商</span></nav>
+      </div>
+      <div class="pbody">
+        <div class="evt ok" id="e-card"><span class="t">切换模型</span><span class="d">→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%</span><span class="g"></span></div>
+        <div class="timeline" id="e-tl">
+          <span class="tl-dot cliff" data-i="0" title="命中断崖"></span>
+          <span class="tl-dot cold" data-i="1" title="缓存冷启动"></span>
+          <span class="tl-dot cold" data-i="2" title="缓存冷启动"></span>
+          <span class="tl-dot switch on" data-i="3" title="切换模型"></span>
+        </div>
+        <div class="trow"><span>平均命中率</span><span class="val">78.5%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">98.1%</span></div>
+        <div class="trow">
+          <span>谷值</span>
+          <span class="val bad">0.0%<span class="cbadge red" title="命中断崖 · 99.0→0 · 间隔 42 秒">⚠</span><span class="cbadge" title="冷启动 · 空闲 23 分钟">⏸23m</span><span class="cbadge" title="冷启动 · 空闲 41 分钟">⏸41m</span><span class="cbadge" title="切换模型 · 缓存按模型隔离">⇄</span></span>
+        </div>
+        <div class="trow"><span>近 5 轮</span><span class="val">min 0.0%</span></div>
+        <div class="chart" data-chart="e">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 78.5%</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Variant F: count badge + overflow popup ============ -->
+  <section class="variant">
+    <div class="vhead">
+      <span class="vbadge">F</span>
+      <div class="vtxt">
+        <h2>计数徽标 + 浮层</h2>
+        <p>卡区维持 2 张，页签「缓存」旁挂琥珀计数徽标 4，点击弹出全部事件紧凑列表浮层。</p>
+      </div>
+    </div>
+    <div class="panel" id="f-panel">
+      <div class="phead">
+        <span class="ptitle">magpie</span><span class="pill">第三方</span>
+        <nav class="ptabs"><span>趋势</span><span class="on" id="f-tab">缓存<span class="cnt" id="f-cnt">4</span></span><span>提供商</span></nav>
+      </div>
+      <div class="pbody">
+        <div class="evt ok"><span class="t">切换模型</span><span class="d">→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%</span><span class="g"></span></div>
+        <div class="evt warn"><span class="t">缓存冷启动</span><span class="d">空闲 41 分钟 · 本轮全量重算 48.2K · 次轮回暖 97.3%</span><span class="g"></span></div>
+        <div class="trow"><span>平均命中率</span><span class="val">78.5%</span></div>
+        <div class="trow"><span>上轮</span><span class="val">98.1%</span></div>
+        <div class="trow">
+          <span>谷值</span>
+          <span class="val bad">0.0%<span class="cbadge red" title="命中断崖 · 99.0→0 · 间隔 42 秒">⚠</span><span class="cbadge" title="冷启动 · 空闲 23 分钟">⏸23m</span><span class="cbadge" title="冷启动 · 空闲 41 分钟">⏸41m</span><span class="cbadge" title="切换模型 · 缓存按模型隔离">⇄</span></span>
+        </div>
+        <div class="trow"><span>近 5 轮</span><span class="val">min 0.0%</span></div>
+        <div class="chart" data-chart="f">
+          <div class="chart-head"><span class="hit-info">瞬时命中 · 14 轮</span><span>谷值 0.0%</span></div>
+          <div class="svgbox"></div>
+          <div class="tip"></div>
+          <div class="chart-head"><span>近 14 轮瞬时</span><span>会话累计 78.5%</span></div>
+        </div>
+      </div>
+      <div class="ov-pop" id="f-pop" hidden>
+        <div class="ov-row"><span class="tl-dot cliff"></span><div><b>命中断崖</b><span class="od">99.0% → 0.0% · 间隔 42 秒 · 缓存被清空/失效</span></div></div>
+        <div class="ov-row"><span class="tl-dot cold"></span><div><b>缓存冷启动</b><span class="od">空闲 23 分钟 · 本轮全量重算 31.4K</span></div></div>
+        <div class="ov-row"><span class="tl-dot cold"></span><div><b>缓存冷启动</b><span class="od">空闲 41 分钟 · 本轮全量重算 48.2K · 次轮回暖 97.3%</span></div></div>
+        <div class="ov-row"><span class="tl-dot switch"></span><div><b>切换模型</b><span class="od">→ DeepSeek-V3.2 · 下轮回暖 93.3%</span></div></div>
+        <div class="ov-foot">仅保留最近 4 条 · 更早事件见曲线标记</div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="pfoot">
+    预览用固定 mock 数据 · 视觉词汇对齐 app/payload/src/08h-cache-tab.js<br>
+    sparkline hover：十字线吸附最近点，色点显示冷启动/切换/断崖成因<br>
+    D 的「＋1 更早」可点击展开/收起 · F 的计数徽标可点击开浮层
+  </footer>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  /* Geometry mirrors 08b-vial-pop.js: VIAL_SPARK_W=240, VIAL_SPARK_H=48,
+   * padX=6, padTop=6, padBot=6, fixed 0-100% Y axis, /6 Catmull-like beziers
+   * clamped to segment min/max (vialBezierPath + vialClampY). */
+  var W=240, H=48, PADX=6, PADT=6, PADB=6;
+
+  /* ---- A/B/C mock: 2 events (cold 41m @#9, switch @#12) ---- */
+  var HITS=[99.7,99.8,99.6,99.5,99.8,99.8,99.7,97.4,0.0,97.3,98.8,0.0,93.3,96.4];
+  var SPECIAL={
+    8:{cls:'cold',head:'冷启动',cause:'空闲 41 分钟'},
+    11:{cls:'switch',head:'切换模型',cause:'缓存按模型隔离'}
+  };
+  var AVG=85.8;
+
+  /* ---- D/E/F mock: 4 events in 14 turns ----
+   * #4 cliff (red) / #7 cold 23m / #10 cold 41m / #11 switch */
+  var HITS2=[99.7,99.8,97.0,0.0,99.9,97.4,0.0,97.3,98.8,0.0,93.3,96.4,99.2,98.1];
+  var SPECIAL2={
+    3:{cls:'cliff',head:'命中断崖',cause:'99.0→0 · 间隔 42 秒'},
+    6:{cls:'cold',head:'冷启动',cause:'空闲 23 分钟'},
+    9:{cls:'cold',head:'冷启动',cause:'空闲 41 分钟'},
+    10:{cls:'switch',head:'切换模型',cause:'缓存按模型隔离'}
+  };
+  var AVG2=78.5;
+
+  function clamp(v,lo,hi){ return v<lo?lo:(v>hi?hi:v); }
+
+  function bez(cs){
+    var d='M'+cs[0].x.toFixed(2)+','+cs[0].y.toFixed(2);
+    for(var i=0;i<cs.length-1;i++){
+      var p0=cs[Math.max(0,i-1)], p1=cs[i], p2=cs[i+1], p3=cs[Math.min(cs.length-1,i+2)];
+      var minY=Math.min(p1.y,p2.y), maxY=Math.max(p1.y,p2.y);
+      var c1x=p1.x+(p2.x-p0.x)/6, c1y=clamp(p1.y+(p2.y-p0.y)/6,minY,maxY);
+      var c2x=p2.x-(p3.x-p1.x)/6, c2y=clamp(p2.y-(p3.y-p1.y)/6,minY,maxY);
+      d+=' C'+c1x.toFixed(2)+','+c1y.toFixed(2)+' '+c2x.toFixed(2)+','+c2y.toFixed(2)+' '+p2.x.toFixed(2)+','+p2.y.toFixed(2);
+    }
+    return d;
+  }
+
+  var coords=HITS.map(function(h,k){
+    return {k:k, x:PADX+k/(HITS.length-1)*(W-2*PADX), y:PADT+(1-h/100)*(H-PADT-PADB), hit:h};
+  });
+  var coords2=HITS2.map(function(h,k){
+    return {k:k, x:PADX+k/(HITS2.length-1)*(W-2*PADX), y:PADT+(1-h/100)*(H-PADT-PADB), hit:h};
+  });
+
+  function markFor(sp){
+    /* red SOLID for cliff (matches existing cliff dot), amber HOLLOW for cold/switch */
+    if(sp && sp.cls==='cliff'){
+      return '<circle cx="CX" cy="CY" r="3" fill="var(--destructive,#ef4444)"/>'+
+        '<circle cx="CX" cy="CY" r="5.5" fill="var(--destructive,#ef4444)" fill-opacity="0.22"/>';
+    }
+    return '<circle cx="CX" cy="CY" r="5.5" fill="var(--warning,#f59e0b)" fill-opacity="0.16"/>'+
+      '<circle cx="CX" cy="CY" r="3" fill="var(--popover,#161616)" stroke="var(--warning,#f59e0b)" stroke-width="1.6"/>';
+  }
+
+  function sparkSvg(suffix,coordsArr,special){
+    var lineD=bez(coordsArr), botY=(H-PADB).toFixed(2);
+    var areaD=lineD+' L'+coordsArr[coordsArr.length-1].x.toFixed(2)+','+botY+' L'+coordsArr[0].x.toFixed(2)+','+botY+' Z';
+    var avg=(suffix==='d'||suffix==='e'||suffix==='f')?AVG2:AVG;
+    var avgY=(PADT+(1-avg/100)*(H-PADT-PADB)).toFixed(2);
+    var marks='';
+    Object.keys(special).forEach(function(k){
+      var c=coordsArr[+k];
+      marks+=markFor(special[k]).split('CX').join(c.x.toFixed(2)).split('CY').join(c.y.toFixed(2));
+    });
+    var lastC=coordsArr[coordsArr.length-1], lx=lastC.x.toFixed(2), ly=lastC.y.toFixed(2);
+    return '<svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet" role="img" aria-label="近 14 轮瞬时命中率曲线">'+
+      '<defs><linearGradient id="zp-grad-'+suffix+'" x1="0" y1="0" x2="0" y2="1">'+
+      '<stop offset="0%" stop-color="var(--brand,#2dd4bf)" stop-opacity="0.28"/>'+
+      '<stop offset="100%" stop-color="var(--brand,#2dd4bf)" stop-opacity="0.02"/>'+
+      '</linearGradient></defs>'+
+      '<line x1="'+PADX+'" y1="'+avgY+'" x2="'+(W-PADX)+'" y2="'+avgY+'" stroke="var(--subtle,#9ca3af)" stroke-opacity="0.55" stroke-dasharray="3 3" stroke-width="1"/>'+
+      '<path d="'+areaD+'" fill="url(#zp-grad-'+suffix+')"/>'+
+      '<path d="'+lineD+'" fill="none" stroke="var(--brand,#2dd4bf)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'+
+      marks+
+      '<circle cx="'+lx+'" cy="'+ly+'" r="5" fill="var(--brand,#2dd4bf)" fill-opacity="0.24"/>'+
+      '<circle cx="'+lx+'" cy="'+ly+'" r="2.4" fill="var(--brand,#2dd4bf)"/>'+
+      '<line class="xhair" x1="0" y1="2" x2="0" y2="'+(H-2)+'" stroke="var(--subtle,#9ca3af)" stroke-opacity="0.7" stroke-dasharray="2 2" stroke-width="1" style="display:none"/>'+
+      '<circle class="xdot" cx="0" cy="0" r="3" fill="var(--brand,#2dd4bf)" stroke="var(--popover,#161616)" stroke-width="1.2" style="display:none"/>'+
+      '</svg>';
+  }
+
+  function wire(chart,coordsArr,special){
+    var suffix=chart.getAttribute('data-chart');
+    chart.querySelector('.svgbox').innerHTML=sparkSvg(suffix,coordsArr,special);
+    var svg=chart.querySelector('svg');
+    var info=chart.querySelector('.hit-info');
+    var tip=chart.querySelector('.tip');
+    var xh=svg.querySelector('.xhair'), xd=svg.querySelector('.xdot');
+    var defLabel=info.textContent;
+    svg.addEventListener('mousemove',function(e){
+      var rect=svg.getBoundingClientRect();
+      if(!rect.width || !rect.height) return;
+      var scale=Math.min(rect.width/W, rect.height/H);
+      var offX=(rect.width-W*scale)/2, offY=(rect.height-H*scale)/2;
+      var svgX=(e.clientX-rect.left-offX)/scale;
+      var best=coordsArr[0];
+      for(var i=1;i<coordsArr.length;i++){
+        if(Math.abs(coordsArr[i].x-svgX)<Math.abs(best.x-svgX)) best=coordsArr[i];
+      }
+      var bx=best.x.toFixed(2), by=best.y.toFixed(2);
+      xh.setAttribute('x1',bx); xh.setAttribute('x2',bx); xh.style.display='';
+      xd.setAttribute('cx',bx); xd.setAttribute('cy',by); xd.style.display='';
+      var sp=special[best.k];
+      if(sp){
+        xd.setAttribute('fill', sp.cls==='cliff' ? 'var(--destructive,#ef4444)' :
+                                   sp.cls==='cold' ? 'var(--warning,#f59e0b)' : 'var(--brand,#2dd4bf)');
+      } else {
+        xd.setAttribute('fill','var(--brand,#2dd4bf)');
+      }
+      var label;
+      if(sp){
+        tip.innerHTML='<span class="'+sp.cls+'">'+sp.head+'</span> · '+sp.cause;
+        label=sp.head+' · '+best.hit.toFixed(1)+'%';
+      }
+      else { tip.textContent='#'+(best.k+1)+' · '+best.hit.toFixed(1)+'%'; label=tip.textContent; }
+      tip.style.display='block';
+      var crect=chart.getBoundingClientRect();
+      var px=rect.left-crect.left+offX+best.x*scale;
+      var py=rect.top-crect.top+offY+best.y*scale;
+      var half=tip.offsetWidth/2;
+      tip.style.left=clamp(px, half+2, crect.width-half-2)+'px';
+      if(py>34){ tip.style.top=(py-8)+'px'; tip.classList.remove('below'); }
+      else { tip.style.top=(py+9)+'px'; tip.classList.add('below'); }
+      info.textContent=label;
+    });
+    svg.addEventListener('mouseleave',function(){
+      xh.style.display='none'; xd.style.display='none';
+      tip.style.display='none';
+      info.textContent=defLabel;
+    });
+  }
+
+  var charts=document.querySelectorAll('.chart');
+  for(var i=0;i<charts.length;i++){
+    var sfx=charts[i].getAttribute('data-chart');
+    if(sfx==='d'||sfx==='e'||sfx==='f') wire(charts[i],coords2,SPECIAL2);
+    else wire(charts[i],coords,SPECIAL);
+  }
+
+  /* ---- D: fold-away more row (expand/collapse oldest cliff card) ---- */
+  (function(){
+    var more=document.getElementById('d-more');
+    var card=document.querySelector('#d-body .evt[data-cliff]');
+    if(!more||!card) return;
+    var open=false;
+    more.addEventListener('click',function(){
+      open=!open;
+      card.hidden=!open;
+      more.querySelector('span:first-child').textContent=open
+        ? '收起更早事件'
+        : '＋1 更早 · 断崖 99.0→0';
+      more.querySelector('.chev').textContent=open?'▲':'▼';
+    });
+  })();
+
+  /* ---- E: timeline hover swaps the latest card's content ---- */
+  (function(){
+    var tl=document.getElementById('e-tl');
+    var card=document.getElementById('e-card');
+    if(!tl||!card) return;
+    var EVENTS=[
+      {cls:'evt',    t:'命中断崖',   d:'99.0% → 0.0% · 间隔 42 秒 · 缓存被清空/失效'},
+      {cls:'evt warn',t:'缓存冷启动', d:'空闲 23 分钟 · 本轮全量重算 31.4K · 次轮回暖 97.3%'},
+      {cls:'evt warn',t:'缓存冷启动', d:'空闲 41 分钟 · 本轮全量重算 48.2K · 次轮回暖 97.3%'},
+      {cls:'evt ok', t:'切换模型',   d:'→ DeepSeek-V3.2 · 缓存按模型隔离 · 下轮回暖 93.3%'}
+    ];
+    var base={cls:card.className, t:card.querySelector('.t').textContent, d:card.querySelector('.d').textContent};
+    function paint(ev){
+      card.className=ev.cls;
+      card.querySelector('.t').textContent=ev.t;
+      card.querySelector('.d').textContent=ev.d;
+    }
+    var dots=tl.querySelectorAll('.tl-dot');
+    for(var i=0;i<dots.length;i++){
+      (function(dot){
+        dot.addEventListener('mouseenter',function(){ paint(EVENTS[+dot.getAttribute('data-i')]); });
+        dot.addEventListener('mouseleave',function(){ paint(base); });
+        dot.addEventListener('click',function(){
+          for(var j=0;j<dots.length;j++) dots[j].classList.remove('on');
+          dot.classList.add('on');
+          paint(EVENTS[+dot.getAttribute('data-i')]);
+        });
+      })(dots[i]);
+    }
+  })();
+
+  /* ---- F: count badge toggles overflow popup ---- */
+  (function(){
+    var cnt=document.getElementById('f-cnt');
+    var pop=document.getElementById('f-pop');
+    if(!cnt||!pop) return;
+    cnt.addEventListener('click',function(e){
+      e.stopPropagation();
+      pop.hidden=!pop.hidden;
+    });
+    document.addEventListener('click',function(e){
+      if(!pop.hidden && !pop.contains(e.target)) pop.hidden=true;
+    });
+  })();
+})();
+</script>
+</body>
+</html>

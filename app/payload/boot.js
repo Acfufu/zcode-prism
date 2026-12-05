@@ -5423,7 +5423,41 @@ var zpBootMain = function () {
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);font-size:10px;white-space:nowrap}' +
     '#zprism-vial-pop #zp-v-tab-dot{display:inline-block;width:5px;height:5px;border-radius:50%;' +
     'background:var(--color-destructive,#ef4444);margin-left:5px;vertical-align:middle}' +
-    '#zprism-vial-pop .zp-vc-hitrow .zp-val.bad{color:var(--color-destructive,#ef4444)}';
+    '#zprism-vial-pop .zp-vc-hitrow .zp-val.bad{color:var(--color-destructive,#ef4444)}' +
+    /* amber family (v0.21 cold start): expected TTL-expiry cold starts, not faults */
+    '#zprism-vial-pop .zp-vc-cevt.warn{background:color-mix(in srgb,var(--color-warning,#f59e0b) 9%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 24%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-cevt.warn .t{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-vc-cbadge{display:inline-flex;align-items:center;margin-left:5px;' +
+    'font-size:9.5px;line-height:1;padding:2.5px 6px;border-radius:999px;font-variant-numeric:tabular-nums;' +
+    'color:var(--color-warning,#f59e0b);cursor:default;' +
+    'background:color-mix(in srgb,var(--color-warning,#f59e0b) 12%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 30%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-cbadge.red{color:var(--color-destructive,#ef4444);' +
+    'background:color-mix(in srgb,var(--color-destructive,#ef4444) 12%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 30%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-cbadge.ok{color:var(--color-brand,#2dd4bf);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 30%,transparent)}' +
+    '#zprism-vial-pop #zp-v-tab-cnt{display:inline-flex;align-items:center;justify-content:center;' +
+    'min-width:14px;height:14px;padding:0 4px;margin-left:5px;border-radius:999px;vertical-align:middle;' +
+    'background:color-mix(in srgb,var(--color-warning,#f59e0b) 18%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 42%,transparent);' +
+    'color:var(--color-warning,#f59e0b);font-size:9.5px;font-weight:700;cursor:pointer}' +
+    '#zprism-vial-pop #zp-v-evt-pop{position:absolute;left:10px;right:10px;top:34px;z-index:20;' +
+    'background:var(--color-popover,#161616);border:1px solid var(--color-border,rgba(255,255,255,.08));' +
+    'border-radius:10px;padding:7px;box-shadow:var(--zp-tip-shadow,0 8px 24px rgba(0,0,0,.45))}' +
+    '#zprism-vial-pop .zp-vc-ovrow{display:flex;gap:9px;align-items:flex-start;padding:4px 6px;border-radius:7px;font-size:10.5px}' +
+    '#zprism-vial-pop .zp-vc-ovrow:hover{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 5%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-ovrow .t{font-weight:600;font-size:10.5px;white-space:nowrap;flex:none}' +
+    '#zprism-vial-pop .zp-vc-ovrow .d{display:block;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
+    'font-size:10px;margin-top:1px;line-height:1.35;min-width:0}' +
+    '#zprism-vial-pop .zp-vc-ovdot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:3px}' +
+    '#zprism-vial-pop .zp-vc-ovdot.cliff{background:var(--color-destructive,#ef4444)}' +
+    '#zprism-vial-pop .zp-vc-ovdot.cold{background:var(--color-popover,#161616);border:2px solid var(--color-warning,#f59e0b);width:8px;height:8px}' +
+    '#zprism-vial-pop .zp-vc-ovdot.switch{background:var(--color-popover,#161616);border:2px solid var(--color-brand,#2dd4bf);width:8px;height:8px}' +
+    '#zprism-vial-pop .zp-vc-ovfoot{font-size:9.5px;color:var(--color-foreground-subtle,#9ca3af);text-align:center;' +
+    'padding:4px 0 1px;border-top:1px solid var(--color-border,rgba(255,255,255,.08));margin-top:4px}';
   var cacheTabCssDone = false;
   function vialEnsureCacheTabCss() {
     if (cacheTabCssDone) return;
@@ -5467,17 +5501,49 @@ var zpBootMain = function () {
       avgLine = '<line x1="' + padX + '" y1="' + ay.toFixed(2) + '" x2="' + (VIAL_SPARK_W - padX) + '" y2="' + ay.toFixed(2) +
         '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.55" stroke-dasharray="3 3" stroke-width="1"/>';
     }
-    /* cliff markers: anomaly-detectable drops get a destructive dot */
+    /* cliff markers: red solid dots for anomaly drops, amber hollow dots for
+     * expected cold starts / model switches (informational family).
+     * Matching rounds both sides (Math.round): recent[].hit is a 0..1 float
+     * while events carry integer percents, and strict float equality would
+     * silently drop markers for non-integer ratios (0.973*100 !== 97). */
     var cliffDots = '';
+    var hitPct = [];
+    for (var h = 0; h < pts.length; h++) hitPct.push(Math.round(pts[h].hit * 100));
     var evs = (sp.cacheEvents && Array.isArray(sp.cacheEvents.events)) ? sp.cacheEvents.events : [];
     for (var e = 0; e < evs.length; e++) {
       var ev = evs[e];
-      if (!ev || ev.kind === 'model_switch') continue;
-      for (var n = 0; n < pts.length; n++) {
-        if (pts[n].hit * 100 === ev.curHit && (n === 0 || pts[n - 1].hit * 100 === ev.prevHit)) {
-          cliffDots += '<circle cx="' + coords[n].x.toFixed(2) + '" cy="' + coords[n].y.toFixed(2) +
+      if (!ev) continue;
+      if (ev.kind === 'cold') {
+        for (var n = 0; n < pts.length; n++) {
+          if (hitPct[n] === ev.curHit && (n === 0 || hitPct[n - 1] === ev.prevHit)) {
+            cliffDots += '<circle cx="' + coords[n].x.toFixed(2) + '" cy="' + coords[n].y.toFixed(2) +
+              '" r="5.5" fill="var(--color-warning,#f59e0b)" fill-opacity="0.16"/>' +
+              '<circle cx="' + coords[n].x.toFixed(2) + '" cy="' + coords[n].y.toFixed(2) +
+              '" r="3" fill="var(--color-popover,#161616)" stroke="var(--color-warning,#f59e0b)" stroke-width="1.6"/>';
+            break;
+          }
+        }
+        continue;
+      }
+      if (ev.kind === 'model_switch') {
+        /* hollow brand dot at the switch turn itself (curHit is the
+         * post-switch miss, prevHit the pre-switch hit — both rounded) */
+        for (var sw = 0; sw < pts.length; sw++) {
+          if (hitPct[sw] === ev.curHit && (sw === 0 || hitPct[sw - 1] === ev.fromHit)) {
+            cliffDots += '<circle cx="' + coords[sw].x.toFixed(2) + '" cy="' + coords[sw].y.toFixed(2) +
+              '" r="5.5" fill="var(--color-brand,#2dd4bf)" fill-opacity="0.16"/>' +
+              '<circle cx="' + coords[sw].x.toFixed(2) + '" cy="' + coords[sw].y.toFixed(2) +
+              '" r="3" fill="var(--color-popover,#161616)" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6"/>';
+            break;
+          }
+        }
+        continue;
+      }
+      for (var n2 = 0; n2 < pts.length; n2++) {
+        if (hitPct[n2] === ev.curHit && (n2 === 0 || hitPct[n2 - 1] === ev.prevHit)) {
+          cliffDots += '<circle cx="' + coords[n2].x.toFixed(2) + '" cy="' + coords[n2].y.toFixed(2) +
             '" r="3" fill="var(--color-destructive,#ef4444)"/>' +
-            '<circle cx="' + coords[n].x.toFixed(2) + '" cy="' + coords[n].y.toFixed(2) +
+            '<circle cx="' + coords[n2].x.toFixed(2) + '" cy="' + coords[n2].y.toFixed(2) +
             '" r="5.5" fill="var(--color-destructive,#ef4444)" fill-opacity="0.22"/>';
           break;
         }
@@ -5563,13 +5629,32 @@ var zpBootMain = function () {
     });
   }
 
+  /* idle minutes for cold cards: sub-minute shows seconds, else whole minutes */
+  function vialFmtIdleMin(idleSec) {
+    var s = Number(idleSec);
+    if (!isFinite(s) || s <= 0) return '';
+    if (s < 60) return s + 's';
+    return Math.round(s / 60) + 'm';
+  }
+
+  /* token count for cold cards: vialFmtTick has no fractional k, keep 48.2K style */
+  function vialFmtRecompute(n) {
+    var v = Number(n);
+    if (!isFinite(v) || v <= 0) return '';
+    if (v >= 1e6) return (Math.round(v / 1e5) / 10) + 'M';
+    if (v >= 1000) return (Math.round(v / 100) / 10) + 'K';
+    return String(v);
+  }
+
   function vialCacheEvtCardHtml(ev) {
     if (!ev) return '';
     var isSwitch = ev.kind === 'model_switch';
-    var cls = isSwitch ? 'zp-vc-cevt ok' : 'zp-vc-cevt';
+    var isCold = ev.kind === 'cold';
+    var cls = isSwitch ? 'zp-vc-cevt ok' : (isCold ? 'zp-vc-cevt warn' : 'zp-vc-cevt');
     var title = isSwitch
       ? uiT('vialEvtSwitch')
-      : (ev.kind === 'cleared' ? uiT('vialEvtCleared') : uiT('vialEvtDropped'));
+      : (isCold ? uiT('vialEvtCold')
+        : (ev.kind === 'cleared' ? uiT('vialEvtCleared') : uiT('vialEvtDropped')));
     var fromV = isSwitch ? ev.fromHit : ev.prevHit;
     var toV = isSwitch ? ev.warmHit : ev.curHit;
     var head = title + ' ' + (fromV != null ? fromV : '–') + '→' + (toV != null ? toV : '–') + '%';
@@ -5580,11 +5665,18 @@ var zpBootMain = function () {
     if (isSwitch) {
       if (ev.model) parts.push(wbEsc(String(ev.model).replace(/^.*\//, '')));
       if (ev.warmHit == null) parts.push(uiT('vialEvtWarming'));
+    } else if (isCold) {
+      var idle = vialFmtIdleMin(ev.idleSec);
+      if (idle) parts.push(uiTF('vialEvtColdIdle', { t: idle }));
+      var rec = vialFmtRecompute(ev.recomputeTokens);
+      if (rec) parts.push(uiTF('vialEvtColdRecompute', { n: rec }));
+      if (ev.warmHit != null) parts.push(uiTF('vialEvtColdWarm', { h: ev.warmHit }));
     } else {
       parts.push(uiT('vialEvtRecoverNext'));
     }
-    var right = !isSwitch && ev.gapSec != null ? (uiT('vialCacheGapTip') + ev.gapSec + 's') : '';
-    return '<div class="' + cls + '" data-zp-cache-evt="' + (isSwitch ? 'switch' : 'cliff') + '">' +
+    var right = !isSwitch && !isCold && ev.gapSec != null ? (uiT('vialCacheGapTip') + ev.gapSec + 's') : '';
+    var kindAttr = isSwitch ? 'switch' : (isCold ? 'cold' : 'cliff');
+    return '<div class="' + cls + '" data-zp-cache-evt="' + kindAttr + '">' +
       '<span class="t">' + wbEsc(head) + '</span>' +
       '<span class="d">' + parts.join(' · ') + '</span>' +
       '<span class="g">' + wbEsc(right) + '</span>' +
@@ -5598,6 +5690,82 @@ var zpBootMain = function () {
     var mm = String(d.getMinutes()).padStart(2, '0');
     return hh + ':' + mm;
   }
+
+  /* Per-cause mini badges after the floor value: ⚠ cliff (red), ⏸ cold with
+   * idle time, ⇄ switch (brand). Only events whose curHit matches the floor
+   * get one, so the badges explain THIS trough rather than generic history. */
+  function vialFloorBadgesHtml(evs) {
+    if (!evs || !evs.length) return '';
+    var out = '';
+    for (var i = evs.length - 1; i >= 0; i--) {
+      var ev = evs[i];
+      if (!ev) continue;
+      var tip = '';
+      if (ev.kind === 'cold') {
+        tip = uiT('vialEvtCold') + ' · ' + uiTF('vialEvtColdIdle', { t: vialFmtIdleMin(ev.idleSec) });
+        out += '<span class="zp-vc-cbadge" title="' + wbEsc(tip) + '">⏸' + wbEsc(vialFmtIdleMin(ev.idleSec)) + '</span>';
+      } else if (ev.kind === 'model_switch') {
+        tip = uiT('vialEvtSwitch') + ' · ' + uiT('vialEvtColdSwitchCache');
+        out += '<span class="zp-vc-cbadge ok" title="' + wbEsc(tip) + '">⇄</span>';
+      } else {
+        tip = (ev.kind === 'cleared' ? uiT('vialEvtCleared') : uiT('vialEvtDropped')) +
+          ' · ' + (ev.prevHit != null ? ev.prevHit : '–') + '→' + (ev.curHit != null ? ev.curHit : '–') + '%';
+        out += '<span class="zp-vc-cbadge red" title="' + wbEsc(tip) + '">⚠</span>';
+      }
+    }
+    return out;
+  }
+
+  /* Compact one-line rows for the overflow popup (F): colored dot + cause. */
+  function vialEvtPopRowHtml(ev) {
+    var kind = ev.kind === 'model_switch' ? 'switch' : (ev.kind === 'cold' ? 'cold' : 'cliff');
+    var title = ev.kind === 'model_switch'
+      ? uiT('vialEvtSwitch')
+      : (ev.kind === 'cold' ? uiT('vialEvtCold')
+        : (ev.kind === 'cleared' ? uiT('vialEvtCleared') : uiT('vialEvtDropped')));
+    var detail;
+    if (ev.kind === 'model_switch') {
+      detail = (ev.model ? '→ ' + wbEsc(String(ev.model).replace(/^.*\//, '')) + ' · ' : '') +
+        (ev.warmHit != null ? uiTF('vialEvtColdWarm', { h: ev.warmHit }) : uiT('vialEvtWarming'));
+    } else if (ev.kind === 'cold') {
+      detail = uiTF('vialEvtColdIdle', { t: vialFmtIdleMin(ev.idleSec) }) +
+        ' · ' + uiTF('vialEvtColdRecompute', { n: vialFmtRecompute(ev.recomputeTokens) }) +
+        (ev.warmHit != null ? ' · ' + uiTF('vialEvtColdWarm', { h: ev.warmHit }) : '');
+    } else {
+      detail = (ev.prevHit != null ? ev.prevHit : '–') + '%→' + (ev.curHit != null ? ev.curHit : '–') + '%' +
+        (ev.gapSec != null ? ' · ' + uiT('vialCacheGapTip') + ev.gapSec + 's' : '');
+    }
+    return '<div class="zp-vc-ovrow"><span class="zp-vc-ovdot ' + kind + '"></span>' +
+      '<div style="min-width:0"><b class="t" style="font-weight:600">' + wbEsc(title) + '</b>' +
+      '<span class="d">' + detail + '</span></div></div>';
+  }
+
+  /* Overflow popup wiring (F): toggle on the count chip, outside-click close.
+   * The popup lists the full (already server-capped to 4) event history. */
+  function vialWireEvtOverflow(cacheBox) {
+    var cnt = cacheBox.querySelector('#zp-v-tab-cnt');
+    var pop = cacheBox.querySelector('#zp-v-evt-pop');
+    if (!cnt || !pop) return;
+    cnt.addEventListener('click', function (e) {
+      e.stopPropagation();
+      pop.hidden = !pop.hidden;
+    });
+    cnt.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pop.hidden = !pop.hidden;
+      }
+    });
+    if (!vialEvtOverflowDocWired) {
+      document.addEventListener('click', function (e) {
+        var open = document.querySelector('#zprism-vial-pop #zp-v-evt-pop:not([hidden])');
+        if (open && !open.contains(e.target)) open.hidden = true;
+      });
+      vialEvtOverflowDocWired = true;
+    }
+  }
+
+  var vialEvtOverflowDocWired = false;
 
   /* Cache tab body: event cards first (anomaly cliffs red, model switches
    * green), then the three value rows (cumulative / last / min) and the
@@ -5621,6 +5789,13 @@ var zpBootMain = function () {
       for (var e = evs.length - 1; e >= 0 && e >= evs.length - 2; e--) {
         html.push(vialCacheEvtCardHtml(evs[e]));
       }
+      /* F-style overflow: a count chip next to the newest card opens the full
+       * event list popup (cards stay capped at 2 — history lives in the popup
+       * and the sparkline markers). */
+      if (evs.length > 2) {
+        html.push('<div class="zp-vc-cbadge" id="zp-v-tab-cnt" data-zp-cache-cnt="' + evs.length + '" role="button" tabindex="0">' +
+          wbEsc(String(evs.length)) + ' ' + wbEsc(uiT('vialEvtMore')) + '</div>');
+      }
     } else if (!sp || hitPts.length === 0) {
       html.push('<div class="zp-vc-nodata">' + uiT('noData') + '</div>');
     } else {
@@ -5633,9 +5808,11 @@ var zpBootMain = function () {
         (cum != null ? cum.toFixed(1) + '%' : '—') + '</span></div>');
       html.push('<div class="zp-vc-trow zp-vc-hitrow"><span>' + uiT('vialHitLast') + '</span><span class="zp-val">' +
         (lastHit != null ? (lastHit * 100).toFixed(1) + '%' : '—') + '</span></div>');
+      /* floor row with per-cause mini badges (amber cold/switch, red cliff) */
+      var floorBadges = vialFloorBadgesHtml(evs);
       html.push('<div class="zp-vc-trow zp-vc-hitrow"><span>' + uiT('vialHitMinRow') + '</span><span class="zp-val' +
         (minHit != null && minHit < 0.5 ? ' bad' : '') + '">' +
-        (minHit != null ? (minHit * 100).toFixed(1) + '%' : '—') + '</span></div>');
+        (minHit != null ? (minHit * 100).toFixed(1) + '%' : '—') + floorBadges + '</span></div>');
       var spec = vialHitSparkSpec(sp);
       if (spec) {
         html.push(spec.html);
@@ -5666,6 +5843,15 @@ var zpBootMain = function () {
       }
     }
     refs.cacheBox.innerHTML = html.join('');
+    /* overflow popup: only when the count chip rendered (evs.length > 2) */
+    var cntEl = refs.cacheBox.querySelector('#zp-v-tab-cnt');
+    if (cntEl) {
+      var popHtml = '<div id="zp-v-evt-pop" hidden>';
+      for (var p = evs.length - 1; p >= 0; p--) popHtml += vialEvtPopRowHtml(evs[p]);
+      popHtml += '<div class="zp-vc-ovfoot">' + wbEsc(uiTF('vialEvtPopFoot', { n: evs.length })) + '</div></div>';
+      cntEl.insertAdjacentHTML('afterend', popHtml);
+      vialWireEvtOverflow(refs.cacheBox);
+    }
     if (vialHitSparkPending) {
       vialWireHitSpark(refs.cacheBox, vialHitSparkPending);
       vialHitSparkPending = null;

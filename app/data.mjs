@@ -1915,7 +1915,7 @@ function detectCacheEvents(samples) {
     if (!cur.modelId || cur.compactEpoch !== prev.compactEpoch) continue;
     if (prev.completedAt == null || cur.startedAt == null) continue;
     const gapMs = cur.startedAt - prev.completedAt;
-    if (!Number.isFinite(gapMs) || gapMs < 0 || gapMs > CACHE_ANOMALY_MAX_GAP_MS) continue;
+    if (!Number.isFinite(gapMs) || gapMs < 0) continue;
     if (prev.cacheRead < CACHE_ANOMALY_MIN_PREV_READ || prev.inputTokens <= 0 || cur.inputTokens <= 0) continue;
     const prevRatio = Math.min(1, Math.max(0, prev.cacheRead / prev.inputTokens));
     if (prevRatio < CACHE_ANOMALY_MIN_PREV_RATIO) continue;
@@ -1923,6 +1923,22 @@ function detectCacheEvents(samples) {
     const prevHit = Math.round(prevRatio * 100);
     const curHit = Math.round(curRatio * 100);
     const gapSec = Math.round(gapMs / 1000);
+    if (gapMs > CACHE_ANOMALY_MAX_GAP_MS) {
+      /* informational cold start: the same cliff shape as 'cleared' but the
+       * gap exceeded the anomaly window — an expected TTL expiry (idle >3min),
+       * not a fault. Kept separate so the red family stays 3-min-strict. */
+      if (cur.cacheRead === 0) {
+        events.push({
+          kind: 'cold', at: cur.completedAt, prevHit, curHit: 0,
+          idleSec: gapSec,
+          recomputeTokens: cur.inputTokens,
+          warmHit: samples[i + 1] && samples[i + 1].modelId === cur.modelId && samples[i + 1].inputTokens > 0
+            ? Math.round(Math.min(1, Math.max(0, samples[i + 1].cacheRead / samples[i + 1].inputTokens)) * 100)
+            : null,
+        });
+      }
+      continue; // over-window gaps never enter the red anomaly family
+    }
     if (cur.cacheRead === 0) {
       events.push({ kind: 'cleared', at: cur.completedAt, prevHit, curHit: 0, gapSec });
     } else if (prevRatio - curRatio >= CACHE_ANOMALY_DROP_PP && curRatio < CACHE_ANOMALY_MAX_CUR_RATIO) {

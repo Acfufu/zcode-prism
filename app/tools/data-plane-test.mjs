@@ -1363,6 +1363,52 @@ try {
   const caOverlap = runCachePair('sess_ca_ovl', { prevCache: 82_000, curCache: 0, gapMs: -500 });
   ok(caOverlap === null, 'cacheAnomaly exempt when gapMs < 0 (overlapping turns)', caOverlap);
 
+  // 14f. informational cold start (v0.21 cache tab): same cliff shape as
+  // 'cleared' but gap > 180s — expected TTL expiry, amber card, not red.
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_ca_cold', null, '/tmp/ws-14', fakeNow);
+  const tCold0 = fakeNow - 300_000;
+  insertUsage({ session_id: 'sess_ca_cold', model_id: 'GLM-5.3-Flash', started_at: tCold0, first_token_at: tCold0 + 300, completed_at: tCold0 + 2300, time_to_first_token_ms: 300, input_tokens: 46_110, output_tokens: 150, cache_read_input_tokens: 44_928 }); // 97%
+  const tCold1 = tCold0 + 41 * 60_000; // idle 41 min -> TTL expiry, cache_read 0
+  insertUsage({ session_id: 'sess_ca_cold', model_id: 'GLM-5.3-Flash', started_at: tCold1, first_token_at: tCold1 + 300, completed_at: tCold1 + 2300, time_to_first_token_ms: 300, input_tokens: 48_182, output_tokens: 150, cache_read_input_tokens: 0 });
+  const tCold2 = tCold1 + 30_000; // next same-model turn re-warms
+  insertUsage({ session_id: 'sess_ca_cold', model_id: 'GLM-5.3-Flash', started_at: tCold2, first_token_at: tCold2 + 300, completed_at: tCold2 + 2300, time_to_first_token_ms: 300, input_tokens: 49_456, output_tokens: 150, cache_read_input_tokens: 48_128 });
+  const sCold = fetchSpeed('sess_ca_cold');
+  const coldEvt = sCold.cacheEvents.events.find((e) => e.kind === 'cold');
+  ok(
+    coldEvt && coldEvt.prevHit === 97 && coldEvt.curHit === 0 &&
+    coldEvt.idleSec === 41 * 60 - 2 && coldEvt.recomputeTokens === 48_182 && coldEvt.warmHit === 97,
+    'cold event recorded after 41-min idle with idleSec, recomputeTokens and next-turn warmHit',
+    { events: sCold.cacheEvents.events },
+  );
+  ok(
+    sCold.cacheAnomaly === null,
+    'cacheAnomaly stays null for the same pair (cold start is not an anomaly)',
+    sCold.cacheAnomaly,
+  );
+  // short-gap zero-read stays in the red family: no cold event under 180s
+  const sClr2 = fetchSpeed('sess_ca_clr');
+  ok(
+    sClr2.cacheEvents.events.every((e) => e.kind !== 'cold'),
+    'cold event not emitted when the gap is within the anomaly window',
+    sClr2.cacheEvents.events,
+  );
+  // a cold turn whose model differs from the next turn yields no warmHit
+  writer.prepare('INSERT OR REPLACE INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_ca_cold2', null, '/tmp/ws-14', fakeNow);
+  const tC20 = fakeNow - 400_000;
+  insertUsage({ session_id: 'sess_ca_cold2', model_id: 'GLM-5.3-Flash', started_at: tC20, first_token_at: tC20 + 300, completed_at: tC20 + 2300, time_to_first_token_ms: 300, input_tokens: 40_000, output_tokens: 150, cache_read_input_tokens: 38_000 });
+  const tC21 = tC20 + 25 * 60_000;
+  insertUsage({ session_id: 'sess_ca_cold2', model_id: 'GLM-5.3-Flash', started_at: tC21, first_token_at: tC21 + 300, completed_at: tC21 + 2300, time_to_first_token_ms: 300, input_tokens: 42_000, output_tokens: 150, cache_read_input_tokens: 0 });
+  insertUsage({ session_id: 'sess_ca_cold2', model_id: 'GLM-5.4', started_at: tC21 + 30_000, first_token_at: tC21 + 30300, completed_at: tC21 + 32300, time_to_first_token_ms: 300, input_tokens: 43_000, output_tokens: 150, cache_read_input_tokens: 42_000 });
+  const sCold2 = fetchSpeed('sess_ca_cold2');
+  const coldEvt2 = sCold2.cacheEvents.events.find((e) => e.kind === 'cold');
+  ok(
+    coldEvt2 && coldEvt2.warmHit === null,
+    'cold event warmHit stays null when the follow-up turn switched models',
+    { events: sCold2.cacheEvents.events },
+  );
+
   /* ---- 15. Per-subagent rollup: speed / fill / types / truncation -------- */
   console.log('15. Per-subagent rollup (speed / fill / types / truncation):');
   resetDataPlaneForTest();
