@@ -1,0 +1,988 @@
+<!doctype html>
+<!-- poc/lagfix-preview/index.html — zcode-lagfix 吸收方案 UI 交互预览（原型专用，不属于 app/ 交付物）。
+ *
+ * 目的：在改动 app/payload/src/ 之前，对比三套 UI 落点方案：
+ *   A（推荐）· 设置中心折叠「渲染性能按需体检」子卡 + 可选纯 CSS 开关（0 常驻 rAF / 对话区 0.0px 改动）
+ *   B       · 试管弹卡趋势页签微嵌「帧健康」体检行（暴露弹卡高度膨胀与定位漂移代价）
+ *   C（对照）· zcode-lagfix 式输入台上方常驻状态条（直观展示与 #zprism-beam / v4-queue / #zprism-vial-dock 碰撞）
+ *
+ * 自包含零外链，遵守 zcode-prism 语义变量（html[data-host-theme="dark"|"light"]）。
+ * 不含任何真实用户会话数据，所有遥测数值均为场景模拟。 -->
+<html lang="zh-CN" data-host-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zcode-lagfix 吸收 · UI 方案交互预览（A / B / C）</title>
+<style>
+  /* ---------- 1. 宿主语义 Token（对齐 19b-settings-page & 08b-vial-pop） ---------- */
+  html[data-host-theme='dark'] {
+    color-scheme: dark;
+    --color-background: #09090b;
+    --color-sidebar: #0b0b0e;
+    --color-card: #18181b;
+    --color-popover: #161618;
+    --color-border: #27272a;
+    --color-foreground: #e5e5e5;
+    --color-foreground-subtle: #a1a1aa;
+    --color-input: #1f1f23;
+    --color-input-border: #3f3f46;
+    --color-input-border-hover: #52525b;
+    --color-surface-hover: rgba(255, 255, 255, 0.06);
+    --color-brand: #2dd4bf;
+    --color-warning: #f59e0b;
+    --color-destructive: #ef4444;
+    --color-success: #22c55e;
+    --zp-pop-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+    --pv-chrome-bg: rgba(17, 17, 21, 0.92);
+    --pv-chrome-bd: rgba(255, 255, 255, 0.10);
+  }
+  html[data-host-theme='light'] {
+    color-scheme: light;
+    --color-background: #fafafa;
+    --color-sidebar: #f4f4f5;
+    --color-card: #ffffff;
+    --color-popover: #ffffff;
+    --color-border: #e4e4e7;
+    --color-foreground: #18181b;
+    --color-foreground-subtle: #71717a;
+    --color-input: #f4f4f5;
+    --color-input-border: #d4d4d8;
+    --color-input-border-hover: #a1a1aa;
+    --color-surface-hover: rgba(0, 0, 0, 0.045);
+    --color-brand: #0d9488;
+    --color-warning: #d97706;
+    --color-destructive: #dc2626;
+    --color-success: #16a34a;
+    --zp-pop-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
+    --pv-chrome-bg: rgba(255, 255, 255, 0.94);
+    --pv-chrome-bd: rgba(15, 23, 42, 0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  body {
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
+    color: var(--color-foreground);
+    background: var(--color-background);
+    min-height: 100vh;
+    padding-bottom: 64px;
+  }
+  button { font-family: inherit; color: inherit; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+  }
+
+  /* ---------- 2. 顶部控制台 ---------- */
+  .pv-top {
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    background: var(--pv-chrome-bg);
+    border-bottom: 1px solid var(--pv-chrome-bd);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .pv-brand { display: grid; gap: 2px; }
+  .pv-brand-t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .pv-brand-t .gem { color: var(--color-brand); }
+  .pv-badge {
+    font: 10px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .08em;
+    padding: 1px 7px; border-radius: 999px;
+    color: var(--color-brand);
+    border: 1px solid color-mix(in srgb, var(--color-brand) 42%, transparent);
+    background: color-mix(in srgb, var(--color-brand) 10%, transparent);
+  }
+  .pv-brand-sub { font-size: 11.5px; color: var(--color-foreground-subtle); }
+
+  .pv-ctrls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pv-seg {
+    display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-input) 72%, transparent);
+  }
+  .pv-seg button {
+    appearance: none; border: none; background: transparent; cursor: pointer;
+    font-size: 12px; font-weight: 500; padding: 4px 11px; border-radius: 999px;
+    color: var(--color-foreground-subtle); white-space: nowrap;
+  }
+  .pv-seg button:hover { color: var(--color-foreground); }
+  .pv-seg button[aria-pressed='true'] {
+    color: var(--color-foreground); font-weight: 600;
+    background: color-mix(in srgb, var(--color-brand) 18%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-brand) 45%, transparent);
+  }
+
+  /* ---------- 3. 方案导览卡 ---------- */
+  .pv-wrap { max-width: 1180px; margin: 0 auto; padding: 20px 24px 0; display: grid; gap: 18px; }
+  .pv-banner {
+    border: 1px solid var(--color-border); border-radius: 12px;
+    background: var(--color-card); padding: 14px 16px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .pv-banner-main { display: grid; gap: 4px; max-width: 740px; }
+  .pv-banner-k { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--color-brand); }
+  .pv-banner-k.warn { color: var(--color-warning); }
+  .pv-banner-k.bad { color: var(--color-destructive); }
+  .pv-banner-t { font-size: 14px; font-weight: 700; }
+  .pv-banner-d { font-size: 12px; color: var(--color-foreground-subtle); line-height: 1.55; }
+  .pv-kpis { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pv-kpi {
+    padding: 6px 10px; border-radius: 8px; border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-input) 50%, transparent);
+    min-width: 110px;
+  }
+  .pv-kpi .k { font-size: 10.5px; color: var(--color-foreground-subtle); }
+  .pv-kpi .v { font: 700 12.5px/1.35 ui-monospace, Menlo, monospace; margin-top: 1px; }
+  .pv-kpi .v.ok { color: var(--color-brand); }
+  .pv-kpi .v.warn { color: var(--color-warning); }
+  .pv-kpi .v.bad { color: var(--color-destructive); }
+
+  /* ---------- 4. 方案 A：1:1 复刻设置页 + #zprism-settings-card ---------- */
+  .sp-shell {
+    border: 1px solid var(--color-border); border-radius: 14px; overflow: hidden;
+    display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 580px;
+    background: var(--color-background);
+  }
+  @media (max-width: 820px) { .sp-shell { grid-template-columns: 1fr; } .sp-nav { display: none; } }
+  .sp-nav {
+    background: var(--color-sidebar); border-right: 1px solid var(--color-border);
+    padding: 14px 10px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .sp-nav-brand { display: flex; align-items: center; gap: 7px; padding: 4px 10px 10px; font-weight: 700; font-size: 13px; }
+  .sp-nav-sec { padding: 0 10px 6px; font-size: 11px; font-weight: 700; color: var(--color-foreground-subtle); letter-spacing: .08em; }
+  .sp-nav-i { padding: 7px 10px; border-radius: 8px; font-size: 12.5px; color: var(--color-foreground-subtle); }
+  .sp-nav-i.on {
+    background: var(--color-surface-hover); color: var(--color-foreground); font-weight: 600;
+    box-shadow: inset 2px 0 0 0 var(--color-brand);
+  }
+  .sp-main { padding: 24px 28px 34px; overflow-y: auto; }
+  .sp-pagehead h2 { font-size: 18px; font-weight: 700; }
+  .sp-pagehead p { font-size: 12px; color: var(--color-foreground-subtle); margin: 3px 0 14px; }
+
+  #zprism-settings-card {
+    border: 1px solid var(--color-border); border-radius: 12px;
+    background: var(--color-card); color: var(--color-foreground); overflow: hidden; font-size: 13px;
+  }
+  .zp-sc-head {
+    display: flex; align-items: center; gap: 7px; padding: 12px 16px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .zp-sc-gem { color: var(--color-brand); font-weight: 700; }
+  .zp-sc-title { font-weight: 600; }
+  .zp-sc-ver {
+    font: 10px/1.4 ui-monospace, Menlo, monospace; color: var(--color-foreground-subtle);
+    padding: 1px 7px; border: 1px solid var(--color-border); border-radius: 999px;
+  }
+  .zp-sc-sum {
+    margin-left: auto; font-size: 12px; color: var(--color-foreground-subtle);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .zp-sc-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 16px 12px; }
+  .zp-sc-tab {
+    border: none; background: transparent; cursor: pointer; font-size: 12px; font-weight: 600;
+    padding: 4px 12px; border-radius: 999px; color: var(--color-foreground-subtle);
+  }
+  .zp-sc-tab[aria-selected='true'] { background: var(--color-surface-hover); color: var(--color-foreground); }
+  .zp-sc-group {
+    margin: 0 16px 14px; border: 1px solid var(--color-border); border-radius: 10px;
+    overflow: hidden; background: color-mix(in srgb, var(--color-input) 28%, transparent);
+  }
+  .zp-sc-group-t {
+    padding: 8px 12px; font-size: 11px; font-weight: 700; letter-spacing: .08em;
+    color: var(--color-foreground-subtle); border-bottom: 1px solid var(--color-border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .zp-sc-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 11px 14px;
+  }
+  .zp-sc-row + .zp-sc-row { border-top: 1px solid var(--color-border); }
+  .zp-sc-lab { font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .zp-sc-tag {
+    font: 10px/1.35 ui-monospace, Menlo, monospace; padding: 1px 6px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--color-brand) 40%, transparent);
+    color: var(--color-brand); background: color-mix(in srgb, var(--color-brand) 10%, transparent);
+  }
+  .zp-sc-tag.exp {
+    border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+    color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+  }
+  .zp-sc-dsc { margin-top: 2px; color: var(--color-foreground-subtle); font-size: 12px; line-height: 1.5; }
+  .zp-sc-sw {
+    appearance: none; -webkit-appearance: none; width: 38px; height: 22px; border-radius: 999px;
+    background: var(--color-input); border: 1px solid var(--color-border);
+    position: relative; cursor: pointer; transition: background .15s, border-color .15s;
+  }
+  .zp-sc-sw::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--color-foreground-subtle); transition: transform .15s, background .15s;
+  }
+  .zp-sc-sw:checked {
+    background: color-mix(in srgb, var(--color-brand) 75%, transparent); border-color: var(--color-brand);
+  }
+  .zp-sc-sw:checked::after { transform: translateX(16px); background: var(--color-background); }
+
+  /* 折叠体检子卡（1:1 复刻 .zp-sc-diag） */
+  .zp-sc-diag { border-top: 1px solid var(--color-border); }
+  .zp-sc-diag-head {
+    width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+    border: none; background: transparent; text-align: left; cursor: pointer; font: inherit;
+  }
+  .zp-sc-diag-head:hover { background: var(--color-surface-hover); }
+  .zp-sc-diag-title { font-weight: 500; }
+  .zp-sc-diag-badge {
+    margin-left: auto; font: 11px/1.4 ui-monospace, Menlo, monospace; padding: 1px 8px; border-radius: 999px;
+    border: 1px solid var(--color-border); color: var(--color-foreground-subtle);
+  }
+  .zp-sc-diag-badge.ok {
+    color: var(--color-brand);
+    border-color: color-mix(in srgb, var(--color-brand) 45%, transparent);
+    background: color-mix(in srgb, var(--color-brand) 12%, transparent);
+  }
+  .zp-sc-diag-badge.warn {
+    color: var(--color-warning);
+    border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+    background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  }
+  .zp-sc-diag-badge.bad {
+    color: var(--color-destructive);
+    border-color: color-mix(in srgb, var(--color-destructive) 45%, transparent);
+    background: color-mix(in srgb, var(--color-destructive) 12%, transparent);
+  }
+  .zp-sc-diag-chev {
+    width: 12px; height: 12px; position: relative; flex: none;
+    transition: transform .16s ease; transform: rotate(-90deg);
+  }
+  .zp-sc-diag-chev::after {
+    content: ''; position: absolute; left: 2px; top: 3px; width: 6px; height: 6px;
+    border-right: 1.6px solid var(--color-foreground-subtle);
+    border-bottom: 1.6px solid var(--color-foreground-subtle); transform: rotate(45deg);
+  }
+  .zp-sc-diag.open .zp-sc-diag-chev { transform: rotate(0deg); }
+  .zp-sc-diag-body { padding: 4px 14px 14px; display: grid; gap: 10px; }
+
+  .zp-sc-diag-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-input) 55%, transparent);
+  }
+  .zp-sc-pillbtn {
+    font: inherit; font-size: 12px; font-weight: 500; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+    color: var(--color-foreground); background: var(--color-input); border: 1px solid var(--color-border);
+  }
+  .zp-sc-pillbtn:hover { border-color: var(--color-input-border-hover); }
+  .zp-sc-pillbtn.primary {
+    color: var(--color-background); background: var(--color-brand); border-color: transparent; font-weight: 600;
+  }
+  .zp-sc-pillbtn:disabled { opacity: .5; cursor: default; }
+
+  .zp-sc-diag-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  @media (max-width: 640px) { .zp-sc-diag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .zp-sc-diag-stat {
+    padding: 7px 9px; border-radius: 8px; border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-input) 40%, transparent);
+    display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+  }
+  .zp-sc-diag-sl { font-size: 11px; color: var(--color-foreground-subtle); }
+  .zp-sc-diag-sv { font: 600 12px/1.3 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .zp-sc-diag-sv.ok { color: var(--color-brand); }
+  .zp-sc-diag-sv.warn { color: var(--color-warning); }
+  .zp-sc-diag-sv.bad { color: var(--color-destructive); }
+
+  /* LoAF 构成堆叠条 */
+  .loaf-box {
+    padding: 9px 11px; border-radius: 8px; border: 1px solid var(--color-border);
+    background: color-mix(in srgb, var(--color-input) 35%, transparent); display: grid; gap: 7px;
+  }
+  .loaf-hd { display: flex; justify-content: space-between; font-size: 11px; color: var(--color-foreground-subtle); }
+  .loaf-track {
+    height: 8px; border-radius: 999px; overflow: hidden; display: flex; gap: 1px;
+    background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+  }
+  .loaf-seg { height: 100%; transition: width .25s ease; }
+  .loaf-seg.style { background: var(--color-warning); }
+  .loaf-seg.prism { background: var(--color-brand); }
+  .loaf-seg.host { background: #60a5fa; }
+  .loaf-seg.other { background: color-mix(in srgb, var(--color-foreground) 35%, transparent); }
+  .loaf-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--color-foreground-subtle); }
+  .loaf-leg i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+
+  .prog-track {
+    height: 4px; border-radius: 999px; overflow: hidden;
+    background: color-mix(in srgb, var(--color-foreground) 10%, transparent);
+  }
+  .prog-fill { height: 100%; width: 0%; background: var(--color-brand); transition: width .12s linear; }
+
+  /* ---------- 5. 方案 B：#zprism-vial-pop 趋势页签嵌入 ---------- */
+  .vb-stage {
+    border: 1px solid var(--color-border); border-radius: 14px; padding: 28px 20px;
+    background: radial-gradient(700px 300px at 50% 0%, color-mix(in srgb, var(--color-brand) 8%, transparent), transparent 65%), var(--color-background);
+    display: flex; justify-content: center; align-items: flex-start; gap: 24px; flex-wrap: wrap;
+  }
+  #zprism-vial-pop {
+    width: 476px; max-width: 100%; border-radius: 16px; overflow: hidden;
+    background: color-mix(in srgb, var(--color-popover) 94%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-foreground) 14%, transparent);
+    box-shadow: var(--zp-pop-shadow);
+  }
+  .zp-vc-grid { display: grid; grid-template-columns: 132px minmax(0, 1fr); }
+  @media (max-width: 540px) { .zp-vc-grid { grid-template-columns: 1fr; } .zp-vc-l { display: none; } }
+  .zp-vc-l {
+    display: grid; grid-template-rows: auto 1fr auto; padding: 14px 12px 12px;
+    border-right: 1px solid color-mix(in srgb, var(--color-foreground) 10%, transparent);
+  }
+  .zp-vc-ctxrow { display: flex; justify-content: space-between; align-items: baseline; }
+  .zp-vc-ctxlab { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--color-foreground-subtle); }
+  .zp-vc-ctxpct { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--color-brand); }
+  .zp-vc-vialmock {
+    margin: 14px auto; width: 42px; height: 150px; border-radius: 14px; position: relative; overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--color-brand) 42%, transparent);
+    background: color-mix(in srgb, var(--color-foreground) 6%, transparent);
+  }
+  .zp-vc-vialmock .fill {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 42%;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--color-brand) 70%, transparent), var(--color-brand));
+  }
+  .zp-vc-r { padding: 14px 16px; display: grid; gap: 8px; align-content: start; }
+  .zp-vc-hrow { display: flex; align-items: center; justify-content: space-between; }
+  .zp-vc-title { font-weight: 800; font-size: 14px; }
+  .zp-vc-tabs { display: flex; gap: 4px; }
+  .zp-vc-tabs span {
+    font-size: 11px; padding: 2px 9px; border-radius: 999px; color: var(--color-foreground-subtle);
+  }
+  .zp-vc-tabs span.on {
+    color: var(--color-foreground); font-weight: 600;
+    background: color-mix(in srgb, var(--color-brand) 16%, transparent);
+  }
+  .zp-vc-card {
+    border: 1px solid var(--color-border); border-radius: 9px; padding: 8px 10px;
+    background: color-mix(in srgb, var(--color-input) 42%, transparent); display: grid; gap: 4px;
+  }
+  .zp-vc-rline { display: flex; justify-content: space-between; font-size: 11.5px; }
+  .zp-vc-rline b { font-family: ui-monospace, Menlo, monospace; }
+  .vb-aside { max-width: 340px; display: grid; gap: 10px; }
+  .vb-note {
+    border: 1px solid var(--color-border); border-radius: 10px; padding: 12px 14px;
+    background: var(--color-card); font-size: 12px; color: var(--color-foreground-subtle); line-height: 1.55;
+  }
+  .vb-note b { color: var(--color-foreground); }
+
+  /* ---------- 6. 方案 C：对照基线（输入台碰撞演示） ---------- */
+  .vc-workspace {
+    border: 1px solid var(--color-border); border-radius: 14px; overflow: hidden;
+    background: var(--color-background); position: relative; min-height: 460px;
+    display: grid; grid-template-rows: 1fr auto;
+  }
+  .vc-hud {
+    position: absolute; top: 14px; right: 14px; width: 220px; border-radius: 10px; padding: 7px 10px;
+    font: 11px/1.5 ui-monospace, Menlo, monospace;
+    background: color-mix(in srgb, var(--color-popover) 92%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-brand) 30%, transparent);
+  }
+  .vc-chat { padding: 20px 24px 12px; display: grid; gap: 10px; align-content: end; }
+  .vc-msg {
+    max-width: 72%; padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+    border: 1px solid var(--color-border); background: var(--color-card);
+  }
+  .vc-msg.user { justify-self: end; background: color-mix(in srgb, var(--color-brand) 10%, var(--color-card)); }
+
+  .vc-dock-area { padding: 0 24px 18px; position: relative; display: grid; gap: 6px; }
+  .vc-queue {
+    border: 1px solid var(--color-border); border-radius: 10px; padding: 7px 12px;
+    background: color-mix(in srgb, var(--color-card) 92%, transparent);
+    display: flex; justify-content: space-between; align-items: center; font-size: 12px;
+  }
+  .vc-lagfix-pill {
+    position: relative; justify-self: start;
+    display: inline-flex; align-items: center; gap: 7px; padding: 3px 9px; border-radius: 999px;
+    font: 11.5px/1.4 -apple-system, sans-serif;
+    background: var(--color-popover); color: var(--color-foreground);
+    border: 1px solid color-mix(in srgb, var(--color-destructive) 60%, var(--color-border));
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+    outline: 2px dashed color-mix(in srgb, var(--color-destructive) 55%, transparent);
+    outline-offset: 2px;
+  }
+  .vc-lagfix-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-warning); }
+  .vc-composer-wrap { position: relative; }
+  .vc-beam-ring {
+    position: absolute; inset: -3px; border-radius: 18px; pointer-events: none;
+    border: 2px solid color-mix(in srgb, var(--color-brand) 70%, transparent);
+    box-shadow: 0 0 18px color-mix(in srgb, var(--color-brand) 28%, transparent);
+  }
+  .vc-composer {
+    position: relative; border-radius: 15px; border: 1px solid var(--color-input-border);
+    background: var(--color-card); padding: 12px 14px 10px; display: grid; gap: 10px;
+  }
+  .vc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .vc-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .vc-chip {
+    font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--color-border);
+    color: var(--color-foreground-subtle);
+  }
+  .vc-vial-dock {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
+    font: 11px/1.3 ui-monospace, Menlo, monospace;
+    border: 1px solid color-mix(in srgb, var(--color-brand) 38%, transparent);
+    background: color-mix(in srgb, var(--color-brand) 10%, transparent);
+  }
+  .vc-collision-tag {
+    font: 11px/1.4 ui-monospace, Menlo, monospace; color: var(--color-destructive);
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+
+  /* ---------- 7. 底部对比表 ---------- */
+  .pv-table {
+    width: 100%; border-collapse: collapse; border: 1px solid var(--color-border);
+    border-radius: 12px; overflow: hidden; background: var(--color-card); font-size: 12px;
+  }
+  .pv-table th, .pv-table td {
+    padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--color-border); vertical-align: top;
+  }
+  .pv-table th:last-child, .pv-table td:last-child { white-space: nowrap; }
+  .pv-table th {
+    font-size: 11px; letter-spacing: .06em; color: var(--color-foreground-subtle);
+    background: color-mix(in srgb, var(--color-input) 45%, transparent);
+  }
+  .pv-table tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+  <header class="pv-top">
+    <div class="pv-brand">
+      <div class="pv-brand-t">
+        <span class="gem">◇</span>
+        <span>zcode-lagfix 吸收 · UI 方案对比预览</span>
+        <span class="pv-badge">PROTOTYPE · MOCK</span>
+      </div>
+      <div class="pv-brand-sub">对应规划：<code>docs/absorption-plan-zcode-lagfix.md</code> · 拍板前零生产改动</div>
+    </div>
+
+    <div class="pv-ctrls">
+      <div class="pv-seg" role="group" aria-label="方案切换" id="seg-opt">
+        <button type="button" data-opt="a" aria-pressed="true">A · 设置按需体检（推荐）</button>
+        <button type="button" data-opt="b" aria-pressed="false">B · 试管弹卡微嵌</button>
+        <button type="button" data-opt="c" aria-pressed="false">C · 输入台悬浮条（对照）</button>
+      </div>
+      <div class="pv-seg" role="group" aria-label="模拟工况" id="seg-scen">
+        <button type="button" data-scen="idle" aria-pressed="false">空闲</button>
+        <button type="button" data-scen="stream_unfixed" aria-pressed="true">流式（未修热点）</button>
+        <button type="button" data-scen="stream_fixed" aria-pressed="false">流式（Phase 1 后）</button>
+        <button type="button" data-scen="backfill" aria-pressed="false">4.1.2 补页潮</button>
+      </div>
+      <div class="pv-seg" role="group" aria-label="宿主主题" id="seg-theme">
+        <button type="button" data-theme="dark" aria-pressed="true">深色</button>
+        <button type="button" data-theme="light" aria-pressed="false">浅色</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="pv-wrap">
+    <!-- 顶部结论条 -->
+    <section class="pv-banner" aria-live="polite">
+      <div class="pv-banner-main">
+        <div class="pv-banner-k" id="bn-kind">推荐方案 · A</div>
+        <div class="pv-banner-t" id="bn-title">设置中心折叠「渲染性能按需体检」子卡 + 可选纯 CSS 开关</div>
+        <div class="pv-banner-d" id="bn-desc">复用 v0.19.0「字幕通道诊断」同款折叠子卡，默认折叠 = 0 rAF / 0 CPU。点击「运行 5 秒体检」才启动临时 rAF + LoAF + 跳变采样，并凭借 Phase 1 的 <code>//# sourceURL=zcode-prism-boot.js</code> 精确拆出 PRISM 自身占比。</div>
+      </div>
+      <div class="pv-kpis">
+        <div class="pv-kpi"><div class="k">稳态 CPU / rAF</div><div class="v ok" id="kpi-cpu">0 rAF / 0%</div></div>
+        <div class="pv-kpi"><div class="k">输入区位移/遮挡</div><div class="v ok" id="kpi-disp">0.0px · 零新增</div></div>
+        <div class="pv-kpi"><div class="k">宿主 store 侵入</div><div class="v ok" id="kpi-hook">零猴补丁</div></div>
+      </div>
+    </section>
+
+    <!-- 方案 A -->
+    <section id="view-a">
+      <div class="sp-shell">
+        <aside class="sp-nav" aria-label="模拟宿主设置导航">
+          <div class="sp-nav-brand"><span style="color:var(--color-brand)">◇</span> ZCode</div>
+          <div class="sp-nav-sec">设置</div>
+          <div class="sp-nav-i">通用</div>
+          <div class="sp-nav-i on">外观</div>
+          <div class="sp-nav-i">模型提供商</div>
+          <div class="sp-nav-i">快捷键</div>
+          <div class="sp-nav-i">MCP / 插件</div>
+          <div class="sp-nav-i">用量与同步</div>
+        </aside>
+        <div class="sp-main">
+          <div class="sp-pagehead">
+            <h2>外观</h2>
+            <p>ZCode 原生设置页尾部的 PRISM 寄生设置卡（<code>#zprism-settings-card</code>），与当前生产布局 1:1 对齐。</p>
+          </div>
+
+          <div id="zprism-settings-card">
+            <div class="zp-sc-head">
+              <span class="zp-sc-gem">◇</span>
+              <span class="zp-sc-title">ZCode Prism</span>
+              <span class="zp-sc-ver">v0.20+</span>
+              <span class="zp-sc-sum">prism · full · beam+rim</span>
+            </div>
+
+            <div class="zp-sc-tabs" role="tablist">
+              <button type="button" class="zp-sc-tab" data-ptab="fx" aria-selected="false">光效</button>
+              <button type="button" class="zp-sc-tab" data-ptab="config" aria-selected="true">配置与关于</button>
+              <button type="button" class="zp-sc-tab" data-ptab="all" aria-selected="false">全部</button>
+            </div>
+
+            <!-- 光效分组：可选纯 CSS 开关 -->
+            <section class="zp-sc-group" data-pgroup="fx" hidden>
+              <div class="zp-sc-group-t">
+                <span>光效与渲染缓解（可选 · 纯 CSS）</span>
+                <span>Phase 2 可选 Q3</span>
+              </div>
+              <div class="zp-sc-row">
+                <div>
+                  <div class="zp-sc-lab">侧栏开合零过渡 <span class="zp-sc-tag">纯 CSS</span></div>
+                  <div class="zp-sc-dsc">会做什么：展开/收起右侧栏时跳过 flex 过渡动画，避免 12 帧连续重排。不会做什么：不改数据与内容。代价：侧栏瞬开无缓动。</div>
+                </div>
+                <input type="checkbox" class="zp-sc-sw" id="sw-pane-instant" aria-label="侧栏开合零过渡" />
+              </div>
+              <div class="zp-sc-row">
+                <div>
+                  <div class="zp-sc-lab">长回合离屏跳过绘制 <span class="zp-sc-tag exp">实验 · 默认关</span></div>
+                  <div class="zp-sc-dsc">会做什么：给已完成的离屏消息块加 <code>content-visibility: auto</code>（避开正在生成的活尾）。不会做什么：不减少 DOM 节点与自动补页次数。代价：滚入未绘制超长块时首次可能微跳。</div>
+                </div>
+                <input type="checkbox" class="zp-sc-sw" id="sw-turn-cv" aria-label="长回合离屏跳过绘制" />
+              </div>
+            </section>
+
+            <!-- 配置与关于分组：按需体检折叠子卡 -->
+            <section class="zp-sc-group" data-pgroup="config">
+              <div class="zp-sc-group-t">
+                <span>配置与诊断</span>
+                <span>默认折叠 · 0 常驻 rAF</span>
+              </div>
+              <div class="zp-sc-row">
+                <div>
+                  <div class="zp-sc-lab">导出 / 导入 / 重置配置</div>
+                  <div class="zp-sc-dsc">既有白名单 JSON 导出与恢复入口（仅示意，保持原样）。</div>
+                </div>
+                <button type="button" class="zp-sc-pillbtn" disabled>既有控件</button>
+              </div>
+
+              <!-- 新增：折叠式「渲染性能按需体检」子卡 -->
+              <div class="zp-sc-diag open" id="a-diag-root">
+                <button type="button" class="zp-sc-diag-head" id="a-diag-toggle" aria-expanded="true">
+                  <span class="zp-sc-diag-title">渲染性能按需体检</span>
+                  <span class="zp-sc-diag-badge ok" id="a-diag-badge">待命 · 0 rAF</span>
+                  <span class="zp-sc-diag-chev" aria-hidden="true"></span>
+                </button>
+                <div class="zp-sc-diag-body" id="a-diag-body">
+                  <div class="zp-sc-diag-bar">
+                    <span style="font-size:12px;color:var(--color-foreground-subtle)" id="a-diag-status">仅在点击后采样 5 秒（rAF + LoAF + 跳变），结束后自动泊车。</span>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                      <button type="button" class="zp-sc-pillbtn primary" id="btn-run-diag">运行 5 秒体检</button>
+                      <button type="button" class="zp-sc-pillbtn" id="btn-copy-diag">复制摘要</button>
+                    </div>
+                  </div>
+                  <div class="prog-track" id="a-prog-wrap" hidden><div class="prog-fill" id="a-prog-fill"></div></div>
+
+                  <div class="zp-sc-diag-grid" id="a-stat-grid">
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">帧 P95</span><span class="zp-sc-diag-sv" id="m-p95">—</span></div>
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">最长单帧</span><span class="zp-sc-diag-sv" id="m-max">—</span></div>
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">≥100ms 长帧</span><span class="zp-sc-diag-sv" id="m-laf">—</span></div>
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">样式/布局耗时</span><span class="zp-sc-diag-sv" id="m-style">—</span></div>
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">无输入跳动</span><span class="zp-sc-diag-sv" id="m-jump">—</span></div>
+                    <div class="zp-sc-diag-stat"><span class="zp-sc-diag-sl">PRISM 归因占比</span><span class="zp-sc-diag-sv" id="m-prism">—</span></div>
+                  </div>
+
+                  <div class="loaf-box">
+                    <div class="loaf-hd">
+                      <span>LoAF 长帧时间构成（由 <code>//# sourceURL=</code> 拆分归因）</span>
+                      <span id="loaf-total">当前工况：—</span>
+                    </div>
+                    <div class="loaf-track">
+                      <div class="loaf-seg style" id="seg-style" style="width:30%"></div>
+                      <div class="loaf-seg prism" id="seg-prism" style="width:15%"></div>
+                      <div class="loaf-seg host" id="seg-host" style="width:45%"></div>
+                      <div class="loaf-seg other" id="seg-other" style="width:10%"></div>
+                    </div>
+                    <div class="loaf-leg" id="loaf-leg"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 方案 B -->
+    <section id="view-b" hidden>
+      <div class="vb-stage">
+        <div id="zprism-vial-pop">
+          <div class="zp-vc-grid">
+            <div class="zp-vc-l">
+              <div class="zp-vc-ctxrow">
+                <span class="zp-vc-ctxlab">CTX</span>
+                <span class="zp-vc-ctxpct">42%</span>
+              </div>
+              <div class="zp-vc-vialmock"><div class="fill"></div></div>
+              <div style="text-align:center;font-size:11.5px;color:var(--color-foreground-subtle)">68.4 tok/s</div>
+            </div>
+            <div class="zp-vc-r">
+              <div class="zp-vc-hrow">
+                <span class="zp-vc-title">上下文与遥测</span>
+                <div class="zp-vc-tabs">
+                  <span>配额</span>
+                  <span class="on">趋势</span>
+                  <span>缓存</span>
+                </div>
+              </div>
+              <div class="zp-vc-card">
+                <div class="zp-vc-rline"><span>会话均速 / 上轮</span><b>64.1 / 68.4 tok/s</b></div>
+                <div class="zp-vc-rline"><span>首字延迟 (TTFT)</span><b>0.92s</b></div>
+                <div class="zp-vc-rline"><span>子代理 · 2 个</span><b>14.2K tok</b></div>
+              </div>
+              <!-- 方案 B 新增区域 -->
+              <div class="zp-vc-card" style="border-color:color-mix(in srgb,var(--color-brand) 38%,transparent)">
+                <div class="zp-vc-rline">
+                  <span style="font-weight:600">渲染帧健康（按需）</span>
+                  <button type="button" class="zp-sc-pillbtn" id="b-run-btn" style="padding:1px 9px;font-size:11px">运行 5s</button>
+                </div>
+                <div class="zp-vc-rline"><span>帧 P95 / 最长</span><b id="b-p95">—</b></div>
+                <div class="zp-vc-rline"><span>长帧 / PRISM 占比</span><b id="b-prism">—</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="vb-aside">
+          <div class="vb-note">
+            <b>方案 B 观察结论</b><br>
+            虽然和方案 A 一样不触碰对话输入区、无常驻 rAF，但 <code>#zprism-vial-pop</code> 已经同时承载了配额、速率、上下文拆解、压缩历史、子代理明细和缓存曲线。
+          </div>
+          <div class="vb-note">
+            <b>不推荐理由</b><br>
+            再塞入渲染帧率与长帧归因会让弹卡在「模型/配额遥测」与「Electron UI 性能排障」之间职责混杂，且 476×440+ 的弹卡空间受限，放不下完整的 LoAF 来源拆分与 CSS 开关。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 方案 C：对照基线 -->
+    <section id="view-c" hidden>
+      <div class="vc-workspace">
+        <div class="vc-hud">
+          <div style="display:flex;justify-content:space-between;font-weight:700;color:var(--color-brand)">
+            <span>◇ PRISM</span><span>5H 18%</span>
+          </div>
+          <div style="color:var(--color-foreground-subtle)">WEEK 9% · 今日 124K</div>
+        </div>
+
+        <div class="vc-chat">
+          <div class="vc-msg user">帮我检查长会话滚动为什么掉帧。</div>
+          <div class="vc-msg">正在分析时间线虚拟化窗口与渲染帧分布…（此处模拟 <code>v4-queue</code> 与 <code>#zprism-beam</code> 同时存在时的布局叠加）</div>
+        </div>
+
+        <div class="vc-dock-area">
+          <div class="vc-queue" id="c-queue">
+            <span>排队消息（1 条待发送）</span>
+            <span style="color:var(--color-foreground-subtle);font-size:11px">立即发送 · 编辑 · 删除</span>
+          </div>
+
+          <div class="vc-collision-tag">
+            <span>⚠ 碰撞提示：<code>zcode-lagfix</code> 悬浮条强制插在 <code>#zprism-beam</code> 上沿与 <code>v4-queue</code> 之间</span>
+            <label style="cursor:pointer;color:var(--color-foreground)">
+              <input type="checkbox" id="c-toggle-queue" checked style="vertical-align:-2px"> 显示排队横幅
+            </label>
+          </div>
+
+          <!-- 对照：lagfix 式悬浮角标 -->
+          <div class="vc-lagfix-pill">
+            <span class="dot"></span>
+            <b id="c-verdict">轻微卡顿</b>
+            <span style="color:var(--color-foreground-subtle)" id="c-met">P95 68ms</span>
+            <span style="opacity:.7">⚙</span>
+          </div>
+
+          <div class="vc-composer-wrap">
+            <div class="vc-beam-ring" aria-hidden="true"></div>
+            <div class="vc-composer">
+              <div style="color:var(--color-foreground-subtle)">继续对话…</div>
+              <div class="vc-toolbar">
+                <div class="vc-chips">
+                  <span class="vc-chip">GLM-5.3-Flash 最高</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="vc-vial-dock">● 42% · <b>68.4</b> tok/s · 缓存 91%</span>
+                  <span class="vc-chip" style="color:var(--color-brand);border-color:color-mix(in srgb,var(--color-brand) 45%,transparent)">发送</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 三案量化对比表 -->
+    <table class="pv-table" aria-label="方案对比总表">
+      <thead>
+        <tr>
+          <th>方案</th>
+          <th>稳态开销</th>
+          <th>UI 侵入 / 碰撞风险</th>
+          <th>归因精确度（配合 Phase 1）</th>
+          <th>建议</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>A · 设置中心按需体检 + 纯 CSS 开关</b></td>
+          <td>0 rAF / 0 CPU（仅点击后跑 5s）</td>
+          <td><b>0.0px</b> 对话区零改动，完全嵌入原生设置卡</td>
+          <td>高（<code>//# sourceURL=</code> 拆分 PRISM vs 样式 vs 宿主）</td>
+          <td><b style="color:var(--color-brand)">推荐采纳</b></td>
+        </tr>
+        <tr>
+          <td><b>B · 试管弹卡趋势页签微嵌</b></td>
+          <td>0 rAF / 0 CPU（仅点击后跑 5s）</td>
+          <td>不碰输入区，但撑高试管弹卡、混杂遥测域</td>
+          <td>中（受限于弹卡宽度，难展示 LoAF 构成）</td>
+          <td>次选</td>
+        </tr>
+        <tr>
+          <td><b>C · 输入台上方常驻悬浮条（<code>lagfix</code> 式）</b></td>
+          <td>常驻 60fps rAF + 位置同步定时器</td>
+          <td>直接压住/顶撞 <code>#zprism-beam</code> 与 <code>v4-queue</code>，分裂设置入口</td>
+          <td>高（但以持续消耗换取，且不能自动解决 4.1.2 补页潮）</td>
+          <td><b style="color:var(--color-destructive)">拒绝</b></td>
+        </tr>
+      </tbody>
+    </table>
+  </main>
+
+<script>
+(function () {
+  var SCENARIOS = {
+    idle: {
+      label: '平稳空闲',
+      p95: '16.8 ms', p95Cls: 'ok',
+      max: '22.4 ms', maxCls: 'ok',
+      laf: '0 次', lafCls: 'ok',
+      styleMs: '2.1 ms', styleCls: 'ok',
+      jump: '0 次', jumpCls: 'ok',
+      prismPct: '0.4%', prismCls: 'ok',
+      verdict: '极流畅', verdictColor: 'var(--color-success)',
+      segs: { style: 8, prism: 4, host: 58, other: 30 },
+      leg: ['样式/布局 2ms', 'zcode-prism-boot.js 0.4ms', '宿主常规渲染 14ms', '其它 7ms']
+    },
+    stream_unfixed: {
+      label: '流式输出（Phase 1 修复前）',
+      p95: '74.2 ms', p95Cls: 'warn',
+      max: '198.0 ms', maxCls: 'bad',
+      laf: '4 次', lafCls: 'warn',
+      styleMs: '274.0 ms', styleCls: 'bad',
+      jump: '1 次 (follow)', jumpCls: 'ok',
+      prismPct: '31.6%', prismCls: 'warn',
+      verdict: '轻微卡顿', verdictColor: 'var(--color-warning)',
+      segs: { style: 34, prism: 32, host: 24, other: 10 },
+      leg: ['样式/布局 274ms (beamPlace 每帧回流)', 'zcode-prism-boot.js 143ms + omniScan closest', '宿主提交渲染 195ms', '其它 82ms']
+    },
+    stream_fixed: {
+      label: '流式输出（Phase 1 修复后）',
+      p95: '18.4 ms', p95Cls: 'ok',
+      max: '52.0 ms', maxCls: 'ok',
+      laf: '0 次', lafCls: 'ok',
+      styleMs: '18.5 ms', styleCls: 'ok',
+      jump: '0 次', jumpCls: 'ok',
+      prismPct: '1.2%', prismCls: 'ok',
+      verdict: '流畅', verdictColor: 'var(--color-brand)',
+      segs: { style: 12, prism: 2, host: 68, other: 18 },
+      leg: ['样式/布局 18.5ms', 'zcode-prism-boot.js 1.9ms（dirty-check + 快筛前置）', '宿主提交渲染 104ms', '其它 27ms']
+    },
+    backfill: {
+      label: '4.1.2 切回超大会话补页潮',
+      p95: '186.0 ms', p95Cls: 'bad',
+      max: '542.0 ms', maxCls: 'bad',
+      laf: '19 次', lafCls: 'bad',
+      styleMs: '1,840 ms', styleCls: 'bad',
+      jump: '6 次 (loadOlder)', jumpCls: 'warn',
+      prismPct: '0.8%', prismCls: 'ok',
+      verdict: '很卡（宿主主导）', verdictColor: 'var(--color-destructive)',
+      segs: { style: 52, prism: 1, host: 39, other: 8 },
+      leg: ['宿主全量布局 1,840ms（DOM 14,200 节点）', 'zcode-prism-boot.js 28ms（已非主因）', '宿主 loadOlder + React 重排 1,380ms', '其它 280ms']
+    }
+  };
+
+  var META = {
+    a: {
+      kind: '推荐方案 · A', cls: 'pv-banner-k',
+      title: '设置中心折叠「渲染性能按需体检」子卡 + 可选纯 CSS 开关',
+      desc: '复用 v0.19.0「字幕通道诊断」同款折叠子卡，默认折叠 = 0 rAF / 0 CPU。点击「运行 5 秒体检」才启动临时 rAF + LoAF + 跳变采样，并凭借 Phase 1 的 //# sourceURL=zcode-prism-boot.js 精确拆出 PRISM 自身占比。',
+      cpu: '0 rAF / 0%', cpuCls: 'ok',
+      disp: '0.0px · 零新增', dispCls: 'ok',
+      hook: '零猴补丁', hookCls: 'ok'
+    },
+    b: {
+      kind: '备选方案 · B', cls: 'pv-banner-k warn',
+      title: '试管弹卡趋势页签微嵌「帧健康」体检行',
+      desc: '不碰对话输入区与原生设置页，但在本已拥挤的试管弹卡中追加性能诊断，容易让配额/上下文面板边界失焦，且卡片宽度受限。',
+      cpu: '0 rAF / 0%', cpuCls: 'ok',
+      disp: '0.0px（弹卡增高）', dispCls: 'warn',
+      hook: '零猴补丁', hookCls: 'ok'
+    },
+    c: {
+      kind: '对照基线 · C（不推荐）', cls: 'pv-banner-k bad',
+      title: 'zcode-lagfix 式输入台上方常驻悬浮条',
+      desc: '在输入台上方固定显示实时判定胶囊（参考 ck-ys/zcode-lagfix）。虽然一眼可见帧率，但持续占用 60fps rAF 与位置轮询，并与 #zprism-beam 流光上沿、v4-queue 排队横幅直接冲突。',
+      cpu: '常驻 60fps rAF', cpuCls: 'bad',
+      disp: '压占输入台上方', dispCls: 'bad',
+      hook: '需同步位置/或接管 store', hookCls: 'warn'
+    }
+  };
+
+  var state = { opt: 'a', scen: 'stream_unfixed', theme: 'dark', running: false };
+
+  function syncBanner() {
+    var m = META[state.opt];
+    var kEl = document.getElementById('bn-kind');
+    kEl.textContent = m.kind;
+    kEl.className = m.cls;
+    document.getElementById('bn-title').textContent = m.title;
+    document.getElementById('bn-desc').textContent = m.desc;
+    var cEl = document.getElementById('kpi-cpu'); cEl.textContent = m.cpu; cEl.className = 'v ' + m.cpuCls;
+    var dEl = document.getElementById('kpi-disp'); dEl.textContent = m.disp; dEl.className = 'v ' + m.dispCls;
+    var hEl = document.getElementById('kpi-hook'); hEl.textContent = m.hook; hEl.className = 'v ' + m.hookCls;
+  }
+
+  function renderMetrics() {
+    var s = SCENARIOS[state.scen];
+    var pairs = [
+      ['m-p95', s.p95, s.p95Cls],
+      ['m-max', s.max, s.maxCls],
+      ['m-laf', s.laf, s.lafCls],
+      ['m-style', s.styleMs, s.styleCls],
+      ['m-jump', s.jump, s.jumpCls],
+      ['m-prism', s.prismPct, s.prismCls]
+    ];
+    for (var i = 0; i < pairs.length; i++) {
+      var el = document.getElementById(pairs[i][0]);
+      el.textContent = pairs[i][1];
+      el.className = 'zp-sc-diag-sv ' + pairs[i][2];
+    }
+    document.getElementById('loaf-total').textContent = '当前工况：' + s.label;
+    document.getElementById('seg-style').style.width = s.segs.style + '%';
+    document.getElementById('seg-prism').style.width = s.segs.prism + '%';
+    document.getElementById('seg-host').style.width = s.segs.host + '%';
+    document.getElementById('seg-other').style.width = s.segs.other + '%';
+    var legCols = ['var(--color-warning)', 'var(--color-brand)', '#60a5fa', 'color-mix(in srgb,var(--color-foreground) 35%,transparent)'];
+    document.getElementById('loaf-leg').innerHTML = s.leg.map(function (t, idx) {
+      return '<span><i style="background:' + legCols[idx] + '"></i>' + t + '</span>';
+    }).join('');
+
+    var badge = document.getElementById('a-diag-badge');
+    badge.textContent = s.verdict + ' · P95 ' + s.p95;
+    badge.className = 'zp-sc-diag-badge ' + s.p95Cls;
+
+    document.getElementById('b-p95').textContent = s.p95 + ' / ' + s.max;
+    document.getElementById('b-prism').textContent = s.laf + ' / ' + s.prismPct;
+    document.getElementById('c-verdict').textContent = s.verdict;
+    document.getElementById('c-met').textContent = 'P95 ' + s.p95;
+    document.querySelector('.vc-lagfix-pill .dot').style.background = s.verdictColor;
+  }
+
+  function setOpt(opt) {
+    state.opt = opt;
+    document.querySelectorAll('#seg-opt button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-opt') === opt ? 'true' : 'false');
+    });
+    document.getElementById('view-a').hidden = opt !== 'a';
+    document.getElementById('view-b').hidden = opt !== 'b';
+    document.getElementById('view-c').hidden = opt !== 'c';
+    syncBanner();
+  }
+
+  document.getElementById('seg-opt').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-opt]');
+    if (b) setOpt(b.getAttribute('data-opt'));
+  });
+  document.getElementById('seg-scen').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-scen]');
+    if (!b) return;
+    state.scen = b.getAttribute('data-scen');
+    document.querySelectorAll('#seg-scen button').forEach(function (x) {
+      x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    });
+    renderMetrics();
+  });
+  document.getElementById('seg-theme').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-theme]');
+    if (!b) return;
+    state.theme = b.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-host-theme', state.theme);
+    document.querySelectorAll('#seg-theme button').forEach(function (x) {
+      x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    });
+  });
+
+  // 设置卡页签切换
+  document.querySelectorAll('.zp-sc-tab').forEach(function (t) {
+    t.addEventListener('click', function () {
+      var tab = t.getAttribute('data-ptab');
+      document.querySelectorAll('.zp-sc-tab').forEach(function (x) {
+        x.setAttribute('aria-selected', x === t ? 'true' : 'false');
+      });
+      document.querySelectorAll('[data-pgroup]').forEach(function (g) {
+        var nm = g.getAttribute('data-pgroup');
+        g.hidden = !(tab === 'all' || tab === nm);
+      });
+    });
+  });
+
+  // 折叠体检子卡
+  document.getElementById('a-diag-toggle').addEventListener('click', function () {
+    var root = document.getElementById('a-diag-root');
+    var open = root.classList.toggle('open');
+    document.getElementById('a-diag-body').hidden = !open;
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+  // 模拟 5s 体检进度（实际仅跑 1.2s 动画以便预览体验）
+  function triggerSample(btn, statusEl) {
+    if (state.running) return;
+    state.running = true;
+    btn.disabled = true;
+    var prog = document.getElementById('a-prog-wrap');
+    var fill = document.getElementById('a-prog-fill');
+    prog.hidden = false;
+    fill.style.width = '0%';
+    if (statusEl) statusEl.textContent = '采样中（rAF + LoAF + scroll-jump）…';
+    var pct = 0;
+    var tm = setInterval(function () {
+      pct += 16;
+      fill.style.width = Math.min(100, pct) + '%';
+      if (pct >= 100) {
+        clearInterval(tm);
+        state.running = false;
+        btn.disabled = false;
+        setTimeout(function () { prog.hidden = true; }, 220);
+        if (statusEl) statusEl.textContent = '已完成本次突发采样并自动泊车（0 rAF 残留）。';
+        renderMetrics();
+      }
+    }, 110);
+  }
+  document.getElementById('btn-run-diag').addEventListener('click', function () {
+    triggerSample(this, document.getElementById('a-diag-status'));
+  });
+  document.getElementById('b-run-btn').addEventListener('click', function () {
+    triggerSample(this, null);
+  });
+  document.getElementById('btn-copy-diag').addEventListener('click', function () {
+    var s = SCENARIOS[state.scen];
+    var txt = JSON.stringify({ scenario: s.label, p95: s.p95, max: s.max, loaf: s.laf, styleMs: s.styleMs, prismPct: s.prismPct }, null, 2);
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(function () {});
+    document.getElementById('a-diag-status').textContent = '已生成脱敏诊断 JSON（' + txt.length + ' B，不含任何会话正文）。';
+  });
+
+  document.getElementById('c-toggle-queue').addEventListener('change', function () {
+    document.getElementById('c-queue').hidden = !this.checked;
+  });
+
+  syncBanner();
+  renderMetrics();
+})();
+</script>
+</body>
+</html>

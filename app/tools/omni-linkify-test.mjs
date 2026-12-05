@@ -173,6 +173,16 @@ try {
     return el && el.firstChild && el.firstChild.nodeType === 3 && el.children.length === 0 ? 'clean' : 'mutated';
   })()`);
   ok(dom.value === 'clean', 'zero DOM mutation (text node intact)', dom.value);
+
+  // excluded ancestors (<code>, <pre>, [data-zprism-owned]) stay excluded even
+  // after regex pre-filtering runs ahead of el.closest(OMNI_EXCLUDE_SEL)
+  const excl = await c.evalJson(`(function(){
+    var conv = document.querySelector('[data-testid="conversation"]');
+    conv.innerHTML = '<div><code>src/app/omni.js</code> <pre>https://example.com/run</pre> <span data-zprism-owned="1">/Users/me/proj/app/config.json</span></div>';
+    var st = window.__zprism.omni.scan();
+    return { urls: st.urls, paths: st.paths };
+  })()`);
+  ok(excl.value?.urls === 0 && excl.value?.paths === 0, 'excluded ancestors (code/pre/owned) remain ignored', excl.value);
 } finally {
   try { process.kill(chrome.pid, 'SIGKILL'); } catch {}
   srv.close();

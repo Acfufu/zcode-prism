@@ -78,11 +78,11 @@ const BOOT_RAW = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
 // live payload is missing, an older version, OR a different content hash
 // (same-version hot edits land cleanly without an app restart).
 const BOOT_HASH = createHash('sha256').update(BOOT_RAW, 'utf8').digest('hex').slice(0, 16);
-const BOOT_SOURCE = BOOT_RAW.replace("var PRISM_HASH = '';", `var PRISM_HASH = '${BOOT_HASH}';`);
+const BOOT_SOURCE = `${BOOT_RAW.replace("var PRISM_HASH = '';", `var PRISM_HASH = '${BOOT_HASH}';`)}\n//# sourceURL=zcode-prism-boot.js\n`;
 const BOOT_VERSION = (BOOT_SOURCE.match(/PRISM_VERSION = '([^']+)'/) || [])[1] || null;
 const SANDBOX_RAW = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
 const SANDBOX_HASH = createHash('sha256').update(SANDBOX_RAW, 'utf8').digest('hex').slice(0, 16);
-const SANDBOX_SOURCE = SANDBOX_RAW.replace("var SANDBOX_HASH = '';", `var SANDBOX_HASH = '${SANDBOX_HASH}';`);
+const SANDBOX_SOURCE = `${SANDBOX_RAW.replace("var SANDBOX_HASH = '';", `var SANDBOX_HASH = '${SANDBOX_HASH}';`)}\n//# sourceURL=zcode-prism-sandbox.js\n`;
 const SANDBOX_VERSION = (SANDBOX_SOURCE.match(/SANDBOX_VERSION = '([^']+)'/) || [])[1] || null;
 const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +

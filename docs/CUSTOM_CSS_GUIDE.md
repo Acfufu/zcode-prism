@@ -133,3 +133,24 @@ html:not(.dark) {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-brand) 38%, transparent);
 }
 ```
+
+### 配方 D：侧栏开合零过渡（Instant Side Pane Toggle）
+
+跳过右侧工作区面板展开/收起时的 `flex-grow` 动画，避免切换期间连续多帧重排（偏好瞬切体验时使用；不影响内容与数据）：
+
+```css
+[data-panel]:has([data-workspace-side-frame="true"]) {
+  transition-duration: 0s !important;
+}
+```
+
+### 配方 E：长回合离屏跳过绘制（实验性 · `content-visibility`）
+
+跳过已完成回合内离屏行的绘制阶段（显式排除正在流式生成的活尾，并使用 `auto` 记住已测量高度以避开 virtualizer 高度失真）。注意：本规则仅减少绘制开销，不减少 DOM 节点或强制布局；滚入尚未渲染过的超长块时首次可能产生一次高度校准跳动：
+
+```css
+[data-v4-turn-unit="true"]:not([data-v4-running-live-tail]) [data-row-id] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+```

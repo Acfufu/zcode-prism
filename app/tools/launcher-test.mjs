@@ -57,10 +57,11 @@ const baseEnv = {
 };
 
 try {
-  console.log('1. install.sh non-intrusive contract:');
+  console.log('1. install.sh non-intrusive & interactive QoS contract:');
   {
     const src = readFileSync(INSTALL_SH, 'utf8');
     ok(!src.includes('ZCode (Prism).app') && !src.includes('launcher install'), 'install.sh never creates launcher app automatically');
+    ok(src.includes('<key>ProcessType</key><string>Interactive</string>'), 'install.sh sets ProcessType=Interactive on LaunchAgent plist to avoid PRI=20 QoS clamp');
   }
 
   console.log('2. prismctl launcher install | status | remove:');

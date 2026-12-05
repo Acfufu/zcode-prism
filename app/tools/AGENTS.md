@@ -77,6 +77,6 @@
 ### 活体 UI 回归（12 套，需真实登录态 ZCode）
 - `uitest-v02.mjs`（基座/HUD/主题）、`uitest-v03.mjs`（双作用域/试管/usageUrl）、`uitest-v04.mjs`（工作台大纲/跳转/折叠）、`uitest-v043.mjs`（折叠记忆/阈值/aria 融合）、`uitest-v044.mjs`（EFFORT 档位条）、`uitest-v05.mjs`（Omni 高亮/菜单/面板）、`uitest-v06.mjs`（思考字幕）、`uitest-v07.mjs`（WebGL2 光学试管）、`uitest-v08.mjs`（wsRoot/媒体/沙盒深化）、`uitest-v09.mjs`（活体 MCP iframe）、`uitest-v10.mjs`（速率/重置卡/峰谷徽标）、`uitest-v15.mjs`（Phase C 光学流光/未读/草稿）
 
-### 诊断与维护探针（15 套）
-- 通用/验收/清理：`probe.mjs`（CSS 变量与 `--emulate-light`）、`probe-v093-accept.mjs`（活页 10 项全模块验收）、`probe-wb43-cleanup.mjs`（幂等清扫崩溃残留夹具）
+### 诊断与维护探针（16 套）
+- 通用/验收/清理：`probe.mjs`（CSS 变量与 `--emulate-light`）、`probe-perf.mjs`（按需 rAF/LoAF/CDP 布局指标与 4.1.2 宿主契约探针）、`probe-v093-accept.mjs`（活页 10 项全模块验收）、`probe-wb43-cleanup.mjs`（幂等清扫崩溃残留夹具）
 - 专项 DOM 探针：`probe-cache-tab.mjs`、`probe-workbench.mjs`、`probe-workspace.mjs`、`probe-working-state.mjs`、`probe-hud-pebble.mjs`、`probe-layer-z.mjs`、`probe-thought.mjs`、`probe-thought-slider.mjs`、`probe-thought-levels.mjs`、`probe-thought-setter.mjs`、`probe-model-menu.mjs`、`probe-model-menu2.mjs`

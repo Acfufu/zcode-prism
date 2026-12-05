@@ -299,6 +299,53 @@ try {
       return !s.active && !s.running && s.fade === 0;
     }, 5000, 60);
     ok(parked, 'BEAM fades out and parks rAF at 0 GPU after work stops');
+
+    // Dirty-checked geometry updates: steady active frames perform 0 redundant
+    // style/SVG writes once fade-in settles; real resize updates rect immediately.
+    await ev(`(function(){
+      window.__zprism.beam.set('theme');
+      document.getElementById('btn-slot').innerHTML = '<button data-testid="v4-stop" type="button">Stop</button>';
+      window.__zprism.unread.sync();
+    })()`);
+    await until(async () => {
+      const s = (await ev(`window.__zprism.beam.state()`)).value;
+      return s && s.active && s.running && s.fade === 1;
+    }, 3000, 40);
+    await ev(`(function(){
+      var b = document.getElementById('zprism-beam');
+      window.__zpAttrWrites = 0;
+      var mo = new MutationObserver(function(muts){
+        for (var i = 0; i < muts.length; i++) {
+          if (muts[i].attributeName !== 'style' || muts[i].target === b) window.__zpAttrWrites++;
+        }
+      });
+      if (b) mo.observe(b, { attributes: true, subtree: true, attributeFilter: ['style', 'viewBox', 'x', 'y', 'width', 'height', 'rx', 'ry'] });
+      window.__zpBeamObs = mo;
+    })()`);
+    await sleep(450);
+    const steadyWrites = (await ev(`window.__zpAttrWrites`)).value;
+    await ev(`(function(){
+      var comp = document.querySelector('[data-testid="v4-composer"]');
+      comp.style.height = '136px';
+      window.dispatchEvent(new Event('resize'));
+    })()`);
+    await sleep(100);
+    const afterResize = (await ev(`({
+      writes: window.__zpAttrWrites,
+      h: window.__zprism.beam.state().rect && window.__zprism.beam.state().rect.height
+    })`)).value;
+    await ev(`(function(){
+      if (window.__zpBeamObs) window.__zpBeamObs.disconnect();
+      var comp = document.querySelector('[data-testid="v4-composer"]');
+      comp.style.height = '100px';
+      document.getElementById('btn-slot').innerHTML = '<button data-testid="v4-composer-send" type="submit">Send</button>';
+      window.__zprism.unread.sync();
+    })()`);
+    ok(
+      steadyWrites === 0 && afterResize.writes > 0 && afterResize.h === 144,
+      'steady active BEAM skips redundant DOM/SVG writes and updates immediately on resize',
+      { steadyWrites, afterResize },
+    );
   }
 
   /* ---- 4. Unread Title (N) ---------------------------------------------- */

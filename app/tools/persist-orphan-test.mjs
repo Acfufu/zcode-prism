@@ -67,6 +67,9 @@ console.log('1. daemon claim-branch contracts:');
   ok(DAEMON_SRC.includes('BOOT_HASH') && DAEMON_SRC.includes('SANDBOX_HASH') &&
      DAEMON_SRC.includes('hashOk'),
     'daemon computes BOOT_HASH / SANDBOX_HASH and checks content hash on attach');
+  ok(DAEMON_SRC.includes('//# sourceURL=zcode-prism-boot.js') &&
+     DAEMON_SRC.includes('//# sourceURL=zcode-prism-sandbox.js'),
+    'daemon tags BOOT_SOURCE & SANDBOX_SOURCE with //# sourceURL= for LoAF/profiler attribution');
   ok(DAEMON_SRC.includes('function atomicWriteFile(') &&
      DAEMON_SRC.includes("openSync(tmp, 'wx'") &&
      DAEMON_SRC.includes('renameSync(tmp, filePath)') &&
