@@ -52,6 +52,7 @@ export const MODULES = [
   '08h-cache-tab.js', // vial-pop cache tab: event cards + fixed-axis hit sparkline
   '08i-compact.js', // compaction badge (4-state) + panel popover + warn-line mark
   '08j-compact-submit.js', // C-case submit: confirm card + panel CTA + fiber onSendCompressionCommand channel
+  '08k-ctx-audit-card.js', // P1 stacked context audit card: unused tool schemas + synthetic injections
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu

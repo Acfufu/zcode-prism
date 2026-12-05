@@ -383,6 +383,8 @@
         if (csub && csub.contains(t)) return;
         var cpan = document.getElementById('zprism-compact-card');
         if (cpan && cpan.contains(t)) return;
+        var caEl = document.getElementById('zprism-ctx-audit-card');
+        if (caEl && caEl.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {

@@ -55,6 +55,7 @@ export const SUITES = [
   { id: 'motion-axis',        file: 'motion-axis-test.mjs',        platform: 'all',         fast: false, label: 'P2 motion level & optical intensity axes (beam/rim/vial parking)' },
   { id: 'aura',               file: 'aura-test.mjs',               platform: 'all',         fast: false, label: 'Composer persistent under-glow (C-case alpha budget & lifecycle)' },
   { id: 'subagent-telemetry', file: 'subagent-telemetry-test.mjs', platform: 'all',         fast: false, label: 'Subagent telemetry card (Option C), quota forecast & HUD today' },
+  { id: 'ctx-audit',          file: 'ctx-audit-test.mjs',          platform: 'all',         fast: false, label: 'P1 context audit breakdown & stacked tool-waste/injection card' },
   { id: 'third-party-provider', file: 'third-party-provider-test.mjs', platform: 'all',     fast: false, label: 'Third-party provider B+ fusion & floating bg-quota card' },
   { id: 'outline-virtual',    file: 'outline-virtual-test.mjs',    platform: 'all',         fast: false, label: 'Outline virtual-scroll breakthrough' },
   { id: 'launcher',        file: 'launcher-test.mjs',        platform: 'macos',       fast: false, label: 'macOS launcher wrapper & safe uninstall' },

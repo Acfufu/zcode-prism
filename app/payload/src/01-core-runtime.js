@@ -68,6 +68,7 @@
      'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-subagent-style', 'zprism-subagent-card',
      'zprism-bgquota-style', 'zprism-bgquota-card', 'zprism-compact-style', 'zprism-compact-card',
      'zprism-compact-submit-style', 'zprism-compact-submit',
+     'zprism-ctx-audit-style', 'zprism-ctx-audit-card',
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',

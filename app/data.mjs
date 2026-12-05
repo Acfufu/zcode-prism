@@ -14,6 +14,16 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  createInjectionAccumulator,
+  estimateTextTokens,
+  mergeToolAudit,
+  readLatestMainTurnRollout,
+  resetContextAuditCacheForTest,
+  rolloutStamp,
+} from './context-audit.mjs';
+
+export { rolloutStamp };
 
 const DEFAULT_V2_CONFIG = join(homedir(), '.zcode', 'v2', 'config.json');
 const DEFAULT_CODING_PLAN_CACHE = join(homedir(), '.zcode', 'v2', 'coding-plan-cache.json');
@@ -100,8 +110,9 @@ export function resetDataPlaneForTest() {
   _speedCache = null;
   _providerSlopeCache = { dbPath: null, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
-  _cbCache = { at: 0, sid: null, value: null };
+  _cbCache = { at: 0, sid: null, rStamp: 0, value: null };
   _cmpCache = { at: 0, sid: null, value: null };
+  resetContextAuditCacheForTest();
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _stats.usageCacheHits = 0;
@@ -1357,11 +1368,12 @@ export function fetchWorkspaceRoot(sessionId = null) {
  * the UI surfaces that gap rather than inventing per-category numbers.
  * Same session-scoping contract as fetchContext(): explicit id wins, else
  * live presence rows, else global latest. Returns null on any failure. */
-let _cbCache = { at: 0, sid: null, value: null };
+let _cbCache = { at: 0, sid: null, rStamp: 0, value: null };
 export function fetchContextBreakdown(sessionId = null) {
   const sidKey = sessionId || '__global__';
   if (_cbCache.value && _cbCache.sid === sidKey && nowMs() - _cbCache.at < 5_000) {
-    return _cbCache.value;
+    const curRStamp = rolloutStamp(_cbCache.value.sessionId || sessionId);
+    if (curRStamp === _cbCache.rStamp) return _cbCache.value;
   }
   let value = null;
   try {
@@ -1369,7 +1381,12 @@ export function fetchContextBreakdown(sessionId = null) {
   } catch {
     value = null; // module contract: failures are returned, never thrown
   }
-  _cbCache = { at: nowMs(), sid: sidKey, value };
+  _cbCache = {
+    at: nowMs(),
+    sid: sidKey,
+    rStamp: value?.sessionId ? rolloutStamp(value.sessionId) : 0,
+    value,
+  };
   return value;
 }
 
@@ -1403,9 +1420,12 @@ function fetchContextBreakdownQuery(sessionId) {
       LIMIT ?`,
   ).all(sid, BREAKDOWN_SCAN_MAX_PARTS);
   if (!rows.length) return null;
-  let msgChars = 0; // user/assistant text + reasoning → 消息
+  let msgChars = 0; // non-synthetic user/assistant text + reasoning → 消息
+  let msgTokens = 0;
   let sysTool = 0; // builtin tool calls+outputs (name not mcp__)
   let mcpTool = 0; // mcp__* tool calls+outputs
+  let toolIoTokens = 0;
+  const injAcc = createInjectionAccumulator();
   let scanned = 0;
   for (const { data } of rows) {
     if (typeof data !== 'string' || !data) continue;
@@ -1416,31 +1436,70 @@ function fetchContextBreakdownQuery(sessionId) {
       if (t === 'tool') {
         const name = String(j?.tool || '');
         const st = j?.state || {};
-        // call payload + final output, string or structured
-        const n = (typeof st.input === 'string' ? st.input.length : 0) +
-          (typeof st.output === 'string' ? st.output.length : 0) +
-          (st.input && typeof st.input === 'object' ? JSON.stringify(st.input).length : 0) +
-          (st.output && typeof st.output === 'object' ? JSON.stringify(st.output).length : 0);
+        const inStr = typeof st.input === 'string'
+          ? st.input
+          : (st.input && typeof st.input === 'object' ? JSON.stringify(st.input) : '');
+        const outStr = typeof st.output === 'string'
+          ? st.output
+          : (st.output && typeof st.output === 'object' ? JSON.stringify(st.output) : '');
+        const n = inStr.length + outStr.length;
+        toolIoTokens += estimateTextTokens(inStr) + estimateTextTokens(outStr);
         if (name.startsWith(MCP_TOOL_PREFIX)) mcpTool += n;
         else sysTool += n;
       } else if (t === 'text' || t === 'reasoning') {
-        msgChars += typeof j?.text === 'string' ? j.text.length : 0;
+        const txt = typeof j?.text === 'string' ? j.text : '';
+        if (t === 'text' && j?.synthetic === true) {
+          injAcc.add(txt);
+        } else {
+          msgChars += txt.length;
+          msgTokens += estimateTextTokens(txt);
+        }
       }
       // step-start/step-finish/timeline/file/compaction: bookkeeping or
       // request-time artifacts — counted in neither bucket (≈官方"其他")
     } catch { /* malformed row: skip */ }
   }
   if (!scanned) return null;
-  const total = msgChars + sysTool + mcpTool;
+  const injChars = injAcc.chars();
+  const rolloutInfo = readLatestMainTurnRollout(sid);
+  let usageRows = [];
+  try {
+    usageRows = db.prepare(
+      'SELECT tool_name AS name, COUNT(*) AS calls FROM tool_usage WHERE session_id = ? GROUP BY tool_name',
+    ).all(sid);
+  } catch { /* schema without tool_usage table */ }
+  const toolAudit = mergeToolAudit(rolloutInfo, usageRows);
+  const sysPromptChars = rolloutInfo?.available ? rolloutInfo.systemChars : 0;
+  const toolSchemaChars = rolloutInfo?.available ? rolloutInfo.toolSchemaChars : 0;
+  const sysSchemasTokens = rolloutInfo?.available
+    ? (rolloutInfo.systemTokens + rolloutInfo.toolSchemaTokens)
+    : 0;
+  const total = msgChars + injChars + sysTool + mcpTool + sysPromptChars + toolSchemaChars;
   if (total <= 0) return null;
+  const injSnap = injAcc.snapshot();
   return {
     sessionId: sid,
     scanned,
     truncated: scanned >= BREAKDOWN_SCAN_MAX_PARTS,
     messages: msgChars,
+    injections: injChars,
     systemTools: sysTool,
     mcpTools: mcpTool,
+    sysPromptChars,
+    toolSchemaChars,
     total,
+    estTokens: {
+      messages: msgTokens,
+      injections: injSnap.estTokens,
+      sysSchemas: sysSchemasTokens,
+      toolIo: toolIoTokens,
+      total: msgTokens + injSnap.estTokens + sysSchemasTokens + toolIoTokens,
+    },
+    retention: rolloutInfo?.available ? rolloutInfo.messagesKind : 'none',
+    recordedMessages: rolloutInfo?.available ? rolloutInfo.recordedMessages : null,
+    messageCount: rolloutInfo?.available ? rolloutInfo.messageCount : null,
+    injectionSummary: injSnap,
+    toolAudit,
   };
 }
 

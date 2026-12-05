@@ -11,7 +11,7 @@
 // Pure Node (temp dir only; zero touch on live ~/.zcode).
 // Usage: node app/tools/data-plane-test.mjs
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,6 +35,7 @@ const {
   resolvePeakMultiplier,
   fetchUsage,
   fetchContext,
+  fetchContextBreakdown,
   fetchCompactions,
   fetchSpeed,
   forecastPool,
@@ -1768,6 +1769,105 @@ try {
   const cmpEmpty = fetchCompactions('s_none19');
   ok(cmpEmpty && cmpEmpty.events.length === 0 && cmpEmpty.threshold == null,
     'session without compaction rows yields an empty event list, not null', cmpEmpty);
+
+  /* ---- fetchContextBreakdown + context-audit (P1): injections & tool waste -- */
+  const rolloutDir = join(workDir, 'rollout');
+  mkdirSync(rolloutDir, { recursive: true });
+  process.env.ZPRISM_ROLLOUT_DIR = rolloutDir;
+  writer.exec(`
+    CREATE TABLE IF NOT EXISTS tool_usage (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL
+    );
+  `);
+  const SID_LEG = 'sess_legacy-0000-0000-0000-000000000001';
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)')
+    .run(SID_LEG, null, '/tmp/ws', T19);
+  insPart.run('p_leg1', null, SID_LEG, T19 - 5000, T19 - 5000, JSON.stringify({ type: 'text', text: 'hello world' }));
+  insPart.run('p_leg2', null, SID_LEG, T19 - 4000, T19 - 4000, JSON.stringify({ type: 'tool', tool: 'Bash', state: { input: 'ls', output: 'ok' } }));
+  insPart.run('p_leg3', null, SID_LEG, T19 - 3000, T19 - 3000, JSON.stringify({ type: 'tool', tool: 'mcp__cg__exp', state: { input: 'q', output: 'res' } }));
+  const brkLeg = fetchContextBreakdown(SID_LEG);
+  ok(brkLeg && brkLeg.messages === 11 && brkLeg.injections === 0 && brkLeg.systemTools === 4 && brkLeg.mcpTools === 4 &&
+     brkLeg.toolAudit && !brkLeg.toolAudit.available && brkLeg.injectionSummary.totalCount === 0,
+    'fetchContextBreakdown preserves classic 3-bucket totals when no synthetic parts or rollout exist', brkLeg);
+
+  const SID_P1 = 'sess_p1audit-1111-2222-3333-444444444444';
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)')
+    .run(SID_P1, null, '/tmp/ws', T19);
+  insPart.run('p_p1_m1', null, SID_P1, T19 - 9000, T19 - 9000, JSON.stringify({ type: 'text', text: 'Check why popover resizes' }));
+  insPart.run('p_p1_s1', null, SID_P1, T19 - 8000, T19 - 8000, JSON.stringify({ type: 'text', synthetic: true, text: 'The following skills are available:\n- animate\n- tdd' }));
+  insPart.run('p_p1_s2', null, SID_P1, T19 - 7000, T19 - 7000, JSON.stringify({ type: 'text', synthetic: true, text: "The TodoWrite tool hasn't been used recently. Track tasks." }));
+  insPart.run('p_p1_s3', null, SID_P1, T19 - 6000, T19 - 6000, JSON.stringify({ type: 'text', synthetic: true, text: "The TodoWrite tool hasn't been used recently. Track tasks again." }));
+  insPart.run('p_p1_t1', null, SID_P1, T19 - 5000, T19 - 5000, JSON.stringify({ type: 'tool', tool: 'Read', state: { input: { file_path: 'a.js' }, output: 'code...' } }));
+  writer.prepare('INSERT INTO tool_usage (id, session_id, tool_name) VALUES (?, ?, ?)').run('tu_1', SID_P1, 'Read');
+  writer.prepare('INSERT INTO tool_usage (id, session_id, tool_name) VALUES (?, ?, ?)').run('tu_2', SID_P1, 'Read');
+  writer.prepare('INSERT INTO tool_usage (id, session_id, tool_name) VALUES (?, ?, ?)').run('tu_3', SID_P1, 'Bash');
+
+  // First test rollout_purged fallback (no file yet)
+  resetDataPlaneForTest();
+  const brkPurged = fetchContextBreakdown(SID_P1);
+  ok(brkPurged && brkPurged.injections > 0 && brkPurged.messages === 25 &&
+     brkPurged.injectionSummary.totalCount === 3 && brkPurged.injectionSummary.groupCount === 2,
+    'synthetic:true parts separate from messages and group repeated reminders', brkPurged?.injectionSummary);
+  ok(brkPurged.toolAudit.available === false && brkPurged.toolAudit.reason === 'rollout_purged' &&
+     brkPurged.toolAudit.usedOnly.length === 2 && brkPurged.toolAudit.usedOnly[0].name === 'Read' && brkPurged.toolAudit.usedOnly[0].calls === 2,
+    'missing rollout yields honest rollout_purged fallback with db tool_usage counts', brkPurged?.toolAudit);
+
+  // Write a real-shaped rollout file (including a title row after main_turn to verify main_turn selection)
+  const rolloutFile = join(rolloutDir, `model-io-${SID_P1}.jsonl`);
+  const lineMain = JSON.stringify({
+    querySource: 'main_turn',
+    request: {
+      messagesKind: 'tail',
+      messageCount: 40,
+      messages: new Array(10).fill({ role: 'user', content: 'hi' }),
+      body: {
+        system: ['System core instructions for coding agent.'],
+        tools: [
+          { name: 'Read', description: 'Read file', input_schema: { type: 'object' } },
+          { name: 'Bash', description: 'Run shell', input_schema: { type: 'object' } },
+          { name: 'mcp__ctx__query', description: 'Heavy unused MCP tool description '.repeat(20), input_schema: { type: 'object' } },
+        ],
+      },
+    },
+  });
+  const lineTitle = JSON.stringify({
+    querySource: 'session_title',
+    request: { messagesKind: 'full', messages: [{ role: 'user', content: 'title' }], body: {} },
+  });
+  writeFileSync(rolloutFile, `${lineMain}\n${lineTitle}\n`, 'utf8');
+  resetDataPlaneForTest();
+  const brkFull = fetchContextBreakdown(SID_P1);
+  ok(brkFull && brkFull.retention === 'tail' && brkFull.recordedMessages === 10 && brkFull.messageCount === 40,
+    'rollout tail line parses messagesKind/recordedMessages/messageCount ignoring trailing session_title', brkFull);
+  ok(brkFull.sysPromptChars > 0 && brkFull.toolSchemaChars > 0 && brkFull.estTokens.sysSchemas > 0,
+    'rollout system + tool schema chars & estTokens populate', brkFull.estTokens);
+  ok(brkFull.toolAudit.available === true && brkFull.toolAudit.totalTools === 3 && brkFull.toolAudit.unusedCount === 1 &&
+     brkFull.toolAudit.items[0].name === 'mcp__ctx__query' && brkFull.toolAudit.items[0].calls === 0 && brkFull.toolAudit.items[0].mcp === true &&
+     brkFull.toolAudit.unusedEstTokens > 0,
+    'toolAudit joins rollout tools[] with tool_usage and sorts unused first', brkFull.toolAudit);
+
+  // Verify rollout mtime/size update invalidates cached breakdown even within 5s TTL
+  const futureTime = new Date(Date.now() + 2000);
+  const lineMain2 = JSON.stringify({
+    querySource: 'main_turn',
+    request: {
+      messagesKind: 'full',
+      messageCount: 12,
+      messages: new Array(12).fill({ role: 'user', content: 'hi' }),
+      body: {
+        system: ['System core'],
+        tools: [{ name: 'Read', description: 'Read', input_schema: {} }],
+      },
+    },
+  });
+  writeFileSync(rolloutFile, `${lineMain2}\n`, 'utf8');
+  utimesSync(rolloutFile, futureTime, futureTime);
+  const brkUpdated = fetchContextBreakdown(SID_P1);
+  ok(brkUpdated && brkUpdated.retention === 'full' && brkUpdated.toolAudit.unusedCount === 0 && brkUpdated.toolAudit.totalTools === 1,
+    'rollout file mtime+size change busts _cbCache immediately within 5s TTL', brkUpdated?.toolAudit);
+  delete process.env.ZPRISM_ROLLOUT_DIR;
 
   resetDataPlaneForTest();
   setFetchImpl(null);

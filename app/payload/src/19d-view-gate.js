@@ -45,6 +45,8 @@
       'html[data-zp-view="cover"] #zprism-thought-sub,' +
       'html[data-zp-view="cover"] #zprism-subagent-card,' +
       'html[data-zp-view="cover"] #zprism-bgquota-card,' +
+      'html[data-zp-view="cover"] #zprism-compact-card,' +
+      'html[data-zp-view="cover"] #zprism-ctx-audit-card,' +
       'html[data-zp-view="cover"] #zprism-reset-tip,' +
       'html[data-zp-view="cover"] #zprism-omni-panel,' +
       'html[data-zp-view="cover"] #zprism-omni-menu,' +
@@ -78,6 +80,7 @@
       beamFade = 0;
       if (beamEl) beamEl.style.display = 'none';
       vialPopClose();
+      if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
       wbCloseOutline();
       hideResetTip();
     } else if (!covered && was) {

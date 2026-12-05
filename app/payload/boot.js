@@ -112,6 +112,7 @@ var zpBootMain = function () {
      'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-subagent-style', 'zprism-subagent-card',
      'zprism-bgquota-style', 'zprism-bgquota-card', 'zprism-compact-style', 'zprism-compact-card',
      'zprism-compact-submit-style', 'zprism-compact-submit',
+     'zprism-ctx-audit-style', 'zprism-ctx-audit-card',
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
@@ -983,8 +984,50 @@ var zpBootMain = function () {
       vialQuotaRefreshFail: 'Refresh failed — try again in a moment',
       brkTitle: 'context sources',
       brkMessages: 'messages',
+      brkInjections: 'runtime injections',
+      brkSysSchemas: 'system & tool schemas',
+      brkToolIo: 'tool calls & results',
+      brkUnrecorded: 'earlier (not recorded)',
       brkSystemTools: 'system tools',
       brkMcpTools: 'MCP tools',
+      caWastePill: 'tools {unused}/{total} unused · ~{tok}/turn',
+      caWasteCleanPill: '{total} tools all used',
+      caWastePurgedPill: 'tool audit · rollout purged',
+      caInjPill: 'injections {n} ({g} types) · ~{tok}',
+      caCardTitle: 'CONTEXT AUDIT',
+      caTabWaste: 'Tool Schemas',
+      caTabInject: 'Injections',
+      caCloseTip: 'close (no Escape key)',
+      caWasteSum: '{unused}/{total} never called · ~{tok}/turn wasted',
+      caWasteTot: 'all schemas ~{tok}',
+      caSortWaste: 'waste first',
+      caSortSize: 'size',
+      caSortCalls: 'calls',
+      caOnlyUnused: 'unused (×0)',
+      caUnusedTag: '×0 unused',
+      caBadgeMcp: 'MCP',
+      caBadgeBuiltin: 'built-in',
+      caPurgedTitle: 'Model I/O rollout not found for this session',
+      caPurgedHint: 'ZCode keeps rollout files for only the latest ~3 sessions by default. Only recorded tool call counts are shown:',
+      caWasteEmpty: 'No unused tool schemas in this view.',
+      caInjSum: '{n} runtime injections · ~{tok} total',
+      caInjSource: 'source: synthetic parts',
+      caInjGrouped: 'grouped',
+      caInjTimeline: 'recent',
+      caInjRepeated: '×{n} repeat',
+      caInjExpandTip: 'click any row to inspect the injected snippet',
+      caInjEmpty: 'No runtime injections recorded in scanned parts.',
+      caCatSkills: 'Skill catalog',
+      caCatInstructions: 'Project instructions',
+      caCatDeferred: 'Deferred tool index',
+      caCatSubagents: 'Subagent catalog',
+      caCatTodo: 'TodoWrite nudge',
+      caCatProgress: 'Progress nudge',
+      caCatEnv: 'Environment info',
+      caCatGit: 'Git status',
+      caCatModel: 'Model identity',
+      caCatDate: 'Current date',
+      caCatOther: 'Runtime reminder',
       vialMark80: '80% warning mark',
       vialBadgeOk: 'healthy',
       vialBadgeMid: 'moderate',
@@ -1359,8 +1402,50 @@ var zpBootMain = function () {
       vialQuotaRefreshFail: '刷新失败，稍后再试',
       brkTitle: '上下文来源',
       brkMessages: '对话消息',
+      brkInjections: '隐式注入',
+      brkSysSchemas: '系统与定义',
+      brkToolIo: '工具调用与返回',
+      brkUnrecorded: '更早消息(未记录)',
       brkSystemTools: '系统工具',
       brkMcpTools: 'MCP 工具',
+      caWastePill: '工具定义 {unused}/{total} 未用 · ≈{tok}/轮',
+      caWasteCleanPill: '{total} 个工具全命中',
+      caWastePurgedPill: '工具定义 · 记录已清理',
+      caInjPill: '↳ 注入 {n} 条 ({g} 类) · ≈{tok}',
+      caCardTitle: '上下文体检',
+      caTabWaste: '工具定义',
+      caTabInject: '隐式注入',
+      caCloseTip: '关闭(不派发 Escape)',
+      caWasteSum: '未调用 {unused}/{total} · 每轮白占 ≈{tok}',
+      caWasteTot: '全部定义 ≈{tok}',
+      caSortWaste: '浪费优先',
+      caSortSize: '按大小',
+      caSortCalls: '按调用',
+      caOnlyUnused: '仅看未用 (×0)',
+      caUnusedTag: '×0 未用',
+      caBadgeMcp: 'MCP',
+      caBadgeBuiltin: '内置',
+      caPurgedTitle: '未找到本会话的模型 I/O 记录文件',
+      caPurgedHint: 'ZCode 默认仅保留最近约 3 个会话的 rollout 记录，无法读取发往模型的 tools 定义体积，仅展示已记录的调用次数:',
+      caWasteEmpty: '当前筛选下无未调用工具定义。',
+      caInjSum: '共 {n} 次运行时注入 · 累计 ≈{tok}',
+      caInjSource: '来源: synthetic 标记',
+      caInjGrouped: '同类合并',
+      caInjTimeline: '最近逐条',
+      caInjRepeated: '×{n} 重复',
+      caInjExpandTip: '点击任意行可展开注入原文片段',
+      caInjEmpty: '当前扫描范围内无运行时隐式注入。',
+      caCatSkills: 'Skill 清单',
+      caCatInstructions: '项目指令 (AGENTS/CLAUDE)',
+      caCatDeferred: '延迟工具目录',
+      caCatSubagents: '子代理列表',
+      caCatTodo: 'TodoWrite 提醒',
+      caCatProgress: '进度更新提醒',
+      caCatEnv: '运行环境信息',
+      caCatGit: 'Git 工作区状态',
+      caCatModel: '模型身份声明',
+      caCatDate: '当前日期',
+      caCatOther: '其他运行时注入',
       vialMark80: '80% 警戒线',
       vialBadgeOk: '充裕',
       vialBadgeMid: '适中',
@@ -2888,6 +2973,8 @@ var zpBootMain = function () {
         if (csub && csub.contains(t)) return;
         var cpan = document.getElementById('zprism-compact-card');
         if (cpan && cpan.contains(t)) return;
+        var caEl = document.getElementById('zprism-ctx-audit-card');
+        if (caEl && caEl.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
@@ -3866,7 +3953,7 @@ var zpBootMain = function () {
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
     if (typeof subCardClose === 'function') subCardClose();
-    if (typeof bgqCardClose === 'function') bgqCardClose();
+    if (typeof bgqCardClose === 'function') bgqCardClose(); if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
   }
 
   function vialHostCapFallback() {
@@ -4667,46 +4754,124 @@ var zpBootMain = function () {
     });
   }
   /* ---- 08e-ctx-break: cbar segments, hover line + composition card ------
-   * Upstream-style interplay (reference/obsidian-prism pulse-vial-bridge):
-   * the context bar segments mirror what the water level is made of
-   * (对话消息 / 系统工具 / MCP 工具 — upstream 系统与规则 / 对话消息 /
-   * 工具输出 semantics), hovering a segment swaps the left stage's
-   * telemetry line to `label · ~tokens (pct)` and stirs the water; the
-   * composition card under the bar mirrors the official 上下文来源 dot
-   * list. Segment geometry: chars-ratio × fill pct so widths always sum to
-   * the water level and the 80% mark stays coordinate-true. Cache/fresh/
-   * output token truths stay on the resting telemetry line below. */
+   * P1 upgrade: supports classic 3-bucket fallback (messages / systemTools /
+   * mcpTools) when neither synthetic injections nor rollout schemas are
+   * present, and upgrades seamlessly to 4-bucket + optional hatched `tail`
+   * unrecorded segment when P1 context audit data is available. Hovering a
+   * segment swaps the telemetry line to `label · ~tokens (pct)` and stirs
+   * the water; clicking diagnostic pills opens #zprism-ctx-audit-card (08k). */
 
-  /* last painted cbar segment metrics, kept for the hover line */
-  var vialSegLast = null; // { ok, widths:[m,s,mcp] pct-of-cap, toks:[...], chars:[...] }
-  var vialBreakDotColors = null; // tint-synced dot colors (set by vialSyncSegTint)
-  var vialRenderBreakLastOk = false; // composition card had data on last paint
+  var vialSegLast = null;
+  var vialBreakDotColors = null;
+  var vialRenderBreakLastOk = false;
+  var vialBrkCssDone = false;
 
-  /* Segment widths for the composition bar: chars-ratio × fill pct.
-   * Fallback (no/stale breakdown or empty fill): a single full-width
-   * segment at the fill pct so the bar still reads as a level gauge. */
-  function vialSegWidths(pct, isEmpty, cap) {
-    var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
-    var ok = !!(cb && zpSessionFresh(cb) && cb.total > 0 && !isEmpty && cap > 0);
-    if (!ok) {
-      var w = isEmpty ? 0 : Math.max(0, Math.min(100, pct));
-      return { ok: false, widths: [w, 0, 0], toks: [0, 0, 0], chars: [0, 0, 0] };
+  var BRK_P1_CSS =
+    '#zprism-vial-pop .zp-vc-seg.unrec{background:repeating-linear-gradient(-45deg,' +
+    'color-mix(in srgb,var(--color-foreground,#e5e5e5) 26%,transparent) 0 3px,' +
+    'color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent) 3px 6px)!important}' +
+    '#zprism-vial-pop .zp-vc-brk-dot.unrec{background:repeating-linear-gradient(-45deg,' +
+    'color-mix(in srgb,var(--color-foreground,#e5e5e5) 36%,transparent) 0 2px,' +
+    'color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent) 2px 4px)}' +
+    '#zprism-vial-pop .zp-vc-brk-pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}' +
+    '#zprism-vial-pop .zp-vc-apill{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;' +
+    'gap:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:600;cursor:pointer;' +
+    'font-variant-numeric:tabular-nums;color:var(--color-brand,#2dd4bf);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 11%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 30%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-apill:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 65%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-apill.warn{color:var(--color-warning,#f59e0b);' +
+    'background:color-mix(in srgb,var(--color-warning,#f59e0b) 12%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 36%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-apill.warn:hover{border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 70%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-apill.muted{color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 65%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 6%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 16%,transparent)}';
+
+  function vialEnsureBrkCss() {
+    if (vialBrkCssDone) return;
+    var st = document.getElementById('zprism-vial-style');
+    if (st && st.textContent.indexOf('.zp-vc-apill') < 0) {
+      st.appendChild(document.createTextNode(BRK_P1_CSS));
     }
-    var m = cb.messages / cb.total, s = cb.systemTools / cb.total, mc = cb.mcpTools / cb.total;
-    var fill = Math.max(0, Math.min(100, pct));
-    return {
-      ok: true,
-      widths: [fill * m, fill * s, fill * mc],
-      // char proportions projected into token space by the fill ratio:
-      // honest only as magnitudes, so hover labels say "~"
-      toks: [cap * fill / 100 * m, cap * fill / 100 * s, cap * fill / 100 * mc],
-      chars: [cb.messages, cb.systemTools, cb.mcpTools],
-    };
+    vialBrkCssDone = true;
   }
 
-  /* Segment colors follow the water tint (upstream cs[i] semantics): brand
-   * at rest, warning/destructive past ctxColor() thresholds, three
-   * lightness steps so the composition stays readable on both themes. */
+  function vialBuildBuckets(cb, pct, isEmpty, cap) {
+    var fill = isEmpty ? 0 : Math.max(0, Math.min(100, pct));
+    if (!(cb && zpSessionFresh(cb) && cb.total > 0 && !isEmpty && cap > 0)) {
+      return { ok: false, fill: fill, buckets: [] };
+    }
+    var hasP1 = Boolean(
+      (cb.injections > 0 || cb.sysPromptChars > 0 || cb.toolSchemaChars > 0) &&
+      cb.estTokens && cb.estTokens.total > 0
+    );
+    if (!hasP1) {
+      var list3 = [
+        { kind: 'brkMessages', chars: cb.messages || 0, estTok: cap * fill / 100 * ((cb.messages || 0) / cb.total), share: ((cb.messages || 0) / cb.total) * 100 },
+        { kind: 'brkSystemTools', chars: cb.systemTools || 0, estTok: cap * fill / 100 * ((cb.systemTools || 0) / cb.total), share: ((cb.systemTools || 0) / cb.total) * 100 },
+        { kind: 'brkMcpTools', chars: cb.mcpTools || 0, estTok: cap * fill / 100 * ((cb.mcpTools || 0) / cb.total), share: ((cb.mcpTools || 0) / cb.total) * 100 },
+      ];
+      for (var i3 = 0; i3 < list3.length; i3++) {
+        list3[i3].width = fill * (list3[i3].chars / cb.total);
+        list3[i3].hatched = false;
+      }
+      return { ok: true, fill: fill, isP1: false, buckets: list3 };
+    }
+
+    var et = cb.estTokens;
+    var recTok = et.total;
+    var actTok = (ctxData && ctxData.tokens > 0) ? ctxData.tokens : recTok;
+    var isTailGap = cb.retention === 'tail' &&
+      cb.messageCount != null && cb.recordedMessages != null &&
+      cb.messageCount > cb.recordedMessages && actTok > recTok * 1.15;
+    var unrecTok = isTailGap ? Math.max(0, actTok - recTok) : 0;
+    var denom = recTok + unrecTok;
+    var raw = [];
+    if (unrecTok > 0) {
+      raw.push({ kind: 'brkUnrecorded', chars: 0, estTok: unrecTok, hatched: true });
+    }
+    if (et.sysSchemas > 0) {
+      raw.push({ kind: 'brkSysSchemas', chars: (cb.sysPromptChars || 0) + (cb.toolSchemaChars || 0), estTok: et.sysSchemas, hatched: false });
+    }
+    if (et.injections > 0) {
+      raw.push({ kind: 'brkInjections', chars: cb.injections || 0, estTok: et.injections, hatched: false });
+    }
+    if (et.messages > 0) {
+      raw.push({ kind: 'brkMessages', chars: cb.messages || 0, estTok: et.messages, hatched: false });
+    }
+    if (et.toolIo > 0) {
+      raw.push({ kind: 'brkToolIo', chars: (cb.systemTools || 0) + (cb.mcpTools || 0), estTok: et.toolIo, hatched: false });
+    }
+    if (!raw.length) return { ok: false, fill: fill, buckets: [] };
+    for (var j = 0; j < raw.length; j++) {
+      var frac = denom > 0 ? (raw[j].estTok / denom) : 0;
+      raw[j].width = fill * frac;
+      raw[j].share = frac * 100;
+      raw[j].tok = (cap * fill / 100) * frac;
+    }
+    return { ok: true, fill: fill, isP1: true, buckets: raw };
+  }
+
+  function vialSegWidths(pct, isEmpty, cap) {
+    var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
+    var built = vialBuildBuckets(cb, pct, isEmpty, cap);
+    if (!built.ok) {
+      var w = isEmpty ? 0 : Math.max(0, Math.min(100, pct));
+      return { ok: false, widths: [w, 0, 0], toks: [0, 0, 0], chars: [0, 0, 0], kinds: ['brkMessages', 'brkSystemTools', 'brkMcpTools'], buckets: [] };
+    }
+    var widths = [], toks = [], chars = [], kinds = [];
+    for (var i = 0; i < built.buckets.length; i++) {
+      var b = built.buckets[i];
+      widths.push(b.width);
+      toks.push(b.tok != null ? b.tok : b.estTok);
+      chars.push(b.chars);
+      kinds.push(b.kind);
+    }
+    while (widths.length < 3) { widths.push(0); toks.push(0); chars.push(0); kinds.push('brkMessages'); }
+    return { ok: true, isP1: built.isP1, widths: widths, toks: toks, chars: chars, kinds: kinds, buckets: built.buckets };
+  }
+
   function vialSegTintColors(pct) {
     var base = ctxColor(pct);
     if (!base) {
@@ -4716,25 +4881,55 @@ var zpBootMain = function () {
       } catch (e) { base = 'var(--color-brand,#2dd4bf)'; }
     }
     return [
-      // vivid / pale / deep: adjacent segments stay clearly distinguishable
-      // in both themes (dark: bright teal vs mint vs near-black teal)
       'color-mix(in srgb,' + base + ' 88%,var(--color-background,#0a0a0a))',
       'color-mix(in srgb,' + base + ' 55%,var(--color-foreground,#e5e5e5))',
       'color-mix(in srgb,' + base + ' 34%,var(--color-background,#0a0a0a))',
+      'color-mix(in srgb,var(--color-chart-4,' + base + ') 72%,var(--color-foreground,#e5e5e5))',
+      'color-mix(in srgb,var(--color-chart-2,' + base + ') 76%,var(--color-background,#0a0a0a))',
     ];
+  }
+
+  function vialEnsureExtraSegs(r, count) {
+    if (!r || !r.cbar) return [r.segCache, r.segFresh, r.segOut];
+    var list = [r.segCache, r.segFresh, r.segOut];
+    if (!r._extraSegs) r._extraSegs = [];
+    while (r._extraSegs.length < Math.max(0, count - 3)) {
+      var el = document.createElement('div');
+      el.className = 'zp-vc-seg';
+      r.cbar.insertBefore(el, r.mark80 || null);
+      r._extraSegs.push(el);
+    }
+    for (var i = 0; i < r._extraSegs.length; i++) list.push(r._extraSegs[i]);
+    return list;
   }
 
   function vialSyncSegTint(r, pct) {
     if (!r || !r.segCache) return;
     var cols = vialSegTintColors(pct);
-    r.segCache.style.background = cols[0];
-    r.segFresh.style.background = cols[1];
-    r.segOut.style.background = cols[2];
-    /* keep the composition-card dots in step with the bar */
-    vialBreakDotColors = cols;
+    var segs = r.cbarSegs || [r.segCache, r.segFresh, r.segOut];
+    var bks = (vialSegLast && vialSegLast.buckets) ? vialSegLast.buckets : [];
+    var colIdx = 0;
+    var bucketCols = [];
+    for (var i = 0; i < segs.length; i++) {
+      var el = segs[i];
+      var isHatch = Boolean(bks[i] && bks[i].hatched);
+      if (el) el.classList.toggle('unrec', isHatch);
+      if (isHatch) {
+        if (el) el.style.background = '';
+        bucketCols.push(null);
+      } else {
+        var c = cols[colIdx % cols.length];
+        colIdx++;
+        if (el) el.style.background = c;
+        bucketCols.push(c);
+      }
+    }
+    vialBreakDotColors = bucketCols;
     var dots = r.brk ? r.brk.querySelectorAll('.zp-vc-brk-dot') : null;
-    if (dots && dots.length === 3 && vialRenderBreakLastOk) {
-      for (var i = 0; i < 3; i++) dots[i].style.background = cols[i];
+    if (dots && vialRenderBreakLastOk) {
+      for (var d = 0; d < dots.length; d++) {
+        if (bucketCols[d]) dots[d].style.background = bucketCols[d];
+      }
     }
   }
 
@@ -4744,53 +4939,104 @@ var zpBootMain = function () {
     if (!r) return;
     var i = r._segHoverIdx ? r._segHoverIdx() : -1;
     if (i < 0 || !vialSegLast || !vialSegLast.ok || !(vialSegLast.toks[i] > 0)) {
-      /* restore the resting telemetry line (cache hit + anomaly badge) */
       r.telL.innerHTML = r._telRest || '<span>TTFT — · TPS —</span>';
       if (!zpStale() && typeof vialBigWake === 'function') vialBigWake();
       return;
     }
     var kinds = r._segKinds || ['brkMessages', 'brkSystemTools', 'brkMcpTools'];
-    var label = uiT(kinds[i]);
+    var label = uiT(kinds[i] || 'brkMessages');
     var toks = vialSegLast.toks[i];
     var pct = vialSegLast.widths[i];
     r.telL.innerHTML = '<span>' + wbEsc(label + ' · ~' + vialFmtK1(toks) + ' (' + pct.toFixed(1) + '%)') + '</span>';
-    /* upstream-style: hovering a segment stirs the water */
     if (!zpStale() && typeof vialBigPoke === 'function') vialBigPoke(0.12);
     else if (typeof vialBigWake === 'function') vialBigWake();
   }
 
-  function brkRowHtml(dotCss, label, pct, chars) {
-    return '<div class="zp-vc-brk-row" data-zp-brk-row="1" title="' + wbEsc(label + ' · ' + vialFmtK1(chars) + ' chars') + '">' +
-      '<span class="zp-vc-brk-dot" style="background:' + dotCss + '"></span>' +
+  function brkRowHtml(dotCss, isHatch, label, pct, chars, estTok) {
+    var tip = isHatch
+      ? (label + ' · ~' + vialFmtK1(estTok) + ' tok')
+      : (label + ' · ' + vialFmtK1(chars) + ' chars');
+    var dotHtml = isHatch
+      ? '<span class="zp-vc-brk-dot unrec"></span>'
+      : '<span class="zp-vc-brk-dot" style="background:' + dotCss + '"></span>';
+    return '<div class="zp-vc-brk-row" data-zp-brk-row="1" title="' + wbEsc(tip) + '">' +
+      dotHtml +
       '<span class="zp-vc-brk-lab">' + wbEsc(label) + '</span>' +
       '<span class="zp-vc-brk-val">' + pct.toFixed(1) + '%</span>' +
     '</div>';
   }
 
-  /* transcript composition card: chars-ratio over the newest transcript
-   * parts (data plane ctxBreakData via __zpApi.setContextBreakdown); dots
-   * reuse the segment tint so card and bar read as one surface */
+  function vialAuditPillsHtml(cb) {
+    var pills = [];
+    var ta = cb && cb.toolAudit;
+    if (ta && ta.available && ta.totalTools > 0) {
+      var cls = ta.unusedCount > 0 ? 'zp-vc-apill warn' : 'zp-vc-apill muted';
+      var lab = ta.unusedCount > 0
+        ? uiTF('caWastePill', { unused: ta.unusedCount, total: ta.totalTools, tok: vialFmtK1(ta.unusedEstTokens) })
+        : uiTF('caWasteCleanPill', { total: ta.totalTools });
+      pills.push('<button type="button" class="' + cls + '" id="zp-v-audit-waste" data-zp-audit-tab="waste">' + wbEsc(lab) + '</button>');
+    } else if (ta && ta.usedOnly && ta.usedOnly.length > 0) {
+      pills.push('<button type="button" class="zp-vc-apill muted" id="zp-v-audit-waste" data-zp-audit-tab="waste">' + wbEsc(uiT('caWastePurgedPill')) + '</button>');
+    }
+    var inj = cb && cb.injectionSummary;
+    if (inj && inj.totalCount > 0) {
+      pills.push('<button type="button" class="zp-vc-apill" id="zp-v-audit-inj" data-zp-audit-tab="inject">' +
+        wbEsc(uiTF('caInjPill', { n: inj.totalCount, g: inj.groupCount, tok: vialFmtK1(inj.estTokens) })) + '</button>');
+    }
+    return pills.length ? ('<div class="zp-vc-brk-pills">' + pills.join('') + '</div>') : '';
+  }
+
   function vialRenderBreak(r) {
     if (!r || !r.brk) return;
+    vialEnsureBrkCss();
     var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
-    var cbFreshOk = cb && zpSessionFresh(cb) && cb.total > 0;
-    vialRenderBreakLastOk = !!cbFreshOk;
+    var segs = vialSegLast;
+    var cbFreshOk = Boolean(cb && zpSessionFresh(cb) && cb.total > 0 && segs && segs.ok && segs.buckets && segs.buckets.length);
+    vialRenderBreakLastOk = cbFreshOk;
+
     if (cbFreshOk) {
-      var cbPct = function (v) { return cb.total > 0 ? (v / cb.total) * 100 : 0; };
-      var pMsg = cbPct(cb.messages || 0);
-      var pSys = cbPct(cb.systemTools || 0);
-      var pMcp = cbPct(cb.mcpTools || 0);
+      var buckets = segs.buckets;
+      var segEls = vialEnsureExtraSegs(r, buckets.length);
+      var activeEls = [];
+      var kinds = [];
+      var tipParts = [];
+      for (var i = 0; i < segEls.length; i++) {
+        var el = segEls[i];
+        if (!el) continue;
+        if (i < buckets.length) {
+          el.style.display = '';
+          el.style.width = buckets[i].width.toFixed(2) + '%';
+          activeEls.push(el);
+          kinds.push(buckets[i].kind);
+          tipParts.push(uiT(buckets[i].kind) + ' ' + buckets[i].share.toFixed(1) + '%');
+        } else {
+          el.style.width = '0%';
+          el.style.display = 'none';
+          el.classList.remove('unrec');
+        }
+      }
+      r.cbarSegs = activeEls;
+      r._segKinds = kinds;
+      r.cbar.title = tipParts.join(' · ');
+      var pct = ctxData ? ctxPct(ctxData) : 0;
+      vialSyncSegTint(r, pct);
+
+      var cols = vialBreakDotColors || vialSegTintColors(pct);
+      var rowsHtml = '';
+      var leadBucket = buckets[0];
+      for (var bi = 0; bi < buckets.length; bi++) {
+        var b = buckets[bi];
+        if (!b.hatched && (leadBucket.hatched || b.share > leadBucket.share)) leadBucket = b;
+        rowsHtml += brkRowHtml(cols[bi] || cols[0], b.hatched, uiT(b.kind), b.share, b.chars, b.estTok);
+      }
       var caret = '<span class="zp-vc-brk-caret">▶</span>';
-      var sumLab = uiT('brkTitle') + ' · ' + uiT('brkMessages') + ' ' + pMsg.toFixed(1) + '%';
-      var cols = vialBreakDotColors || vialSegTintColors(0);
+      var sumLab = uiT('brkTitle') + ' · ' + uiT(leadBucket.kind) + ' ' + leadBucket.share.toFixed(1) + '%';
+      var pillsHtml = vialAuditPillsHtml(cb);
       var sumHtml = '<div class="zp-vc-brk-sum" role="button" tabindex="0" data-zp-brk-toggle="1">' +
         caret + '<span>' + wbEsc(sumLab) + '</span></div>' +
-        '<div class="zp-vc-brk-rows">' +
-          brkRowHtml(cols[0], uiT('brkMessages'), pMsg, cb.messages) +
-          brkRowHtml(cols[1], uiT('brkSystemTools'), pSys, cb.systemTools) +
-          brkRowHtml(cols[2], uiT('brkMcpTools'), pMcp, cb.mcpTools) +
-        '</div>';
-      var brkSig = String(cb.total);
+        '<div class="zp-vc-brk-rows">' + rowsHtml + pillsHtml + '</div>';
+
+      var brkSig = String(cb.total) + ':' + buckets.length;
       if (r._brkSig !== brkSig) {
         r._brkSig = brkSig;
         r.brk.classList.remove('open');
@@ -4806,10 +5052,28 @@ var zpBootMain = function () {
           if (!zpStale()) r.brk.classList.toggle('open');
         });
       }
+      var auditBtns = r.brk.querySelectorAll('[data-zp-audit-tab]');
+      for (var ai = 0; ai < auditBtns.length; ai++) {
+        (function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (zpStale()) return;
+            var tab = btn.getAttribute('data-zp-audit-tab') || 'waste';
+            if (typeof ctxAuditCardToggle === 'function') ctxAuditCardToggle(tab);
+          });
+        })(auditBtns[ai]);
+      }
     } else {
       r.brk.innerHTML = '';
       r._brkSig = null;
+      var segElsOff = vialEnsureExtraSegs(r, 3);
+      for (var k = 3; k < segElsOff.length; k++) {
+        if (segElsOff[k]) { segElsOff[k].style.width = '0%'; segElsOff[k].style.display = 'none'; }
+      }
+      r.cbarSegs = [r.segCache, r.segFresh, r.segOut];
+      r._segKinds = ['brkMessages', 'brkSystemTools', 'brkMcpTools'];
     }
+    if (typeof ctxAuditRefreshIfOpen === 'function') ctxAuditRefreshIfOpen();
   }
   /* ---- vial popover quota refresh (manual ↻ + open-time access pull) -----
    * docs/design-quota-manual-refresh.md: the daemon's 5-min poll is the only
@@ -6349,6 +6613,7 @@ var zpBootMain = function () {
   function cmpPanelOpen() {
     /* v0.21.2 stacking: the panel coexists with the confirm card (08j) and
      * the 08d/08g sibling cards — opening it never closes the others */
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpPanelBuild();
     cmpPanelRender(card);
     card.classList.add('open');
@@ -6678,6 +6943,7 @@ var zpBootMain = function () {
   }
 
   function cmpSubmitCardOpen() {
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpSubmitCardEnsure();
     CMP_SUBMIT_STATE.card = card;
     CMP_SUBMIT_STATE.anchor = null;
@@ -6807,6 +7073,378 @@ var zpBootMain = function () {
   }
   function cmpBadgePulseActive() {
     return CMP_SUBMIT_STATE.pulseUntil && Date.now() <= CMP_SUBMIT_STATE.pulseUntil;
+  }
+  /* ---- 08k-ctx-audit-card: stacked tool-waste & synthetic injection card -
+   * Mirrors 08i (#zprism-compact-card) + 08d (#zprism-subagent-card):
+   *   • Anchored onto #zprism-vial-pop via cmpStackPlace (right-aligned inside
+   *     pop span, top = pop.top + 56px, extending past bottom).
+   *   • Two segmented tabs: Tool Schemas (unused count + per-turn token waste)
+   *     and Injections (synthetic:true parts grouped or timeline with snippet
+   *     preview).
+   *   • Pure declarations at top level (document-start safe); zero bare colors;
+   *     outside pointerdown closes (never synthetic Escape). */
+
+  var CTX_AUDIT_STATE = {
+    tab: 'waste',       // 'waste' | 'inject'
+    sort: 'waste',      // 'waste' | 'size' | 'calls'
+    onlyUnused: false,
+    injMode: 'grouped', // 'grouped' | 'timeline'
+    expandedIdx: -1,
+    wired: false
+  };
+
+  var CTX_AUDIT_CSS =
+    '#zprism-ctx-audit-card{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;' +
+    'width:min(476px,calc(100vw - 20px));padding:12px 14px 13px;border-radius:14px;' +
+    'font:11.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
+    'font-variant-numeric:tabular-nums;color:var(--color-foreground,#e5e5e5);' +
+    'background:color-mix(in srgb,var(--color-popover,#161616) 96%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);' +
+    'box-shadow:var(--zp-pop-shadow,0 18px 48px rgba(0,0,0,.48));' +
+    'backdrop-filter:blur(18px) saturate(1.2);-webkit-backdrop-filter:blur(18px) saturate(1.2);' +
+    'user-select:none;-webkit-user-select:none}' +
+    '#zprism-ctx-audit-card.open{display:grid;gap:8px}' +
+    '#zprism-ctx-audit-card .zp-ca-head{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+    '#zprism-ctx-audit-card .zp-ca-hleft{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}' +
+    '#zprism-ctx-audit-card .zp-ca-title{font-size:12px;font-weight:700;white-space:nowrap}' +
+    '#zprism-ctx-audit-card .zp-ca-segs{display:inline-flex;gap:2px;padding:2px;border-radius:9px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 6%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-segs button{all:unset;box-sizing:border-box;padding:2px 9px;border-radius:7px;' +
+    'font-size:11px;cursor:pointer;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-segs button.on{color:var(--color-foreground,#e5e5e5);font-weight:600;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-x{all:unset;box-sizing:border-box;width:22px;height:22px;border-radius:999px;flex:none;' +
+    'cursor:pointer;font-size:11px;text-align:center;line-height:22px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;' +
+    'padding:6px 9px;border-radius:9px;font-size:11px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 5%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-sum b.warn{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-ctx-audit-card .zp-ca-sum b.brand{color:var(--color-brand,#2dd4bf)}' +
+    '#zprism-ctx-audit-card .zp-ca-ctrl{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:10.5px}' +
+    '#zprism-ctx-audit-card .zp-ca-pills{display:inline-flex;gap:4px;flex-wrap:wrap}' +
+    '#zprism-ctx-audit-card .zp-ca-pill{all:unset;box-sizing:border-box;cursor:pointer;padding:2px 8px;border-radius:999px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-pill.on{color:var(--color-brand,#2dd4bf);font-weight:600;' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-chk{display:inline-flex;align-items:center;gap:4px;cursor:pointer;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-chk input{accent-color:var(--color-brand,#2dd4bf);margin:0}' +
+    '#zprism-ctx-audit-card .zp-ca-list{display:grid;gap:5px;align-content:start;max-height:232px;overflow-y:auto;padding-right:2px}' +
+    '#zprism-ctx-audit-card .zp-ca-list::-webkit-scrollbar{width:4px}' +
+    '#zprism-ctx-audit-card .zp-ca-list::-webkit-scrollbar-thumb{border-radius:99px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 18%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-row{padding:6px 8px;border-radius:9px;display:grid;gap:4px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-row.warn{background:color-mix(in srgb,var(--color-warning,#f59e0b) 6%,transparent);' +
+    'border-color:color-mix(in srgb,var(--color-warning,#f59e0b) 24%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-rtop{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
+    '#zprism-ctx-audit-card .zp-ca-rleft{display:flex;align-items:center;gap:6px;min-width:0;flex:1}' +
+    '#zprism-ctx-audit-card .zp-ca-tag{padding:0 5px;border-radius:5px;font-size:10px;font-weight:700;flex:none;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-tag.mcp{color:var(--color-brand,#2dd4bf);' +
+    'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 13%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-tag.warn{color:var(--color-warning,#f59e0b);' +
+    'background:color-mix(in srgb,var(--color-warning,#f59e0b) 14%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-ctx-audit-card .zp-ca-rright{display:flex;align-items:center;gap:6px;flex:none;font-size:11px}' +
+    '#zprism-ctx-audit-card .zp-ca-bar{height:3px;border-radius:99px;overflow:hidden;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 9%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-bfill{height:100%;border-radius:99px;background:var(--color-brand,#2dd4bf)}' +
+    '#zprism-ctx-audit-card .zp-ca-row.warn .zp-ca-bfill{background:var(--color-warning,#f59e0b)}' +
+    '#zprism-ctx-audit-card .zp-ca-injbtn{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;' +
+    'gap:8px;width:100%;cursor:pointer;text-align:left}' +
+    '#zprism-ctx-audit-card .zp-ca-snip{margin:4px 0 0;padding:6px 8px;border-radius:7px;font-size:10.5px;line-height:1.4;' +
+    'font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;' +
+    'max-height:92px;overflow-y:auto;user-select:text;-webkit-user-select:text;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent);' +
+    'background:color-mix(in srgb,var(--color-background,#0a0a0a) 55%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
+    '#zprism-ctx-audit-card .zp-ca-empty{font-size:11px;padding:10px;border-radius:9px;display:grid;gap:6px;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 58%,transparent);' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
+    'border:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '@media (max-width:440px){#zprism-ctx-audit-card{width:calc(100vw - 20px);padding:10px 11px}}';
+
+  function ctxAuditCatLabel(key) {
+    var map = {
+      skills: 'caCatSkills',
+      instructions: 'caCatInstructions',
+      deferred_tools: 'caCatDeferred',
+      subagents: 'caCatSubagents',
+      todowrite_nudge: 'caCatTodo',
+      progress_nudge: 'caCatProgress',
+      environment: 'caCatEnv',
+      git_status: 'caCatGit',
+      model_identity: 'caCatModel',
+      date: 'caCatDate',
+      other: 'caCatOther'
+    };
+    return uiT(map[key] || 'caCatOther');
+  }
+
+  function ctxAuditWireEvents() {
+    if (CTX_AUDIT_STATE.wired) return;
+    CTX_AUDIT_STATE.wired = true;
+    zpAddListener(document, 'pointerdown', function (e) {
+      var card = document.getElementById('zprism-ctx-audit-card');
+      if (!card || !card.classList.contains('open')) return;
+      if (card.contains(e.target)) return;
+      var wBtn = document.getElementById('zp-v-audit-waste');
+      var iBtn = document.getElementById('zp-v-audit-inj');
+      if ((wBtn && wBtn.contains(e.target)) || (iBtn && iBtn.contains(e.target))) return;
+      ctxAuditCardClose();
+    }, true);
+    zpAddListener(window, 'resize', function () {
+      var card = document.getElementById('zprism-ctx-audit-card');
+      if (card && card.classList.contains('open')) ctxAuditCardPlace(card);
+    });
+    zpAddDisposer(function () {
+      CTX_AUDIT_STATE.wired = false;
+      CTX_AUDIT_STATE.expandedIdx = -1;
+    });
+  }
+
+  function ctxAuditCardBuild() {
+    ctxAuditWireEvents();
+    var card = document.getElementById('zprism-ctx-audit-card');
+    if (card) return card;
+    if (!document.getElementById('zprism-ctx-audit-style')) {
+      var st = document.createElement('style');
+      st.id = 'zprism-ctx-audit-style';
+      st.textContent = CTX_AUDIT_CSS;
+      document.documentElement.appendChild(st);
+    }
+    card = document.createElement('div');
+    card.id = 'zprism-ctx-audit-card';
+    document.documentElement.appendChild(card);
+    card.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    return card;
+  }
+
+  function ctxAuditCardPlace(card) {
+    if (!card) return;
+    if (typeof cmpStackPlace === 'function') {
+      cmpStackPlace(card);
+      return;
+    }
+    var pop = document.getElementById('zprism-vial-pop');
+    var pr = (pop && pop.style.display === 'block') ? pop.getBoundingClientRect() : null;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var cw = card.offsetWidth || Math.min(476, vw - 20);
+    var ch = card.offsetHeight || 320;
+    var x = pr ? Math.max(pr.left, Math.min(pr.right - cw, vw - cw - 10)) : (vw - cw - 16);
+    var y = pr ? (pr.top + 56) : (vh - ch - 80);
+    if (y + ch > vh - 10) y = Math.max(8, vh - ch - 10);
+    card.style.left = Math.round(Math.max(8, x)) + 'px';
+    card.style.top = Math.round(Math.max(8, y)) + 'px';
+  }
+
+  function ctxAuditWasteBodyHtml(cb) {
+    var ta = cb && cb.toolAudit;
+    if (!ta || !ta.available) {
+      var used = (ta && Array.isArray(ta.usedOnly)) ? ta.usedOnly : [];
+      var pills = used.map(function (u) {
+        return '<span class="zp-ca-tag' + (u.mcp ? ' mcp' : '') + '">' + wbEsc(u.name) + ' ×' + Number(u.calls || 0) + '</span>';
+      }).join(' ');
+      return '<div class="zp-ca-empty"><strong>' + wbEsc(uiT('caPurgedTitle')) + '</strong>' +
+        '<span>' + wbEsc(uiT('caPurgedHint')) + '</span>' +
+        (pills ? '<div style="display:flex;flex-wrap:wrap;gap:4px">' + pills + '</div>' : '') + '</div>';
+    }
+    var raw = Array.isArray(ta.items) ? ta.items.slice() : [];
+    var items = CTX_AUDIT_STATE.onlyUnused
+      ? raw.filter(function (it) { return Number(it.calls || 0) === 0; })
+      : raw;
+    items.sort(function (a, b) {
+      if (CTX_AUDIT_STATE.sort === 'waste') {
+        var au = a.calls === 0 ? 0 : 1, bu = b.calls === 0 ? 0 : 1;
+        if (au !== bu) return au - bu;
+      } else if (CTX_AUDIT_STATE.sort === 'calls') {
+        if ((b.calls || 0) !== (a.calls || 0)) return (b.calls || 0) - (a.calls || 0);
+      }
+      return (b.estTokens || 0) - (a.estTokens || 0);
+    });
+    var maxTok = 1;
+    for (var m = 0; m < raw.length; m++) {
+      if ((raw[m].estTokens || 0) > maxTok) maxTok = raw[m].estTokens;
+    }
+    var sumHtml = '<div class="zp-ca-sum"><span><b class="' + (ta.unusedCount > 0 ? 'warn' : 'brand') + '">' +
+      wbEsc(uiTF('caWasteSum', { unused: ta.unusedCount, total: ta.totalTools, tok: vialFmtK1(ta.unusedEstTokens) })) +
+      '</b></span><span style="opacity:.68">' + wbEsc(uiTF('caWasteTot', { tok: vialFmtK1(ta.totalEstTokens) })) + '</span></div>';
+
+    var sortBtn = function (k, lab) {
+      return '<button type="button" class="zp-ca-pill' + (CTX_AUDIT_STATE.sort === k ? ' on' : '') + '" data-ca-sort="' + k + '">' + wbEsc(uiT(lab)) + '</button>';
+    };
+    var ctrlHtml = '<div class="zp-ca-ctrl"><span class="zp-ca-pills">' +
+      sortBtn('waste', 'caSortWaste') + sortBtn('size', 'caSortSize') + sortBtn('calls', 'caSortCalls') +
+      '</span><label class="zp-ca-chk"><input type="checkbox" data-ca-unused' + (CTX_AUDIT_STATE.onlyUnused ? ' checked' : '') + '>' +
+      '<span>' + wbEsc(uiT('caOnlyUnused')) + '</span></label></div>';
+
+    if (!items.length) {
+      return sumHtml + ctrlHtml + '<div class="zp-ca-empty">' + wbEsc(uiT('caWasteEmpty')) + '</div>';
+    }
+    var rows = items.map(function (it) {
+      var isUn = Number(it.calls || 0) === 0;
+      var wPct = Math.max(3, Math.round(((it.estTokens || 0) / maxTok) * 100));
+      var cTxt = isUn ? uiT('caUnusedTag') : ('×' + Number(it.calls));
+      return '<div class="zp-ca-row' + (isUn ? ' warn' : '') + '" data-ca-tool="' + wbEsc(it.name) + '">' +
+        '<div class="zp-ca-rtop"><span class="zp-ca-rleft">' +
+          '<span class="zp-ca-tag' + (it.mcp ? ' mcp' : '') + '">' + wbEsc(uiT(it.mcp ? 'caBadgeMcp' : 'caBadgeBuiltin')) + '</span>' +
+          '<span class="zp-ca-name" title="' + wbEsc(it.name) + '">' + wbEsc(it.name) + '</span>' +
+        '</span><span class="zp-ca-rright">' +
+          '<span class="zp-ca-tag' + (isUn ? ' warn' : '') + '">' + wbEsc(cTxt) + '</span>' +
+          '<b>≈' + wbEsc(vialFmtK1(it.estTokens)) + '</b>' +
+        '</span></div>' +
+        '<div class="zp-ca-bar"><div class="zp-ca-bfill" style="width:' + wPct + '%"></div></div></div>';
+    }).join('');
+    return sumHtml + ctrlHtml + '<div class="zp-ca-list">' + rows + '</div>';
+  }
+
+  function ctxAuditInjectBodyHtml(cb) {
+    var inj = cb && cb.injectionSummary;
+    if (!inj || !(inj.totalCount > 0)) {
+      return '<div class="zp-ca-empty">' + wbEsc(uiT('caInjEmpty')) + '</div>';
+    }
+    var sumHtml = '<div class="zp-ca-sum"><span><b class="brand">' +
+      wbEsc(uiTF('caInjSum', { n: inj.totalCount, tok: vialFmtK1(inj.estTokens) })) +
+      '</b></span><span style="opacity:.68">' + wbEsc(uiT('caInjSource')) + '</span></div>';
+
+    var modeBtn = function (k, lab) {
+      return '<button type="button" class="' + (CTX_AUDIT_STATE.injMode === k ? 'on' : '') + '" data-ca-injmode="' + k + '">' + wbEsc(uiT(lab)) + '</button>';
+    };
+    var ctrlHtml = '<div class="zp-ca-ctrl"><span style="opacity:.62">' + wbEsc(uiT('caInjExpandTip')) + '</span>' +
+      '<span class="zp-ca-segs">' + modeBtn('grouped', 'caInjGrouped') + modeBtn('timeline', 'caInjTimeline') + '</span></div>';
+
+    var src = CTX_AUDIT_STATE.injMode === 'timeline'
+      ? (Array.isArray(inj.recent) ? inj.recent : [])
+      : (Array.isArray(inj.groups) ? inj.groups : []);
+
+    var rows = src.map(function (item, idx) {
+      var open = CTX_AUDIT_STATE.expandedIdx === idx;
+      var cnt = Number(item.count || 1);
+      var repHtml = cnt > 1
+        ? '<span class="zp-ca-tag warn">' + wbEsc(uiTF('caInjRepeated', { n: cnt })) + '</span>'
+        : '';
+      var snipHtml = (open && item.preview)
+        ? '<pre class="zp-ca-snip">' + wbEsc(item.preview) + '</pre>'
+        : '';
+      return '<div class="zp-ca-row" data-ca-inj-row="' + idx + '">' +
+        '<button type="button" class="zp-ca-injbtn" data-ca-inj-idx="' + idx + '">' +
+          '<span class="zp-ca-rleft"><span>' + (open ? '▾' : '▸') + '</span>' +
+            '<span class="zp-ca-name">' + wbEsc(ctxAuditCatLabel(item.key)) + '</span>' + repHtml +
+          '</span><span class="zp-ca-rright"><b>≈' + wbEsc(vialFmtK1(item.estTokens)) + '</b></span>' +
+        '</button>' + snipHtml + '</div>';
+    }).join('');
+    return sumHtml + ctrlHtml + '<div class="zp-ca-list">' + rows + '</div>';
+  }
+
+  function ctxAuditCardRender(card) {
+    var cb = (typeof ctxBreakData !== 'undefined') ? ctxBreakData : null;
+    var tabBtn = function (k, lab) {
+      return '<button type="button" class="' + (CTX_AUDIT_STATE.tab === k ? 'on' : '') + '" data-ca-tab="' + k + '">' + wbEsc(uiT(lab)) + '</button>';
+    };
+    var headHtml = '<div class="zp-ca-head"><div class="zp-ca-hleft">' +
+      '<span class="zp-ca-title">' + wbEsc(uiT('caCardTitle')) + '</span>' +
+      '<span class="zp-ca-segs">' + tabBtn('waste', 'caTabWaste') + tabBtn('inject', 'caTabInject') + '</span>' +
+      '</div><button type="button" class="zp-ca-x" data-ca-close title="' + wbEsc(uiT('caCloseTip')) + '">✕</button></div>';
+
+    var bodyHtml = CTX_AUDIT_STATE.tab === 'inject'
+      ? ctxAuditInjectBodyHtml(cb)
+      : ctxAuditWasteBodyHtml(cb);
+    card.innerHTML = headHtml + bodyHtml;
+
+    var closeBtn = card.querySelector('[data-ca-close]');
+    if (closeBtn) closeBtn.addEventListener('click', function (e) { e.stopPropagation(); ctxAuditCardClose(); });
+
+    var tabs = card.querySelectorAll('[data-ca-tab]');
+    for (var ti = 0; ti < tabs.length; ti++) {
+      tabs[ti].addEventListener('click', function (e) {
+        e.stopPropagation();
+        CTX_AUDIT_STATE.tab = this.getAttribute('data-ca-tab') || 'waste';
+        CTX_AUDIT_STATE.expandedIdx = -1;
+        ctxAuditCardRender(card);
+        ctxAuditCardPlace(card);
+      });
+    }
+    var sorts = card.querySelectorAll('[data-ca-sort]');
+    for (var si = 0; si < sorts.length; si++) {
+      sorts[si].addEventListener('click', function (e) {
+        e.stopPropagation();
+        CTX_AUDIT_STATE.sort = this.getAttribute('data-ca-sort') || 'waste';
+        ctxAuditCardRender(card);
+        ctxAuditCardPlace(card);
+      });
+    }
+    var chk = card.querySelector('[data-ca-unused]');
+    if (chk) {
+      chk.addEventListener('change', function (e) {
+        e.stopPropagation();
+        CTX_AUDIT_STATE.onlyUnused = Boolean(this.checked);
+        ctxAuditCardRender(card);
+        ctxAuditCardPlace(card);
+      });
+    }
+    var injModes = card.querySelectorAll('[data-ca-injmode]');
+    for (var mi = 0; mi < injModes.length; mi++) {
+      injModes[mi].addEventListener('click', function (e) {
+        e.stopPropagation();
+        CTX_AUDIT_STATE.injMode = this.getAttribute('data-ca-injmode') || 'grouped';
+        CTX_AUDIT_STATE.expandedIdx = -1;
+        ctxAuditCardRender(card);
+        ctxAuditCardPlace(card);
+      });
+    }
+    var injBtns = card.querySelectorAll('[data-ca-inj-idx]');
+    for (var ii = 0; ii < injBtns.length; ii++) {
+      injBtns[ii].addEventListener('click', function (e) {
+        e.stopPropagation();
+        var idx = parseInt(this.getAttribute('data-ca-inj-idx'), 10);
+        CTX_AUDIT_STATE.expandedIdx = (CTX_AUDIT_STATE.expandedIdx === idx) ? -1 : idx;
+        ctxAuditCardRender(card);
+        ctxAuditCardPlace(card);
+      });
+    }
+  }
+
+  function ctxAuditCardOpen(tab) {
+    if (tab === 'waste' || tab === 'inject') CTX_AUDIT_STATE.tab = tab;
+    if (typeof subCardClose === 'function') subCardClose();
+    if (typeof bgqCardClose === 'function') bgqCardClose();
+    if (typeof cmpPanelClose === 'function') cmpPanelClose();
+    if (typeof cmpSubmitCardClose === 'function') cmpSubmitCardClose();
+    var card = ctxAuditCardBuild();
+    ctxAuditCardRender(card);
+    card.classList.add('open');
+    ctxAuditCardPlace(card);
+  }
+
+  function ctxAuditCardClose() {
+    var card = document.getElementById('zprism-ctx-audit-card');
+    if (card) card.classList.remove('open');
+  }
+
+  function ctxAuditCardToggle(tab) {
+    var card = document.getElementById('zprism-ctx-audit-card');
+    if (card && card.classList.contains('open') && (!tab || CTX_AUDIT_STATE.tab === tab)) {
+      ctxAuditCardClose();
+    } else {
+      ctxAuditCardOpen(tab || CTX_AUDIT_STATE.tab);
+    }
+  }
+
+  function ctxAuditRefreshIfOpen() {
+    var card = document.getElementById('zprism-ctx-audit-card');
+    if (!card || !card.classList.contains('open')) return;
+    ctxAuditCardRender(card);
+    ctxAuditCardPlace(card);
   }
   /* ---- session following (v0.11) ---------------------------------------
    * The host's main pane carries data-session-id (probe-verified 2026-12-02:
@@ -13875,6 +14513,8 @@ var zpBootMain = function () {
       'html[data-zp-view="cover"] #zprism-thought-sub,' +
       'html[data-zp-view="cover"] #zprism-subagent-card,' +
       'html[data-zp-view="cover"] #zprism-bgquota-card,' +
+      'html[data-zp-view="cover"] #zprism-compact-card,' +
+      'html[data-zp-view="cover"] #zprism-ctx-audit-card,' +
       'html[data-zp-view="cover"] #zprism-reset-tip,' +
       'html[data-zp-view="cover"] #zprism-omni-panel,' +
       'html[data-zp-view="cover"] #zprism-omni-menu,' +
@@ -13908,6 +14548,7 @@ var zpBootMain = function () {
       beamFade = 0;
       if (beamEl) beamEl.style.display = 'none';
       vialPopClose();
+      if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
       wbCloseOutline();
       hideResetTip();
     } else if (!covered && was) {

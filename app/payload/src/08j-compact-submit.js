@@ -256,6 +256,7 @@
   }
 
   function cmpSubmitCardOpen() {
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpSubmitCardEnsure();
     CMP_SUBMIT_STATE.card = card;
     CMP_SUBMIT_STATE.anchor = null;

@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -88,7 +88,7 @@ const UNMOUNT_SNIPPET =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
   'try { delete window.__zpCleanup; } catch (e) { window.__zpCleanup = undefined; }' +
   'try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }' +
-  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-compact-style','zprism-compact-card','zprism-compact-submit-style','zprism-compact-submit','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
+  "['zprism-theme-style','zprism-hud-style','zprism-hud','zp-panel','zprism-vial-style','zprism-vial','zprism-vial-pop','zprism-vial-dock','zprism-subagent-style','zprism-subagent-card','zprism-bgquota-style','zprism-bgquota-card','zprism-compact-style','zprism-compact-card','zprism-compact-submit-style','zprism-compact-submit','zprism-ctx-audit-style','zprism-ctx-audit-card','zprism-wb-style','zprism-wb-trigger','zprism-wb-outline','zprism-peak-style','zprism-custom-css','zprism-beam-style','zprism-beam','zprism-rim-style','zprism-rim','zprism-aura-style','zprism-aura','zprism-settings-style','zprism-settings-card','zprism-motion-style','zprism-view-style','zprism-font-style'].forEach(function(id){var el=document.getElementById(id);if(el)el.remove();});" +
   "document.querySelectorAll('#zprism-omni-style,#zprism-thought-style').forEach(function(el){el.remove();});" +
   'try{if(window.CSS&&CSS.highlights){CSS.highlights.delete("zp-omni-url");CSS.highlights.delete("zp-omni-path");}}catch(e){}' +
   'document.querySelectorAll("[data-zprism-owned],[data-zprism-peak]").forEach(function(el){el.remove();});' +
@@ -253,7 +253,7 @@ let auxSweptForPort = null; // port already swept once for stale auxiliary-windo
 const sessionSnapCache = new Map(); // sid ('' = global) -> { stamp, value }
 function sessionSnapshot(sid, watermark = null) {
   const key = sid || '';
-  const stamp = dbStamp();
+  const stamp = `${dbStamp()}:${rolloutStamp(sid || null)}`;
   const hit = sessionSnapCache.get(key);
   if (hit && hit.stamp === stamp) return hit.value;
   const safe = (fn) => { try { return fn(); } catch { return null; } };

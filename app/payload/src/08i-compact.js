@@ -393,6 +393,7 @@
   function cmpPanelOpen() {
     /* v0.21.2 stacking: the panel coexists with the confirm card (08j) and
      * the 08d/08g sibling cards — opening it never closes the others */
+    if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpPanelBuild();
     cmpPanelRender(card);
     card.classList.add('open');

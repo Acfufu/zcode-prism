@@ -932,7 +932,7 @@
     }
     if (resetTipPill && pop && pop.contains(resetTipPill)) hideResetTip();
     if (typeof subCardClose === 'function') subCardClose();
-    if (typeof bgqCardClose === 'function') bgqCardClose();
+    if (typeof bgqCardClose === 'function') bgqCardClose(); if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
   }
 
   function vialHostCapFallback() {
