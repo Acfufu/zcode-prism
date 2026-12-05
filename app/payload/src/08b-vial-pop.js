@@ -83,7 +83,7 @@
     '#zprism-vial-pop .zp-vc-tps{text-align:center;font-size:12px;font-variant-numeric:tabular-nums;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);min-height:17px}' +
     /* right column: header + summary + segmented bar + telemetry + model + quota/trend */
-    '#zprism-vial-pop .zp-vc-r{padding:14px 16px;display:grid;gap:0;min-width:0;align-content:start}' +
+    '#zprism-vial-pop .zp-vc-r{padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:0;min-width:0;align-content:start}' + // minmax(0,1fr) caps the implicit track: the nowrap model row used to blow the column 19px past its content box, clipping right-aligned values at the popover border
     '#zprism-vial-pop .zp-vc-hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
     '#zprism-vial-pop .zp-vc-title{font-weight:800;font-size:14px;letter-spacing:.01em}' +
     '#zprism-vial-pop .zp-vc-tools{display:inline-flex;align-items:center;gap:6px;flex:none}' +

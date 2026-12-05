@@ -224,6 +224,49 @@ try {
   ok(s1.trigText && s1.trigText.includes('BigModel 套餐') && s1.trigText.includes('5h 100%') && s1.trigText.includes('周 85%'),
     'Placement 1 footer trigger renders compact 5h/weekly summary', s1);
 
+  /* ---- 1b. long routed model names must not blow out the right column ----
+   * Regression guard for the nowrap .zp-vc-mval chain: its min-content used
+   * to size the implicit .zp-vc-r grid track past the content box, pushing
+   * every right-aligned value under the popover border (last glyph clipped). */
+  await ev(`(function(){
+    var cur = window.__zprism.getContext();
+    cur.model = 'workbuddy-ai/deepseek-v4.1-flash-extended-variant-2026-12-05';
+    window.__zprism.setContext(cur);
+    document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="cache"]').click();
+  })()`);
+  await sleep(120);
+  const s1b = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var r = pop.querySelector('.zp-vc-r');
+    var popRect = pop.getBoundingClientRect();
+    var contentRight = popRect.right - 1 - 16; // border + right padding
+    var kids = Array.prototype.slice.call(r.children);
+    var maxRight = -Infinity;
+    for (var i = 0; i < kids.length; i++) {
+      if (getComputedStyle(kids[i]).display === 'none') continue;
+      var kr = kids[i].getBoundingClientRect();
+      if (kr.right > maxRight) maxRight = kr.right;
+    }
+    var mname = pop.querySelector('.zp-vc-mname');
+    return {
+      track: getComputedStyle(r).gridTemplateColumns,
+      overContent: +(maxRight - contentRight).toFixed(2),
+      popScrolls: pop.scrollWidth > pop.clientWidth,
+      mnameEllipsized: Boolean(mname && mname.scrollWidth > mname.clientWidth),
+      mnameTitle: mname ? mname.getAttribute('title') : null
+    };
+  })())`));
+  ok(s1b.overContent <= 0.5 && !s1b.popScrolls && s1b.mnameEllipsized &&
+    s1b.mnameTitle === 'workbuddy-ai/deepseek-v4.1-flash-extended-variant-2026-12-05',
+    'long routed model name ellipsizes inside the column instead of blowing it out', s1b);
+  await ev(`(function(){
+    var cur = window.__zprism.getContext();
+    cur.model = 'workbuddy/glm-5.3-flash';
+    window.__zprism.setContext(cur);
+    document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="trend"]').click();
+  })()`);
+  await sleep(80);
+
   /* ---- 2. Provider details tab + footer trigger stays visible across tabs ---- */
   const s2 = JSON.parse(await ev(`JSON.stringify((function(){
     var pop = document.getElementById('zprism-vial-pop');
