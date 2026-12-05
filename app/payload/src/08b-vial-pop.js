@@ -41,7 +41,7 @@
   var VIAL_POP_CSS =
     /* ---- two-column popover shell (vial | bar modes) ---- */
     '#zprism-vial-pop{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;width:476px;max-width:calc(100vw - 16px);' +
-    'border-radius:16px;overflow:hidden;' +
+    'border-radius:16px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;' +
     'font:12px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
     'color:var(--color-foreground,#e5e5e5);' +
     'background:color-mix(in srgb,var(--color-popover,#161616) 94%,transparent);' +
@@ -50,6 +50,8 @@
     'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
     'user-select:none;-webkit-user-select:none}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"]{width:344px}' +
+    '#zprism-vial-pop::-webkit-scrollbar{width:4px}' +
+    '#zprism-vial-pop::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 18%,transparent)}' +
     '#zprism-vial-pop .zp-v-glow{fill-opacity:calc(.24 * var(--zp-ambient,1))}' +
     '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-grid{grid-template-columns:minmax(0,1fr)}' +
@@ -956,26 +958,7 @@
         : (dock && dock.offsetWidth > 0) ? dock
           : comp;
     }
-    var pw = pop.offsetWidth || (vialCardMode() === 'bar' ? 344 : 476);
-    var ph = pop.offsetHeight || 310;
-    var vw = window.innerWidth || 1024;
-    var vh = window.innerHeight || 768;
-    var left, top;
-    if (anchor) {
-      var r = anchor.getBoundingClientRect();
-      var center = anchor.id === 'zp-vd-ring' || anchor.id === 'zprism-vial-dock';
-      left = center ? (r.left + r.width / 2 - pw * 0.5) : (r.right - pw);
-      top = r.top - ph - 14;
-      if (top < 8) top = r.bottom + 14;
-    } else {
-      left = vw - pw - 16;
-      top = vh - ph - 80;
-    }
-    left = Math.round(Math.max(8, Math.min(left, vw - pw - 8)));
-    top = Math.round(Math.max(8, Math.min(top, vh - ph - 8)));
-    pop.style.left = left + 'px';
-    pop.style.top = top + 'px';
-    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
+    vialLayoutPop(pop, anchor);
   }
 
   /* ---- popover data renderer ------------------------------------------- */

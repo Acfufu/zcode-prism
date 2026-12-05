@@ -2620,12 +2620,14 @@ var zpBootMain = function () {
   var vialObsComp = null;
   var vialObsParent = null;
   var vialObsHud = null;
+  var vialObsPop = null;
 
   function vialSyncResizeTargets() {
     if (!vialRo) return;
     var comp = document.querySelector('[data-testid="v4-composer"]');
     var parent = comp ? comp.parentElement : null;
     var hud = document.getElementById('zprism-hud');
+    var pop = document.getElementById('zprism-vial-pop');
     if (vialObsComp !== comp) {
       if (vialObsComp) { try { vialRo.unobserve(vialObsComp); } catch (e) {} }
       if (comp) { try { vialRo.observe(comp); } catch (e) {} }
@@ -2641,10 +2643,19 @@ var zpBootMain = function () {
       if (hud) { try { vialRo.observe(hud); } catch (e) {} }
       vialObsHud = hud;
     }
+    if (vialObsPop !== pop) {
+      if (vialObsPop) { try { vialRo.unobserve(vialObsPop); } catch (e) {} }
+      if (pop) { try { vialRo.observe(pop); } catch (e) {} }
+      vialObsPop = pop;
+    }
   }
 
   function vialSchedulePlace() {
-    if (zpStale() || (!ctxData && !speedData) || vialPlaceRaf) return;
+    if (zpStale() || vialPlaceRaf) return;
+    if (!ctxData && !speedData) {
+      var pop = document.getElementById('zprism-vial-pop');
+      if (!pop || pop.style.display !== 'block') return;
+    }
     vialPlaceRaf = requestAnimationFrame(function () {
       vialPlaceRaf = 0;
       if (zpStale()) return;
@@ -2997,10 +3008,92 @@ var zpBootMain = function () {
         vialObsComp = null;
         vialObsParent = null;
         vialObsHud = null;
+        vialObsPop = null;
         vialRo = null;
       });
     }
+    vialSyncResizeTargets();
     return pop;
+  }
+
+  function vialSyncStackedCards() {
+    var cc = document.getElementById('zprism-compact-card');
+    if (cc && cc.classList.contains('open') && typeof cmpPanelPlace === 'function') cmpPanelPlace();
+    var cs = document.getElementById('zprism-compact-submit');
+    if (cs && cs.classList.contains('open') && typeof cmpStackPlace === 'function') cmpStackPlace(cs);
+    var ca = document.getElementById('zprism-ctx-audit-card');
+    if (ca && ca.classList.contains('open') && typeof ctxAuditCardPlace === 'function') ctxAuditCardPlace(ca);
+    var sc = document.getElementById('zprism-subagent-card');
+    if (sc && sc.classList.contains('open') && typeof subCardPlace === 'function') {
+      var st = document.getElementById('zp-v-subtrigger');
+      if (st) subCardPlace(st);
+    }
+    var bq = document.getElementById('zprism-bgquota-card');
+    if (bq && bq.classList.contains('open') && typeof bgqCardPlace === 'function') {
+      var bt = document.getElementById('zp-bgq-trigger');
+      if (bt) bgqCardPlace(bt);
+    }
+    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
+  }
+
+  /* Anchor popover above its trigger (falling back below only when below fits
+   * or holds more space) and cap max-height to the chosen side's clearance so
+   * expanding sections grow upward instead of sliding over the pill or off-screen. */
+  function vialLayoutPop(pop, anchor) {
+    if (!pop || pop.style.display !== 'block') return;
+    var prevScroll = pop.scrollTop || 0;
+    pop.style.maxHeight = '';
+    var pw = pop.offsetWidth || (vialCardMode() === 'bar' ? 344 : 476);
+    var ph = pop.offsetHeight || 310;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var gap = 14, pad = 8;
+    var left, top, capped = false;
+    if (anchor) {
+      var r = anchor.getBoundingClientRect();
+      var center = anchor.id === 'zp-vd-ring' || anchor.id === 'zprism-vial-dock';
+      left = center ? (r.left + r.width / 2 - pw * 0.5) : (r.right - pw);
+      var availAbove = Math.floor(r.top - gap - pad);
+      var availBelow = Math.floor(vh - r.bottom - gap - pad);
+      if (ph <= availAbove) {
+        top = r.top - ph - gap;
+      } else if (ph <= availBelow) {
+        top = r.bottom + gap;
+      } else if (availAbove >= availBelow && availAbove >= 160) {
+        pop.style.maxHeight = availAbove + 'px';
+        capped = true;
+        ph = pop.offsetHeight || availAbove;
+        top = r.top - ph - gap;
+      } else if (availBelow > availAbove && availBelow >= 160) {
+        pop.style.maxHeight = availBelow + 'px';
+        capped = true;
+        ph = pop.offsetHeight || availBelow;
+        top = r.bottom + gap;
+      } else {
+        var capH = Math.max(120, vh - pad * 2);
+        if (ph > capH) {
+          pop.style.maxHeight = capH + 'px';
+          capped = true;
+          ph = pop.offsetHeight || capH;
+        }
+        top = Math.max(pad, Math.min(r.top - ph - gap, vh - ph - pad));
+      }
+    } else {
+      var capNoAnchor = Math.max(160, vh - pad * 2);
+      if (ph > capNoAnchor) {
+        pop.style.maxHeight = capNoAnchor + 'px';
+        capped = true;
+        ph = pop.offsetHeight || capNoAnchor;
+      }
+      left = vw - pw - 16;
+      top = vh - ph - 80;
+    }
+    pop.scrollTop = capped ? prevScroll : 0;
+    left = Math.round(Math.max(pad, Math.min(left, vw - pw - pad)));
+    top = Math.round(Math.max(pad, Math.min(top, vh - ph - pad)));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    vialSyncStackedCards();
   }
 
   function renderVial() {
@@ -3070,7 +3163,7 @@ var zpBootMain = function () {
   var VIAL_POP_CSS =
     /* ---- two-column popover shell (vial | bar modes) ---- */
     '#zprism-vial-pop{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;width:476px;max-width:calc(100vw - 16px);' +
-    'border-radius:16px;overflow:hidden;' +
+    'border-radius:16px;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;' +
     'font:12px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;' +
     'color:var(--color-foreground,#e5e5e5);' +
     'background:color-mix(in srgb,var(--color-popover,#161616) 94%,transparent);' +
@@ -3079,6 +3172,8 @@ var zpBootMain = function () {
     'backdrop-filter:blur(20px) saturate(1.25);-webkit-backdrop-filter:blur(20px) saturate(1.25);' +
     'user-select:none;-webkit-user-select:none}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"]{width:344px}' +
+    '#zprism-vial-pop::-webkit-scrollbar{width:4px}' +
+    '#zprism-vial-pop::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 18%,transparent)}' +
     '#zprism-vial-pop .zp-v-glow{fill-opacity:calc(.24 * var(--zp-ambient,1))}' +
     '#zprism-vial-pop .zp-vc-grid{display:grid;grid-template-columns:132px minmax(0,1fr)}' +
     '#zprism-vial-pop[data-zp-vial-mode="bar"] .zp-vc-grid{grid-template-columns:minmax(0,1fr)}' +
@@ -3985,26 +4080,7 @@ var zpBootMain = function () {
         : (dock && dock.offsetWidth > 0) ? dock
           : comp;
     }
-    var pw = pop.offsetWidth || (vialCardMode() === 'bar' ? 344 : 476);
-    var ph = pop.offsetHeight || 310;
-    var vw = window.innerWidth || 1024;
-    var vh = window.innerHeight || 768;
-    var left, top;
-    if (anchor) {
-      var r = anchor.getBoundingClientRect();
-      var center = anchor.id === 'zp-vd-ring' || anchor.id === 'zprism-vial-dock';
-      left = center ? (r.left + r.width / 2 - pw * 0.5) : (r.right - pw);
-      top = r.top - ph - 14;
-      if (top < 8) top = r.bottom + 14;
-    } else {
-      left = vw - pw - 16;
-      top = vh - ph - 80;
-    }
-    left = Math.round(Math.max(8, Math.min(left, vw - pw - 8)));
-    top = Math.round(Math.max(8, Math.min(top, vh - ph - 8)));
-    pop.style.left = left + 'px';
-    pop.style.top = top + 'px';
-    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
+    vialLayoutPop(pop, anchor);
   }
 
   /* ---- popover data renderer ------------------------------------------- */
@@ -5054,7 +5130,7 @@ var zpBootMain = function () {
         caret + '<span>' + wbEsc(sumLab) + '</span></div>' +
         '<div class="zp-vc-brk-rows">' + rowsHtml + pillsHtml + '</div>';
 
-      var brkSig = String(cb.total) + ':' + buckets.length;
+      var brkSig = String(cb.sessionId || '') + ':' + String(cb.total) + ':' + buckets.length;
       if (r._brkSig !== brkSig) {
         r._brkSig = brkSig;
         r.brk.classList.remove('open');
@@ -5065,9 +5141,18 @@ var zpBootMain = function () {
       var toggle = r.brk.querySelector('[data-zp-brk-toggle]');
       if (toggle && !toggle._zpBrkWired) {
         toggle._zpBrkWired = true;
-        toggle.addEventListener('click', function (e) {
+        var flipBrk = function (e) {
           e.stopPropagation();
-          if (!zpStale()) r.brk.classList.toggle('open');
+          if (zpStale()) return;
+          r.brk.classList.toggle('open');
+          if (typeof placeVialPop === 'function') placeVialPop();
+        };
+        toggle.addEventListener('click', flipBrk);
+        toggle.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            flipBrk(e);
+          }
         });
       }
       var auditBtns = r.brk.querySelectorAll('[data-zp-audit-tab]');
@@ -5091,6 +5176,7 @@ var zpBootMain = function () {
       }
     } else {
       r.brk.innerHTML = '';
+      r.brk.classList.remove('open');
       r._brkSig = null;
       var segElsOff = vialEnsureExtraSegs(r, 3);
       for (var k = 3; k < segElsOff.length; k++) {

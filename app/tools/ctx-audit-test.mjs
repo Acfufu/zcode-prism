@@ -224,7 +224,8 @@ try {
   }))()`);
   ok(c3.segs === 3 && c3.rows === 3 && c3.pills === 0, 'classic 3-bucket fallback stays unchanged without injections/rollout', c3);
 
-  // 2. P1 full mode: 4 buckets + 2 diagnostic pills + stacked card open
+  // 2. P1 full mode: 4 buckets + 2 diagnostic pills + upward anchor & memory check
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await ev(`window.__zprism.setData(${JSON.stringify(makeAuditPayload({ mode: 'p1-full' }))})`);
   const p1Full = await evObj(`(() => ({
     segs: [...document.querySelectorAll('#zprism-vial-pop .zp-vc-seg')].filter(el => el.style.display !== 'none' && parseFloat(el.style.width) > 0).length,
@@ -236,8 +237,69 @@ try {
   ok(p1Full.segs === 4 && p1Full.rows === 4 && p1Full.unrec === 0, 'P1 full mode upgrades cbar to 4 buckets', p1Full);
   ok(p1Full.wasteTxt.includes('2/4') && p1Full.injTxt.includes('5'), 'diagnostic pills display unused count & injection total', p1Full);
 
-  // Expand breakdown card & click waste pill
+  const boxSnap = `(() => {
+    const pop = document.getElementById('zprism-vial-pop');
+    const ring = document.getElementById('zp-vd-ring');
+    const pr = pop.getBoundingClientRect();
+    const rr = ring.getBoundingClientRect();
+    const brk = pop.querySelector('.zp-vc-brk');
+    return {
+      open: pop.style.display === 'block',
+      brkOpen: Boolean(brk && brk.classList.contains('open')),
+      top: Math.round(pr.top),
+      bottom: Math.round(pr.bottom),
+      height: Math.round(pr.height),
+      ringTop: Math.round(rr.top),
+      gap: Math.round(rr.top - pr.bottom),
+      maxHeight: pop.style.maxHeight || '',
+      scrollH: pop.scrollHeight,
+      clientH: pop.clientHeight,
+    };
+  })()`;
+
+  const posCollapsed = await evObj(boxSnap);
+  ok(posCollapsed.open && !posCollapsed.brkOpen && Math.abs(posCollapsed.gap - 14) <= 2,
+    'collapsed vial-pop sits 14px above #zp-vd-ring', posCollapsed);
+
+  // Expand breakdown: must grow UPWARD while keeping bottom anchored 14px above #zp-vd-ring
   await ev(`document.querySelector('#zprism-vial-pop [data-zp-brk-toggle]')?.click()`);
+  const posExpanded = await evObj(boxSnap);
+  ok(posExpanded.brkOpen && posExpanded.height > posCollapsed.height + 60 &&
+    posExpanded.top < posCollapsed.top - 60 && Math.abs(posExpanded.gap - 14) <= 2,
+    'expanding breakdown grows upward and keeps bottom pinned 14px above #zp-vd-ring',
+    { posCollapsed, posExpanded });
+
+  // Close & reopen while expanded (memory preserved) -> still anchored 14px above #zp-vd-ring;
+  // then collapse -> must drop back to collapsed position with zero floating gap
+  await ev(`document.getElementById('zp-vd-ring')?.click()`);
+  await waitFor(() => ev(`document.getElementById('zprism-vial-pop')?.style.display === 'none'`), 3_000, 40);
+  await ev(`document.getElementById('zp-vd-ring')?.click()`);
+  await waitFor(() => ev(`document.getElementById('zprism-vial-pop')?.style.display === 'block'`), 3_000, 40);
+  const posReopened = await evObj(boxSnap);
+  ok(posReopened.brkOpen && Math.abs(posReopened.gap - 14) <= 2 && Math.abs(posReopened.top - posExpanded.top) <= 2,
+    'reopening remembers expanded breakdown without shifting off #zp-vd-ring', posReopened);
+
+  await ev(`document.querySelector('#zprism-vial-pop [data-zp-brk-toggle]')?.click()`);
+  const posReCollapsed = await evObj(boxSnap);
+  ok(!posReCollapsed.brkOpen && Math.abs(posReCollapsed.gap - 14) <= 2 && Math.abs(posReCollapsed.top - posCollapsed.top) <= 2,
+    'collapsing after reopen returns cleanly above #zp-vd-ring with zero floating gap',
+    { posCollapsed, posReCollapsed });
+
+  // Tight viewport (height 520px): expanded card must cap maxHeight, stay >= 8px from top,
+  // stay above #zp-vd-ring, and restore cleanly when collapsed back
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 520, deviceScaleFactor: 1, mobile: false });
+  await ev(`window.dispatchEvent(new Event('resize'))`);
+  await waitFor(() => ev(`window.innerHeight === 520 && document.getElementById('zp-vd-ring').getBoundingClientRect().top < 500`), 3_000, 40);
+  await ev(`document.querySelector('#zprism-vial-pop [data-zp-brk-toggle]')?.click()`);
+  const posTightExp = await evObj(boxSnap);
+  ok(posTightExp.brkOpen && posTightExp.top >= 8 && posTightExp.gap >= 12 &&
+    posTightExp.maxHeight !== '' && posTightExp.scrollH >= posTightExp.clientH,
+    'tight viewport caps maxHeight, stays >=8px from top and above #zp-vd-ring when expanded', posTightExp);
+
+  // Restore comfortable viewport for remaining stacked-card tests, with breakdown expanded
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await ev(`window.dispatchEvent(new Event('resize'))`);
+  await waitFor(() => ev(`window.innerHeight === 900 && document.getElementById('zp-vd-ring').getBoundingClientRect().top > 700 && !document.getElementById('zprism-vial-pop').style.maxHeight`), 3_000, 40);
   await ev(`document.getElementById('zp-v-audit-waste').click()`);
   const cardOpen = await evObj(`(() => {
     const card = document.getElementById('zprism-ctx-audit-card');

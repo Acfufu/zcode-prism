@@ -22,12 +22,14 @@
   var vialObsComp = null;
   var vialObsParent = null;
   var vialObsHud = null;
+  var vialObsPop = null;
 
   function vialSyncResizeTargets() {
     if (!vialRo) return;
     var comp = document.querySelector('[data-testid="v4-composer"]');
     var parent = comp ? comp.parentElement : null;
     var hud = document.getElementById('zprism-hud');
+    var pop = document.getElementById('zprism-vial-pop');
     if (vialObsComp !== comp) {
       if (vialObsComp) { try { vialRo.unobserve(vialObsComp); } catch (e) {} }
       if (comp) { try { vialRo.observe(comp); } catch (e) {} }
@@ -43,10 +45,19 @@
       if (hud) { try { vialRo.observe(hud); } catch (e) {} }
       vialObsHud = hud;
     }
+    if (vialObsPop !== pop) {
+      if (vialObsPop) { try { vialRo.unobserve(vialObsPop); } catch (e) {} }
+      if (pop) { try { vialRo.observe(pop); } catch (e) {} }
+      vialObsPop = pop;
+    }
   }
 
   function vialSchedulePlace() {
-    if (zpStale() || (!ctxData && !speedData) || vialPlaceRaf) return;
+    if (zpStale() || vialPlaceRaf) return;
+    if (!ctxData && !speedData) {
+      var pop = document.getElementById('zprism-vial-pop');
+      if (!pop || pop.style.display !== 'block') return;
+    }
     vialPlaceRaf = requestAnimationFrame(function () {
       vialPlaceRaf = 0;
       if (zpStale()) return;
@@ -399,10 +410,92 @@
         vialObsComp = null;
         vialObsParent = null;
         vialObsHud = null;
+        vialObsPop = null;
         vialRo = null;
       });
     }
+    vialSyncResizeTargets();
     return pop;
+  }
+
+  function vialSyncStackedCards() {
+    var cc = document.getElementById('zprism-compact-card');
+    if (cc && cc.classList.contains('open') && typeof cmpPanelPlace === 'function') cmpPanelPlace();
+    var cs = document.getElementById('zprism-compact-submit');
+    if (cs && cs.classList.contains('open') && typeof cmpStackPlace === 'function') cmpStackPlace(cs);
+    var ca = document.getElementById('zprism-ctx-audit-card');
+    if (ca && ca.classList.contains('open') && typeof ctxAuditCardPlace === 'function') ctxAuditCardPlace(ca);
+    var sc = document.getElementById('zprism-subagent-card');
+    if (sc && sc.classList.contains('open') && typeof subCardPlace === 'function') {
+      var st = document.getElementById('zp-v-subtrigger');
+      if (st) subCardPlace(st);
+    }
+    var bq = document.getElementById('zprism-bgquota-card');
+    if (bq && bq.classList.contains('open') && typeof bgqCardPlace === 'function') {
+      var bt = document.getElementById('zp-bgq-trigger');
+      if (bt) bgqCardPlace(bt);
+    }
+    if (typeof zpPlaceFloatPanel === 'function') zpPlaceFloatPanel();
+  }
+
+  /* Anchor popover above its trigger (falling back below only when below fits
+   * or holds more space) and cap max-height to the chosen side's clearance so
+   * expanding sections grow upward instead of sliding over the pill or off-screen. */
+  function vialLayoutPop(pop, anchor) {
+    if (!pop || pop.style.display !== 'block') return;
+    var prevScroll = pop.scrollTop || 0;
+    pop.style.maxHeight = '';
+    var pw = pop.offsetWidth || (vialCardMode() === 'bar' ? 344 : 476);
+    var ph = pop.offsetHeight || 310;
+    var vw = window.innerWidth || 1024;
+    var vh = window.innerHeight || 768;
+    var gap = 14, pad = 8;
+    var left, top, capped = false;
+    if (anchor) {
+      var r = anchor.getBoundingClientRect();
+      var center = anchor.id === 'zp-vd-ring' || anchor.id === 'zprism-vial-dock';
+      left = center ? (r.left + r.width / 2 - pw * 0.5) : (r.right - pw);
+      var availAbove = Math.floor(r.top - gap - pad);
+      var availBelow = Math.floor(vh - r.bottom - gap - pad);
+      if (ph <= availAbove) {
+        top = r.top - ph - gap;
+      } else if (ph <= availBelow) {
+        top = r.bottom + gap;
+      } else if (availAbove >= availBelow && availAbove >= 160) {
+        pop.style.maxHeight = availAbove + 'px';
+        capped = true;
+        ph = pop.offsetHeight || availAbove;
+        top = r.top - ph - gap;
+      } else if (availBelow > availAbove && availBelow >= 160) {
+        pop.style.maxHeight = availBelow + 'px';
+        capped = true;
+        ph = pop.offsetHeight || availBelow;
+        top = r.bottom + gap;
+      } else {
+        var capH = Math.max(120, vh - pad * 2);
+        if (ph > capH) {
+          pop.style.maxHeight = capH + 'px';
+          capped = true;
+          ph = pop.offsetHeight || capH;
+        }
+        top = Math.max(pad, Math.min(r.top - ph - gap, vh - ph - pad));
+      }
+    } else {
+      var capNoAnchor = Math.max(160, vh - pad * 2);
+      if (ph > capNoAnchor) {
+        pop.style.maxHeight = capNoAnchor + 'px';
+        capped = true;
+        ph = pop.offsetHeight || capNoAnchor;
+      }
+      left = vw - pw - 16;
+      top = vh - ph - 80;
+    }
+    pop.scrollTop = capped ? prevScroll : 0;
+    left = Math.round(Math.max(pad, Math.min(left, vw - pw - pad)));
+    top = Math.round(Math.max(pad, Math.min(top, vh - ph - pad)));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    vialSyncStackedCards();
   }
 
   function renderVial() {

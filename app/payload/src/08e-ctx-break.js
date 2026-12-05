@@ -291,7 +291,7 @@
         caret + '<span>' + wbEsc(sumLab) + '</span></div>' +
         '<div class="zp-vc-brk-rows">' + rowsHtml + pillsHtml + '</div>';
 
-      var brkSig = String(cb.total) + ':' + buckets.length;
+      var brkSig = String(cb.sessionId || '') + ':' + String(cb.total) + ':' + buckets.length;
       if (r._brkSig !== brkSig) {
         r._brkSig = brkSig;
         r.brk.classList.remove('open');
@@ -302,9 +302,18 @@
       var toggle = r.brk.querySelector('[data-zp-brk-toggle]');
       if (toggle && !toggle._zpBrkWired) {
         toggle._zpBrkWired = true;
-        toggle.addEventListener('click', function (e) {
+        var flipBrk = function (e) {
           e.stopPropagation();
-          if (!zpStale()) r.brk.classList.toggle('open');
+          if (zpStale()) return;
+          r.brk.classList.toggle('open');
+          if (typeof placeVialPop === 'function') placeVialPop();
+        };
+        toggle.addEventListener('click', flipBrk);
+        toggle.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            flipBrk(e);
+          }
         });
       }
       var auditBtns = r.brk.querySelectorAll('[data-zp-audit-tab]');
@@ -328,6 +337,7 @@
       }
     } else {
       r.brk.innerHTML = '';
+      r.brk.classList.remove('open');
       r._brkSig = null;
       var segElsOff = vialEnsureExtraSegs(r, 3);
       for (var k = 3; k < segElsOff.length; k++) {
