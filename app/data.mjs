@@ -28,6 +28,10 @@ import {
   getContextItemDetail,
   resetContextLedgerCacheForTest,
 } from './context-ledger.mjs';
+import {
+  getContextEvents,
+  resetContextEventsCacheForTest,
+} from './context-events.mjs';
 
 export { rolloutStamp };
 
@@ -120,6 +124,7 @@ export function resetDataPlaneForTest() {
   _cmpCache = { at: 0, sid: null, value: null };
   resetContextAuditCacheForTest();
   resetContextLedgerCacheForTest();
+  resetContextEventsCacheForTest();
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _stats.usageCacheHits = 0;
@@ -2440,5 +2445,13 @@ export function fetchContextLedgerItem(sessionId, opts = {}) {
     return getContextItemDetail(sessionId, optionalUsageDb(), opts);
   } catch {
     return { ok: true, sessionId, available: false, reason: 'error' };
+  }
+}
+
+export function fetchContextEvents(sessionId, opts = {}) {
+  try {
+    return getContextEvents(sessionId, optionalUsageDb(), opts);
+  } catch {
+    return { ok: true, sessionId, available: false, reason: 'error', events: [] };
   }
 }

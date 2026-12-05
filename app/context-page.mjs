@@ -591,19 +591,23 @@ function renderBrowser() {
     fb.style.display = 'none';
   }
 
-  // Compaction summarized drawer (Phase 3 ready)
+  // Compaction summarized drawer & out-of-window fallback preview (Phase 3)
   var cd = $('cmp-drawer');
   if (state.cmpDrawerOpen && state.cmpDrawerData) {
     cd.style.display = 'grid';
     $('cmp-drawer-title').textContent = state.cmpDrawerData.title || '✂ 压缩摘要明细';
     var clist = state.cmpDrawerData.items || [];
-    $('cmp-drawer-list').innerHTML = clist.length
-      ? clist.map(function (m) {
-          return '<div class="cmprow"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>' +
-            esc(m.role) + '</strong> · <span class="muted">' + esc(m.summary) + '</span></span>' +
-            '<span class="muted" style="flex:none">' + esc(m.meta || '') + '</span></div>';
-        }).join('')
-      : '<div class="muted" style="font-size:12px">' + esc(state.cmpDrawerData.note || '当前分支无可用摘要明细') + '</div>';
+    if (clist.length) {
+      $('cmp-drawer-list').innerHTML = clist.map(function (m) {
+        return '<div class="cmprow"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>' +
+          esc(m.role) + '</strong> · <span class="muted">' + esc(m.summary) + '</span></span>' +
+          '<span class="muted" style="flex:none">' + esc(m.meta || '') + '</span></div>';
+      }).join('');
+    } else if (state.cmpDrawerData.fallbackText) {
+      $('cmp-drawer-list').innerHTML = '<pre class="prebox" style="max-height:220px">' + esc(state.cmpDrawerData.fallbackText) + '</pre>';
+    } else {
+      $('cmp-drawer-list').innerHTML = '<div class="muted" style="font-size:12px">' + esc(state.cmpDrawerData.note || '当前分支无可用摘要明细') + '</div>';
+    }
   } else {
     cd.style.display = 'none';
   }
@@ -859,14 +863,18 @@ function selectStep(stepId) {
   state.stepId = stepId;
   state.expandedId = null;
   state.newerCount = 0;
+  if (state.autoBaseline) {
+    state.baselineId = 'prevStep';
+    state.autoBaseline = false;
+  }
   state.followLatest = Boolean(state.summary && stepId === state.summary.latestStepId);
   loadStepDetail();
 }
 
 function loadStepDetail() {
   var sid = state.stepId || (state.summary && state.summary.latestStepId) || '';
-  if (!sid) { renderTopBar(); renderOverview(); renderTrend(); renderBrowser(); return; }
-  apiGet('/api/ctx/step', {
+  if (!sid) { renderTopBar(); renderOverview(); renderTrend(); renderBrowser(); return Promise.resolve(null); }
+  return apiGet('/api/ctx/step', {
     stepId: sid,
     baselineId: state.baselineId,
     mode: state.mode,
@@ -880,8 +888,92 @@ function loadStepDetail() {
       renderTrend();
       renderBrowser();
     }
-  }).catch(function () {});
+    return r;
+  }).catch(function () { return null; });
 }
+
+window.__ctxHandleEvent = function (ev) {
+  if (!ev) return;
+  var steps = (state.summary && Array.isArray(state.summary.steps)) ? state.summary.steps : [];
+  var hasStep = Boolean(ev.stepId && steps.some(function (s) { return s.id === ev.stepId; }));
+
+  if (ev.kind !== 'compact' && state.autoBaseline) {
+    state.baselineId = 'prevStep';
+    state.autoBaseline = false;
+  }
+
+  if (ev.kind === 'injection') {
+    state.cmpDrawerOpen = false;
+    state.mode = 'all';
+    state.openCats.user = true;
+    if (hasStep) {
+      state.eventFocus = { label: ev.title, filterMcpOnly: false };
+      state.stepId = ev.stepId;
+      state.expandedId = null;
+      state.followLatest = Boolean(state.summary && ev.stepId === state.summary.latestStepId);
+      loadStepDetail().then(function () {
+        if (ev.itemId) openItem(ev.itemId);
+      });
+    } else {
+      state.eventFocus = { label: ev.title + ' · 已离开当前 rollout 窗口', filterMcpOnly: false };
+      state.cmpDrawerOpen = true;
+      state.cmpDrawerData = {
+        title: '↳ ' + ev.title + ' (SQLite 原始片段)',
+        items: [],
+        fallbackText: ev.fallbackText || ev.sub || '(无正文预览)'
+      };
+      renderBrowser();
+    }
+    return;
+  }
+
+  if (ev.kind === 'compact') {
+    state.eventFocus = { label: ev.title, filterMcpOnly: false };
+    state.cmpDrawerOpen = true;
+    state.cmpDrawerData = {
+      title: '✂ ' + ev.title,
+      items: Array.isArray(ev.summarizedItems) ? ev.summarizedItems : [],
+      note: ev.sub || '当前分支无可用摘要明细'
+    };
+    if (hasStep) {
+      state.stepId = ev.stepId;
+      state.expandedId = null;
+      state.followLatest = false;
+      if (ev.baselineId) {
+        state.baselineId = ev.baselineId;
+        state.autoBaseline = true;
+        state.mode = 'changes';
+      }
+      loadStepDetail();
+    } else {
+      renderBrowser();
+    }
+    return;
+  }
+
+  if (ev.kind === 'mcp') {
+    state.cmpDrawerOpen = false;
+    state.openCats.schemas = true;
+    state.mode = 'all';
+    state.eventFocus = { label: ev.title + ' · 仅显示 MCP 工具', filterMcpOnly: true };
+    if (hasStep) {
+      state.stepId = ev.stepId;
+      state.followLatest = Boolean(state.summary && ev.stepId === state.summary.latestStepId);
+    }
+    state.expandedId = null;
+    loadStepDetail();
+    return;
+  }
+
+  state.cmpDrawerOpen = false;
+  state.eventFocus = { label: ev.title, filterMcpOnly: false };
+  if (hasStep) {
+    state.stepId = ev.stepId;
+    state.followLatest = Boolean(state.summary && ev.stepId === state.summary.latestStepId);
+  }
+  state.expandedId = null;
+  loadStepDetail();
+};
 
 function renderEventsCard() {
   var host = $('events-card');
@@ -891,7 +983,7 @@ function renderEventsCard() {
   $('events-scope').textContent = state.events.scopeLabel || '整个会话';
   $('events-list').innerHTML = evs.length
     ? evs.map(function (ev, idx) {
-        return '<button type="button" class="evcard" data-ev-idx="' + idx + '">' +
+        return '<button type="button" class="evcard' + (state.selectedEventIdx === idx ? ' on' : '') + '" data-ev-idx="' + idx + '">' +
           '<div class="chead"><span class="pill ' + esc(ev.tone || '') + '">' + esc(ev.badge) + '</span>' +
           '<span class="muted">' + esc(ev.stepHint || '') + '</span></div>' +
           '<strong style="font-size:12px">' + esc(ev.title) + '</strong>' +
@@ -900,7 +992,10 @@ function renderEventsCard() {
     : '<div class="muted" style="font-size:12px">本会话暂无上下文事件</div>';
   $('events-list').querySelectorAll('[data-ev-idx]').forEach(function (b) {
     b.addEventListener('click', function () {
-      var ev = evs[Number(b.getAttribute('data-ev-idx'))];
+      var idx = Number(b.getAttribute('data-ev-idx'));
+      state.selectedEventIdx = idx;
+      renderEventsCard();
+      var ev = evs[idx];
       if (ev && typeof window.__ctxHandleEvent === 'function') window.__ctxHandleEvent(ev);
     });
   });
@@ -965,7 +1060,7 @@ $('tr-del').addEventListener('click', function () { state.trendMode = 'delta'; r
 $('tr-adp').addEventListener('click', function () { state.adaptive = !state.adaptive; renderTrend(); });
 $('br-all').addEventListener('click', function () { state.mode = 'all'; loadStepDetail(); });
 $('br-chg').addEventListener('click', function () { state.mode = 'changes'; loadStepDetail(); });
-$('base-select').addEventListener('change', function () { state.baselineId = this.value; loadStepDetail(); });
+$('base-select').addEventListener('change', function () { state.baselineId = this.value; state.autoBaseline = false; loadStepDetail(); });
 $('br-search').addEventListener('input', function () {
   state.filter = this.value;
   if (state.eventFocus) state.eventFocus = null;
@@ -976,7 +1071,7 @@ $('br-clear').addEventListener('click', function () {
   $('br-search').value = '';
   loadStepDetail();
 });
-$('focus-close').addEventListener('click', function () { state.eventFocus = null; loadStepDetail(); });
+$('focus-close').addEventListener('click', function () { state.eventFocus = null; state.selectedEventIdx = -1; renderEventsCard(); loadStepDetail(); });
 $('cmp-drawer-close').addEventListener('click', function () { state.cmpDrawerOpen = false; renderBrowser(); });
 
 window.addEventListener('keydown', function (e) {

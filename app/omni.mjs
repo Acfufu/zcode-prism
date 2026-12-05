@@ -641,6 +641,9 @@ export class OmniGateway {
       if (route === '/api/ctx/item') {
         return await this._ctxApi(req, res, url, 'item');
       }
+      if (route === '/api/ctx/events') {
+        return await this._ctxApi(req, res, url, 'events');
+      }
       return this._json(res, 404, { ok: false, error: 'No such route' });
     } catch (err) {
       const code = err && err.statusCode ? err.statusCode : 500;

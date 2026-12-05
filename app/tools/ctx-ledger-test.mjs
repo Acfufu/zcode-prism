@@ -18,9 +18,14 @@ import {
   resetContextLedgerCacheForTest,
 } from '../context-ledger.mjs';
 import {
+  getContextEvents,
+  resetContextEventsCacheForTest,
+} from '../context-events.mjs';
+import {
   fetchContextLedgerSummary,
   fetchContextLedgerStep,
   fetchContextLedgerItem,
+  fetchContextEvents,
   resetDataPlaneForTest,
 } from '../data.mjs';
 import { OmniGateway } from '../omni.mjs';
@@ -52,12 +57,15 @@ async function waitFor(fn, timeoutMs = 10_000, stepMs = 80) {
 
 const tmpRoot = mkdtempSync(join(tmpdir(), 'zprism-ctxledger-'));
 const rolloutDir = join(tmpRoot, 'rollout');
+const logDir = join(tmpRoot, 'log');
 const dbFile = join(tmpRoot, 'db.sqlite');
 mkdirSync(rolloutDir, { recursive: true });
+mkdirSync(logDir, { recursive: true });
 
 const SID_FULL = 'sess_ledgerfull-1111-2222-3333-444444444444';
 const SID_TAIL = 'sess_ledgertail-1111-2222-3333-444444444444';
 const SID_DELTA = 'sess_ledgerdelta-1111-2222-3333-444444444444';
+const SID_REVERT = 'sess_ledgerrev-1111-2222-3333-444444444444';
 
 function buildFixtureDb(path) {
   const db = new DatabaseSync(path);
@@ -65,9 +73,16 @@ function buildFixtureDb(path) {
     CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, revert TEXT);
     CREATE TABLE tool_usage (id TEXT PRIMARY KEY, session_id TEXT, tool_name TEXT);
     CREATE TABLE model_usage (id TEXT PRIMARY KEY, session_id TEXT, query_source TEXT, model_id TEXT, status TEXT, started_at INTEGER, completed_at INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_input_tokens INTEGER, reasoning_tokens INTEGER);
+    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, sequence INTEGER, time_created INTEGER, data TEXT);
+    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
   `);
   db.prepare('INSERT INTO session (id, directory, revert) VALUES (?, ?, ?)').run(SID_FULL, tmpRoot, null);
   db.prepare('INSERT INTO session (id, directory, revert) VALUES (?, ?, ?)').run(SID_TAIL, tmpRoot, JSON.stringify({ messageID: 'm-rev' }));
+  db.prepare('INSERT INTO session (id, directory, revert) VALUES (?, ?, ?)').run(
+    SID_REVERT,
+    tmpRoot,
+    JSON.stringify({ keptMessageIDs: ['rm_keep1', 'rm_keep2'], targetMessageID: 'rm_keep2' }),
+  );
   // Read: 3 calls; mcp__alpha__search: 2 calls; Bash: 0 calls; mcp__beta__unused: 0 calls
   const tools = [
     ['t1', SID_FULL, 'Read'],
@@ -78,7 +93,50 @@ function buildFixtureDb(path) {
   ];
   const insTool = db.prepare('INSERT INTO tool_usage (id, session_id, tool_name) VALUES (?, ?, ?)');
   for (const row of tools) insTool.run(...row);
+
+  // Messages + parts for SID_FULL (injection, compaction pair, model_change)
+  const insMsg = db.prepare('INSERT INTO message (id, session_id, sequence, time_created, data) VALUES (?, ?, ?, ?, ?)');
+  const insPart = db.prepare('INSERT INTO part (id, message_id, session_id, time_created, data) VALUES (?, ?, ?, ?, ?)');
+  insMsg.run('fm_1', SID_FULL, 0, 1000, JSON.stringify({ role: 'user', time: { created: 1000 } }));
+  insPart.run('fp_1', 'fm_1', SID_FULL, 1000, JSON.stringify({ type: 'text', synthetic: true, text: 'The following skills are available:\n- skill-a' }));
+  insPart.run('fp_2', 'fm_1', SID_FULL, 1001, JSON.stringify({ type: 'text', text: 'Inspect the config loader please' }));
+  insMsg.run('fm_2', SID_FULL, 1, 2000, JSON.stringify({ role: 'assistant', time: { created: 2000 } }));
+  insPart.run('fp_3', 'fm_2', SID_FULL, 2000, JSON.stringify({ type: 'reasoning', text: 'Checking config' }));
+  insPart.run('fp_4', 'fm_2', SID_FULL, 2001, JSON.stringify({ type: 'tool', tool: 'Read' }));
+  insMsg.run('fm_3', SID_FULL, 2, 3000, JSON.stringify({ role: 'user', time: { created: 3000 } }));
+  insPart.run('fp_5', 'fm_3', SID_FULL, 2500, JSON.stringify({
+    type: 'compaction', trigger: 'manual', boundaryId: 'cmp_b1',
+    tail_start_id: 'fm_3', time: { start: 2500 }, preCompactTokenCount: 2450, truePostCompactTokenCount: 1100,
+  }));
+  insPart.run('fp_6', 'fm_3', SID_FULL, 2550, JSON.stringify({
+    type: 'compaction',
+    compactBoundary: { boundaryId: 'cmp_b1', summarizedMessageCount: 2, summarySource: 'model', preCompactTokenCount: 2450, truePostCompactTokenCount: 1100 },
+  }));
+  insPart.run('fp_7', 'fm_3', SID_FULL, 3900, JSON.stringify({
+    type: 'timeline', timelineType: 'model_change', time: { start: 3900 },
+    fromModel: { modelID: 'zhipu/glm-5.3' }, toModel: { modelID: 'anthropic/claude-sonnet-4', variant: 'high' },
+  }));
+  // Out-of-window synthetic injection (far earlier text not in rollout S4)
+  insPart.run('fp_old_inj', 'fm_1', SID_FULL, 500, JSON.stringify({
+    type: 'text', synthetic: true, text: '# Environment\nPlatform: darwin\nCWD: /tmp/old-purged-step',
+  }));
+
+  // SID_REVERT messages: active rm_keep1/rm_keep2 vs dropped orphan rm_orphan
+  insMsg.run('rm_keep1', SID_REVERT, 0, 100, JSON.stringify({ role: 'user' }));
+  insPart.run('rp_1', 'rm_keep1', SID_REVERT, 100, JSON.stringify({ type: 'text', text: 'Kept turn before branch' }));
+  insMsg.run('rm_orphan', SID_REVERT, 1, 150, JSON.stringify({ role: 'assistant' }));
+  insPart.run('rp_2', 'rm_orphan', SID_REVERT, 150, JSON.stringify({ type: 'text', text: 'Orphaned rolled-back reply MUST BE EXCLUDED' }));
+  insMsg.run('rm_keep2', SID_REVERT, 2, 200, JSON.stringify({ role: 'user' }));
+  insPart.run('rp_3', 'rm_keep2', SID_REVERT, 200, JSON.stringify({ type: 'compaction', boundaryId: 'rev_cmp1', trigger: 'auto', time: { start: 250 }, preCompactTokenCount: 8000, postCompactTokenCount: 2000 }));
   return db;
+}
+
+function writeLogFixtures() {
+  writeFileSync(join(logDir, 'zcode-2026-12-06.jsonl'), [
+    JSON.stringify({ timestamp: new Date(3800).toISOString(), event: 'mcp.tools.snapshot_applied', sessionId: SID_FULL, context: { registeredToolCount: 159, serverCount: 13, turnNumber: 1 } }),
+    JSON.stringify({ timestamp: new Date(4100).toISOString(), event: 'rewind.conversation.completed', sessionId: SID_FULL, context: { keptMessageCount: 2, branchGeneration: 1, targetMessageId: 'fm_2' } }),
+    JSON.stringify({ timestamp: new Date(9000).toISOString(), event: 'mcp.tools.snapshot_applied', sessionId: SID_TAIL, context: { registeredToolCount: 42, serverCount: 3 } }),
+  ].join('\n') + '\n', 'utf8');
 }
 
 function makeTools(ver = 1) {
@@ -104,6 +162,7 @@ const profile = mkdtempSync(join(tmpdir(), 'zprism-ctxledger-chrome-'));
 
 try {
   db = buildFixtureDb(dbFile);
+  writeLogFixtures();
 
   const sysArr = [
     { text: 'You are ZCode assistant. '.repeat(20) },
@@ -285,15 +344,38 @@ try {
       rec: detDelta.step.recordedMessages, partial: detDelta.step.partial, canDiff: detDelta.canDiff,
     });
 
-  console.log('\n2. data.mjs exports & OmniGateway HTTP endpoints:');
+  console.log('\n2. data.mjs exports, context-events (Phase 3) & OmniGateway HTTP endpoints:');
   process.env.ZPRISM_ROLLOUT_DIR = rolloutDir;
+  process.env.ZPRISM_LOG_DIR = logDir;
   process.env.ZPRISM_USAGE_DB = dbFile;
   resetDataPlaneForTest();
 
   const dpSum = fetchContextLedgerSummary(SID_FULL);
   const dpStep = fetchContextLedgerStep(SID_FULL, { stepId: 'S2' });
   const dpItem = fetchContextLedgerItem(SID_FULL, { stepId: 'S2', itemId: bashSchema.id });
-  ok(dpSum.available && dpStep.available && dpItem.ok, 'data.mjs non-throwing wrappers delegate cleanly');
+  const dpEv = fetchContextEvents(SID_FULL);
+  ok(dpSum.available && dpStep.available && dpItem.ok && dpEv.available, 'data.mjs non-throwing wrappers delegate ledger & events cleanly');
+
+  const revEv = getContextEvents(SID_REVERT, db, { rolloutDir, logDir });
+  const revCmp = revEv.events.find((e) => e.kind === 'compact');
+  const revTexts = (revCmp?.summarizedItems || []).map((x) => x.summary).join(' | ');
+  ok(Boolean(revCmp) && revTexts.includes('Kept turn before branch') && !revTexts.includes('Orphaned rolled-back'),
+    'revert keptMessageIDs excludes rolled-back orphaned branch messages from compaction summary', { revTexts });
+
+  const cmpFull = dpEv.events.find((e) => e.kind === 'compact');
+  const injSkill = dpEv.events.find((e) => e.kind === 'injection' && e.title.includes('Skill'));
+  const injOld = dpEv.events.find((e) => e.kind === 'injection' && e.title.includes('运行环境'));
+  const mcpEv = dpEv.events.find((e) => e.kind === 'mcp');
+  const modEv = dpEv.events.find((e) => e.kind === 'model');
+  const rewEv = dpEv.events.find((e) => e.kind === 'rewind');
+  ok(Boolean(cmpFull && cmpFull.stepId === 'S3' && cmpFull.baselineId === 'S2' && cmpFull.summarizedItems?.length === 2),
+    'compaction event maps stepId=S3 baselineId=S2 and pairs active summarizedItems', cmpFull);
+  ok(Boolean(injSkill && injSkill.stepId === 'S1' && injSkill.itemId),
+    'in-window synthetic injection matches step S1 and itemId', { stepId: injSkill?.stepId, itemId: injSkill?.itemId });
+  ok(Boolean(injOld && !injOld.itemId && injOld.fallbackText && injOld.fallbackText.includes('old-purged-step')),
+    'unmatched synthetic injection provides SQLite fallbackText preview', { itemId: injOld?.itemId, hasFb: Boolean(injOld?.fallbackText) });
+  ok(Boolean(mcpEv && mcpEv.title.includes('159') && modEv && rewEv),
+    'log MCP registration, model_change, and conversation rewind events reconstructed', { mcp: mcpEv?.title, mod: modEv?.title, rew: rewEv?.title });
 
   const gwDisabled = new OmniGateway();
   await gwDisabled.start();
@@ -309,6 +391,7 @@ try {
       if (action === 'summary') return fetchContextLedgerSummary(sid, opts);
       if (action === 'step') return fetchContextLedgerStep(sid, opts);
       if (action === 'item') return fetchContextLedgerItem(sid, opts);
+      if (action === 'events') return fetchContextEvents(sid, opts);
       return null;
     },
   });
@@ -328,6 +411,9 @@ try {
   const rApiSum = await fetch(`${gw.baseUrl}/api/ctx/summary?sessionId=${SID_FULL}`, { headers: { 'x-zprism-token': gw.token } });
   const jApiSum = await rApiSum.json();
   ok(rApiSum.status === 200 && jApiSum.latestStepId === 'S4', 'GET /api/ctx/summary returns JSON with latestStepId=S4');
+  const rApiEv = await fetch(`${gw.baseUrl}/api/ctx/events?sessionId=${SID_FULL}`, { headers: { 'x-zprism-token': gw.token } });
+  const jApiEv = await rApiEv.json();
+  ok(rApiEv.status === 200 && jApiEv.available && jApiEv.events.length >= 6, 'GET /api/ctx/events returns session events', jApiEv?.events?.length);
 
   console.log('\n3. Headless Chrome UI verification (Inspector page + ZCode vial triggers):');
   const chromePath = findChrome();
@@ -367,19 +453,43 @@ try {
     const ev = async (expr) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.result?.value;
     const evObj = async (expr) => JSON.parse(await ev(`JSON.stringify(${expr})`) || 'null');
 
-    // Wait for Inspector initial poll + step load
-    const loaded = await waitFor(() => ev(`Boolean(document.querySelector('#ov-card .big') && document.querySelectorAll('#trend-svg [data-trend-step]').length === 4)`), 8_000, 80);
-    ok(loaded, 'Context Inspector renders overview metrics and all 4 SVG trend steps');
+    // Wait for Inspector initial poll + step load + Phase 3 events
+    const loaded = await waitFor(() => ev(`Boolean(document.querySelector('#ov-card .big') && document.querySelectorAll('#trend-svg [data-trend-step]').length === 4 && document.querySelectorAll('#events-list [data-ev-idx]').length >= 5)`), 8_000, 80);
+    ok(loaded, 'Context Inspector renders overview metrics, 4 SVG trend steps, and Phase 3 event timeline');
 
     const initUi = await evObj(`({
       big: document.querySelector('#ov-card .big')?.textContent || '',
       follow: document.getElementById('follow-pill')?.textContent || '',
-      eventsHidden: getComputedStyle(document.getElementById('events-card')).display === 'none',
+      eventsOpen: getComputedStyle(document.getElementById('events-card')).display === 'grid',
+      evCount: document.querySelectorAll('#events-list [data-ev-idx]').length,
       compactionCut: document.querySelectorAll('#trend-svg text').length > 0 && document.getElementById('trend-svg').innerHTML.includes('✂'),
       cats: document.querySelectorAll('#br-cats .catbox').length,
     })`);
-    ok(initUi.big === '7.2k' && initUi.follow.includes('跟随') && initUi.eventsHidden && initUi.compactionCut && initUi.cats === 5,
-      'Inspector shows 7.2k S4 latest step, hides #events-card without Phase 3 events, renders ✂ compaction marker & 5 categories', initUi);
+    ok(initUi.big === '7.2k' && initUi.follow.includes('跟随') && initUi.eventsOpen && initUi.evCount >= 5 && initUi.compactionCut && initUi.cats === 5,
+      'Inspector shows 7.2k S4 latest step, #events-card timeline, ✂ compaction marker & 5 categories', initUi);
+
+    // Click compact event -> opens #cmp-drawer with active summarized items & switches S2->S3 changes mode
+    await ev(`[...document.querySelectorAll('#events-list [data-ev-idx]')].find(b => b.textContent.includes('手动 /compact')).click()`);
+    const cmpOpen = await waitFor(() => ev(`document.getElementById('cmp-drawer')?.style.display === 'grid' && document.querySelectorAll('#cmp-drawer-list .cmprow').length === 2`), 5_000, 60);
+    const cmpStripTxt = await ev(`document.getElementById('chg-strip')?.textContent || ''`);
+    ok(cmpOpen && cmpStripTxt.includes('S2') && cmpStripTxt.includes('S3'),
+      'clicking compact event opens #cmp-drawer with 2 summarized items & sets S2->S3 diff', { cmpOpen, cmpStripTxt });
+
+    // Click MCP event -> opens #focus-banner and filters schemas category strictly to MCP tools
+    await ev(`[...document.querySelectorAll('#events-list [data-ev-idx]')].find(b => b.textContent.includes('159 个工具')).click()`);
+    const mcpFocused = await waitFor(() => ev(`document.getElementById('focus-banner')?.style.display === 'flex' && [...document.querySelectorAll('#br-cats [data-item-id]')].length === 2`), 5_000, 60);
+    const mcpNames = await evObj(`[...document.querySelectorAll('#br-cats [data-item-id]')].map(b => b.textContent)`);
+    ok(mcpFocused && mcpNames.every((t) => t.includes('mcp__')),
+      'clicking MCP event enables #focus-banner and restricts schemas strictly to mcp__* tools', { mcpFocused, mcpNames });
+    await ev(`document.getElementById('focus-close').click()`);
+    await waitFor(() => ev(`document.getElementById('focus-banner')?.style.display === 'none'`), 3_000, 50);
+
+    // Click Skill injection event -> jumps to S1 and opens #item-body-pre showing skill injection text
+    await ev(`[...document.querySelectorAll('#events-list [data-ev-idx]')].find(b => b.textContent.includes('Skill 清单注入')).click()`);
+    const injJumped = await waitFor(() => ev(`(document.getElementById('item-body-pre')?.textContent || '').includes('The following skills are available')`), 5_000, 60);
+    ok(injJumped, 'clicking in-window injection event jumps to S1 and expands item body');
+    await ev(`document.getElementById('btn-jump-latest').click()`);
+    await waitFor(() => ev(`document.getElementById('ov-card')?.textContent?.includes('7.2k')`), 5_000, 60);
 
     // Stay on S4 (which changed Bash schema vs S3), switch to Changes mode & inspect Bash Diff sub-view
     await ev(`document.getElementById('br-chg').click()`);
@@ -388,8 +498,9 @@ try {
     ok(Boolean(bashItemId), 'S4 changes view lists updated Bash schema item');
     if (bashItemId) {
       await ev(`document.querySelector('#br-cats [data-item-id="${bashItemId}"]').click()`);
-      await waitFor(() => ev(`Boolean(document.querySelector('[data-subv="diff"]'))`), 5_000, 60);
-      await ev(`document.querySelector('[data-subv="diff"]').click()`);
+      const hasDiffTab = await waitFor(() => ev(`Boolean(document.querySelector('[data-subv="diff"]'))`), 5_000, 60);
+      ok(hasDiffTab, 'Diff sub-view tab rendered for S4 Bash schema');
+      await ev(`document.querySelector('[data-subv="diff"]')?.click()`);
       const diffTxt = await ev(`document.getElementById('item-body-pre')?.textContent || ''`);
       ok(diffTxt.includes('+ ') && diffTxt.includes('- '), 'Diff sub-view displays inline prefix/suffix diff', diffTxt.slice(0, 80));
     }
@@ -477,6 +588,7 @@ try {
 } finally {
   resetDataPlaneForTest();
   resetContextLedgerCacheForTest();
+  resetContextEventsCacheForTest();
   try { db?.close(); } catch {}
   try { await gw?.stop(); } catch {}
   try { cdp?.close(); } catch {}

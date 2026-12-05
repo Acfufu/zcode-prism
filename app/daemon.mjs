@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -289,6 +289,7 @@ function contextInspectorProvider(action, sessionId, opts) {
   if (action === 'summary') return fetchContextLedgerSummary(sessionId, opts);
   if (action === 'step') return fetchContextLedgerStep(sessionId, opts);
   if (action === 'item') return fetchContextLedgerItem(sessionId, opts);
+  if (action === 'events') return fetchContextEvents(sessionId, opts);
   return null;
 }
 
