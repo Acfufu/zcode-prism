@@ -83,10 +83,15 @@
       if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
       wbCloseOutline();
       hideResetTip();
+      if (typeof pdOnCoverView === 'function') pdOnCoverView(); // discard an interrupted burst (19f)
     } else if (!covered && was) {
       beamSync(true);
       rimSync(true);
       vialDockSync(); // re-anchor the pill into the composer toolbar
+      /* 19f: this cover→chat edge is the only valid start for an armed render
+       * checkup (the cover view parks the rAF feeds, so measuring it is moot);
+       * a no-op boolean test when nothing is armed */
+      if (typeof pdOnChatView === 'function') pdOnChatView();
     }
   }
 

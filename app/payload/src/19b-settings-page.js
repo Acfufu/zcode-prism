@@ -357,7 +357,9 @@
       out += '<section class="zp-sc-group" data-group="' + g + '">' +
         '<div class="zp-sc-group-t">' + wbEsc(uiT(SP_GROUPS[g])) + '</div>';
       if (g === 'config') {
-        out += spCfgHtml() + spAboutHtml();
+        out += spCfgHtml();
+        if (typeof pdHtml === 'function') out += pdHtml(); // on-demand render checkup (19f)
+        out += spAboutHtml();
       } else {
         for (var i = 0; i < SP_ROWS.length; i++) {
           if (SP_ROWS[i].tab === g) out += spRowHtml(SP_ROWS[i]);
@@ -652,6 +654,7 @@
     spSyncLightWarn(card);
     if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
     spSyncThoughtDiag(card);
+    if (typeof pdSync === 'function') pdSync(card); // perf checkup badge (19f)
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
@@ -737,6 +740,7 @@
       else if (da === 'reprobe' && !diag.disabled) { spDiagProbed = true; spRunThoughtProbe(); }
       return;
     }
+    if (typeof pdOnClick === 'function' && pdOnClick(t)) return; // perf checkup (19f)
     var link = t.closest('.zp-sc-link');
     if (link) spOpenLink(link.getAttribute('data-link'));
   }
@@ -872,6 +876,9 @@
     if (card) card.remove();
     spDiagOpen = false;
     spDiagProbed = false;
+    /* 19f's fold/arm/run state is deliberately NOT reset here: the arm has to
+     * survive this unmount, because leaving Settings (which unmounts the card)
+     * is exactly the edge that starts the burst. */
   }
 
   /* tick body: mount when the host shows Settings → Appearance, sync when

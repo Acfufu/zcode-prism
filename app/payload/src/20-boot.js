@@ -37,6 +37,7 @@
     auraBuild(); // persistent static composer under-glow (C-case alpha budget)
     settingsCardBuild(); // native settings page card (upstream-aligned)
     fontsBuild(); // font override axes: restore #zprism-font-style (19e)
+    perfDiagBuild(); // on-demand render checkup: folded, 0 rAF / 0 observer (19f)
     applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
     applyMotionAxes(); // P2 motion/intensity axes: root attrs + --zp-ambient scale
     viewGateBuild(); // hide every overlay while a full-page host route covers the chat

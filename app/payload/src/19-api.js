@@ -459,6 +459,44 @@
       },
       setFont: function (axis, m, v) {
         return typeof zpFontApiSet === 'function' ? zpFontApiSet(axis, m, v) : 'missing';
+      },
+      /* perf: on-demand render checkup (19f). state() = fold/arm/run/verdict
+       * summary; arm() flips the arm flag for the next cover→chat edge;
+       * run(force) starts the 10s burst now (force skips the flip, which is
+       * what app/tools/perf-diag-test.mjs uses); stop() closes a burst early;
+       * reset() drops the arm flag and the result (the fold state stays where the
+       * user left it; nothing is ever persisted) */
+      perf: {
+        state: function () {
+          return typeof pdDiagnostics === 'function' ? pdDiagnostics() : { unavailable: true };
+        },
+        arm: function () {
+          return typeof pdArm === 'function' ? pdArm() : 'missing';
+        },
+        open: function (v) {
+          if (typeof pdApiSetOpen !== 'function') return 'missing';
+          return v == null ? pdToggleOpen() : pdApiSetOpen(v);
+        },
+        run: function (force) {
+          return typeof pdApiRun === 'function' ? pdApiRun(force) : { unavailable: true };
+        },
+        /* pure accessors so the verdict thresholds and the sourceURL
+         * attribution class stay single-sourced (suite + probes reuse them) */
+        verdict: function (p95, gt100) {
+          return typeof pdApiVerdict === 'function' ? pdApiVerdict(p95, gt100) : 'missing';
+        },
+        classify: function (sourceURL) {
+          return typeof pdClassSrc === 'function' ? pdClassSrc(sourceURL) : 'missing';
+        },
+        stop: function () {
+          return typeof pdApiStop === 'function' ? pdApiStop() : { unavailable: true };
+        },
+        reset: function () {
+          return typeof pdApiReset === 'function' ? pdApiReset() : { unavailable: true };
+        },
+        summary: function () {
+          return typeof pdSummaryText === 'function' ? pdSummaryText() : '';
+        },
       }
     }
   };

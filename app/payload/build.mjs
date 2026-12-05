@@ -72,6 +72,7 @@ export const MODULES = [
   '19c-settings-schema.js', // settings center schema: tabs/rows/presets/export-import whitelist
   '19d-view-gate.js', // host view gate: hide overlays on full-page settings/automations routes
   '19e-fonts.js', // font override axes (--font-sans/--font-mono, sanitize + #zprism-font-style)
+  '19f-perf-diag.js', // on-demand render-perf checkup sub-card (arm → cover→chat 10s burst → self-park)
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 
