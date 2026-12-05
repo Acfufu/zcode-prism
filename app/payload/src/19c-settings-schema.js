@@ -130,6 +130,10 @@
     { id: 'zp-sc-quotaref', tab: 'modules', kind: 'switch', lab: 'quotaRefreshLab', dsc: 'quotaRefreshTitle',
       get: function () { return spCfgGet('quotaRefresh') === 'on'; },
       apply: function (v) { spCfgApply('quotaRefresh', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-genfresh', tab: 'modules', kind: 'seg', lab: 'genFreshLab', dsc: 'genFreshTitle',
+      opts: function () { return [{ v: '30', t: '30s' }, { v: '90', t: '90s' }, { v: '180', t: '180s' }]; },
+      get: function () { return String(spCfgGet('genFreshSeconds')); },
+      apply: function (v) { spCfgApply('genFreshSeconds', Number(v)); } },
     { id: 'zp-sc-sandbox', tab: 'modules', kind: 'switch', lab: 'sandboxLab', dsc: 'sandboxTitle',
       get: function () { return spCfgGet('mcpIframe') === 'on'; },
       apply: function (v) { spCfgApply('mcpIframe', v ? 'on' : 'off'); } },
@@ -269,6 +273,17 @@
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
     { key: 'quotaRefresh', def: 'on', row: 'zp-sc-quotaref', dsc: 'quotaRefreshTitle',
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'genFreshSeconds', def: 90, row: 'zp-sc-genfresh', dsc: 'genFreshTitle',
+      norm: function (v) {
+        var isNum = typeof v === 'number' ? isFinite(v)
+          : (typeof v === 'string' && v.replace(/^\s+|\s+$/g, '') !== '' && isFinite(Number(v)));
+        if (!isNum) return 90;
+        var n = Number(v), steps = [30, 90, 180], best = 30;
+        for (var i = 0; i < steps.length; i++) {
+          if (Math.abs(n - steps[i]) <= Math.abs(n - best)) best = steps[i]; // ties snap up
+        }
+        return best;
+      } },
     { key: 'thoughtModel', def: null, row: 'zp-sc-tmodel', dsc: 'tmTitle',
       norm: function (v) {
         if (v == null || v === '') return null; // null = engine default (glm-5.3-flash)
@@ -508,6 +523,10 @@
       read: function () { return spCfgGet('quotaRefresh'); },
       normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
       apply: function (n) { var p = {}; p.quotaRefresh = n; spCfgEnqueue(p); } },
+    { key: 'genFreshSeconds', bridge: true, def: 90,
+      read: function () { return spCfgGet('genFreshSeconds'); },
+      normalize: function (v) { return spCfgNorm('genFreshSeconds', v); },
+      apply: function (n) { var p = {}; p.genFreshSeconds = n; spCfgEnqueue(p); } },
     { key: 'thoughtModel', bridge: true, def: null,
       read: function () { return spCfgGet('thoughtModel'); },
       normalize: function (v) { return spCfgNorm('thoughtModel', v); },

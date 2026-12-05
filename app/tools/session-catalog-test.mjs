@@ -199,6 +199,29 @@ try {
   const again = fetchSessionCatalog();
   ok(getDataPlaneStats().catalogCacheHits === stats1 + 1, 'watermark-unchanged repeat is a cache hit');
   ok(JSON.stringify(again.sessions) === JSON.stringify(cat.sessions), 'cached clone is value-equal');
+  // silent-DB staleness fix (2026-12-06): the generating flag is time-dependent
+  // but the watermark only moves on writes — a cache hit must still re-answer
+  // the flag against the current clock, or a lane stays lit indefinitely on a
+  // fully silent DB (observed live: stuck 138s past the 90s window).
+  const beforeFlip = fetchSessionCatalog();
+  ok(beforeFlip.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, 'pre-flip: tool-phase session still lit inside the window');
+  setNowFn(() => BASE_NOW + 91_000); // advance the clock with ZERO db writes
+  const afterFlip = fetchSessionCatalog();
+  ok(afterFlip.sessions.find((s) => s.sessionId === 'sess_fresh').generating === false, 'cache hit + clock past the window → generating flips off without any db write');
+  ok(afterFlip.sessions.find((s) => s.sessionId === 'sess_gen').generating === true, 'in-flight running row keeps its lane lit regardless of the clock');
+  setNowFn(() => BASE_NOW);
+  // configurable window: 30s steps snap via the bridge, data plane clamps
+  const { setCatalogGenFreshMs } = data;
+  setCatalogGenFreshMs(30_000);
+  const tight = fetchSessionCatalog();
+  ok(tight.sessions.find((s) => s.sessionId === 'sess_fresh').generating === false, '30s window: 80s-old completion is already stale');
+  setCatalogGenFreshMs(180_000);
+  const wide = fetchSessionCatalog();
+  ok(wide.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, '180s window: 80s-old completion is still fresh');
+  setCatalogGenFreshMs(-5); // illegal → ignored, window stays 180s
+  const clamped = fetchSessionCatalog();
+  ok(clamped.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, 'illegal setCatalogGenFreshMs is ignored (window unchanged)');
+  setCatalogGenFreshMs(90_000); // restore the factory window
   closeUsageDb();
   process.env.ZPRISM_USAGE_DB = join(workDir, 'missing.sqlite');
   resetDataPlaneForTest();

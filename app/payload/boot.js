@@ -860,6 +860,8 @@ var zpBootMain = function () {
       unreadTitle: 'Prefix the window title with (N) when an agent turn completes while ZCode is unfocused; clears on focus.',
       quotaRefreshLab: 'manual quota refresh',
       quotaRefreshTitle: 'Adds a ↻ button to the context/quota popover that force-refreshes the 5h/weekly quota and reset cards; opening the popover also re-checks when the snapshot is older than 60s.',
+      genFreshLab: 'generating window',
+      genFreshTitle: 'How long HUD lanes and the TPS dashboard keep a session lit as "generating" after its last completed turn (tool phases stream no rows, so the flag rides the last completion). 30s flips off fast; 180s keeps long tool runs lit.',
       sandboxLab: 'sandbox theme sync',
       sandboxTitle: 'Sync active theme tokens into zcode-sandbox:// MCP App / Gen UI iframes.',
       omniModLab: 'Omni links',
@@ -1311,6 +1313,8 @@ var zpBootMain = function () {
       unreadTitle: 'ZCode 失焦期间代理轮次完成时在窗口标题前缀 (N)，聚焦后清除。',
       quotaRefreshLab: '配额手动刷新',
       quotaRefreshTitle: '在上下文/配额弹卡标题行加 ↻ 按钮，强制从服务端刷新 5 小时/每周额度与重置卡；弹卡打开时若快照超过 60 秒也会自动拉取。',
+      genFreshLab: '生成中判定窗口',
+      genFreshTitle: 'HUD 泳道与 TPS 仪表盘在会话最后一轮完成后继续亮「生成中」的时长（工具执行阶段不产生流式行，标志只能骑在最后一轮完成上）。30s 熄灯快；180s 长工具运行全程常亮。',
       sandboxLab: '沙盒主题同步',
       sandboxTitle: '把当前主题 token 同步进 zcode-sandbox:// 的 MCP App / Gen UI iframe。',
       omniModLab: 'Omni 链接',
@@ -14911,6 +14915,10 @@ var zpBootMain = function () {
     { id: 'zp-sc-quotaref', tab: 'modules', kind: 'switch', lab: 'quotaRefreshLab', dsc: 'quotaRefreshTitle',
       get: function () { return spCfgGet('quotaRefresh') === 'on'; },
       apply: function (v) { spCfgApply('quotaRefresh', v ? 'on' : 'off'); } },
+    { id: 'zp-sc-genfresh', tab: 'modules', kind: 'seg', lab: 'genFreshLab', dsc: 'genFreshTitle',
+      opts: function () { return [{ v: '30', t: '30s' }, { v: '90', t: '90s' }, { v: '180', t: '180s' }]; },
+      get: function () { return String(spCfgGet('genFreshSeconds')); },
+      apply: function (v) { spCfgApply('genFreshSeconds', Number(v)); } },
     { id: 'zp-sc-sandbox', tab: 'modules', kind: 'switch', lab: 'sandboxLab', dsc: 'sandboxTitle',
       get: function () { return spCfgGet('mcpIframe') === 'on'; },
       apply: function (v) { spCfgApply('mcpIframe', v ? 'on' : 'off'); } },
@@ -15050,6 +15058,17 @@ var zpBootMain = function () {
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
     { key: 'quotaRefresh', def: 'on', row: 'zp-sc-quotaref', dsc: 'quotaRefreshTitle',
       norm: function (v) { return spOneOf(v, ['on', 'off'], 'on'); } },
+    { key: 'genFreshSeconds', def: 90, row: 'zp-sc-genfresh', dsc: 'genFreshTitle',
+      norm: function (v) {
+        var isNum = typeof v === 'number' ? isFinite(v)
+          : (typeof v === 'string' && v.replace(/^\s+|\s+$/g, '') !== '' && isFinite(Number(v)));
+        if (!isNum) return 90;
+        var n = Number(v), steps = [30, 90, 180], best = 30;
+        for (var i = 0; i < steps.length; i++) {
+          if (Math.abs(n - steps[i]) <= Math.abs(n - best)) best = steps[i]; // ties snap up
+        }
+        return best;
+      } },
     { key: 'thoughtModel', def: null, row: 'zp-sc-tmodel', dsc: 'tmTitle',
       norm: function (v) {
         if (v == null || v === '') return null; // null = engine default (glm-5.3-flash)
@@ -15289,6 +15308,10 @@ var zpBootMain = function () {
       read: function () { return spCfgGet('quotaRefresh'); },
       normalize: function (v) { return spOneOf(v, ['on', 'off'], 'on'); },
       apply: function (n) { var p = {}; p.quotaRefresh = n; spCfgEnqueue(p); } },
+    { key: 'genFreshSeconds', bridge: true, def: 90,
+      read: function () { return spCfgGet('genFreshSeconds'); },
+      normalize: function (v) { return spCfgNorm('genFreshSeconds', v); },
+      apply: function (n) { var p = {}; p.genFreshSeconds = n; spCfgEnqueue(p); } },
     { key: 'thoughtModel', bridge: true, def: null,
       read: function () { return spCfgGet('thoughtModel'); },
       normalize: function (v) { return spCfgNorm('thoughtModel', v); },

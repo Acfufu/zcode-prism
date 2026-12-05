@@ -8,6 +8,7 @@
   "customCss": "off",
   "unreadBadge": "on",
   "quotaRefresh": "on",
+  "genFreshSeconds": 90,
   "draftCapacity": "on",
   "_comment": {
     "paused": "true = daemon runs but never touches the app; flip false (prismctl resume) to activate. prismctl suspend = hard stop even when active",
@@ -23,7 +24,8 @@
     "draftCapacity": "\"on\" (default) = an unsent draft's vial card follows the composer's selected model (provider tab / model row) and fills its capacity from the v2 provider catalog, so the empty vial ticks show token counts | \"off\" = still follows the provider selection but keeps the draft capacity at 0 (percent ticks); independent switch for the visible tick change",
     "contextCapacity": "optional {\"<model-prefix>\": tokens} overrides for the context vial capacity; default 1048576 (GLM-5.x 1M family config limit)",
     "note": "tests can redirect the whole config via env ZPRISM_CONFIG=<path>",
-    "thoughtModel": "null = glm-5.3-flash (coding-plan endpoint, thinking disabled) for the GLM subtitle engine; override with any coding-plan model id if needed"
+    "thoughtModel": "null = glm-5.3-flash (coding-plan endpoint, thinking disabled) for the GLM subtitle engine; override with any coding-plan model id if needed",
+    "genFreshSeconds": "\"30|90|180\" seconds — how long the HUD lane/TPS dashboard keep a session lit as 生成中 after its last completed main turn (tool-execution phases stream no rows, so the flag rides the last completion); 30 = snappy flip-off, 180 = long tool calls (Bash 120s cap) never extinguish the lane"
   },
   "thoughtModel": null
 }

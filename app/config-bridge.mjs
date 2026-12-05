@@ -47,7 +47,25 @@ function normalizeModelId(v) {
   return s;
 }
 
-/* the seven config.json keys exposed on the settings card */
+/* lane/dashboard "generating" freshness window in seconds. The card only
+ * emits the three documented steps (30/90/180); other legal numbers land on
+ * the nearest step (ties snap UP so a hand-edited value never extinguishes a
+ * working lane early), and non-numeric shapes fall back to the default. */
+const GEN_FRESH_STEPS = [30, 90, 180];
+function normalizeGenFresh(v) {
+  const isNum = typeof v === 'number'
+    ? Number.isFinite(v)
+    : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+  if (!isNum) return 90;
+  const n = Number(v);
+  let best = GEN_FRESH_STEPS[0];
+  for (const s of GEN_FRESH_STEPS) {
+    if (Math.abs(n - s) <= Math.abs(n - best)) best = s; // <=: ties snap up
+  }
+  return best;
+}
+
+/* the eight config.json keys exposed on the settings card */
 export const CFG_BRIDGE_SPECS = [
   { key: 'omniModule', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'mcpIframe', def: 'on', normalize: normalizeOnOff('on') },
@@ -55,6 +73,7 @@ export const CFG_BRIDGE_SPECS = [
   { key: 'customCss', def: 'off', normalize: normalizeOnOff('off') },
   { key: 'unreadBadge', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'quotaRefresh', def: 'on', normalize: normalizeOnOff('on') },
+  { key: 'genFreshSeconds', def: 90, normalize: normalizeGenFresh },
   { key: 'thoughtModel', def: null, normalize: normalizeModelId },
 ];
 

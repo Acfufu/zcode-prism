@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -63,7 +63,7 @@ const CFG = {
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
 const CONFIG_FILE = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
-const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', draftCapacity: 'on' };
+const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, draftCapacity: 'on' };
 function loadConfigFile() {
   try {
     return { ...CONFIG_DEFAULTS, ...JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) };
@@ -147,6 +147,13 @@ async function applyConfigEffects() {
   await syncOmniModule();
   customCssWatcher.setEnabled(config.customCss === 'on');
   syncSandboxThemeTimer(); // mcpIframe gate is re-read inside
+  applyGenFresh();
+}
+
+/* lane/dashboard "generating" freshness window (settings bridge key
+ * genFreshSeconds; data-plane clamps/validates) */
+function applyGenFresh() {
+  if (config.genFreshSeconds != null) setCatalogGenFreshMs(Number(config.genFreshSeconds) * 1000);
 }
 
 /* full bridge cycle: consume → validate → merge-write → apply → ack + push */
@@ -1294,6 +1301,7 @@ function main() {
   log(`zcode-prism daemon start (pid ${process.pid})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
   if (config.contextCapacity) setCapacityOverride(config.contextCapacity);
+  applyGenFresh();
   if (config.omniModule === 'off') log('omni gateway disabled (omniModule=off)');
   syncOmniModule().catch((e) => log('omni gateway boot failed:', e.message));
   mkdirSync(CFG.stateDir, { recursive: true });

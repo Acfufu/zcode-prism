@@ -2429,8 +2429,16 @@ const CATALOG_SPEED_SESSIONS = 6; // of those, the ones that get per-segment spe
 // turns alternate streaming (a running row exists) with tool execution
 // (no row at all), so the flag must ride the last completion, not the row.
 // 90s covers long tool calls (Bash 120s cap minus streaming overlap) without
-// lighting the lane for someone reading results.
+// lighting the lane for someone reading results. Bridged to config.json
+// `genFreshSeconds` via the settings card (30 = snappy, 180 = long tools).
 const CATALOG_GEN_FRESH_MS = 90_000;
+let _genFreshMs = CATALOG_GEN_FRESH_MS;
+
+export function setCatalogGenFreshMs(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return;
+  _genFreshMs = Math.min(n, 10 * 60_000); // hard ceiling: never show a stale lane for >10min
+}
 
 let _catalogCache = null; // { dbPath, watermark, value }
 
@@ -2455,7 +2463,13 @@ function fetchSessionCatalogQuery(opts = null) {
       : (opts && typeof opts.watermark === 'string' ? opts.watermark : readWatermark(db, dbPath));
   if (_catalogCache && _catalogCache.dbPath === dbPath && _catalogCache.watermark === watermark) {
     _stats.catalogCacheHits++;
-    return cloneSessionCatalog(_catalogCache.value);
+    // The `generating` flag is time-dependent (freshness window since the last
+    // completed main turn), but the watermark only moves on DB writes — on a
+    // fully silent DB the cached snapshot would keep a stale lane lit
+    // indefinitely (observed live 2026-12-06: flag stuck 138s past the
+    // window). Recompute just the flag against the current clock on every
+    // read; the expensive catalog structure stays watermark-cached.
+    return cloneSessionCatalog(recomputeGenerating(_catalogCache.value, db));
   }
   const since = nowMs() - CATALOG_WINDOW_MS;
   // Main conversations only: child (subagent) sessions hang off parent_id and
@@ -2545,7 +2559,6 @@ function fetchSessionCatalogQuery(opts = null) {
         : null,
     });
   }
-  // focused-session subagentActive flag rides the existing speed snapshot
   // focused-session subagentActive flag rides the existing speed snapshot;
   // generating: host-verified liveness — the session is present in
   // session_runtime_presence AND is actively working. "Working" cannot be a
@@ -2553,9 +2566,23 @@ function fetchSessionCatalogQuery(opts = null) {
   // tokens stream, and a working agent spends most of its time in tool
   // execution with every row already UPDATEd to 'completed' (verified live
   // 2026-12-06: 0 running rows mid-tool-call, HUD lane vanished). So the
-  // window is: in-flight row OR newest main-turn completion inside
-  // CATALOG_GEN_FRESH_MS. A bare presence row alone is not enough either —
+  // window is: in-flight row OR newest main-turn completion inside the
+  // freshness window. A bare presence row alone is not enough either —
   // an idle focused session stays "present" between turns.
+  const genSet = computeGeneratingSet(db, since);
+  for (const lane of value.sessions) {
+    if (lane.speed) lane.requests = lane.speed.sampleCount;
+    lane.generating = Boolean(genSet.has(lane.sessionId));
+  }
+  void seen; // reserved: narrowing swimlane highlight (phase 2)
+  _catalogCache = { dbPath, watermark, value };
+  return cloneSessionCatalog(value);
+}
+
+/* presence ∧ (in-flight row ∨ last main-turn completion inside the freshness
+ * window). Shared by the cache-miss path and the per-read recompute so both
+ * answer with the same query. */
+function computeGeneratingSet(db, since) {
   const liveIds = readLiveSessionIds(db);
   const liveSet = new Set(Array.isArray(liveIds) ? liveIds : []);
   const genSet = new Set();
@@ -2569,19 +2596,27 @@ function fetchSessionCatalogQuery(opts = null) {
                           AND started_at >= ? THEN completed_at END) AS lastDone
            FROM model_usage
           WHERE session_id = ? AND started_at >= ?`,
-      ).get(now - CATALOG_GEN_FRESH_MS, sid, since);
+      ).get(now - _genFreshMs, sid, since);
       if (!r) continue;
-      const fresh = Number(r.lastDone || 0) >= now - CATALOG_GEN_FRESH_MS;
+      const fresh = Number(r.lastDone || 0) >= now - _genFreshMs;
       if (Number(r.running || 0) > 0 || fresh) genSet.add(sid);
     }
   }
+  return genSet;
+}
+
+/* Cache-hit path: re-answer the whole generating predicate (presence scan +
+ * one narrow indexed query per live session) against the current clock. Both
+ * queries are microsecond-scale narrow-index reads, so this keeps the flag
+ * honest on a silent DB while the expensive catalog structure (session JOIN,
+ * swarm rollup, speed samples) stays watermark-cached. */
+function recomputeGenerating(value, db) {
+  const since = nowMs() - CATALOG_WINDOW_MS;
+  const genSet = computeGeneratingSet(db, since);
   for (const lane of value.sessions) {
-    if (lane.speed) lane.requests = lane.speed.sampleCount;
     lane.generating = Boolean(genSet.has(lane.sessionId));
   }
-  void seen; // reserved: narrowing swimlane highlight (phase 2)
-  _catalogCache = { dbPath, watermark, value };
-  return cloneSessionCatalog(value);
+  return value;
 }
 
 function cloneSessionCatalog(v) {

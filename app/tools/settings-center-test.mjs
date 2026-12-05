@@ -146,7 +146,7 @@ const SNAP = `(function(){
   ['zp-sc-th-dark', 'zp-sc-th-light', 'zp-sc-lang', 'zp-sc-motion', 'zp-sc-ambient',
    'zp-sc-beam', 'zp-sc-rim',
    'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-trigger', 'zp-sc-eng',
-   'zp-sc-tmodel', 'zp-sc-font-body', 'zp-sc-font-code'].forEach(function (id) {
+   'zp-sc-tmodel', 'zp-sc-genfresh', 'zp-sc-font-body', 'zp-sc-font-code'].forEach(function (id) {
     var c = document.getElementById(id);
     vals[id] = c ? c.getAttribute('data-value') : null;
   });
@@ -267,12 +267,13 @@ try {
       s.vals['zp-sc-quota'] === 'used' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' &&
       s.vals['zp-sc-tmodel'] === '' &&
+      s.vals['zp-sc-genfresh'] === '90' &&
       s.vals['zp-sc-font-body'] === 'host' && s.vals['zp-sc-font-code'] === 'host' &&
       s.hideSw === false && s.foldMin === '360px' &&
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
       s.switches['zp-sc-customcss'] === false && s.switches['zp-sc-aura'] === false,
-      'all 25 rows render with factory defaults via data-value (switch/steps included)',
+      'all 26 rows render with factory defaults via data-value (switch/steps included)',
       { vals: s.vals, switches: s.switches, hideSw: s.hideSw, foldMin: s.foldMin },
     );
     ok(
@@ -294,7 +295,7 @@ try {
     ok(
       s2.tab === 'thought' && s2.groups.thought && !s2.groups.appearance &&
       (await ev(`document.getElementById('zp-sc-quota') !== null`)).value === true &&
-      s2.rowsInDom === 26,
+      s2.rowsInDom === 27,
       'tab switch hides groups but keeps every row mounted (quota still in DOM)',
       { tab: s2.tab, groups: s2.groups, rowsInDom: s2.rowsInDom },
     );
@@ -455,9 +456,9 @@ try {
     })()`)).value;
     ok(
       m.schema === 'zcode-prism-settings-v1' && m.hasExportedAt && typeof m.version === 'string' &&
-      m.keys.length === 25 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
+      m.keys.length === 26 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
       m.keys.indexOf('__zprism-pending-drafts') < 0 && m.keys.indexOf('__zprism-thought-cache') < 0,
-      'export shape {schema, version, exportedAt, settings} with exactly the 25 whitelisted keys (18 prefs + 7 bridge)',
+      'export shape {schema, version, exportedAt, settings} with exactly the 26 whitelisted keys (19 prefs + 7 on/off+model bridge keys + genFreshSeconds)',
       { schema: m.schema, keys: m.keys },
     );
     ok(m.leaks === false && !/LEAK-PROBE/.test(exp), 'export contains none of the seeded token/draft/cache probes', m.leaks);
@@ -472,12 +473,12 @@ try {
     );
     const cfgKeys = (await ev(`(function(){
       var o = JSON.parse(window.__zprism.settings.exportPrefs());
-      return { has: ['omniModule','mcpIframe','peakBadge','customCss','unreadBadge','thoughtModel'].every(function (k) { return k in o.settings; }),
-        vals: { omniModule: o.settings.omniModule, customCss: o.settings.customCss, thoughtModel: o.settings.thoughtModel } };
+      return { has: ['omniModule','mcpIframe','peakBadge','customCss','unreadBadge','genFreshSeconds','thoughtModel'].every(function (k) { return k in o.settings; }),
+        vals: { omniModule: o.settings.omniModule, customCss: o.settings.customCss, genFreshSeconds: o.settings.genFreshSeconds, thoughtModel: o.settings.thoughtModel } };
     })()`)).value;
     ok(
-      cfgKeys.has && cfgKeys.vals.omniModule === 'on' && cfgKeys.vals.customCss === 'off' && cfgKeys.vals.thoughtModel === null,
-      'the seven config.json bridge keys ride the export with live values',
+      cfgKeys.has && cfgKeys.vals.omniModule === 'on' && cfgKeys.vals.customCss === 'off' && cfgKeys.vals.genFreshSeconds === 90 && cfgKeys.vals.thoughtModel === null,
+      'the eight config.json bridge keys ride the export with live values',
       cfgKeys,
     );
     await ev(`localStorage.removeItem('__zprism-omni-meta')`);
@@ -549,7 +550,7 @@ try {
       'wrapped {settings} import round-trips the exported snapshot over a drifted state',
       round,
     );
-    // drain the round-trip's bridge patch (it queued the seven config keys —
+    // drain the round-trip's bridge patch (it queued the eight config keys —
     // settle like the daemon would so no orphan pending shadows section 9)
     await settleBridge(ev);
   }
@@ -562,7 +563,7 @@ try {
     const s = (await ev(SNAP)).value;
     const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), motion: localStorage.getItem('__zprism-motion'), ambient: localStorage.getItem('__zprism-ambient'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer'), aura: localStorage.getItem('__zprism-aura'), fontBody: localStorage.getItem('__zprism-font-body'), trigger: localStorage.getItem('__zprism-thought-trigger') })`)).value;
     ok(
-      r.ok === true && r.reset === 25 &&
+      r.ok === true && r.reset === 26 &&
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-motion'] === 'full' && s.vals['zp-sc-ambient'] === '100' &&
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
@@ -585,8 +586,8 @@ try {
     ok(
       Array.isArray(outbox) && outbox.length === 1 &&
       typeof outbox[0].id === 'string' && outbox[0].id.length > 0 &&
-      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null }),
-      'reset batches the seven bridge defaults into ONE outbox patch (single daemon consumption)',
+      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null }),
+      'reset batches the eight bridge defaults into ONE outbox patch (single daemon consumption)',
       outbox && outbox[0],
     );
     await settleBridge(ev); // no daemon offline: ack the reset patch so §9 starts clean

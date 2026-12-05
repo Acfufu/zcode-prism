@@ -431,8 +431,8 @@ try {
       return { body: o.settings['__zprism-font-body'], code: o.settings['__zprism-font-code'], keys: Object.keys(o.settings).length };
     })()`)).value;
     ok(
-      exp.keys === 25 && exp.body && exp.body.m === 'host' && exp.code && exp.code.m === 'host',
-      'export carries both font keys (host defaults after section 6 reset-by-hand; 25 = 18 prefs + 7 bridge incl. thought-trigger)',
+      exp.keys === 26 && exp.body && exp.body.m === 'host' && exp.code && exp.code.m === 'host',
+      'export carries both font keys (host defaults after section 6 reset-by-hand; 26 = 19 prefs + 7 on/off/model bridge keys incl. thought-trigger)',
       exp,
     );
     const bad = (await ev(`window.__zprism.settings.importPrefs(JSON.stringify({ '__zprism-font-body': { m: 'custom', v: 'bad;{stack}' } }))`)).value;

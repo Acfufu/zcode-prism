@@ -30,14 +30,14 @@ console.log('1. whitelist shape:');
 {
   ok(
     eq(CFG_BRIDGE_SPECS.map((s) => s.key),
-      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'quotaRefresh', 'thoughtModel']),
-    'exactly the seven bridged config keys, in schema order',
+      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'quotaRefresh', 'genFreshSeconds', 'thoughtModel']),
+    'exactly the eight bridged config keys, in schema order',
     CFG_BRIDGE_SPECS.map((s) => s.key),
   );
   const defs = Object.fromEntries(CFG_BRIDGE_SPECS.map((s) => [s.key, s.def]));
   ok(
-    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null }),
-    'defaults mirror config.default.json (customCss=off, quotaRefresh=on, thoughtModel=null)',
+    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null }),
+    'defaults mirror config.default.json (customCss=off, quotaRefresh=on, genFreshSeconds=90, thoughtModel=null)',
     defs,
   );
   ok(
@@ -60,13 +60,36 @@ console.log('2. on/off keys (legal, illegal, aliases):');
   const illegal = ['ON', 'enabled', 'maybe', '', null, undefined, [], {}, 2, -1];
   let allOk = true;
   const detail = {};
-  for (const spec of CFG_BRIDGE_SPECS.filter((s) => s.def !== null)) {
+  for (const spec of CFG_BRIDGE_SPECS.filter((s) => s.def !== null && s.key !== 'genFreshSeconds')) {
     for (const v of legal) if (spec.normalize(v) !== v) { allOk = false; detail[spec.key] = v; }
     for (const v of aliasesOn) if (spec.normalize(v) !== 'on') { allOk = false; detail[spec.key] = v; }
     for (const v of aliasesOff) if (spec.normalize(v) !== 'off') { allOk = false; detail[spec.key] = v; }
     for (const v of illegal) if (spec.normalize(v) !== spec.def) { allOk = false; detail[spec.key] = JSON.stringify(v); }
   }
   ok(allOk, 'every on/off key: canonical pass-through, aliases fold, illegal → per-key default', detail);
+}
+
+/* ---- 2b. genFreshSeconds (numeric step domain) -------------------------- */
+console.log('2b. genFreshSeconds (numeric step domain):');
+{
+  const s = CFG_BRIDGE_SPECS.find((x) => x.key === 'genFreshSeconds');
+  ok(
+    s.normalize(30) === 30 && s.normalize(90) === 90 && s.normalize(180) === 180 &&
+    s.normalize('90') === 90 && s.normalize('180.0') === 180,
+    'canonical steps (and numeric strings) pass through as integers',
+    [30, 90, 180, '90', '180.0'].map((v) => s.normalize(v)),
+  );
+  ok(
+    s.normalize(45) === 30 && s.normalize(60) === 90 && s.normalize(120) === 90 && s.normalize(200) === 180,
+    'off-step values snap to the nearest documented step (45→30, 60→90, 120→90, 200→180)',
+    [45, 60, 120, 200].map((v) => s.normalize(v)),
+  );
+  ok(
+    s.normalize('abc') === 90 && s.normalize(null) === 90 && s.normalize(undefined) === 90 &&
+    s.normalize([]) === 90 && s.normalize({}) === 90,
+    'illegal shapes fall back to the 90s default',
+    ['abc', null, undefined, [], {}].map((v) => s.normalize(v)),
+  );
 }
 
 /* ---- 3. thoughtModel ---------------------------------------------------- */
@@ -183,14 +206,14 @@ console.log('6. snapshot picker (live config → normalized page snapshot):');
     linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 }, draftCapacity: 'off',
   });
   ok(
-    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', thoughtModel: 'glm-5.3', paused: true, draftCapacity: 'off' }),
-    'snapshot carries the seven bridge keys + read-only paused/draftCapacity flags, aliases normalized, other non-bridge keys excluded',
+    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: 'glm-5.3', paused: true, draftCapacity: 'off' }),
+    'snapshot carries the eight bridge keys + read-only paused/draftCapacity flags, aliases normalized, other non-bridge keys excluded',
     snap,
   );
   const empty = pickBridgeSnapshot({});
   const nul = pickBridgeSnapshot(null);
   ok(
-    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null, paused: false, draftCapacity: 'on' }) && eq(nul, empty),
+    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null, paused: false, draftCapacity: 'on' }) && eq(nul, empty),
     'missing keys / null config fall back to the factory snapshot',
     empty,
   );
