@@ -15,7 +15,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -662,25 +662,57 @@ async function relaunchWithCdp(app) {
     return false;
   }
   await sleep(700); // let the singleton lock settle
-  // Spawn the binary directly (not `open`) so the child inherits this
-  // daemon's env — in production that's launchd's minimal user env and the
-  // app resolves its real profile paths; in tests the isolation trio flows
-  // through. detached+unref: the app outlives daemon restarts.
   log('relaunch: starting app with --remote-debugging-port=0');
+  try {
+    await launchManagedApp();
+  } catch (e) {
+    log('relaunch: launch failed:', e.message);
+    return false;
+  } finally {
+    relaunching = false;
+  }
+  // LaunchServices gives us no child pid; drop the dead cache entry so the
+  // next tick's scan discovers the fresh instance, and let the port watcher /
+  // main loop confirm it once CDP answers.
+  appCache = { pid: null, at: 0 };
+  watchPortUntil = Date.now() + CFG.relaunchWatchMs;
+  return true;
+}
+
+/* Launch the managed app.
+ *
+ * Real bundles go through LaunchServices (`open`): macOS TCC attributes an app
+ * launched by launchd/LaunchServices to itself, so microphone/camera prompts
+ * are evaluated against ZCode.app (which carries the usage descriptions). A
+ * direct spawn() instead makes the app inherit this daemon (node) as its TCC
+ * "responsible process"; node has no usage descriptions, so TCC silently denies
+ * without a prompt (promptPolicy=4) and ZCode never appears in System Settings
+ * — the voice-input failure of 2026-12-05.
+ *
+ * Bare test mocks (no Info.plist) keep the direct-spawn path: LaunchServices
+ * cannot launch them and the suites rely on env inheritance. */
+async function launchManagedApp() {
+  if (existsSync(join(CFG.appPath, 'Contents', 'Info.plist'))) {
+    const args = ['-a', CFG.appPath];
+    // tests isolate via ZPRISM_* env vars; carry them across LaunchServices
+    for (const [k, v] of Object.entries(process.env)) {
+      if (k.startsWith('ZPRISM_') && v !== undefined) args.push('--env', `${k}=${v}`);
+    }
+    args.push('--args', '--remote-debugging-port=0');
+    await pexec('/usr/bin/open', args, { encoding: 'utf8', timeout: 15_000 });
+    return;
+  }
   const child = spawn(join(CFG.appPath, 'Contents', 'MacOS', 'ZCode'), ['--remote-debugging-port=0'], {
     detached: true,
     stdio: 'ignore',
     env: process.env,
   });
   child.unref();
-  relaunching = false;
   // the spawned instance is flagged by construction: arm its guard + cache now
   if (child.pid) {
     appCache = { pid: child.pid, at: Date.now() };
     await confirmFlagged(child.pid);
   }
-  watchPortUntil = Date.now() + CFG.relaunchWatchMs;
-  return true;
 }
 
 async function handleUnflaggedApp(app) {
@@ -1169,7 +1201,10 @@ async function tick() {
   if (!app) {
     if (injected.size || sandboxInjected.size) log('app gone; detaching');
     resetAttachedState();
-    watchPortUntil = 0; // app went away on its own; don't blame the relaunch
+    // LaunchServices launch: the app is briefly absent while `open` boots it.
+    // Keep an in-flight relaunch's port deadline until it actually expires;
+    // only a genuinely vanished app (no pending watch) clears it immediately.
+    if (!watchPortUntil || Date.now() >= watchPortUntil) watchPortUntil = 0;
     cdpMissStreak = 0;
     lastSeenAppPid = null;
     confirmedCdp.clear(); // full scan says no managed instance is alive

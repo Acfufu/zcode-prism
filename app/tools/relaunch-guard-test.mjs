@@ -119,6 +119,17 @@ const readLog = (env) => { try { return readFileSync(env.logFile, 'utf8'); } cat
 // (a failed scenario reading pid 0 would otherwise kill the test suite itself).
 const killTree = async (pid) => { if (Number(pid) > 0) { try { process.kill(pid, 'SIGKILL'); } catch {} } };
 
+/* ---- static preflight: LaunchServices launch ----------------------------- */
+// 2026-12-05: real app bundles must go through `open`, not a direct spawn. A
+// spawned app inherits this node daemon as its TCC "responsible process", so
+// macOS silently denies microphone access (promptPolicy=4) and ZCode never
+// appears in System Settings → Privacy → Microphone. Bare mock apps (no
+// Info.plist) still take the direct-spawn path covered by S1/S2 below.
+{
+  const src = readFileSync(DAEMON, 'utf8');
+  ok(src.includes("pexec('/usr/bin/open'"), 'daemon launches real app bundles via LaunchServices (TCC responsible process)');
+}
+
 /* ---- S1: confirmed flagged instance must survive a stalled endpoint ------ */
 
 async function scenario1() {
