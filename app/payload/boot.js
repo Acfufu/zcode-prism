@@ -2882,6 +2882,12 @@ var zpBootMain = function () {
         if (dockEl && dockEl.contains(t)) return;
         var subCardEl = document.getElementById('zprism-subagent-card');
         if (subCardEl && subCardEl.contains(t)) return;
+        /* stacked compact floaters (v0.21.2): confirm card + panel ride ON
+         * the open pop — tapping them must not kill the pop beneath */
+        var csub = document.getElementById('zprism-compact-submit');
+        if (csub && csub.contains(t)) return;
+        var cpan = document.getElementById('zprism-compact-card');
+        if (cpan && cpan.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {
@@ -5908,12 +5914,12 @@ var zpBootMain = function () {
     var cmpCard = refs.cacheBox.querySelector('[data-zp-cmp-card]');
     if (cmpCard) cmpCard.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(cmpCard);
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen();
     });
     var moreEl = refs.cacheBox.querySelector('[data-zp-cmp-more]');
     if (moreEl) moreEl.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(moreEl);
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen();
     });
   }
 
@@ -5961,6 +5967,11 @@ var zpBootMain = function () {
    *   • Panel — #zprism-compact-card floating card (mirrors 08d glass shell):
    *     read-only host threshold row, warn-line seg (localStorage, visual
    *     only), history list. Opened from the badge / cache-tab cards.
+   *   • Stacking (v0.21.2) — confirm card (08j) + panel anchor to the vial
+   *     popover itself via cmpStackPlace: right-hugging INSIDE the pop's
+   *     horizontal span, hanging just below its header block and extending
+   *     past its bottom edge; they coexist (opening one never closes the
+   *     other, last-opened paints on top) and the pop stays open beneath.
    *   • Cache-tab event card + "all compactions" link live in 08h and call
    *     cmpOpen() / cmpPanelHistoryHtml() exported below.
    * Red lines honored: never synthesizes Escape (panel closes via outside
@@ -6179,7 +6190,7 @@ var zpBootMain = function () {
        * busy/live fall back to the info panel. Direct call — the function
        * is defined in 08j which always loads with this module set. */
       if (typeof cmpSubmitBadgeClick === 'function') { cmpSubmitBadgeClick(e, refs); return; }
-      cmpPanelToggle(refs.title);
+      cmpPanelToggle();
     });
     refs.title.appendChild(b);
     refs.cmpBadge = b;
@@ -6294,34 +6305,54 @@ var zpBootMain = function () {
     if (typeof cmpSubmitPanelSection === 'function') cmpSubmitPanelSection(card);
   }
 
-  function cmpPanelPlace(anchorEl) {
-    var card = document.getElementById('zprism-compact-card');
-    if (!card) return;
+  /* ---- stacking placement (v0.21.2, shared with 08j) ---------------------
+   * Both compact floaters stack ON the vial popover (user-picked scheme,
+   * 2026-12-05): horizontally right-aligned INSIDE the pop's span — the
+   * card's right edge may not stick out past the pop's right edge (the old
+   * viewport-center placement clipped card text against sibling windows) —
+   * vertically hanging from just below the pop's header block and allowed
+   * to extend past the pop's bottom edge (mirrors the 08d sub-card hang).
+   * Falls back to the old bottom-right corner when the pop is closed. */
+  function cmpStackPlace(card) {
+    var pop = document.getElementById('zprism-vial-pop');
+    var pr = (pop && pop.style.display === 'block') ? pop.getBoundingClientRect() : null;
     var vw = window.innerWidth || 1024;
     var vh = window.innerHeight || 768;
     var cw = card.offsetWidth || Math.min(476, vw - 20);
     var ch = card.offsetHeight || 320;
-    var ar = anchorEl ? anchorEl.getBoundingClientRect() : null;
     var x, y;
-    if (ar && ar.width > 0) {
-      x = Math.max(10, Math.min(ar.right - cw, vw - cw - 10));
-      y = ar.bottom + 10;
-      if (y + ch > vh - 10) y = Math.max(10, ar.top - ch - 10);
+    if (pr && pr.width > 0) {
+      /* right edges aligned, clamped so the card never pokes out of the
+       * pop's left edge either (floor = pr.left: a pop-width card aligns
+       * exactly, narrower cards hug right) */
+      x = Math.max(pr.left, Math.min(pr.right - cw, vw - cw - 10));
+      /* hang below the header row (~56px into the pop), then keep the whole
+       * card on-screen; only clamp back INSIDE the pop bottom when the
+       * viewport has no room below it at all */
+      y = pr.top + 56;
+      if (y + ch > vh - 10) {
+        y = Math.max(pr.top + 44, Math.min(vh - ch - 10, pr.bottom - ch));
+      }
     } else {
       x = vw - cw - 16;
       y = vh - ch - 80;
     }
-    card.style.left = Math.round(x) + 'px';
-    card.style.top = Math.round(y) + 'px';
+    card.style.left = Math.round(Math.max(8, x)) + 'px';
+    card.style.top = Math.round(Math.max(8, y)) + 'px';
   }
 
-  function cmpPanelOpen(anchorEl) {
-    if (typeof subCardClose === 'function') subCardClose();
-    if (typeof bgqCardClose === 'function') bgqCardClose();
+  function cmpPanelPlace() {
+    var card = document.getElementById('zprism-compact-card');
+    if (card) cmpStackPlace(card);
+  }
+
+  function cmpPanelOpen() {
+    /* v0.21.2 stacking: the panel coexists with the confirm card (08j) and
+     * the 08d/08g sibling cards — opening it never closes the others */
     var card = cmpPanelBuild();
     cmpPanelRender(card);
     card.classList.add('open');
-    cmpPanelPlace(anchorEl);
+    cmpPanelPlace();
   }
 
   function cmpPanelClose() {
@@ -6329,17 +6360,17 @@ var zpBootMain = function () {
     if (card) card.classList.remove('open');
   }
 
-  function cmpPanelToggle(anchorEl) {
+  function cmpPanelToggle() {
     var card = document.getElementById('zprism-compact-card');
     if (card && card.classList.contains('open')) cmpPanelClose();
-    else cmpPanelOpen(anchorEl);
+    else cmpPanelOpen();
   }
 
   function cmpPanelRefreshIfOpen() {
     var card = document.getElementById('zprism-compact-card');
     if (!card || !card.classList.contains('open')) return;
     cmpPanelRender(card);
-    cmpPanelPlace(document.querySelector('#zprism-vial-pop [data-zp-cmp-badge]'));
+    cmpPanelPlace();
   }
 
   /* outside pointerdown closes the panel (never Escape — host shortcut red line).
@@ -6357,6 +6388,10 @@ var zpBootMain = function () {
       var badge = document.querySelector('#zprism-vial-pop [data-zp-cmp-badge]');
       if (badge && badge.contains(e.target)) return;
       if (pop && pop.contains(e.target)) return;
+      /* stacked siblings: the confirm card (08j) rides on the same pop —
+       * a pointerdown on it must not close this panel (and 08j mirrors) */
+      var sub = document.getElementById('zprism-compact-submit');
+      if (sub && sub.contains(e.target)) return;
       cmpPanelClose();
     }, true);
     zpAddDisposer(function () {
@@ -6412,7 +6447,11 @@ var zpBootMain = function () {
    * pointerdown + cancel button), never touches composer drafts outside
    * the gated fallback, errors never silent (card stays open, red text).
    * New mountables swept symmetrically: #zprism-compact-submit +
-   * [data-zp-cmp-submit] (01-core zpSweepStale + daemon UNMOUNT_SNIPPET). */
+   * [data-zp-cmp-submit] (01-core zpSweepStale + daemon UNMOUNT_SNIPPET).
+   * v0.21.2 stacking: the card anchors to the vial popover via 08i's
+   * cmpStackPlace (right-aligned inside the pop span, hanging below the
+   * header) and COEXISTS with the panel — cmpPanelOpen no longer closes
+   * this card, so the 「查看压缩面板」 link keeps it underneath. */
   var CMP_SUBMIT_FIBER_DEPTH = 60;
   var CMP_SUBMIT_STATE = { wired: false, card: null, anchor: null, fn: null, pulseUntil: 0 };
 
@@ -6632,25 +6671,22 @@ var zpBootMain = function () {
     if (cancel) cancel.addEventListener('click', function (e) { e.stopPropagation(); cmpSubmitCardClose(); });
     if (link) link.addEventListener('click', function (e) {
       e.stopPropagation();
-      cmpSubmitCardClose();
-      cmpPanelOpen(card);
+      /* v0.21.2 stacking: keep this card open underneath the panel — the
+       * panel renders on top (later DOM order) and both close independently */
+      cmpPanelOpen();
     });
   }
 
-  function cmpSubmitCardOpen(anchorEl) {
-    if (typeof subCardClose === 'function') subCardClose();
-    if (typeof bgqCardClose === 'function') bgqCardClose();
+  function cmpSubmitCardOpen() {
     var card = cmpSubmitCardEnsure();
     CMP_SUBMIT_STATE.card = card;
-    CMP_SUBMIT_STATE.anchor = anchorEl || null;
-    cmpSubmitResolve(anchorEl);   // fiber fn resolved ONCE at open time
+    CMP_SUBMIT_STATE.anchor = null;
+    cmpSubmitResolve(document.getElementById('zprism-vial-pop'));   // fiber fn resolved ONCE at open time
     cmpSubmitCardRender(card);
     card.classList.add('open');
-    /* center-of-viewport placement (confirm card, not an anchored popover) */
-    var vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
-    var cw = card.offsetWidth || 420, ch = card.offsetHeight || 200;
-    card.style.left = Math.round(Math.max(10, (vw - cw) / 2)) + 'px';
-    card.style.top = Math.round(Math.max(10, Math.min((vh - ch) / 2, vh - ch - 24))) + 'px';
+    /* stack on the vial popover (08i cmpStackPlace): right-aligned inside
+     * the pop span, hanging below its header — not viewport-center */
+    if (typeof cmpStackPlace === 'function') cmpStackPlace(card);
   }
 
   function cmpSubmitCardClose() {
@@ -6661,10 +6697,10 @@ var zpBootMain = function () {
     CMP_SUBMIT_STATE.fn = null;
   }
 
-  function cmpSubmitCardToggle(anchorEl) {
+  function cmpSubmitCardToggle() {
     var card = document.getElementById('zprism-compact-submit');
     if (card && card.classList.contains('open')) cmpSubmitCardClose();
-    else cmpSubmitCardOpen(anchorEl);
+    else cmpSubmitCardOpen();
   }
 
   /* outside pointerdown closes the confirm card — same lazy-wire pattern as
@@ -6680,6 +6716,10 @@ var zpBootMain = function () {
       var badge = document.querySelector('#zprism-vial-pop [data-zp-cmp-badge]');
       if (badge && badge.contains(e.target)) return;
       if (pop && pop.contains(e.target)) return;
+      /* stacked sibling: the compaction panel rides on the same pop —
+       * a pointerdown on it must not close this card (08i mirrors) */
+      var panel = document.getElementById('zprism-compact-card');
+      if (panel && panel.contains(e.target)) return;
       cmpSubmitCardClose();
     }, true);
     zpAddDisposer(function () { CMP_SUBMIT_STATE.wired = false; });
@@ -6750,8 +6790,8 @@ var zpBootMain = function () {
     e.stopPropagation();
     var pct = ctxData ? ctxPct(ctxData) : 0;
     var st = cmpBadgeState(compactData, pct);
-    if (st === 'busy' || st === 'live') { cmpPanelToggle(refs.title); return; }
-    cmpSubmitCardToggle(refs.title);
+    if (st === 'busy' || st === 'live') { cmpPanelToggle(); return; }
+    cmpSubmitCardToggle();
   }
 
   /* busy pulse for the simulated submit: the real host compaction pushes a

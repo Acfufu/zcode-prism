@@ -377,6 +377,12 @@
         if (dockEl && dockEl.contains(t)) return;
         var subCardEl = document.getElementById('zprism-subagent-card');
         if (subCardEl && subCardEl.contains(t)) return;
+        /* stacked compact floaters (v0.21.2): confirm card + panel ride ON
+         * the open pop — tapping them must not kill the pop beneath */
+        var csub = document.getElementById('zprism-compact-submit');
+        if (csub && csub.contains(t)) return;
+        var cpan = document.getElementById('zprism-compact-card');
+        if (cpan && cpan.contains(t)) return;
         vialPopClose();
       }, true);
       zpAddListener(document, 'visibilitychange', function () {

@@ -183,8 +183,13 @@ try {
     check('cancel button closes the card', !!(s2 && s2.exists && !s2.open), JSON.stringify(s2));
   }
 
-  // 3. Panel link inside the card opens the compaction panel
+  // 3. Panel link inside the card opens the compaction panel — v0.21.2
+  //    stacking: the card STAYS open underneath (coexistence), panel on top.
+  //    Re-open the pop first: §2's outside probe also closes the pop
+  //    (08-vial outside-close), and stacking geometry needs the pop open.
   {
+    await ev(openPopJs);
+    await sleep(300);
     await ev(clickBadgeJs);
     await sleep(200);
     await ev(`(function(){
@@ -196,17 +201,37 @@ try {
     const s = (await ev(`(function(){
       var card = document.querySelector('${CARD_SEL}');
       var panel = document.getElementById('zprism-compact-card');
+      var pop = document.getElementById('zprism-vial-pop');
+      var cr = card && card.classList.contains('open') ? card.getBoundingClientRect() : null;
+      var pr = pop && pop.style.display === 'block' ? pop.getBoundingClientRect() : null;
+      var pan = panel && panel.classList.contains('open') ? panel.getBoundingClientRect() : null;
       return {
-        cardClosed: !!(card && !card.classList.contains('open')),
+        cardStillOpen: !!(card && card.classList.contains('open')),
         panelOpen: !!(panel && panel.classList.contains('open')),
         cta: !!(panel && panel.querySelector('[data-zp-cs-cta]')),
         inline: !!(panel && panel.querySelector('[data-zp-cs-inline]')),
         iok: !!(panel && panel.querySelector('[data-zp-cs-iok]')),
+        /* stacking contract: card right edge inside pop span, hangs below header */
+        cardInPopSpan: !!(cr && pr && cr.right <= pr.right + 2 && cr.left >= pr.left - 2),
+        cardBelowHeader: !!(cr && pr && cr.top >= pr.top + 20),
+        panelInPopSpan: !!(pan && pr && pan.right <= pr.right + 2 && pan.left >= pr.left - 2),
       };
     })()`)).value;
-    check('card link closes card + opens compaction panel with CTA section',
-      !!(s && s.cardClosed && s.panelOpen && s.cta && s.inline && s.iok), JSON.stringify(s));
+    check('card link opens compaction panel + card stays open (v0.21.2 stacking)',
+      !!(s && s.cardStillOpen && s.panelOpen && s.cta && s.inline && s.iok), JSON.stringify(s));
+    check('stacked card+panel hug inside the vial pop span below its header',
+      !!(s && s.cardInPopSpan && s.cardBelowHeader && s.panelInPopSpan), JSON.stringify(s));
     await shot('v21-3-panel-cta');
+    /* close both floaters via outside probe for the next section */
+    await ev(`(function(){
+      var probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:auto';
+      document.documentElement.appendChild(probe);
+      probe.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, view: window }));
+      probe.remove();
+      return 'down';
+    })()`);
+    await sleep(150);
   }
 
   // 4. Panel inline confirm bar: open → error path (busy fixture) → not silent

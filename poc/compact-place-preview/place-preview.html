@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压缩浮层归位 · A/B/C 预览</title>
+<style>
+  /* :root tokens 抄自 poc/compact-submit-preview/c-hybrid.html */
+  :root{
+    --color-background:#0a0a0a; --color-foreground:#e5e5e5;
+    --color-foreground-subtle:#9ca3af; --color-brand:#2dd4bf;
+    --color-warning:#f59e0b; --color-destructive:#ef4444; --color-success:#22c55e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--color-background);color:var(--color-foreground);
+    font:13px/1.45 -apple-system,'SF Pro Text','PingFang SC',sans-serif;padding:32px 24px 64px}
+  h1{font-size:15px;font-weight:700;margin:0 0 4px}
+  .lede{color:color-mix(in srgb,var(--color-foreground) 55%,transparent);font-size:12px;margin:0 0 16px;max-width:880px}
+  h2{font-size:13px;font-weight:600;margin:34px 0 4px;color:color-mix(in srgb,var(--color-foreground) 80%,transparent)}
+  .note{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin:0 0 12px;max-width:880px}
+
+  /* ===== 模拟宿主舞台:整屏区域,内放一个固定大小的「试管层」 ===== */
+  .stage{position:relative;width:960px;max-width:100%;height:560px;border:1px dashed
+    color-mix(in srgb,var(--color-foreground) 18%,transparent);border-radius:14px;
+    background:color-mix(in srgb,var(--color-foreground) 3%,transparent);overflow:hidden;margin-bottom:8px}
+  .stage-tag{position:absolute;left:10px;top:10px;font-size:10px;font-weight:700;letter-spacing:.08em;
+    color:color-mix(in srgb,var(--color-foreground) 40%,transparent);z-index:1}
+
+  /* 试管层(生产 476px 宽)钉在舞台右上,示意图3的挂卡场景 */
+  .vial{position:absolute;right:24px;top:36px;width:476px;max-width:calc(100% - 48px);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    border-radius:16px;background:color-mix(in srgb,var(--color-background) 92%,var(--color-foreground));
+    box-shadow:0 12px 40px rgba(0,0,0,.45);padding:14px 16px 16px;z-index:2}
+  .hrow{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .title{font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:8px;min-width:0}
+  .tools{display:inline-flex;gap:6px;align-items:center;flex-shrink:0}
+  .pillbtn{display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 10px;border-radius:999px;
+    cursor:pointer;font-size:11.5px;font-weight:600;color:var(--color-foreground);white-space:nowrap;
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .pillbtn i{width:6px;height:6px;border-radius:50%;background:var(--color-brand)}
+  .gearbtn{width:25px;height:25px;border-radius:999px;cursor:pointer;font-size:12px;color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .big{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+  .sub{font-size:11px;color:color-mix(in srgb,var(--color-foreground) 55%,transparent);margin-top:1px}
+  .cbar{position:relative;height:7px;border-radius:99px;margin-top:8px;overflow:hidden;
+    background:color-mix(in srgb,var(--color-foreground) 10%,transparent);display:flex}
+  .cbar .seg{height:100%}
+  .cbar .cache{background:#60a5fa}
+  .cbar .fresh{background:var(--color-brand)}
+  .cbar .free{background:transparent}
+  .mark80{position:absolute;top:-2px;bottom:-2px;left:90%;width:1.5px;border-radius:1px;
+    background:color-mix(in srgb,var(--color-warning,#f59e0b) 55%,transparent)}
+
+  .badge-compact{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;
+    font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;
+    color:color-mix(in srgb,var(--color-foreground) 62%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 6%,transparent)}
+  .badge-compact.warn{color:var(--color-warning);
+    border-color:color-mix(in srgb,var(--color-warning) 38%,transparent);
+    background:color-mix(in srgb,var(--color-warning) 13%,transparent)}
+
+  /* ===== 三张浮卡(共通壳,生产 1:1) ===== */
+  .fl{position:fixed;z-index:2147483647;display:none;box-sizing:border-box;border-radius:14px;
+    font:11.5px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',sans-serif;
+    font-variant-numeric:tabular-nums;color:var(--color-foreground);
+    background:color-mix(in srgb,#161616 96%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent);
+    box-shadow:0 18px 48px rgba(0,0,0,.48);backdrop-filter:blur(18px) saturate(1.2);
+    user-select:none;-webkit-user-select:none}
+  .fl.on{display:grid;gap:6px}
+  .fl .fh{display:flex;align-items:center;justify-content:space-between}
+  .fl .ft{font-size:12px;font-weight:700}
+  .fl .fx{all:unset;box-sizing:border-box;width:22px;height:22px;border-radius:999px;cursor:pointer;
+    font-size:11px;text-align:center;line-height:22px;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .fl .frow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0}
+  .fl .frow + .frow{border-top:1px solid color-mix(in srgb,var(--color-foreground) 7%,transparent)}
+  .fl .flab{font-size:12px;font-weight:600}
+  .fl .fhint{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin-top:1px}
+
+  /* 确认卡(图1) */
+  #k-confirm{width:min(420px,calc(100vw - 20px));padding:14px 16px;gap:8px}
+  #k-confirm .body b{font-weight:700}
+  #k-confirm .body span{font-size:11.5px;line-height:1.55}
+  #k-confirm .hint{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent)}
+  #k-confirm .link{all:unset;box-sizing:border-box;font-size:11px;font-weight:600;cursor:pointer;
+    width:fit-content;color:var(--color-brand)}
+  #k-confirm .link:hover{text-decoration:underline}
+  #k-confirm .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
+  .btn{all:unset;box-sizing:border-box;cursor:pointer;padding:5px 14px;border-radius:8px;
+    font-size:11.5px;font-weight:600;color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent)}
+  .btn:hover{background:color-mix(in srgb,var(--color-foreground) 13%,transparent)}
+  .btn.primary{color:var(--color-background,#0a0a0a);background:var(--color-brand);border-color:transparent}
+
+  /* 压缩面板(图2) */
+  #k-panel{width:min(476px,calc(100vw - 20px));padding:12px 14px 13px}
+  #k-panel .segs{display:inline-flex;gap:2px;padding:2px;border-radius:9px;flex-shrink:0;
+    background:color-mix(in srgb,var(--color-foreground) 6%,transparent)}
+  #k-panel .segs button{all:unset;box-sizing:border-box;padding:3px 10px;border-radius:7px;font-size:11px;
+    cursor:pointer;color:color-mix(in srgb,var(--color-foreground) 60%,transparent)}
+  #k-panel .segs button.on{color:var(--color-foreground);font-weight:600;
+    background:color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  #k-panel .empty{font-size:11px;padding:8px 9px;border-radius:9px;text-align:center;
+    color:color-mix(in srgb,var(--color-foreground) 45%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 4%,transparent);
+    border:1px dashed color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  #k-panel .cta{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;cursor:pointer;
+    padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700;color:var(--color-background,#0a0a0a);
+    background:var(--color-brand);justify-content:center}
+  #k-panel .secwrap{display:grid;gap:8px;margin-top:2px;padding-top:8px;
+    border-top:1px solid color-mix(in srgb,var(--color-foreground) 7%,transparent)}
+
+  /* 子代理明细卡(图3) */
+  #k-sub{width:min(404px,calc(100vw - 20px));padding:12px 14px}
+  #k-sub .meta{font-size:11px;color:color-mix(in srgb,var(--color-foreground) 60%,transparent)}
+  #k-sub table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+  #k-sub th{text-align:left;font-weight:600;color:color-mix(in srgb,var(--color-foreground) 50%,transparent);
+    padding:3px 0;border-bottom:1px solid color-mix(in srgb,var(--color-foreground) 8%,transparent)}
+  #k-sub td{padding:4px 0;border-bottom:1px solid color-mix(in srgb,var(--color-foreground) 5%,transparent)}
+  #k-sub .tag{display:inline-flex;padding:1px 8px;border-radius:999px;font-size:10px;font-weight:700;
+    color:var(--color-brand);border:1px solid color-mix(in srgb,var(--color-brand) 38%,transparent);
+    background:color-mix(in srgb,var(--color-brand) 13%,transparent)}
+
+  .dims{display:flex;justify-content:space-between;align-items:center;max-width:880px;
+    font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 40%,transparent)}
+  .kbd{display:inline-flex;gap:4px;flex-wrap:wrap}
+  .kbd button{all:unset;box-sizing:border-box;cursor:pointer;padding:3px 10px;border-radius:8px;font-size:11px;
+    font-weight:600;color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent)}
+  .kbd button.on{color:var(--color-background,#0a0a0a);background:var(--color-brand);border-color:transparent}
+</style>
+</head>
+<body>
+<h1>压缩浮层归位 · A/B/C 预览</h1>
+<p class="lede">
+  要解决的问题:图1 确认卡现在钉在<strong>整窗视口</strong>居中(跟试管层脱钩,视觉上偏左下);图2 面板从「查看压缩面板」进来时锚点已消失,兜底钉死屏幕右下角;且打开压缩面板会顺手关掉子代理明细卡/背景配额卡。
+  预期:三张卡尽量在<strong>试管层中心</strong>显示,且层级间打开不互斥。点各场景按钮查看落点;遮罩外 pointerdown 关闭,绝不合成 Escape。
+</p>
+
+<h2>A 档 · 全部挂试管层几何中心</h2>
+<div class="note">确认卡、压缩面板、子代理卡都以「试管弹卡 rect 的中心点」为锚:水平居中于试管层,垂直在试管层中心线。窄屏时先夹回视口。实现=place 函数统一读 #zprism-vial-pop 的 rect(兜底:rect 不可用时退回视口中心)。</div>
+<div class="stage" id="stage-a"><span class="stage-tag">舞台 A · 模拟宿主视口</span>
+  <div class="vial" id="vial-a">
+    <div class="hrow"><span class="title">上下文窗口 <span class="badge-compact warn">/compact 74%</span></span>
+      <span class="tools"><span class="pillbtn"><i></i><span>实体试管</span></span><span class="gearbtn">⚙</span></span></div>
+    <div class="big">已用 73.8% · 剩余 26.2%</div>
+    <div class="sub">189k / 256k tokens · 剩余 67.0k</div>
+    <div class="cbar"><div class="seg cache" style="width:62%"></div><div class="seg fresh" style="width:11.8%"></div><div class="seg free" style="width:26.2%"></div><div class="mark80"></div></div>
+  </div>
+</div>
+<div class="dims"><span>浮卡落点跟随试管层中心(水平+垂直)</span><span class="kbd">
+  <button data-act="a-confirm">确认卡</button><button data-act="a-panel">压缩面板</button><button data-act="a-sub">子代理卡</button>
+</span></div>
+
+<h2>B 档 · 全部挂试管层几何中心,垂直贴下沿(挂卡式,图3 同款)</h2>
+<div class="note">与 A 唯一差别:垂直位置不是中心线,而是「试管层底边下探 10px」起步,放不下再上移——即图3 子代理明细卡那种从进度条下方伸出、盖住试管下半身的感觉。</div>
+<div class="stage" id="stage-b"><span class="stage-tag">舞台 B · 模拟宿主视口</span>
+  <div class="vial" id="vial-b">
+    <div class="hrow"><span class="title">上下文窗口 <span class="badge-compact warn">/compact 74%</span></span>
+      <span class="tools"><span class="pillbtn"><i></i><span>实体试管</span></span><span class="gearbtn">⚙</span></span></div>
+    <div class="big">已用 73.8% · 剩余 26.2%</div>
+    <div class="sub">189k / 256k tokens · 剩余 67.0k</div>
+    <div class="cbar"><div class="seg cache" style="width:62%"></div><div class="seg fresh" style="width:11.8%"></div><div class="seg free" style="width:26.2%"></div><div class="mark80"></div></div>
+  </div>
+</div>
+<div class="dims"><span>浮卡顶边 = 试管层底边 + 10px(放不下再夹回)</span><span class="kbd">
+  <button data-act="b-confirm">确认卡</button><button data-act="b-panel">压缩面板</button><button data-act="b-sub">子代理卡</button>
+</span></div>
+
+<h2>C 档 · 中心点+避让(试管层中心,四周 clamp,不遮标题行)</h2>
+<div class="note">与 A 差别:垂直先试中心线,若浮卡顶边会盖住试管层标题行(上沿 44px),则下移到标题行之下;即「尽量居中,但保证 /compact 徽章与 ⚙ 仍可点」。这是我的推荐档,理由:确认卡/面板展开后高度大,A 档中心线会把标题行压在卡底下,徽章点不到就得先关卡。</div>
+<div class="stage" id="stage-c"><span class="stage-tag">舞台 C · 模拟宿主视口</span>
+  <div class="vial" id="vial-c">
+    <div class="hrow"><span class="title">上下文窗口 <span class="badge-compact warn">/compact 74%</span></span>
+      <span class="tools"><span class="pillbtn"><i></i><span>实体试管</span></span><span class="gearbtn">⚙</span></span></div>
+    <div class="big">已用 73.8% · 剩余 26.2%</div>
+    <div class="sub">189k / 256k tokens · 剩余 67.0k</div>
+    <div class="cbar"><div class="seg cache" style="width:62%"></div><div class="seg fresh" style="width:11.8%"></div><div class="seg free" style="width:26.2%"></div><div class="mark80"></div></div>
+  </div>
+</div>
+<div class="dims"><span>中心优先,避让标题行 44px 与视口 10px 边距</span><span class="kbd">
+  <button data-act="c-confirm">确认卡</button><button data-act="c-panel">压缩面板</button><button data-act="c-sub">子代理卡</button>
+</span></div>
+
+<!-- 共用浮卡 DOM(每档一个,互不干扰) -->
+<div class="fl" id="k-confirm">
+  <div class="fh"><span class="ft">压缩上下文</span><button class="fx" data-close>✕</button></div>
+  <div class="body"><b>当前已用 189,000 / 总量 256,000。</b><span>将把会话历史总结压缩以释放上下文窗口,压缩后上下文占比会回落。</span></div>
+  <div class="hint">压缩通常需要 2-4 分钟且没有进度反馈,期间请勿发送新消息或点停止——那会取消压缩。</div>
+  <span class="link" data-open-panel>查看压缩面板 ›</span>
+  <div class="foot"><button class="btn" data-close>取消</button><button class="btn primary">压缩</button></div>
+</div>
+<div class="fl" id="k-panel">
+  <div class="fh"><span class="ft">压缩面板</span><button class="fx" data-close>✕</button></div>
+  <div class="frow"><div><div class="flab">自动压缩阈值(宿主真值 · 只读)</div><div class="fhint">本会话暂无压缩记录 · 宿主阈值未知</div></div></div>
+  <div class="frow"><div><div class="flab">压缩预警线</div><div class="fhint">试管刻度 + 徽章变色的视觉阈值,纯本地,不影响宿主</div></div>
+    <span class="segs"><button class="on">80%</button><button>90%</button><button>95%</button><button>off</button></span></div>
+  <div class="frow" style="display:block"><div class="flab" style="margin-bottom:4px">压缩历史</div>
+    <div class="empty">本会话暂无压缩</div></div>
+  <div class="secwrap"><button class="cta">压缩上下文</button></div>
+</div>
+<div class="fl" id="k-sub">
+  <div class="fh"><span class="ft">子代理明细</span><button class="fx" data-close>✕</button></div>
+  <div class="meta">3 个 · 562.4K tok · 均速 65.3 t/s · 峰值 70.9 · 水位最高 3.3%</div>
+  <table><tr><th>类型</th><th>任务</th><th>轮数</th><th>速度</th><th>token</th><th>水位</th></tr>
+    <tr><td><span class="tag">通用</span></td><td>你是前端预览构建代…</td><td>7</td><td>64.0</td><td>247.4K</td><td>3.3%</td></tr>
+    <tr><td><span class="tag">通用</span></td><td>你是前端预览构建代…</td><td>6</td><td>67.3</td><td>186.7K</td><td>3.2%</td></tr>
+    <tr><td><span class="tag">通用</span></td><td>你是前端预览构建代…</td><td>4</td><td>67.0</td><td>128.2K</td><td>3.1%</td></tr></table>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  /* 生产禁合成 Escape:本预览不监听任何 keydown,浮层只走按钮与遮罩外 pointerdown 关闭。 */
+  function $(s, root){ return (root || document).querySelector(s); }
+  function $all(s){ return Array.prototype.slice.call(document.querySelectorAll(s)); }
+
+  /* place 逻辑按档位分流;vialRect 用各舞台的 .vial(生产即 #zprism-vial-pop) */
+  function vialRect(stage){
+    var v = $('.vial', stage);
+    var r = v.getBoundingClientRect();
+    return (r && r.width > 0) ? r : null;
+  }
+  function clamp(x, y, card, stage){
+    var vr = stage.getBoundingClientRect();
+    var cw = card.offsetWidth, ch = card.offsetHeight;
+    var minX = vr.left + 8, maxX = vr.right - cw - 8;
+    var minY = vr.top + 8, maxY = vr.bottom - ch - 8;
+    if (minX > maxX) minX = maxX = vr.left + 8;
+    if (minY > maxY) minY = maxY = vr.top + 8;
+    return [Math.max(minX, Math.min(x, maxX)), Math.max(minY, Math.min(y, maxY))];
+  }
+  function placeAt(card, x, y, stage){
+    var p = clamp(x, y, card, stage);
+    card.style.left = Math.round(p[0]) + 'px';
+    card.style.top = Math.round(p[1]) + 'px';
+    card.classList.add('on');
+  }
+  /* A:试管层几何中心 */
+  function placeA(card, stage){
+    var r = vialRect(stage); if (!r) return;
+    placeAt(card, r.left + r.width/2 - card.offsetWidth/2, r.top + r.height/2 - card.offsetHeight/2, stage);
+  }
+  /* B:试管层底边下探(挂卡式) */
+  function placeB(card, stage){
+    var r = vialRect(stage); if (!r) return;
+    var x = r.left + r.width/2 - card.offsetWidth/2;
+    var y = r.bottom + 10;
+    if (y + card.offsetHeight > stage.getBoundingClientRect().bottom - 8) y = r.bottom - card.offsetHeight - 10;
+    placeAt(card, x, y, stage);
+  }
+  /* C:中心点,避让标题行 */
+  function placeC(card, stage){
+    var r = vialRect(stage); if (!r) return;
+    var x = r.left + r.width/2 - card.offsetWidth/2;
+    var y = r.top + r.height/2 - card.offsetHeight/2;
+    if (y < r.top + 44) y = r.top + 44;
+    if (y + card.offsetHeight > r.bottom - 8) y = r.bottom - card.offsetHeight - 8;
+    if (y < r.top + 44) y = r.top + 44; /* 卡比试管高时保证标题行可点 */
+    placeAt(card, x, y, stage);
+  }
+
+  var ACT = {
+    'a-confirm': function(){ open('k-confirm', 'stage-a', placeA); },
+    'a-panel':   function(){ open('k-panel', 'stage-a', placeA); },
+    'a-sub':     function(){ open('k-sub', 'stage-a', placeA); },
+    'b-confirm': function(){ open('k-confirm', 'stage-b', placeB); },
+    'b-panel':   function(){ open('k-panel', 'stage-b', placeB); },
+    'b-sub':     function(){ open('k-sub', 'stage-b', placeB); },
+    'c-confirm': function(){ open('k-confirm', 'stage-c', placeC); },
+    'c-panel':   function(){ open('k-panel', 'stage-c', placeC); },
+    'c-sub':     function(){ open('k-sub', 'stage-c', placeC); },
+  };
+  /* 同档三卡共存(验证「打开压缩面板不关其他前一级面板」),跨档互斥便于对比 */
+  var openIn = { 'stage-a': null, 'stage-b': null, 'stage-c': null };
+  function open(id, stageId, placer){
+    var card = document.getElementById(id);
+    var stage = document.getElementById(stageId);
+    if (openIn[stageId] && openIn[stageId] !== card) openIn[stageId].classList.remove('on');
+    if (card.classList.contains('on')) { card.classList.remove('on'); openIn[stageId] = null; return; }
+    placer(card, stage);
+    openIn[stageId] = card;
+  }
+  $all('.kbd button').forEach(function(b){
+    b.addEventListener('click', function(e){
+      e.stopPropagation();
+      var act = ACT[b.getAttribute('data-act')];
+      if (act) act();
+    });
+  });
+  /* 查看压缩面板:确认卡→面板,同档共置不互斥(生产预期行为) */
+  $all('[data-open-panel]').forEach(function(l){
+    l.addEventListener('click', function(e){
+      e.stopPropagation();
+      var confirmCard = $('#k-confirm');
+      var stageId = null;
+      ['stage-a','stage-b','stage-c'].forEach(function(sid){
+        if (confirmCard.classList.contains('on') && openIn[sid] === confirmCard) stageId = sid;
+      });
+      if (!stageId) stageId = 'stage-c';
+      var placer = stageId === 'stage-a' ? placeA : stageId === 'stage-b' ? placeB : placeC;
+      open('k-panel', stageId, placer);   /* 不关确认卡:验证共置预期 */
+    });
+  });
+  $all('[data-close]').forEach(function(b){
+    b.addEventListener('click', function(e){
+      e.stopPropagation();
+      var card = b.closest('.fl');
+      card.classList.remove('on');
+      ['stage-a','stage-b','stage-c'].forEach(function(sid){ if (openIn[sid] === card) openIn[sid] = null; });
+    });
+  });
+  document.addEventListener('pointerdown', function(e){
+    $all('.fl.on').forEach(function(card){
+      if (!card.contains(e.target) && !e.target.closest('.kbd')) card.classList.remove('on');
+    });
+    ['stage-a','stage-b','stage-c'].forEach(function(sid){
+      if (openIn[sid] && !openIn[sid].classList.contains('on')) openIn[sid] = null;
+    });
+  }, true);
+})();
+</script>
+</body>
+</html>

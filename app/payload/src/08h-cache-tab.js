@@ -465,12 +465,12 @@
     var cmpCard = refs.cacheBox.querySelector('[data-zp-cmp-card]');
     if (cmpCard) cmpCard.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(cmpCard);
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen();
     });
     var moreEl = refs.cacheBox.querySelector('[data-zp-cmp-more]');
     if (moreEl) moreEl.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof cmpPanelOpen === 'function') cmpPanelOpen(moreEl);
+      if (typeof cmpPanelOpen === 'function') cmpPanelOpen();
     });
   }
 
