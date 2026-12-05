@@ -2,7 +2,9 @@
 // settings-center-test.mjs — P0 settings-center card (tabs / presets / dim /
 // dynamic hint / whitelist export / validated import / reset) offline
 // verification. Drives the schema-driven card mounted in a synthetic host
-// settings-page fixture; zero touch on live ZCode.
+// settings-page fixture; zero touch on live ZCode. Also guards that the 19f
+// render-perf sub-card folds into the config group without touching the
+// control-row inventory.
 // Usage: node app/tools/settings-center-test.mjs
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -301,6 +303,29 @@ try {
     );
     const lsTab = (await ev(`localStorage.getItem('__zprism-settings-tab')`)).value;
     ok(lsTab === 'thought', 'tab choice persists to __zprism-settings-tab', lsTab);
+
+    /* 19f coexistence: the render-perf checkup sub-card is injected into the
+     * config group, arrives folded, and must not perturb this card's control
+     * inventory (27 rows) or sit above the about footer. */
+    await ev('window.__zprism.settings.tab("config")');
+    const pd = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var grp = card.querySelector('[data-group="config"]');
+      var root = card.querySelector('[data-pdiag="root"]');
+      var about = card.querySelector('.zp-sc-about');
+      var body = root && root.querySelector('[data-pdiag="body"]');
+      return {
+        inConfig: Boolean(root && grp && grp.contains(root)),
+        folded: Boolean(body && body.hidden),
+        rows: card.querySelectorAll('.zp-sc-row').length,
+        rowsInsideSubCard: card.querySelectorAll('[data-pdiag="root"] .zp-sc-row').length,
+        beforeAbout: Boolean(root && about && about.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_PRECEDING),
+        running: window.__zprism.settings.perf.state().running,
+      };
+    })()`)).value;
+    ok(pd.inConfig && pd.folded && pd.rows === 27 && pd.rowsInsideSubCard === 0 && pd.beforeAbout && pd.running === false,
+      '19f sub-card is folded inside the config group and leaves the 27-row inventory untouched', pd);
+    await ev('window.__zprism.settings.tab("thought")'); // section 2 asserts the persisted thought tab
   }
 
   /* ---- 2. tab persistence across rebuild + language switch ------------- */

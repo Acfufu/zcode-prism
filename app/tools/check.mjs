@@ -50,6 +50,7 @@ export const SUITES = [
   { id: 'cursor-rim',      file: 'cursor-rim-test.mjs',      platform: 'all',         fast: false, label: 'Composer cursor-following prism rim' },
   { id: 'view-gate',       file: 'view-gate-test.mjs',       platform: 'all',         fast: false, label: 'Host view gate (settings/automations overlay residue)' },
   { id: 'settings-center',    file: 'settings-center-test.mjs',    platform: 'all',         fast: false, label: 'Settings center (tabs/presets/dim/export-import/reset)' },
+  { id: 'perf-diag',          file: 'perf-diag-test.mjs',          platform: 'all',         fast: false, label: 'Render-perf checkup sub-card (0-cost standby → armed 10s burst → attribution → zero residue)' },
   { id: 'fonts',              file: 'fonts-test.mjs',              platform: 'all',         fast: false, label: 'Font override axes (sanitize / html:root style / computed fonts)' },
   { id: 'thought-diagnostics', file: 'thought-diagnostics-test.mjs', platform: 'all',       fast: false, label: 'Thought subtitle channel diagnostics sub-card (probe/stats/zero-leak)' },
   { id: 'thought-trigger',     file: 'thought-trigger-test.mjs',     platform: 'all',       fast: false, label: 'Thought subtitle trigger dual axis (stream/expand buffer, 64KB tail, hot switch)' },
