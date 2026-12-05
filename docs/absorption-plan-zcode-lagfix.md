@@ -1,7 +1,7 @@
 # 外部参考评估与分期吸收计划：ck-ys/zcode-lagfix
 
 - **日期**：2026-12-06
-- **状态**：Phase 1 Delivered & Live-Verified（Phase 1 已落地并通过全量离线 34/34 与活体热升级 `#7745a7997065a949` 验收；Phase 2 修正版 A 案按需排期，两条纯 CSS 规则已进 `CUSTOM_CSS_GUIDE.md`）
+- **状态**：Phase 1 & Phase 2 Delivered（Phase 1 已落地并通过全量离线 34/34 与活体热升级 `#7745a7997065a949` 验收；Phase 2 修正版 A 案已按 §2.2 三条施工约束落地为新模块 [`app/payload/src/19f-perf-diag.js`](../app/payload/src/19f-perf-diag.js) + 离线套件 `perf-diag`，活体 rAF 泊车实证见 `HANDOFF.md`；两条纯 CSS 规则已进 `CUSTOM_CSS_GUIDE.md`）
 - **评估对象**：[`ck-ys/zcode-lagfix`](https://github.com/ck-ys/zcode-lagfix)（静态源码与决策文档只读审查基线：`v0.4.6`，MIT License，零第三方运行时依赖）
 - **本仓基线**：`zcode-prism` `v0.20.0+`（`HEAD` `e17a161`，纯 Node 24 + 外置 CDP daemon + 零磁盘篡改，稳态综合 CPU ~0.55% 个核，31 套离线套件 / 32 项含前置校验；[app/payload/src/](../app/payload/src/) 36 个模块）
 - **法务边界**：虽 MIT 与本仓 `GPL-3.0-only` 兼容，本计划延续 [`docs/absorption-plan-zcode-statusbar.md`](./absorption-plan-zcode-statusbar.md) 与 [`docs/absorption-plan-agy-powertools.md`](./absorption-plan-agy-powertools.md) 确立的**净室独立实现纪律**——仅研读公开观测口径、CSS 缓解机制、宿主契约实证与安全包装模式，**零代码拷贝**（未在本机安装或运行 `zcode-lagfix`）。
@@ -121,6 +121,17 @@
 1. **模块拆分与体积控制**：当前 [`04-i18n-format.js`](../app/payload/src/04-i18n-format.js) 已达 **1,108 / 1,200 行**、[`19b-settings-page.js`](../app/payload/src/19b-settings-page.js) **978 / 1,200 行**；立项时需将体检面板与跨路由状态机拆入独立模块（如 `19f-perf-diag.js`）并登记进 [`app/payload/build.mjs`](../app/payload/build.mjs) `MODULES`，同时规划 i18n 文案扩容。
 2. **卸载闭合**：若新增根属性或临时观察器，须对称补齐到 `zpSweepStale()`、`daemon.mjs` `UNMOUNT_SNIPPET` 与 `static-ratchet-test.mjs`；所有配色走 `--color-*` 语义变量，色值基线不超标。
 3. **测试补齐**：扩展 `settings-center-test.mjs` 同步行数与白名单断言；新增纯离线套件覆盖「折叠态 0 rAF / 0 observer」「武装 → `cover→chat` 切回触发 10s 采样 → 自动停表」「`//# sourceURL=` 脚本归因识别」「卸载后零残留」，并在 [`app/tools/check.mjs`](../app/tools/check.mjs) `SUITES` 注册防孤儿。
+
+#### 2.3 Phase 2 落地结果（2026-12-06）
+
+- **施工约束 ①**：面板与状态机独立为 [`19f-perf-diag.js`](../app/payload/src/19f-perf-diag.js)（668 行，登记进 `build.mjs` `MODULES`，位于 `19e-fonts.js` 与 `20-boot.js` 之间）；i18n 文案改为模块内 `PD_I18N` 在 boot 期合并进 `UI_I18N`，`04-i18n-format.js` 维持 **1,172 / 1,200 行**未被挤压，`19b-settings-page.js` 仅 +3 行接线。
+- **施工约束 ②**：子卡 DOM 全走 `data-pdiag*` 命名空间 + innerHTML 注入（无 `.id =` 赋值、无新增根属性），因此 `zpSweepStale()` / `UNMOUNT_SNIPPET` 无需新条目即保持对称（`static-ratchet` 仍报 37 IDs / 14 属性严格对称）；配色沿用 `var(--color-*)` 语义变量 + fallback，色值基线维持 **23 / 0 / 133** 未升。
+- **施工约束 ③**：新增离线套件 `perf-diag`（`app/tools/perf-diag-test.mjs`，103 项断言，已注册 `check.mjs` `SUITES`）；`settings-center-test.mjs` 补一条 config 分组共存断言（折叠态、`.zp-sc-row` 仍为 27、子卡位于 about 页脚之前）。
+- **交互实现**：`pdOnChatView()` / `pdOnCoverView()` 挂在 [`19d-view-gate.js`](../app/payload/src/19d-view-gate.js) 既有的 1s `viewGateSync` 真实翻转边沿上（零新增定时器）；被 cover 打断的**武装**窗口保留 arm 以便下一次翻转整窗重采，被切断的**程序强制**窗口不残留幽灵 arm。
+- **两处由 Break check 逼出的实现约束**（易被误认为可省）：① 10s 窗口除 rAF 自停外另挂一次性 `setTimeout(PD_MS + 250)` 兜底——无遮挡/无绘制损伤时 `requestAnimationFrame` 会被完全饿死（headless 实测 1.2s 仅 4 个回调），否则窗口永不收表、5 个监听器与 2 个观察器长期泄漏；② `pdPaint(null)` 必须把 6 个指标格与归因条复位为占位符，否则「清除」后屏幕仍显示上一次结果。
+- **人工实测后的补修（同日）**：真机设置页产出「长帧存在但 `entry.scripts` 为空」的 LoAF 条目（5 条长帧、三桶全 0），旧「无行」文案一律写「本次窗口内 PRISM 无长帧」＝无证据归因 → 拆成三态（不支持 / 无长帧 / 未记录到 ≥`PD_SCRIPT_MS` 脚本，阈值数字取自常量）。根因是离线套件从未产生真实 LoAF 条目（`top` 恒空），归因表 DOM 与空态文案零覆盖；补 §4b 用夹具 HTTP 下发的 `zcode-prism-fixture.js` / `host-fixture.js` 造真实条目（headless 不认 eval 上的 `//# sourceURL=`，见 [HOST_FACTS 事实 32](./HOST_FACTS.md)），套件 103 → 119 断言，另加 2 组 Break check（空态分支、归因行内容）
+- **徽标可读性（C 案，同日）**：徽标只显示 P95 而判定由 `gt100` 驱动 → `gt100 > 0` 时徽标追加 `· 超100ms {n} 帧` 并把计数并入「最长单帧」格值；`perf-diag` 119 → 125 断言，新增第 10 组 Break check（打穿尾串分支与格值合并各出 2 条精准红）
+- **人工眼验（同日，浅色 + 深色）**：6 格 3 列保持、`gt100 == 0` 时不加尾串、新空态三态文案在真机设置路由渲染正确。反查出两处零覆盖并补齐：慢帧计数算子必须严格 `>`（§0 源码守卫）、`max` 舍入与 `gt100` 的一致性（§3 两条不变量）；套件 125 → 128 断言，第 11 组 Break check（`> 100` → `>= 100` 精准 1 红）。详见 [LESSONS #9](../LESSONS.md)。
 
 ---
 

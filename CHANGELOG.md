@@ -9,8 +9,20 @@
 - **目录推送二期（provider catalog）**：`data.mjs` 新增 `providerCatalogSnapshot()`——v2 `config.json` 的凭据无关投影（provider 名称 / 协议 / 每模型容量，容量按 override > config limit 预解析），随 daemon 每轮 `setData` 下发；页面据此补齐草稿卡的显示名与 200K/1M 校准，`options/apiKey/baseURL` 永不进入载荷。
 - **独立开关 `draftCapacity`**：`config.json` 新键（默认 `on`），只门控草稿卡的容量写回——`off` 时仍跟随 provider 选择，但 capacity 保持 0（百分比刻度），用于单独隔离「容量/tick 变化」的可见行为；作为只读标志随配置快照下发，不进入设置卡桥白名单。
 
+### 新增 — 渲染性能按需体检子卡（`zcode-lagfix` 吸收计划 Phase 2）
+- **`19f-perf-diag.js`（新模块，687 行）**：原生设置中心 `config` 分组内新增默认折叠的「渲染性能按需体检」子卡，沿用 `v0.19.0` 字幕通道诊断子卡的既有设计语言（`.zp-sc-diag*` 类名；零新增根属性、零新增 CSS Highlights）。交互为两段式状态机——**在设置卡点「武装 10 秒体检」→ 切回对话页自动起表采 10 秒 → 自动停表 → 回设置卡看结果**；折叠 / 展开 / 已武装三态实测 **0 rAF / 0 PerformanceObserver / 0 document 监听器 / 0 interval**，停表后回到同一基线（零残留）。
+- **触发点复用 `19d-view-gate` 的真实翻转边沿**：`pdOnChatView()` / `pdOnCoverView()` 挂在既有 1s `viewGateSync` 的 `cover→chat` / `chat→cover` 翻转上（零新增定时器，`19d` 仅 +2 行钩子）。被覆盖视图打断的**武装**窗口丢弃半程样本并保留 arm 以便下一次整窗重采；被切断的**程序强制**窗口不残留幽灵 arm。
+- **观测口径**：rAF 帧间隔 `p50 / p95 / max` 与 `>33 / >50 / >100ms` 计数、`PerformanceObserver('longtask')`、`long-animation-frame` 的 `styleAndLayout` 耗时与 `scripts[].sourceURL` 分桶归因（唯一识别 `zcode-prism-boot.js` 占比，宿主打包产物归 host）、无输入 200ms 内 ≥120px `scrollTop` 跳变三分类（`follow` / `bottom` / `other`，用户输入后 200ms 内的滚动不计）。判定阈值 `p95 ≤ 34ms 且无 >100ms 帧 = 绿`、`≤ 90ms = 黄`、其余 = 红。
+- **零落盘、零外联**：结果只存模块变量（不新增 `SP_PREFS` 键、不写 `config.json`、不产生 JSONL）；「复制摘要」导出脱敏 JSON（无会话 ID / 消息内容 / 凭据）；新代际热升级自动复位为折叠待命。
+- **徽标与格值同讲慢帧（人工实测后的可读性调整，同日）**：判定阈值里 `gt100 > 0` 单独就能把健康的 `P95` 打成黄（实测 `P95 17.5ms` + 1 帧 183ms → 「轻微卡顿」），而旧徽标只显示 `P95`，读起来像自相矛盾。现徽标在 `gt100 > 0` 时追加尾串（zh `… · 超100ms {n} 帧` / en `… · {n} over 100ms`），`>100ms` 计数同时并入「最长单帧」格值（`183.4ms · 1×>100`），指标网格保持 6 格 3 列节奏（第 7 格会在与字幕诊断子卡共用的 `.zp-sc-diag-grid` 里产生第一个孤格）。计数为 0 时两处均不追加尾串。
+- **接线**：`build.mjs` `MODULES` 登记（`19e-fonts.js` 之后）、`20-boot.js` 调 `perfDiagBuild()`、`19b-settings-page.js` 三处（`pdHtml` / `pdSync` / `pdOnClick`，卡片卸载**故意不**复位武装态）、`19-api.js` 暴露 `settings.perf.{state,arm,open,run,stop,reset,summary,verdict,classify}`。
+
+### 修复
+- **体检子卡「无行」空态不再替 PRISM 下结论**（人工实测暴露）：真机设置页会产出「长帧存在但 LoAF 未记录任何脚本」的条目（渲染 / 合成 / GC 所致），旧文案一律写「本次窗口内 PRISM 无长帧」——在无归因证据时断言了归因结论。现按三态分流：不支持 LoAF / 本窗无长帧 / 长帧未记录到 ≥16ms 脚本（阈值数字取自 `PD_SCRIPT_MS`，不硬编码）。
+
 ### 测试
 - `third-party-provider-test` 新增 13 条草稿断言（draft 翻转 → provider 页签/模型行/1M 校准；活体热切 UUID minimax → 200K·配置校准；切回 plan → Coding Plan 三行；`draftCapacity=off` → 仍跟随但 capacity 0；清空选择 → 回落 Coding Plan）；`data-plane-test` 新增目录投影/凭据零泄漏/override 优先级/缺配置 null 断言（170 PASS）；`config-bridge-test` 快照断言纳入只读 `draftCapacity`。
+- **新增离线套件 `perf-diag`（`app/tools/perf-diag-test.mjs`，128 项断言）**：Node 侧纯守卫（`pdPercent` / `pdVerdict` 阈值表 / `pdClassSrc` 归因表 / `PD_I18N` en·zh 键集一致 / 自停与 teardown 的源码级配对）+ Headless Chrome 行为面（三态 0 成本、`cover→chat` 边沿自动起表并 ~10s 自停、观察器/监听器/rAF/定时器归零、结果渲染与复制脱敏、语言切换、覆盖态打断丢弃并保留 arm、跳变三分类与输入窗口、跨代际零残留）。§4b 用夹具服务器真实下发的 `zcode-prism-fixture.js` / `host-fixture.js` 产生**真实 LoAF 条目**（headless 不认 eval 上的 `//# sourceURL=`，见 HOST_FACTS #32），断言归因表逐行 DOM、三桶互不串味与三条「无行」空态文案两两不同；§4b 另造 3 帧真实慢帧，断言折叠徽标尾串与「最长单帧」格值合并同步出现、且网格仍为 6 格。§3 另加两条舍入安全不变量（`max > 100 ⇒ gt100 > 0`、`gt100 > 0 ⇒ max ≥ 100`），§0 加一条源码级守卫锁死慢帧计数用严格 `>`（改成 `>=` 会当场红，且红讯直接列出三个阈值算子）。11 组 Break/Red check 逐条确认能被打穿（归因表、watchdog、监听器解绑、19d 边沿、`fromArm` 语义、无帧回调下的 disposer 释放、空态分支、归因行内容、徽标尾串、格值合并、计数算子漂移）。`settings-center-test` 补 1 条共存断言（子卡折叠位于 `config` 分组、`.zp-sc-row` 仍为 27、位于 about 页脚之前）。
 
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）

@@ -1,6 +1,6 @@
 # HANDOFF — zcode-prism
 
-> **活态交接卡**（最后更新：2026-12-04 · 基准版本：`v0.20.0`）。
+> **活态交接卡**（最后更新：2026-12-06 · 基准版本：`v0.20.0`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
 > - 26 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
@@ -8,7 +8,8 @@
 ## 当前生产与代码状态
 
 - **已发布基线 `v0.20.0`**（2026-12-04）：在 `v0.19.0` 设置中心 P3 四项基础上并入 **缓存命中率页签与断崖归因（`08h-cache-tab.js`）**、**`/compact` 自动压缩边界与历史面板（`08i-compact.js` + `fetchCompactions()`）**、**离线展示渲染舞台（`poc/showcase-stage/`）** 与 **转公开全面脱敏/法务安全加固**（[NOTICE](NOTICE)、[SECURITY.md](SECURITY.md) 外联与 `wsRoot` 口径对齐、纯合成测试夹具、7 键配置桥文案统一）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.20.0]`。
-- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 29 套（26 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁；连同编排器清单/语法前置校验共 32 项）；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
+- **未发版工作树（2026-12-06）**：`zcode-lagfix` 吸收计划 **Phase 2 已落地**——新模块 [`app/payload/src/19f-perf-diag.js`](app/payload/src/19f-perf-diag.js) 在原生设置中心 `config` 分组内挂默认折叠的「渲染性能按需体检」子卡（武装 → `19d` `cover→chat` 边沿自动起表采 10s → 自停 → 回设置看结果），配套新离线套件 `perf-diag`（128 断言）与 11 组 Break check；Phase 1 的 CSS/`sourceURL` 优化与探针 `app/tools/probe-perf.mjs` 同日并入。**活体已验（2026-12-06，只读 CDP 断言）**：`prismctl resume` 热升级后活体 `PRISM_HASH == 697f31e889bc7ead` 与本地 `build.mjs --check` 一致；待机态 `[data-pdiag]` DOM = 0 且 `state()` 全零；`run(true)` 窗口在 ~10s 自停（585 帧 / 58.5fps、p50 16.7 / p95 17.6ms、跳变 0）；LoAF 归因在真机把带 `//# sourceURL=zcode-prism-synthetic.js` 的回调如实记为 `prismMs≈169`、未打标签的落 `other`（详见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 32/33）；`reset()` 后残留归零。**人工眼验已完成（2026-12-06，浅色 + 深色双图）**：子卡在 `config` 分组内渲染正常、武装→返回→自动起表手感成立；**并当场查出一处真 bug**——真机设置页会产出「长帧存在但 LoAF 零脚本条目」的帧（5 条长帧 / `样式布局 9.7ms` / 三桶全 0），旧空态文案却写「本次窗口内 PRISM 无长帧」，属无证据归因。已改为三态分流（不支持 / 无长帧 / 未记录到 ≥`PD_SCRIPT_MS` 脚本），并给离线套件补 §4b：用夹具真实下发的 `.js` 文件产生**真 LoAF 条目**，首次覆盖归因表逐行 DOM 与三条空态文案（套件 103 → **128 断言**，11 组 Break check）。**遗留待办**：`PRISM_VERSION` 发版同步；折叠态徽标只显示 `P95`、而判定实际由 `>100ms` 帧驱动（本次实测 `P95 17.5ms` 却判「轻微卡顿」，因存在 183ms 单帧）——**已按 C 案落地（同日）**：`gt100 > 0` 时徽标追加 `· 超100ms {n} 帧`，同时把计数并入「最长单帧」格值（`183.4ms · 1×>100`），不新增第 7 格以保住与字幕诊断子卡共用的 3 列节奏；计数为 0 时两处均不加尾串。活体已切至 `d4f000b940c9613a`。**人工眼验已完成（同日，浅色 + 深色双图）**：6 格 3 列不破、徽标在 `gt100 == 0` 时正确地不加尾串、新空态文案「长帧未记录到 ≥16ms 脚本（渲染 / 合成 / GC 所致）」在真机设置路由如实渲染（5 条长帧 / 零脚本条目）。眼验反查出两处此前零覆盖：慢帧计数的严格 `>` 算子无人锁（`>=` 漂移不会变红）与 `max` 格值 0.1ms 舍入同 `gt100` 原始比较的一致性——已补 §0 源码守卫 + §3 两条不变量（套件 125 → **128**，第 11 组 Break check：把 `> 100` 改成 `>= 100` 精准出 1 红）。**待办**：`PRISM_VERSION` 发版同步（详见 [docs/absorption-plan-zcode-lagfix.md](docs/absorption-plan-zcode-lagfix.md) §2.3）。
+- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 33 套（30 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁；连同编排器清单/语法前置校验共 36 项）；`app/payload/src/` 40 个模块；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
 
 ## 快速上手与常用校验
 
@@ -63,6 +64,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 | [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) | 配额手动刷新 + 按需同步设计：弹卡 ↻ + access 60s + force 穿透 + 配置键（已实现，§6 为落地表） |
 | [docs/absorption-plan-agy-powertools.md](docs/absorption-plan-agy-powertools.md) | `agy-powertools` 净室吸收计划（Phase A–C + Q6 拆仓） |
 | [docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) | `zcode-token-usage-statusbar` 净室吸收计划（Phase 1–3 + Phase 4 预案） |
+| [docs/absorption-plan-zcode-lagfix.md](docs/absorption-plan-zcode-lagfix.md) | `zcode-lagfix` 净室吸收计划（Phase 1 热路径 + Phase 2 渲染体检子卡，§2.3 为落地结果与反向验证约束） |
 | [CHANGELOG.md](CHANGELOG.md) | 完整版本更新日志 |
 
 ## 环境快照

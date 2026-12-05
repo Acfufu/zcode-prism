@@ -41,3 +41,20 @@
    - 直接 spawn ZCode 致 macOS TCC 麦克风权限归属错乱改走 LaunchServices（`8e17891`）；Omni 路径识别漏扩展名白名单致普通斜杠文本误高亮（`a6f0b51`）。
    - 规则：涉及系统权限/进程拉起优先走原生语义通道；启发式正则扫描一律加显式白名单收敛。
    - Seen 2× (2026-12-04, 2026-12-05).
+
+7. **帧驱动（rAF）自停闭环须带非帧兜底；headless 与遮挡窗口会彻底饿死 rAF**
+   - `perf-diag` 套件首版 10s 体检窗口 16s 仍未收表（残留 5 个 document 监听器 + 2 个观察器）：headless Chrome 只在合成器有绘制损伤时派发 BeginFrame——探针实测静默页 1.2s 仅 4 个 rAF 回调，补一个 1px 离屏动画后 ~72；活体窗口被遮挡/退后台同理。
+   - 规则：凡「采到 N 秒自动停」只靠 rAF 推进的状态机，必须另挂一次性 `setTimeout` 截止兜底并在 teardown 里 `clearTimeout`；切到覆盖视图要丢弃半程窗口而非继续空采。
+   - Done right: `19f-perf-diag.js` 的 `st.timer = setTimeout(..., PD_MS + 250)` + `pdOnCoverView()` 丢弃并按 `fromArm` 决定是否保留 arm。
+   - Seen 1× (2026-12-06).
+
+8. **Break/Red check 收尾须还原源码并立即重链 `boot.js`，不得只看 `git status`**
+   - 本轮 7 组反向变异（改 `pdClassSrc`、删 watchdog、跳过 `removeEventListener`、去 19d 边沿钩子、删 generation disposer）逐组 `cp` 还原源码后忘记重建，最后一组变异留在 `boot.js` 里，直到 `check.mjs` 的 `payload-build` 新鲜度门禁报 STALE 才暴露。
+   - 规则：临时改坏源码验证时，还原步骤固定为「源码 sha 复核 → `node app/payload/build.mjs` → `build.mjs --check`」；未跟踪的新模块 git 看不见内容漂移，不能当校验手段。
+   - Seen 1× (2026-12-06).
+
+9. **依赖真实性能 API 的 UI，离线夹具必须能造出该 API 的真实条目，否则渲染分支与空态文案零覆盖**
+   - Phase 2 的 103 条离线断言全绿，却从未产生过一条真实 LoAF 条目（`top` 恒空），归因表 DOM 一次也没渲染出真实行；空态文案只断言了「无长帧」那条，「有长帧但零脚本条目」分支零覆盖。用户 12-06 人工实测截图当场暴露：正是这条分支下界面写着「本次窗口内 PRISM 无长帧」——一句没有证据的归因结论。
+   - 规则：新增「读 `long-animation-frame` / `PerformanceObserver` 等真实观测数据」的面板，测试第一步先证明夹具能产出**该 API 的真实条目**（headless 只认 HTTP 下发的 `<script src>` 文件里的具名函数，`//# sourceURL=` 标签在 headless 不生效，见 HOST_FACTS #32），再对每一个「空/零」分支断言**互不相同的文案**；Break check 只能打穿已有断言，覆盖空洞要靠真实数据反查。
+   - Done right: `perf-diag-test.mjs` §4b——夹具服务器下发 `zcode-prism-fixture.js` / `host-fixture.js` 生成三桶真行，另用打标签 eval 生成「有长帧、无脚本」态，断言三条空态字符串两两不同且不提 PRISM。
+   - Seen 1× (2026-12-06).
