@@ -67,6 +67,7 @@
     ['zprism-theme-style', 'zprism-hud-style', 'zprism-hud', 'zp-panel', 'zprism-vial-style',
      'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock', 'zprism-subagent-style', 'zprism-subagent-card',
      'zprism-bgquota-style', 'zprism-bgquota-card', 'zprism-compact-style', 'zprism-compact-card',
+     'zprism-compact-submit-style', 'zprism-compact-submit',
      'zprism-wb-style', 'zprism-wb-trigger',
      'zprism-wb-outline', 'zprism-peak-style', 'zprism-custom-css',
      'zprism-beam-style', 'zprism-beam', 'zprism-rim-style', 'zprism-rim',
@@ -87,7 +88,7 @@
       sr.querySelectorAll('pre.zp-wfold').forEach(function (p) { p.classList.remove('zp-wfold'); });
       try { sr.adoptedStyleSheets = sr.adoptedStyleSheets.filter(function (s) { return !s.__zprism; }); } catch (e) {}
     });
-    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient', 'data-zp-aura', 'data-zp-cmp-badge'].forEach(function (a) {
+    ['data-zprism-folded', 'data-zprism-sticky', 'data-zprism-pulse', 'data-zp-omni-hover', 'data-zp-vial-mode', 'data-zp-motion', 'data-zp-ambient', 'data-zp-aura', 'data-zp-cmp-badge', 'data-zp-cmp-submit'].forEach(function (a) {
       document.querySelectorAll('[' + a + ']').forEach(function (el) { el.removeAttribute(a); });
     });
     try {

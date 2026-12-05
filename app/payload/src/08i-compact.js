@@ -102,6 +102,9 @@
   function cmpBadgeState(cp, fillPct) {
     var ev = cmpLatest(cp);
     if (ev && ev.running) return 'busy';
+    /* local submit pulse (08j C-case): confirmed submit → busy until the
+     * next real data push arrives with the actual running/completed row */
+    if (typeof cmpBadgePulseActive === 'function' && cmpBadgePulseActive()) return 'busy';
     if (ev && ev.at && ev.status === 'completed' && Date.now() - ev.at <= CMP_DONE_FLASH_MS) return 'live';
     var warn = cmpWarnPct();
     if (!cmpWarnOff() && fillPct >= warn) return 'warn';
@@ -222,6 +225,10 @@
     b.setAttribute('data-zp-cmp-badge', '1');
     b.addEventListener('click', function (e) {
       e.stopPropagation();
+      /* v0.21.1 C-case: 08j reroutes idle/warn clicks to the confirm card;
+       * busy/live fall back to the info panel. Direct call — the function
+       * is defined in 08j which always loads with this module set. */
+      if (typeof cmpSubmitBadgeClick === 'function') { cmpSubmitBadgeClick(e, refs); return; }
       cmpPanelToggle(refs.title);
     });
     refs.title.appendChild(b);
@@ -332,6 +339,9 @@
       }
       cmpPanelRender(card);
     });
+    /* fourth section (v0.21.1 C-case): CTA + inline confirm bar, injected by
+     * 08j so the panel stays informational-only when 08j is absent */
+    if (typeof cmpSubmitPanelSection === 'function') cmpSubmitPanelSection(card);
   }
 
   function cmpPanelPlace(anchorEl) {
@@ -417,6 +427,8 @@
   /* called from 19-api setData after compactData assignment: a fresh push
    * with a newly completed event re-arms the done-flash window */
   function cmpOnDataPush() {
+    /* a real data push ends the local submit pulse (08j C-case) */
+    if (typeof cmpBadgePulseActive === 'function') CMP_SUBMIT_STATE.pulseUntil = 0;
     var ev = cmpLatest(compactData);
     if (ev && ev.status === 'completed' && ev.at && Date.now() - ev.at <= CMP_DONE_FLASH_MS) {
       CMP_STATE.lastDoneAt = ev.at;

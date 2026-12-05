@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/compact 确认即提交 · 三档统一预览入口</title>
+<style>
+  :root{
+    --color-background:#0a0a0a; --color-foreground:#e5e5e5;
+    --color-foreground-subtle:#9ca3af; --color-brand:#2dd4bf;
+    --color-warning:#f59e0b; --color-destructive:#ef4444; --color-success:#22c55e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--color-background);color:var(--color-foreground);
+    font:13px/1.45 -apple-system,'SF Pro Text','PingFang SC',sans-serif;padding:36px 32px 72px}
+  h1{font-size:16px;font-weight:700;margin:0 0 6px}
+  .lede{color:color-mix(in srgb,var(--color-foreground) 55%,transparent);font-size:12px;margin:0 0 30px;max-width:860px}
+
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;max-width:1080px}
+  @media (max-width:860px){.cards{grid-template-columns:1fr}}
+  .card{border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    border-radius:14px;background:color-mix(in srgb,var(--color-background) 92%,var(--color-foreground));
+    padding:18px 18px 16px;display:flex;flex-direction:column;gap:10px;cursor:pointer;
+    transition:border-color .15s,transform .15s;text-decoration:none;color:inherit}
+  .card:hover{border-color:color-mix(in srgb,var(--color-brand) 55%,transparent);transform:translateY(-2px)}
+  .tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent)}
+  .tag .dot{width:7px;height:7px;border-radius:50%;background:var(--color-brand)}
+  .card-a .dot{background:color-mix(in srgb,var(--color-foreground) 55%,transparent)}
+  .card-b .dot{background:#60a5fa}
+  .card-c .dot{background:var(--color-brand)}
+  .name{font-size:14px;font-weight:700}
+  .steps{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground) 62%,transparent)}
+  .steps b{color:var(--color-foreground)}
+  .chain{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:10.5px;
+    color:color-mix(in srgb,var(--color-foreground) 55%,transparent)}
+  .chain .n{display:inline-flex;width:15px;height:15px;border-radius:50%;align-items:center;justify-content:center;
+    background:color-mix(in srgb,var(--color-foreground) 10%,transparent);font-weight:700;flex-shrink:0}
+  .chain .arrow{color:color-mix(in srgb,var(--color-foreground) 35%,transparent)}
+  .feats{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);line-height:1.6}
+  .open{margin-top:auto;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;
+    color:var(--color-brand)}
+  .thumb{border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);border-radius:10px;
+    overflow:hidden;aspect-ratio:16/9;background:#111;position:relative}
+  .thumb img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
+  .thumb .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:color-mix(in srgb,var(--color-foreground) 30%,transparent);font-size:11px}
+
+  .note{max-width:1080px;margin-top:28px;font-size:11.5px;line-height:1.7;
+    color:color-mix(in srgb,var(--color-foreground) 50%,transparent);
+    border-top:1px solid color-mix(in srgb,var(--color-foreground) 10%,transparent);padding-top:16px}
+  .note b{color:color-mix(in srgb,var(--color-foreground) 75%,transparent)}
+  code{font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;
+    background:color-mix(in srgb,var(--color-foreground) 8%,transparent);padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+  <h1>/compact 确认即提交 · 三档统一预览入口</h1>
+  <p class="lede">程序化提交 /compact(fiber 直调 onSendCompressionCommand,不预填输入框)的三档交互分叉。三份预览均为零依赖单文件、真实可交互(点徽章走 full 链:busy → done → 历史插行;失败态红字不静默);tokens 与 vial-pop 卡全部抄自 poc/compact-context-preview/v3.html 生产 1:1 定稿。点击卡片进入对应预览。</p>
+
+  <div class="cards">
+    <a class="card card-a" href="a-panel-confirm.html">
+      <span class="tag"><span class="dot"></span>A · 面板内嵌确认</span>
+      <span class="name">压缩面板第四节主按钮</span>
+      <span class="steps"><b>4 步</b> · 徽章 → 面板 → 按钮 → 原地确认条</span>
+      <span class="chain">
+        <span class="n">1</span>徽章<span class="arrow">→</span>
+        <span class="n">2</span>面板<span class="arrow">→</span>
+        <span class="n">3</span>「压缩上下文」<span class="arrow">→</span>
+        <span class="n">4</span>原地确认条
+      </span>
+      <span class="feats">信息与动作同层,先看阈值/历史再压;不开新弹窗,气质最贴现有面板;destructive 红确认条。</span>
+      <div class="thumb"><img src="shots/a_dialog.png" alt="A 档确认条截图" loading="lazy"></div>
+      <span class="open">打开预览 →</span>
+    </a>
+
+    <a class="card card-b" href="b-standalone-dialog.html">
+      <span class="tag"><span class="dot"></span>B · 独立确认弹窗</span>
+      <span class="name">ByteRax 对齐确认卡</span>
+      <span class="steps"><b>2 步</b> · 徽章 → 居中确认卡 → 提交</span>
+      <span class="chain">
+        <span class="n">1</span>徽章<span class="arrow">→</span>
+        <span class="n">2</span>确认卡<span class="arrow">→</span>
+        <span class="n">✓</span>提交
+      </span>
+      <span class="feats">文案逐字对齐 ByteRax 真值(加粗已用/总量 + 2-4 分钟 hint);⚙ 面板保持纯信息旧路;composer 位移读数 0.0px 证明。</span>
+      <div class="thumb"><img src="shots/b_dialog.png" alt="B 档确认卡截图" loading="lazy"></div>
+      <span class="open">打开预览 →</span>
+    </a>
+
+    <a class="card card-c" href="c-hybrid.html">
+      <span class="tag"><span class="dot"></span>C · 混合双入口<span style="color:var(--color-brand)">★ 推荐</span></span>
+      <span class="name">动作直达 + 信息兜底</span>
+      <span class="steps"><b>2 步动作 / 4 步信息</b> · 双入口同一提交通道</span>
+      <span class="chain">
+        <span class="n">①</span>徽章<span class="arrow">→</span>确认卡(内含「查看压缩面板 ›」)<span class="arrow">→</span>提交
+        &nbsp;|&nbsp;
+        <span class="n">②</span>⚙<span class="arrow">→</span>面板<span class="arrow">→</span>按钮<span class="arrow">→</span>原地条
+      </span>
+      <span class="feats">动作最短 2 步;压缩面板信息资产保留;确认卡内链接兜底信息需求;历史两轮分叉均收 C 档。</span>
+      <div class="thumb"><img src="shots/c_dialog.png" alt="C 档确认卡截图" loading="lazy"></div>
+      <span class="open">打开预览 →</span>
+    </a>
+  </div>
+
+  <div class="note">
+    <b>三档共有的交互链(全部真实可点)</b>:提交 → busy「/compact 压缩中…」→ 3s → done「✓ 已压缩 48.9万 → 8.2万」→ 历史顶部插「手动 /compact · 89 轮摘要」;composer 草稿全程纹丝不动;失败态(生成中 / 通道缺失,开关模拟)红字报错、浮层不关可重试;全程无合成 Escape,关闭走遮罩外 pointerdown。<br>
+    <b>对照</b>:上游 prism 预填「/compact」等人发送(2 步,流式中发送键禁用走不通);ByteRax 确认后 fiber 直调,输入框不动、流式中可用——本预览三档均采用后者提交通道。<br>
+    <b>截图</b>见 <code>shots/</code>(默认态 + 交互态共 8 张)。
+  </div>
+</body>
+</html>

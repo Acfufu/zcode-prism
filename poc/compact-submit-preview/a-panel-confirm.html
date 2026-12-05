@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A 档 · 面板内嵌确认 · /compact 程序化提交预览</title>
+<style>
+  :root{
+    --color-background:#0a0a0a; --color-foreground:#e5e5e5;
+    --color-foreground-subtle:#9ca3af; --color-brand:#2dd4bf;
+    --color-warning:#f59e0b; --color-destructive:#ef4444; --color-success:#22c55e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--color-background);color:var(--color-foreground);
+    font:13px/1.45 -apple-system,'SF Pro Text','PingFang SC',sans-serif;padding:32px 24px 64px}
+  button,input{font-family:inherit}
+  :focus-visible{outline:1px solid var(--color-brand);outline-offset:2px}
+  h1{font-size:15px;font-weight:700;margin:0 0 4px}
+  .lede{color:color-mix(in srgb,var(--color-foreground) 55%,transparent);font-size:12px;margin:0 0 24px;max-width:800px}
+  .note{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin:14px 0 0;max-width:800px}
+  .wrap{max-width:800px;margin:0 auto}
+
+  /* ===== 预览演示开关(非产品 UI) ===== */
+  .demo-ctl{display:flex;align-items:center;gap:10px;margin:0 0 22px;padding:9px 12px;
+    border:1px dashed color-mix(in srgb,var(--color-foreground) 20%,transparent);border-radius:10px}
+  .ctl-lab{flex-shrink:0;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:600;
+    color:color-mix(in srgb,var(--color-foreground) 55%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 18%,transparent)}
+  .switch{position:relative;width:34px;height:19px;flex-shrink:0;cursor:pointer}
+  .switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+  .knob{position:absolute;inset:0;border-radius:999px;pointer-events:none;
+    background:color-mix(in srgb,var(--color-foreground) 14%,transparent);transition:background .15s}
+  .knob::after{content:"";position:absolute;top:2.5px;left:3px;width:14px;height:14px;border-radius:50%;
+    background:var(--color-foreground);transition:transform .15s}
+  .switch input:checked + .knob{background:color-mix(in srgb,var(--color-warning) 55%,transparent)}
+  .switch input:checked + .knob::after{transform:translateX(14px)}
+  .ctl-txt{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground) 55%,transparent);min-width:0}
+
+  /* ===== 生产 1:1:vial-pop 卡片(476px) ===== */
+  .pop{width:476px;max-width:100%;min-width:0;border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    border-radius:14px;background:color-mix(in srgb,var(--color-background) 92%,var(--color-foreground));
+    padding:14px 16px 16px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+  .hrow{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .title{font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:8px;min-width:0}
+  .tools{display:inline-flex;gap:6px;align-items:center;flex-shrink:0}
+  .pillbtn{display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 10px;border-radius:999px;
+    cursor:pointer;font-size:11.5px;font-weight:600;color:var(--color-foreground);white-space:nowrap;
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .pillbtn i{width:6px;height:6px;border-radius:50%;background:var(--color-brand)}
+  .gearbtn{width:25px;height:25px;border-radius:999px;cursor:pointer;font-size:12px;color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .div{height:1px;background:color-mix(in srgb,var(--color-foreground) 10%,transparent);margin:10px 0}
+
+  .big{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+  .sub{font-size:11px;color:color-mix(in srgb,var(--color-foreground) 55%,transparent);margin-top:1px}
+  .cbar{position:relative;height:7px;border-radius:99px;margin-top:8px;overflow:hidden;
+    background:color-mix(in srgb,var(--color-foreground) 10%,transparent);display:flex}
+  .cbar .seg{height:100%}
+  .cbar .cache{background:#60a5fa}
+  .cbar .fresh{background:var(--color-brand)}
+  .mark80{position:absolute;top:-2px;bottom:-2px;left:90%;width:1.5px;border-radius:1px;
+    background:color-mix(in srgb,var(--color-warning,#f59e0b) 55%,transparent)}
+
+  /* ===== A. 标题行 /compact 徽章 — 四态 ===== */
+  .badge-compact{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;
+    font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;appearance:none;line-height:1.5;
+    color:color-mix(in srgb,var(--color-foreground) 62%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 6%,transparent)}
+  .badge-compact.warn{color:var(--color-warning);
+    border-color:color-mix(in srgb,var(--color-warning) 38%,transparent);
+    background:color-mix(in srgb,var(--color-warning) 13%,transparent)}
+  .badge-compact.busy{color:var(--color-foreground-subtle);border-style:dashed;animation:pulse 1.2s ease-in-out infinite}
+  .badge-compact.live{color:var(--color-brand);
+    border-color:color-mix(in srgb,var(--color-brand) 38%,transparent);
+    background:color-mix(in srgb,var(--color-brand) 13%,transparent)}
+  @keyframes pulse{50%{opacity:.45}}
+
+  /* ===== 宿主模拟:composer 输入框(草稿保留证明) ===== */
+  .composer{margin-top:14px;border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent);
+    border-radius:14px;background:color-mix(in srgb,var(--color-background) 94%,var(--color-foreground));
+    padding:11px 13px 9px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+  .draft{font-size:12.5px;color:color-mix(in srgb,var(--color-foreground) 88%,transparent);min-height:18px}
+  .draft .caret{display:inline-block;width:1.5px;height:14px;background:var(--color-brand);
+    vertical-align:-2px;margin-left:2px;animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .crow{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:10.5px;
+    color:color-mix(in srgb,var(--color-foreground) 50%,transparent)}
+  .ctool{padding:2px 8px;border-radius:999px;white-space:nowrap;
+    border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent)}
+  .chip-kept{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+    color:var(--color-success);font-weight:600;white-space:nowrap;
+    border:1px solid color-mix(in srgb,var(--color-success) 35%,transparent);
+    background:color-mix(in srgb,var(--color-success) 10%,transparent)}
+  .cspace{flex:1}
+  .csend{padding:3px 12px;border-radius:999px;font-weight:600;white-space:nowrap;
+    background:color-mix(in srgb,var(--color-brand) 16%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-brand) 30%,transparent);color:var(--color-brand)}
+
+  /* ===== 压缩面板浮层(v3 生产 1:1 壳) ===== */
+  .stage{position:relative}
+  .float-panel{position:absolute;top:42px;left:0;z-index:30;width:476px;max-width:100%;
+    border-radius:14px;padding:14px 16px;
+    border:1px solid color-mix(in srgb,var(--color-brand) 28%,transparent);
+    background:color-mix(in srgb,var(--color-background) 96%,var(--color-foreground));
+    box-shadow:0 12px 40px rgba(0,0,0,.5);animation:fpin .18s ease}
+  .float-panel[hidden]{display:none}
+  @keyframes fpin{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+  .float-panel::before{content:"";position:absolute;top:-6px;left:96px;width:10px;height:10px;transform:rotate(45deg);
+    background:inherit;border-left:1px solid color-mix(in srgb,var(--color-brand) 28%,transparent);
+    border-bottom:1px solid color-mix(in srgb,var(--color-brand) 28%,transparent)}
+  .fp-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .fp-head .t{font-size:12px;font-weight:700}
+  .fp-x{width:22px;height:22px;border-radius:999px;cursor:pointer;font-size:11px;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .fp-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0}
+  .fp-row + .fp-row{border-top:1px solid color-mix(in srgb,var(--color-foreground) 7%,transparent)}
+  .fp-lab{font-size:12px;font-weight:600}
+  .fp-hint{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin-top:1px}
+  .segs{display:inline-flex;gap:2px;background:color-mix(in srgb,var(--color-foreground) 6%,transparent);
+    border-radius:9px;padding:2px;flex-shrink:0}
+  .segbtn{padding:3px 10px;border-radius:7px;font-size:11px;cursor:pointer;border:0;background:transparent;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent)}
+  .segbtn.on{background:color-mix(in srgb,var(--color-foreground) 14%,transparent);color:var(--color-foreground);font-weight:600}
+
+  .fp-list{max-height:196px;overflow-y:auto;margin-top:6px;padding-right:2px}
+  .fp-list::-webkit-scrollbar{width:4px}
+  .fp-list::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,var(--color-foreground) 18%,transparent)}
+  .fp-list .cevt{margin-top:0;margin-bottom:6px;cursor:default}
+
+  /* ===== 压缩事件卡(面板历史复用) ===== */
+  .cevt{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;
+    font-size:11px;padding:6px 9px;border-radius:9px;margin-top:8px;
+    background:color-mix(in srgb,var(--color-warning) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-warning) 22%,transparent)}
+  .cevt.ok{background:color-mix(in srgb,var(--color-brand) 7%,transparent);
+    border-color:color-mix(in srgb,var(--color-brand) 20%,transparent)}
+  .cevt .t{font-weight:600;font-variant-numeric:tabular-nums;color:var(--color-warning);white-space:nowrap}
+  .cevt.ok .t{color:var(--color-brand)}
+  .cevt .d{color:color-mix(in srgb,var(--color-foreground) 62%,transparent);font-size:10.5px;line-height:1.35;min-width:0}
+  .cevt .d b{color:var(--color-foreground);font-weight:600;font-variant-numeric:tabular-nums}
+  .cevt .g{font-variant-numeric:tabular-nums;font-weight:700;color:var(--color-brand);font-size:10.5px;white-space:nowrap}
+
+  /* ===== 新增第四节:压缩上下文主按钮 + 原地确认条 ===== */
+  .fp-cta{margin-top:12px}
+  .cta-btn{width:100%;height:34px;border-radius:10px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    font-size:12.5px;font-weight:700;color:var(--color-brand);
+    background:color-mix(in srgb,var(--color-brand) 13%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-brand) 40%,transparent);
+    box-shadow:0 3px 14px color-mix(in srgb,var(--color-brand) 12%,transparent)}
+  .cta-btn:hover{background:color-mix(in srgb,var(--color-brand) 20%,transparent)}
+  .cta-btn[hidden]{display:none}
+  .confirm-bar{border:1px solid color-mix(in srgb,var(--color-warning) 32%,transparent);
+    background:color-mix(in srgb,var(--color-warning) 9%,transparent);border-radius:10px;padding:10px 11px}
+  .confirm-bar[hidden]{display:none}
+  .cb-text{font-size:11.5px;line-height:1.55;color:color-mix(in srgb,var(--color-foreground) 88%,transparent)}
+  .cb-actions{display:flex;gap:8px;margin-top:9px}
+  .btn-cancel{flex:1;height:30px;border-radius:9px;cursor:pointer;font-size:12px;font-weight:600;
+    color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent)}
+  .btn-cancel:hover{background:color-mix(in srgb,var(--color-foreground) 12%,transparent)}
+  .btn-confirm{flex:1.5;height:30px;border-radius:9px;cursor:pointer;font-size:12px;font-weight:700;color:#fff;
+    background:var(--color-destructive);border:1px solid transparent;
+    box-shadow:0 2px 10px color-mix(in srgb,var(--color-destructive) 35%,transparent)}
+  .btn-confirm:hover{filter:brightness(1.1)}
+  .submitted{display:flex;align-items:center;justify-content:center;gap:8px;height:34px;border-radius:10px;
+    border:1px dashed color-mix(in srgb,var(--color-brand) 42%,transparent);
+    background:color-mix(in srgb,var(--color-brand) 7%,transparent);
+    color:var(--color-foreground-subtle);font-size:12px;font-weight:600}
+  .submitted[hidden]{display:none}
+  .spin{width:12px;height:12px;border-radius:50%;flex-shrink:0;
+    border:2px solid color-mix(in srgb,var(--color-foreground) 25%,transparent);
+    border-top-color:var(--color-brand);animation:rot .8s linear infinite}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  .fp-err{display:flex;align-items:center;gap:6px;margin-top:8px;padding:7px 10px;border-radius:9px;
+    font-size:11.5px;font-weight:600;color:var(--color-destructive);
+    background:color-mix(in srgb,var(--color-destructive) 10%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-destructive) 30%,transparent)}
+  .fp-err[hidden]{display:none}
+
+  /* 390 窄视口:解除横滑,改堆叠换行 */
+  @media (max-width:420px){
+    .cevt{grid-template-columns:1fr;gap:3px}
+    .cevt .g{white-space:normal}
+    .fp-row{flex-wrap:wrap}
+    .pillbtn{max-width:100%;overflow-wrap:anywhere}
+    .title{flex-wrap:wrap}
+    .demo-ctl{flex-wrap:wrap}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>A 档 · 面板内嵌确认</h1>
+<p class="lede">
+  压缩面板在既有三节(自动压缩阈值 · 压缩预警线 · 压缩历史)之后新增第四节主按钮「压缩上下文」:点击后面板<b>原地</b>展开确认条,不开新弹窗;点「确认压缩」即程序化提交 /compact——调宿主 React fiber 的 <code>onSendCompressionCommand("/compact")</code>,不预填输入框。交互链四步:① 点标题行 /compact 徽章打开面板 → ② 点「压缩上下文」→ ③ 面板内二次确认 → ④ 提交(徽章 busy → done,历史顶部插入记录)。信息与动作同层。
+</p>
+
+<div class="demo-ctl">
+  <span class="ctl-lab">预览开关</span>
+  <label class="switch"><input type="checkbox" id="gen-toggle"><span class="knob"></span></label>
+  <span class="ctl-txt">模拟:生成中点压缩 — 开启后点「压缩上下文」→ 按钮下方红字报错(面板不关);点别处、或关掉本开关后重试,即可消除。</span>
+</div>
+
+<div class="stage">
+  <!-- 生产 1:1 vial-pop 卡片(宿主模拟背景) -->
+  <div class="pop" id="main-pop">
+    <div class="hrow">
+      <span class="title">上下文窗口
+        <button type="button" class="badge-compact" id="badge" title="压缩面板入口 · 点击打开压缩面板">/compact</button>
+      </span>
+      <span class="tools">
+        <button type="button" class="pillbtn"><i></i><span>极简长条</span></button>
+        <button type="button" class="gearbtn" title="设置(跳宿主设置页)">⚙</button>
+      </span>
+    </div>
+    <div class="big" id="big">已用 95.5% · 剩余 4.5%</div>
+    <div class="sub" id="sub">489K / 512K tokens · 剩余 23K · 已超自动压缩阈值 27K · 距窗口上限仅 23K</div>
+    <div class="cbar">
+      <div class="seg cache" id="seg-cache" style="width:68%"></div>
+      <div class="seg fresh" id="seg-fresh" style="width:27.5%"></div>
+      <div style="width:4.5%"></div>
+      <div class="mark80" title="压缩预警线 90%"></div>
+    </div>
+  </div>
+
+  <!-- 宿主模拟 composer:证明输入框纹丝不动、草稿保留 -->
+  <div class="composer" id="composer">
+    <div class="draft">帮我看看 daemon.mjs 的重推逻辑…<span class="caret"></span></div>
+    <div class="crow">
+      <span class="ctool">@daemon.mjs</span>
+      <span class="ctool">GLM · 512K 窗口</span>
+      <span class="chip-kept" id="chip-kept" hidden>✓ 草稿保留 · 输入框未动</span>
+      <span class="cspace"></span>
+      <span class="csend">发送 ⏎</span>
+    </div>
+  </div>
+
+  <!-- 压缩面板浮层(v3 生产 1:1 壳 + 新第四节) -->
+  <div class="float-panel" id="panel" hidden>
+    <div class="fp-head">
+      <span class="t">压缩面板</span>
+      <button type="button" class="fp-x" id="fp-x" title="关闭(不派发 Escape)">✕</button>
+    </div>
+    <div class="fp-row" style="border:0;padding-top:0">
+      <div>
+        <div class="fp-lab">自动压缩阈值(宿主真值 · 只读)</div>
+        <div class="fp-hint">462,480 tok = 512K 窗口 × 90.3% · 来自最近一次 compaction 行 autoCompactThreshold · 当前已超 27K</div>
+      </div>
+      <span class="pillbtn" style="cursor:default">462K / 90.3%</span>
+    </div>
+    <div class="fp-row">
+      <div>
+        <div class="fp-lab">压缩预警线</div>
+        <div class="fp-hint">试管刻度 + 徽章变色的视觉阈值,纯本地,不影响宿主</div>
+      </div>
+      <span class="segs" id="warnsegs"><button type="button" class="segbtn">80%</button><button type="button" class="segbtn on">90%</button><button type="button" class="segbtn">95%</button><button type="button" class="segbtn">关</button></span>
+    </div>
+    <div class="fp-row" style="display:block">
+      <div class="fp-lab" style="margin-bottom:4px">压缩历史 <span style="font-weight:400;color:color-mix(in srgb,var(--color-foreground) 45%,transparent)">· 全部会话 · 最近在前</span></div>
+      <div class="fp-list" id="hist">
+        <div class="cevt">
+          <span class="t">↓ 226K → 26K</span>
+          <span class="d">自动压缩 · 173 轮摘要 <b>11.5s</b> · 触发:context_limit · 摘要源 model</span>
+          <span class="g">今天 06:02 · −88.5%</span>
+        </div>
+        <div class="cevt ok">
+          <span class="t">✋ 405K → 25K</span>
+          <span class="d">手动 /compact · 141 轮摘要 <b>57s</b> · 触发:用户</span>
+          <span class="g">昨天 23:38 · −93.7%</span>
+        </div>
+        <div class="cevt" style="background:color-mix(in srgb,var(--color-destructive) 8%,transparent);border-color:color-mix(in srgb,var(--color-destructive) 22%,transparent)">
+          <span class="t" style="color:var(--color-destructive)">⚠ 759K → 28K</span>
+          <span class="d">被动压缩(reactive) · 1314 轮摘要 · 已超阈值后爆窗</span>
+          <span class="g">09-09 · −96.3%</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新增第四节:确认即提交(原地展开,无第二弹窗) -->
+    <div class="div"></div>
+    <div class="fp-cta" id="cta-zone">
+      <button type="button" class="cta-btn" id="cta-open">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11"/><path d="m7 9 5 5 5-5"/><path d="M5 20h14"/></svg>
+        压缩上下文
+      </button>
+      <div class="confirm-bar" id="confirm-bar" hidden>
+        <div class="cb-text">确认压缩当前会话历史?压缩需 2-4 分钟且无进度反馈,期间请勿发送新消息或点停止。</div>
+        <div class="cb-actions">
+          <button type="button" class="btn-cancel" id="btn-cancel">取消</button>
+          <button type="button" class="btn-confirm" id="btn-confirm">确认压缩</button>
+        </div>
+      </div>
+      <div class="submitted" id="submitted-bar" hidden><span class="spin"></span>已提交,压缩进行中…</div>
+      <div class="fp-err" id="fp-err" hidden><span aria-hidden="true">⚠</span>正在生成回复,请等待完成后再压缩</div>
+    </div>
+  </div>
+</div>
+
+<p class="note">
+  徽章四态:idle(灰 · 常驻入口)/ warn(琥珀 · 临近预警线)/ busy(虚线呼吸)/ done(青 · 亮起)。本链演示 idle → busy → done;预览把起点钉在 idle、水位取 95.5% 以对齐提交演示值 48.9万 → 8.2万。生产中 done 亮约 2.5–4s 后按水位回落 idle/warn,预览保持 done 以便查看。
+</p>
+<p class="note">
+  composer 仅为宿主模拟:提交走 <code>onSendCompressionCommand("/compact")</code>,输入框纹丝不动、草稿全程保留;提交瞬间工具行亮绿色「草稿保留」芯片 2.6s。
+</p>
+
+<!-- A-PANEL-CONFIRM-OK -->
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var badge = $('badge'), panel = $('panel');
+  var ctaOpen = $('cta-open'), cbar = $('confirm-bar'), sbar = $('submitted-bar');
+  var zone = $('cta-zone'), err = $('fp-err');
+  var genToggle = $('gen-toggle'), chip = $('chip-kept'), hist = $('hist');
+  var big = $('big'), sub = $('sub');
+  var segCache = $('seg-cache'), segFresh = $('seg-fresh');
+  var busy = false, doneTimer = null, chipTimer = null;
+
+  function setBadge(cls, text, title) {
+    badge.className = 'badge-compact' + (cls ? ' ' + cls : '');
+    badge.textContent = text;
+    badge.title = title;
+  }
+  function toButton()   { ctaOpen.hidden = false; cbar.hidden = true; sbar.hidden = true; }
+  function toConfirm()  { ctaOpen.hidden = true;  cbar.hidden = false; sbar.hidden = true; }
+  function toSubmitted(){ ctaOpen.hidden = true;  cbar.hidden = true; sbar.hidden = false; }
+
+  function closePanel() {
+    panel.hidden = true;
+    err.hidden = true;
+    if (!busy) toButton(); // 关面板 = 撤回未提交的确认;busy 提交由定时器自行收尾
+  }
+
+  // ① 徽章(idle)点击开/关面板
+  badge.addEventListener('click', function () {
+    panel.hidden = !panel.hidden;
+    if (panel.hidden) closePanel();
+  });
+  $('fp-x').addEventListener('click', closePanel);
+
+  // ② 点「压缩上下文」:开关开启 → 红字报错(面板不关);否则原地展开确认条
+  ctaOpen.addEventListener('click', function () {
+    err.hidden = true;
+    if (genToggle.checked) { err.hidden = false; return; }
+    toConfirm();
+  });
+
+  // ③ 取消 → 回按钮态
+  $('btn-cancel').addEventListener('click', function () {
+    err.hidden = true;
+    toButton();
+  });
+
+  // ④ 确认压缩 → 程序化提交(模拟):submitted 态 + 徽章 busy;3s 后 done + 历史插顶
+  $('btn-confirm').addEventListener('click', function () {
+    if (busy) return;
+    busy = true;
+    err.hidden = true;
+    toSubmitted();
+    setBadge('busy', '/compact 压缩中…', '压缩进行中…');
+    chip.hidden = false;
+    if (chipTimer) clearTimeout(chipTimer);
+    chipTimer = setTimeout(function () { chip.hidden = true; }, 2600);
+
+    if (doneTimer) clearTimeout(doneTimer);
+    doneTimer = setTimeout(function () {
+      busy = false;
+      setBadge('live', '✓ 已压缩 48.9万 → 8.2万', '本会话已压缩 1 次 · 点击查看压缩面板');
+      big.textContent = '已用 16.0% · 剩余 84.0%';
+      sub.textContent = '82K / 512K tokens · 剩余 430K · 距自动压缩阈值 462K 还剩 380K(≈18 轮)';
+      segCache.style.width = '12%';
+      segFresh.style.width = '4%';
+      toButton();
+      hist.insertAdjacentHTML('afterbegin',
+        '<div class="cevt ok"><span class="t">✋ 48.9万 → 8.2万</span>' +
+        '<span class="d">手动 /compact · 89 轮摘要 · 刚刚 · 触发:用户</span>' +
+        '<span class="g">刚刚 · −83.2%</span></div>');
+    }, 3000);
+  });
+
+  // 报错可消:点 CTA 区之外任意处(panel 内其他行、页面其他位置)清红字,面板保持
+  document.addEventListener('pointerdown', function (e) {
+    if (!err.hidden && !zone.contains(e.target)) err.hidden = true;
+  });
+
+  // 预警线分段(同 v3 行为)
+  $('warnsegs').addEventListener('click', function (e) {
+    var b = e.target.closest('.segbtn'); if (!b) return;
+    this.querySelectorAll('.segbtn').forEach(function (x) { x.classList.remove('on'); });
+    b.classList.add('on');
+  });
+})();
+</script>
+</body>
+</html>

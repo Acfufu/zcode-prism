@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B 档 · 独立确认弹窗(ByteRax 对齐)</title>
+<style>
+  /* ===== tokens:抄自 poc/compact-context-preview/v3.html ===== */
+  :root{
+    --color-background:#0a0a0a; --color-foreground:#e5e5e5;
+    --color-foreground-subtle:#9ca3af; --color-brand:#2dd4bf;
+    --color-warning:#f59e0b; --color-destructive:#ef4444; --color-success:#22c55e;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--color-background);color:var(--color-foreground);
+    font:13px/1.45 -apple-system,'SF Pro Text','PingFang SC',sans-serif;padding:32px 24px 64px}
+  h1{font-size:15px;font-weight:700;margin:0 0 4px}
+  .lede{color:color-mix(in srgb,var(--color-foreground) 55%,transparent);font-size:12px;margin:0 0 28px;max-width:800px}
+  h2{font-size:13px;font-weight:600;margin:36px 0 4px;color:color-mix(in srgb,var(--color-foreground) 80%,transparent)}
+  .note{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin:0 0 12px;max-width:800px}
+
+  /* ===== 生产 1:1:vial-pop 卡片(样式抄 v3.html) ===== */
+  .pop{width:476px;max-width:100%;min-width:0;border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    border-radius:14px;background:color-mix(in srgb,var(--color-background) 92%,var(--color-foreground));
+    padding:14px 16px 16px;margin-bottom:8px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+  .hrow{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .title{font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:8px;min-width:0}
+  .tools{display:inline-flex;gap:6px;align-items:center;flex-shrink:0}
+  .pillbtn{display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 10px;border-radius:999px;
+    cursor:pointer;font-size:11.5px;font-weight:600;color:var(--color-foreground);white-space:nowrap;
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .pillbtn i{width:6px;height:6px;border-radius:50%;background:var(--color-brand)}
+  .gearbtn{width:25px;height:25px;border-radius:999px;cursor:pointer;font-size:12px;color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .div{height:1px;background:color-mix(in srgb,var(--color-foreground) 10%,transparent);margin:10px 0}
+  .big{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+  .sub{font-size:11px;color:color-mix(in srgb,var(--color-foreground) 55%,transparent);margin-top:1px}
+  .cbar{position:relative;height:7px;border-radius:99px;margin-top:8px;overflow:hidden;
+    background:color-mix(in srgb,var(--color-foreground) 10%,transparent);display:flex}
+  .cbar .seg{height:100%}
+  .cbar .cache{background:#60a5fa}
+  .cbar .fresh{background:var(--color-brand)}
+  .mark90{position:absolute;top:-2px;bottom:-2px;left:90%;width:1.5px;border-radius:1px;
+    background:color-mix(in srgb,var(--color-warning,#f59e0b) 55%,transparent)}
+  .bgslot{margin-top:10px;border-top:1px dashed color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    padding-top:8px;display:flex;justify-content:space-between;font-size:11px;
+    color:color-mix(in srgb,var(--color-foreground) 62%,transparent)}
+  .bgslot .zp-val{font-variant-numeric:tabular-nums;color:var(--color-foreground);font-weight:600}
+
+  /* ===== A. /compact 徽章四态(类名与 v3.html 一致:idle 无类 / warn / busy / live) ===== */
+  .badge-compact{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;
+    font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;
+    color:color-mix(in srgb,var(--color-foreground) 62%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 6%,transparent)}
+  .badge-compact.warn{color:var(--color-warning);
+    border-color:color-mix(in srgb,var(--color-warning) 38%,transparent);
+    background:color-mix(in srgb,var(--color-warning) 13%,transparent)}
+  .badge-compact.busy{color:var(--color-foreground-subtle);border-style:dashed;cursor:default;
+    animation:pulse 1.2s ease-in-out infinite}
+  .badge-compact.live{color:var(--color-brand);cursor:default;
+    border-color:color-mix(in srgb,var(--color-brand) 38%,transparent);
+    background:color-mix(in srgb,var(--color-brand) 13%,transparent)}
+  @keyframes pulse{50%{opacity:.45}}
+
+  /* ===== B. 独立确认弹窗(.pop 同族缩版:420px / 14px 圆角 / 遮罩 rgba 黑 45%) ===== */
+  .overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.45)}
+  .overlay[hidden]{display:none}
+  .modal-card{width:420px;max-width:calc(100vw - 32px);border-radius:14px;padding:16px 18px;
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent);
+    background:color-mix(in srgb,var(--color-background) 94%,var(--color-foreground));
+    box-shadow:0 12px 40px rgba(0,0,0,.5)}
+  .dlg-title{font-size:13px;font-weight:700;margin-bottom:8px}
+  .dlg-body{font-size:12.5px;line-height:1.55;color:color-mix(in srgb,var(--color-foreground) 85%,transparent)}
+  .dlg-body b{color:var(--color-foreground);font-weight:700;font-variant-numeric:tabular-nums}
+  .dlg-hint{font-size:11px;line-height:1.5;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin-top:8px}
+  .dlg-err{font-size:11.5px;line-height:1.45;color:var(--color-destructive);margin-top:10px;
+    padding:7px 9px;border-radius:8px;
+    background:color-mix(in srgb,var(--color-destructive) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-destructive) 22%,transparent)}
+  .dlg-err[hidden]{display:none}
+  .dlg-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+  .btn-ghost{height:30px;padding:0 14px;border-radius:9px;cursor:pointer;font-size:12px;font-weight:600;
+    color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .btn-primary{height:30px;padding:0 18px;border-radius:9px;cursor:pointer;font-size:12px;font-weight:700;
+    color:#04211d;background:var(--color-brand);border:0}
+  .btn-ghost:hover{background:color-mix(in srgb,var(--color-foreground) 12%,transparent)}
+  .btn-primary:hover{filter:brightness(1.08)}
+
+  /* ===== ⚙ 压缩面板(信息入口,沿用旧路;样式同 v3 float-panel 同构) ===== */
+  .panel-card{width:476px;max-width:calc(100vw - 32px);border-radius:14px;padding:14px 16px;
+    border:1px solid color-mix(in srgb,var(--color-brand) 28%,transparent);
+    background:color-mix(in srgb,var(--color-background) 96%,var(--color-foreground));
+    box-shadow:0 12px 40px rgba(0,0,0,.5)}
+  .fp-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .fp-head .t{font-size:12px;font-weight:700}
+  .fp-x{width:22px;height:22px;border-radius:999px;cursor:pointer;font-size:11px;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+  .fp-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0}
+  .fp-row + .fp-row{border-top:1px solid color-mix(in srgb,var(--color-foreground) 7%,transparent)}
+  .fp-lab{font-size:12px;font-weight:600}
+  .fp-hint{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 45%,transparent);margin-top:1px}
+  .segs{display:inline-flex;gap:2px;background:color-mix(in srgb,var(--color-foreground) 6%,transparent);
+    border-radius:9px;padding:2px;flex-shrink:0}
+  .segbtn{padding:3px 10px;border-radius:7px;font-size:11px;cursor:pointer;border:0;background:transparent;
+    color:color-mix(in srgb,var(--color-foreground) 60%,transparent)}
+  .segbtn.on{background:color-mix(in srgb,var(--color-foreground) 14%,transparent);color:var(--color-foreground);font-weight:600}
+  .fp-list{max-height:196px;overflow-y:auto;margin-top:6px;padding-right:2px}
+  .fp-list::-webkit-scrollbar{width:4px}
+  .fp-list::-webkit-scrollbar-thumb{border-radius:99px;background:color-mix(in srgb,var(--color-foreground) 18%,transparent)}
+  .cevt{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;
+    font-size:11px;padding:6px 9px;border-radius:9px;margin-top:8px;
+    background:color-mix(in srgb,var(--color-warning) 8%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-warning) 22%,transparent)}
+  .cevt.ok{background:color-mix(in srgb,var(--color-brand) 7%,transparent);
+    border-color:color-mix(in srgb,var(--color-brand) 20%,transparent)}
+  .cevt .t{font-weight:600;font-variant-numeric:tabular-nums;color:var(--color-warning);white-space:nowrap}
+  .cevt.ok .t{color:var(--color-brand)}
+  .cevt .d{color:color-mix(in srgb,var(--color-foreground) 62%,transparent);font-size:10.5px;line-height:1.35;min-width:0}
+  .cevt .d b{color:var(--color-foreground);font-weight:600;font-variant-numeric:tabular-nums}
+  .cevt .g{font-variant-numeric:tabular-nums;font-weight:700;color:var(--color-brand);font-size:10.5px;white-space:nowrap}
+  .fp-list .cevt{margin-top:0;margin-bottom:6px}
+
+  /* ===== 模拟 composer 输入框(弹窗全链路应纹丝不动) ===== */
+  .composer{width:476px;max-width:100%;border-radius:12px;padding:10px 12px 8px;
+    border:1px solid color-mix(in srgb,var(--color-foreground) 12%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 4%,transparent)}
+  .composer .draft{font-size:12.5px;line-height:1.55;color:color-mix(in srgb,var(--color-foreground) 88%,transparent)}
+  .composer .draft .caret{display:inline-block;width:1px;height:14px;background:var(--color-brand);
+    vertical-align:-2px;margin-left:1px;animation:pulse 1.1s steps(2) infinite}
+  .composer .crow{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+  .composer .chint{font-size:10.5px;color:color-mix(in srgb,var(--color-foreground) 40%,transparent)}
+  .sendbtn{height:24px;padding:0 12px;border-radius:999px;font-size:11px;font-weight:700;
+    color:#04211d;background:color-mix(in srgb,var(--color-brand) 75%,transparent);border:0;cursor:default}
+  .move-readout{font-size:11px;color:color-mix(in srgb,var(--color-foreground) 50%,transparent);margin-top:6px;
+    font-variant-numeric:tabular-nums}
+  .move-readout .okv{color:var(--color-success);font-weight:600}
+
+  /* ===== 演示开关 ===== */
+  .demo-strip{display:flex;flex-wrap:wrap;gap:18px;align-items:center;
+    padding:10px 14px;border-radius:12px;width:476px;max-width:100%;
+    border:1px dashed color-mix(in srgb,var(--color-foreground) 16%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 3%,transparent)}
+  .demo-strip label{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;
+    color:color-mix(in srgb,var(--color-foreground) 72%,transparent)}
+  .demo-strip input[type=checkbox]{accent-color:var(--color-destructive);width:13px;height:13px;cursor:pointer}
+  .state-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;
+    padding:2px 9px;border-radius:999px;font-variant-numeric:tabular-nums;
+    color:color-mix(in srgb,var(--color-foreground) 62%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 16%,transparent);
+    background:color-mix(in srgb,var(--color-foreground) 6%,transparent)}
+  .state-chip.busy{color:var(--color-foreground-subtle);border-style:dashed}
+  .state-chip.done{color:var(--color-brand);
+    border-color:color-mix(in srgb,var(--color-brand) 38%,transparent);
+    background:color-mix(in srgb,var(--color-brand) 13%,transparent)}
+  .resetbtn{height:24px;padding:0 12px;border-radius:999px;cursor:pointer;font-size:11px;font-weight:600;
+    color:var(--color-foreground);
+    background:color-mix(in srgb,var(--color-foreground) 7%,transparent);
+    border:1px solid color-mix(in srgb,var(--color-foreground) 14%,transparent)}
+
+  /* ===== 宿主 toast(右上浮出) ===== */
+  .toast{position:fixed;top:18px;right:18px;z-index:1200;pointer-events:none;
+    padding:9px 14px;border-radius:10px;font-size:12px;font-weight:600;
+    color:var(--color-foreground);
+    border:1px solid color-mix(in srgb,var(--color-brand) 38%,transparent);
+    background:color-mix(in srgb,var(--color-background) 94%,var(--color-foreground));
+    box-shadow:0 10px 30px rgba(0,0,0,.5);
+    opacity:0;transform:translateY(-8px);transition:opacity .22s ease,transform .22s ease}
+  .toast.show{opacity:1;transform:translateY(0)}
+  .toast .tsub{display:block;font-size:10.5px;font-weight:400;margin-top:1px;
+    color:color-mix(in srgb,var(--color-foreground) 50%,transparent)}
+</style>
+</head>
+<body>
+<h1>B 档 · 独立确认弹窗(ByteRax 对齐)</h1>
+<p class="lede">
+  交互链 2 步:点击标题行 idle 态 /compact 徽章 → 直接弹居中确认卡(文案对齐 ByteRax 真值)→ 点「压缩」提交:
+  卡立即关闭、宿主 toast 浮出「已提交压缩请求」、徽章迁 busy,3 秒后模拟迁 done。压缩面板信息入口不变,仍由 ⚙ 打开,信息需求走旧路。
+  注:本静态预览允许 Esc 关确认卡;生产实现禁合成 Escape——向活体宿主派发 Escape 会触发宿主快捷键自中断当前工具调用,关闭一律走遮罩 / 卡外 pointerdown。
+</p>
+
+<h2>宿主模拟 — vial-pop 卡片(生产 1:1,徽章 idle 态可点)</h2>
+<p class="note">初始水位 48.9万 / 100万(48.9%,低于预警线 90% → idle 灰态)。链路:提交 → busy「/compact 压缩中…」→ 3s → done「✓ 已压缩 48.9万 → 8.2万」→ 3s 后自动回落 idle 并复位水位,便于重放。busy / done 态点击徽章无效(仅 idle / warn 可发起)。</p>
+<div class="pop" id="main-pop">
+  <div class="hrow">
+    <span class="title">上下文窗口
+      <span class="badge-compact" id="badge" title="点击打开压缩确认 · 压缩面板请点 ⚙">/compact</span>
+    </span>
+    <span class="tools">
+      <button class="pillbtn"><i></i><span>极简长条</span></button>
+      <button class="gearbtn" id="gear" title="压缩面板(信息:阈值 / 预警线 / 历史)">⚙</button>
+    </span>
+  </div>
+  <div class="big" id="big">已用 48.9% · 剩余 51.1%</div>
+  <div class="sub" id="sub">489K / 1.0M tokens · 剩余 511K · 距自动压缩阈值 900K 还剩 411K(≈8 轮)</div>
+  <div class="cbar">
+    <div class="seg cache" id="seg-cache" style="width:33%"></div>
+    <div class="seg fresh" id="seg-fresh" style="width:15.9%"></div>
+    <div style="width:51.1%"></div>
+    <div class="mark90" title="压缩预警线 90%"></div>
+  </div>
+  <div class="bgslot"><span>▸ BigModel 套餐 · 5h 100% · 周 0%</span><span class="zp-val">后台余量</span></div>
+</div>
+
+<h2>模拟 composer 输入框(弹窗全链路纹丝不动)</h2>
+<div class="composer" id="composer">
+  <div class="draft">帮我把这轮失败重试的归因再拆细一点:先列超时和限流各自的占比,再补一版 200 词以内的英文摘要,最后给出演示环境的切换步骤。<span class="caret"></span></div>
+  <div class="crow">
+    <span class="chint">草稿自动保存 · ⏎ 发送 · Shift+⏎ 换行</span>
+    <button class="sendbtn">发送</button>
+  </div>
+</div>
+<div class="move-readout" id="move-readout">位移检测:尚未开卡(composer top 基线未记录)</div>
+
+<h2>演示开关(失败态 · 不静默、卡不关、可重试)</h2>
+<p class="note">开启任一开关后点「压缩」:确认卡保持打开,红字报错;关闭开关后可直接重试,无需重开卡。</p>
+<div class="demo-strip">
+  <label><input type="checkbox" id="sim-nochan">模拟:通道缺失</label>
+  <label><input type="checkbox" id="sim-generating">模拟:生成中</label>
+  <span class="state-chip" id="state-chip">当前态:idle</span>
+  <button class="resetbtn" id="reset">重置演示</button>
+</div>
+
+<!-- ===== B. 独立确认弹窗(挂 body,遮罩/取消/Esc 关闭) ===== -->
+<div class="overlay" id="confirm-overlay" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div class="dlg-title" id="dlg-title">压缩上下文</div>
+    <div class="dlg-body"><b>当前已用 48.9万 / 总量 100万</b>。将把会话历史总结压缩以释放上下文窗口,压缩后上下文占比会回落。</div>
+    <div class="dlg-hint">压缩通常需要 2-4 分钟且没有进度反馈,期间请勿发送新消息或点停止——那会取消压缩。</div>
+    <div class="dlg-err" id="dlg-err" hidden></div>
+    <div class="dlg-btns">
+      <button class="btn-ghost" id="btn-cancel">取消</button>
+      <button class="btn-primary" id="btn-submit">压缩</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== ⚙ 压缩面板(纯信息,沿用旧路) ===== -->
+<div class="overlay" id="panel-overlay" hidden>
+  <div class="panel-card" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+    <div class="fp-head">
+      <span class="t" id="panel-title">压缩面板</span>
+      <button class="fp-x" id="panel-x" title="关闭(不派发 Escape)">✕</button>
+    </div>
+    <div class="fp-row" style="border:0;padding-top:0">
+      <div>
+        <div class="fp-lab">自动压缩阈值(宿主真值 · 只读)</div>
+        <div class="fp-hint">900,000 tok = 1.0M 窗口 × 90% · 来自最近一次 compaction 行 autoCompactThreshold</div>
+      </div>
+      <span class="pillbtn" style="cursor:default">900K / 90.0%</span>
+    </div>
+    <div class="fp-row">
+      <div>
+        <div class="fp-lab">压缩预警线</div>
+        <div class="fp-hint">试管刻度 + 徽章变色的视觉阈值,纯本地,不影响宿主</div>
+      </div>
+      <span class="segs" id="warnsegs"><button class="segbtn">80%</button><button class="segbtn on">90%</button><button class="segbtn">95%</button><button class="segbtn">关</button></span>
+    </div>
+    <div class="fp-row" style="display:block">
+      <div class="fp-lab" style="margin-bottom:4px">压缩历史 <span style="font-weight:400;color:color-mix(in srgb,var(--color-foreground) 45%,transparent)">· 全部会话 · 最近在前</span></div>
+      <div class="fp-list">
+        <div class="cevt ok">
+          <span class="t">✋ 405K → 25K</span>
+          <span class="d">手动 /compact · 141 轮摘要 <b>57s</b> · 触发:用户</span>
+          <span class="g">昨天 23:38 · −93.7%</span>
+        </div>
+        <div class="cevt">
+          <span class="t">↓ 226K → 26K</span>
+          <span class="d">自动压缩 · 173 轮摘要 <b>11.5s</b> · 触发:context_limit</span>
+          <span class="g">今天 06:02 · −88.5%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 宿主 toast -->
+<div class="toast" id="toast">✓ 已提交压缩请求<span class="tsub">压缩通常需要 2-4 分钟,期间请勿发送新消息</span></div>
+
+<script>
+(function () {
+  'use strict';
+  var badge = document.getElementById('badge');
+  var chip = document.getElementById('state-chip');
+  var overlay = document.getElementById('confirm-overlay');
+  var errBox = document.getElementById('dlg-err');
+  var toast = document.getElementById('toast');
+  var readout = document.getElementById('move-readout');
+  var composer = document.getElementById('composer');
+  var simNochan = document.getElementById('sim-nochan');
+  var simGenerating = document.getElementById('sim-generating');
+  var timers = [];
+
+  /* 水位真值:初始 48.9万 / 100万;done 后 8.2万 / 100万(演示循环,done→idle 时复位) */
+  var LEVELS = {
+    before: { pct: 48.9, rest: 51.1, big: '已用 48.9% · 剩余 51.1%',
+      sub: '489K / 1.0M tokens · 剩余 511K · 距自动压缩阈值 900K 还剩 411K(≈8 轮)',
+      cache: '33%', fresh: '15.9%', free: '51.1%' },
+    after: { pct: 8.2, rest: 91.8, big: '已用 8.2% · 剩余 91.8%',
+      sub: '82K / 1.0M tokens · 剩余 918K · 上轮压缩 48.9万 → 8.2万(−83.2%)',
+      cache: '5%', fresh: '3.2%', free: '91.8%' }
+  };
+
+  var BADGE_TEXT = {
+    idle: '/compact', warn: '/compact 86%',
+    busy: '/compact 压缩中…', done: '✓ 已压缩 48.9万 → 8.2万'
+  };
+  var BADGE_TITLE = {
+    idle: '点击打开压缩确认 · 压缩面板请点 ⚙', warn: '临近预警线 · 点击打开压缩确认',
+    busy: '压缩进行中…', done: '压缩完成'
+  };
+
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+
+  function setState(s) {
+    badge.className = 'badge-compact' + (s === 'idle' ? '' : ' ' + s);
+    badge.textContent = BADGE_TEXT[s];
+    badge.title = BADGE_TITLE[s];
+    chip.textContent = '当前态:' + s;
+    chip.className = 'state-chip' + (s === 'idle' || s === 'warn' ? '' : ' ' + s);
+  }
+
+  function setLevel(which) {
+    var L = LEVELS[which];
+    document.getElementById('big').textContent = L.big;
+    document.getElementById('sub').textContent = L.sub;
+    document.getElementById('seg-cache').style.width = L.cache;
+    document.getElementById('seg-fresh').style.width = L.fresh;
+  }
+
+  /* ===== 确认卡开 / 关 ===== */
+  function openConfirm() {
+    var before = Math.round(composer.getBoundingClientRect().top);
+    errBox.hidden = true;
+    errBox.textContent = '';
+    overlay.hidden = false;
+    /* 开卡后下一帧复测 composer top,机械证明遮罩+弹窗不挤动布局 */
+    requestAnimationFrame(function () {
+      var after = Math.round(composer.getBoundingClientRect().top);
+      var d = Math.abs(after - before);
+      readout.innerHTML = '位移检测:开卡前 top=' + before + 'px · 开卡后 top=' + after + 'px · 位移 <span class="okv">' +
+        d.toFixed(1) + 'px</span>' + (d === 0 ? '(纹丝不动)' : '(异常:弹窗挤动了布局)');
+    });
+  }
+  function closeConfirm() { overlay.hidden = true; errBox.hidden = true; }
+  function showErr(msg) { errBox.textContent = msg; errBox.hidden = false; }
+
+  function openToast() {
+    toast.classList.add('show');
+    later(function () { toast.classList.remove('show'); }, 2600);
+  }
+
+  /* ===== 提交 ===== */
+  function submit() {
+    if (simNochan.checked) { showErr('未找到可用的提交通道(需 ZCode 桌面端)'); return; }
+    if (simGenerating.checked) { showErr('正在生成回复,请等待完成后再压缩'); return; }
+    closeConfirm();
+    setState('busy');
+    openToast();
+    later(function () {
+      setState('done');
+      setLevel('after');
+      later(function () {            /* done 亮 3s 后回落 idle,水位复位,便于重放 */
+        setState('idle');
+        setLevel('before');
+      }, 3000);
+    }, 3000);
+  }
+
+  /* ===== 事件绑定 ===== */
+  badge.addEventListener('click', function () {
+    /* 仅 idle / warn 可发起;busy / done 忽略 */
+    if (badge.classList.contains('busy') || badge.classList.contains('live')) return;
+    openConfirm();
+  });
+  document.getElementById('btn-cancel').addEventListener('click', closeConfirm);
+  document.getElementById('btn-submit').addEventListener('click', submit);
+  /* 遮罩关闭:pointerdown 于遮罩本体(与生产一致,卡内点击冒泡不触发) */
+  overlay.addEventListener('pointerdown', function (e) { if (e.target === overlay) closeConfirm(); });
+
+  /* Esc 关卡:静态预览特例。生产实现禁合成 Escape(会触发宿主快捷键自中断),
+     关闭一律走遮罩 / 卡外 pointerdown —— 见 lede 注。 */
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (!overlay.hidden) { closeConfirm(); return; }
+    if (!panelOverlay.hidden) closePanel();
+  });
+
+  /* ===== ⚙ 压缩面板(信息旧路) ===== */
+  var panelOverlay = document.getElementById('panel-overlay');
+  function closePanel() { panelOverlay.hidden = true; }
+  document.getElementById('gear').addEventListener('click', function () { panelOverlay.hidden = false; });
+  document.getElementById('panel-x').addEventListener('click', closePanel);
+  panelOverlay.addEventListener('pointerdown', function (e) { if (e.target === panelOverlay) closePanel(); });
+  document.getElementById('warnsegs').addEventListener('click', function (e) {
+    var b = e.target.closest('.segbtn'); if (!b) return;
+    this.querySelectorAll('.segbtn').forEach(function (x) { x.classList.remove('on'); });
+    b.classList.add('on');
+  });
+
+  /* ===== 重置演示 ===== */
+  document.getElementById('reset').addEventListener('click', function () {
+    clearTimers();
+    closeConfirm();
+    closePanel();
+    toast.classList.remove('show');
+    setState('idle');
+    setLevel('before');
+    readout.textContent = '位移检测:尚未开卡(composer top 基线未记录)';
+  });
+
+  setState('idle');
+})();
+</script>
+</body>
+</html>
+<!-- B-STANDALONE-DIALOG-OK -->
