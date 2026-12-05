@@ -1851,6 +1851,8 @@ function emptySpeedSnapshot(sessionId = null) {
     cacheAnomaly: null,
     cacheEvents: { events: [], latest: null },
     sampleCount: 0,
+    mainOutTokens: 0,
+    mainReqCount: 0,
     subagentTokens: 0,
     subagentActive: false,
     ownTokens: 0,
@@ -2332,6 +2334,12 @@ function fetchSpeedQuery(sessionId, opts = null) {
   let totalGenMs = 0;
   let ownTokens = 0;
   let compactEpoch = 0;
+  // Whole-session accounting, taken before the speed-sample validity filter:
+  // a turn that is too short/undated to yield a TPS sample still really
+  // produced its tokens, so the dashboard's 会话累计输出 / 会话请求数 chips
+  // must not inherit sampleCount's narrower denominator.
+  let mainOutTokens = 0;
+  let mainReqCount = 0;
   const samples = [];
 
   for (const r of rows) {
@@ -2341,6 +2349,8 @@ function fetchSpeedQuery(sessionId, opts = null) {
       compactEpoch++;
       continue;
     }
+    mainReqCount++;
+    mainOutTokens += Number(r.outputTokens || 0);
     const s = speedSampleFromRow(r, db, dbPath, watermark);
     if (!s) continue;
     s.idx = samples.length + 1;
@@ -2399,6 +2409,8 @@ function fetchSpeedQuery(sessionId, opts = null) {
     cacheAnomaly,
     cacheEvents,
     sampleCount,
+    mainOutTokens,
+    mainReqCount,
     subagentTokens: sub.tokens,
     subagentActive,
     ownTokens,
@@ -2559,6 +2571,8 @@ function fetchSessionCatalogQuery(opts = null) {
             lastTtftMs: fast.lastTtftMs,
             peakTps: fast.peakTps,
             sampleCount: fast.sampleCount,
+            mainOutTokens: fast.mainOutTokens,
+            mainReqCount: fast.mainReqCount,
             recent: fast.recent,
           }
         : null,
@@ -2576,7 +2590,7 @@ function fetchSessionCatalogQuery(opts = null) {
   // an idle focused session stays "present" between turns.
   const genSet = computeGeneratingSet(db, since);
   for (const lane of value.sessions) {
-    if (lane.speed) lane.requests = lane.speed.sampleCount;
+    if (lane.speed) lane.requests = lane.speed.mainReqCount;
     lane.generating = Boolean(genSet.has(lane.sessionId));
   }
   void seen; // reserved: narrowing swimlane highlight (phase 2)

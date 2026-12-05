@@ -299,6 +299,8 @@ try {
         lastTtftMs: 900,
         peakTps: 220,
         sampleCount: 2,
+        mainOutTokens: 92078,
+        mainReqCount: 132,
         recent: [
           { idx: 1, tps: 181, out: 380, ttftMs: 900, ts: BASE_NOW - 60000, hit: 0.9 },
           { idx: 2, tps: 200, out: 400, ttftMs: 900, ts: BASE_NOW - 1000, hit: 0.9 },
@@ -386,6 +388,54 @@ try {
       ok((await c.evalJson('Boolean(document.querySelector("#zprism-tps-dash .zp-tpd-big-n"))')).value === true, 'detail big tps renders');
       ok((await c.evalJson('Boolean(document.querySelector("#zprism-tps-dash svg"))')).value === true, 'recent-segments curve svg renders');
 
+      // the two session chips must read whole-session accounting; before the fix
+      // 会话累计输出 was bound to lane.subagentTokens (swarm tokens) and read 0
+      // for every subagent-free lane, while 会话请求数 echoed the narrower
+      // sampleCount instead of the session's completed main turns
+      const statChipsRaw = (await c.evalJson(`(function(){
+        var chips = document.querySelectorAll('#zprism-tps-dash .zp-tpd-stat4 .zp-tpd-chip-n');
+        return JSON.stringify([String(chips[2].textContent).trim(), String(chips[3].textContent).trim()]);
+      })()`)).value;
+      const statChips = JSON.parse(statChipsRaw);
+      ok(statChips[0].indexOf('92.1K') === 0, 'session-output chip sums main-turn output tokens', statChips);
+      ok(statChips[1].indexOf('132') === 0, 'session-requests chip counts every completed main turn', statChips);
+
+      // hovering the rate curve surfaces that segment's numbers (vial-spark
+      // idiom): idx, tps and the segment's own token count
+      await c.evalJson(`(function(){
+        var svg = document.querySelector('#zprism-tps-dash .zp-tpd-curve');
+        var r = svg.getBoundingClientRect();
+        svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true,
+          clientX: r.left + r.width * 0.9, clientY: r.top + r.height * 0.5 }));
+        return 'ok';
+      })()`);
+      const hoverTxt = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
+      ok(hoverTxt.indexOf('#2') === 0 && hoverTxt.indexOf('200.0 t/s') > 0 && hoverTxt.indexOf('400 tok') > 0,
+        'curve hover prints idx + tps + segment tokens', hoverTxt);
+      ok((await c.evalJson('document.getElementById("zp-tpd-cxhair").style.display === "" && ' +
+        'document.getElementById("zp-tpd-cxdot").style.display === ""')).value === true,
+        'crosshair and point marker appear on hover');
+      await c.evalJson(`(function(){
+        var svg = document.querySelector('#zprism-tps-dash .zp-tpd-curve');
+        var r = svg.getBoundingClientRect();
+        svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true,
+          clientX: r.left + r.width * 0.1, clientY: r.top + r.height * 0.5 }));
+        return 'ok';
+      })()`);
+      const hoverFirst = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
+      ok(hoverFirst.indexOf('#1') === 0 && hoverFirst.indexOf('181.0 t/s') > 0,
+        'hover snaps to the nearest segment, not the last one', hoverFirst);
+      await c.evalJson(`(function(){
+        var el = document.getElementById('zprism-tps-dash');
+        el.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, cancelable: true }));
+        return 'ok';
+      })()`);
+      const restored = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
+      ok(restored.indexOf('近') === 0 || /last \d+ segments/.test(restored),
+        'leaving the curve restores the segment-count label', restored);
+      ok((await c.evalJson('document.getElementById("zp-tpd-cxhair").style.display === "none"')).value === true,
+        'crosshair hides again after pointerleave');
+
       // filter chips: 生成中 tab keeps the two generating lanes
       await c.evalJson(`(function(){
         document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="gen"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -433,6 +483,7 @@ try {
       await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
       const poolLaneSpeed = (n) => ({
         sessionAvgTps: 90 + n, lastTps: 110 + n, lastTtftMs: 800, peakTps: 180 + n, sampleCount: 3,
+        mainOutTokens: 1000 + n * 100, mainReqCount: 3,
         recent: [
           { idx: 1, tps: 95 + n, out: 300, ttftMs: 800, ts: BASE_NOW - 3000, hit: 0.9 },
           { idx: 2, tps: 110 + n, out: 320, ttftMs: 800, ts: BASE_NOW - 2000, hit: 0.9 },
@@ -476,6 +527,13 @@ try {
       ok(poolGeom.noRate === 0, 'no listed lane falls back to a bare dash', poolGeom.noRate);
       ok(poolGeom.scrolls, 'overflowing pool scrolls inside its own card', poolGeom);
       ok(poolGeom.poolH <= poolGeom.detH + 1, 'pool never exceeds the detail card height', poolGeom);
+      // the pool chip must aggregate every lane's whole-session output (11 lanes
+      // of 1000 + n*100 = 16500), not the last-14-segments window it used to read
+      const poolCumChip = String((await c.evalJson(`(function(){
+        var chips = document.querySelectorAll('#zprism-tps-dash .zp-tpd-chips .zp-tpd-chip-n');
+        return String(chips[chips.length - 1].textContent).trim();
+      })()`)).value);
+      ok(poolCumChip.indexOf('16.5K') === 0, 'pool chip sums whole-session output across all lanes', poolCumChip);
       // a snapshot that hit the data-layer cap must not read as an exact count
       await c.evalJson(`(function(){
         var api = window.__zprism;

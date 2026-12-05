@@ -14,33 +14,103 @@
   var TPD_CURVE_W = 380;
   var TPD_CURVE_H = 120;
 
-  function tpdCurveSvg(pts) {
-    var vals = (Array.isArray(pts) ? pts : []).map(function (p) { return Number(p.tps) || 0; });
-    if (vals.length < 2) return '<div class="zp-tpd-nocurve">—</div>';
+  /* Hoverable generation-rate curve (same readout idiom as the vial spark in
+   * 08b): nearest-segment crosshair + a live value in the card head. Kept on a
+   * zero-anchored, labelled axis (unlike the vial's tight min/max) because the
+   * pane shows the y scale as text, so the point must stay readable. */
+  function tpdCurveHtml(pts) {
+    var raw = (Array.isArray(pts) ? pts : []).filter(function (p) {
+      return p && typeof p.tps === 'number' && isFinite(p.tps) && p.tps >= 0;
+    });
+    TPD_STATE.curve = null;
+    if (raw.length < 2) return '<div class="zp-tpd-nocurve">—</div>';
     var w = TPD_CURVE_W, h = TPD_CURVE_H;
     var padR = 30, padT = 10, padB = 8;
     var iw = w - padR, ih = h - padT - padB;
-    var max = Math.max.apply(null, vals);
+    var max = Math.max.apply(null, raw.map(function (p) { return p.tps; }));
     var nice = Math.max(1, Math.ceil(max / 50) * 50);
-    var x = function (i) { return (iw * i) / (vals.length - 1); };
-    var y = function (v) { return padT + ih * (1 - v / nice); };
-    var line = vals.map(function (v, i) {
-      return (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
-    }).join(' ');
-    var area = line + ' L' + x(vals.length - 1).toFixed(1) + ',' + (padT + ih) + ' L0,' + (padT + ih) + ' Z';
-    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
-    var end = vals[vals.length - 1];
+    var yOf = function (v) { return padT + ih * (1 - v / nice); };
+    var coords = raw.map(function (p, i) {
+      return { x: (iw * i) / (raw.length - 1), y: yOf(p.tps), pt: p };
+    });
+    var line = vialBezierPath(coords);
+    var botY = padT + ih;
+    var area = line + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY.toFixed(2) +
+      ' L' + coords[0].x.toFixed(2) + ',' + botY.toFixed(2) + ' Z';
+    var avg = raw.reduce(function (a, b) { return a + b.tps; }, 0) / raw.length;
+    var last = coords[coords.length - 1];
     var grid = [nice, nice / 2, 0].map(function (v) {
-      return '<line x1="0" y1="' + y(v) + '" x2="' + iw + '" y2="' + y(v) + '" stroke="currentColor" stroke-opacity=".08"/>' +
-        '<text x="' + (w - 2) + '" y="' + (y(v) + 3) + '" text-anchor="end" font-size="8" fill="currentColor" fill-opacity=".4">' + Math.round(v) + '</text>';
+      return '<line x1="0" y1="' + yOf(v).toFixed(1) + '" x2="' + iw + '" y2="' + yOf(v).toFixed(1) + '" stroke="currentColor" stroke-opacity=".08"/>' +
+        '<text x="' + (w - 2) + '" y="' + (yOf(v) + 3).toFixed(1) + '" text-anchor="end" font-size="8" fill="currentColor" fill-opacity=".4">' + Math.round(v) + '</text>';
     }).join('');
-    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-      '<path d="' + area + '" fill="var(--color-brand,#2dd4bf)" fill-opacity=".1"/>' + grid +
-      '<path d="' + line + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linejoin="round"/>' +
-      '<line x1="0" y1="' + y(avg) + '" x2="' + iw + '" y2="' + y(avg) + '" stroke="var(--color-brand,#2dd4bf)" stroke-opacity=".4" stroke-dasharray="3 3"/>' +
-      '<circle cx="' + x(vals.length - 1) + '" cy="' + y(end) + '" r="2.6" fill="var(--color-brand,#2dd4bf)"/>' +
-      '<text x="' + (x(vals.length - 1) + 5) + '" y="' + (y(end) + 3) + '" font-size="9" fill="currentColor" fill-opacity=".75">' + end + '</text>' +
+    TPD_STATE.curve = {
+      coords: coords,
+      defLabel: uiT('dashCurveSpan') + raw.length + uiT('dashCurveSegs'),
+    };
+    return '<svg class="zp-tpd-curve" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+      '<rect x="0" y="0" width="' + w + '" height="' + h + '" fill="none" pointer-events="all"/>' +
+      '<defs><linearGradient id="zp-tpd-grad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity=".26"/>' +
+      '<stop offset="100%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity=".02"/>' +
+      '</linearGradient></defs>' + grid +
+      '<path d="' + area + '" fill="url(#zp-tpd-grad)"/>' +
+      '<line x1="0" y1="' + yOf(avg).toFixed(1) + '" x2="' + iw + '" y2="' + yOf(avg).toFixed(1) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity=".5" stroke-dasharray="3 3" stroke-width="1"/>' +
+      '<path d="' + line + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="' + last.x.toFixed(2) + '" cy="' + last.y.toFixed(2) + '" r="5" fill="var(--color-brand,#2dd4bf)" fill-opacity=".24"/>' +
+      '<circle cx="' + last.x.toFixed(2) + '" cy="' + last.y.toFixed(2) + '" r="2.4" fill="var(--color-brand,#2dd4bf)"/>' +
+      '<line id="zp-tpd-cxhair" x1="0" y1="' + padT + '" x2="0" y2="' + botY + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity=".7" stroke-dasharray="2 2" stroke-width="1" style="display:none"/>' +
+      '<circle id="zp-tpd-cxdot" cx="0" cy="0" r="3" fill="var(--color-brand,#2dd4bf)" stroke="var(--color-popover,#161616)" stroke-width="1.2" style="display:none"/>' +
       '</svg>';
+  }
+
+  /* '#35 · 62.4 t/s · 773 tok · 首字 3.8s' — the segment's own numbers. */
+  function tpdCurveReadout(pt) {
+    var s = (pt.idx != null ? '#' + pt.idx + ' · ' : '') + Number(pt.tps).toFixed(1) + ' t/s';
+    if (pt.out != null) s += ' · ' + fmt(pt.out) + ' tok';
+    if (pt.ttftMs != null && fmtMs(pt.ttftMs)) s += ' · ' + uiT('ttft') + fmtMs(pt.ttftMs);
+    return s;
+  }
+
+  function tpdCurveReset() {
+    var st = TPD_STATE.curve;
+    if (!st || !st.shown) return;
+    st.shown.style.display = 'none';
+    st.dot.style.display = 'none';
+    if (st.info) st.info.textContent = st.defLabel;
+  }
+
+  function tpdCurveMove(e) {
+    var st = TPD_STATE.curve;
+    if (!st) return;
+    var svg = e.target && e.target.closest ? e.target.closest('.zp-tpd-curve') : null;
+    if (!svg) { tpdCurveReset(); return; }
+    if (!st.refs) {
+      st.shown = svg.querySelector('#zp-tpd-cxhair');
+      st.dot = svg.querySelector('#zp-tpd-cxdot');
+      st.info = document.getElementById('zp-tpd-curve-info');
+      st.refs = true;
+    }
+    if (!st.shown || !st.dot) return;
+    var rect = svg.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    // the svg keeps its aspect ratio inside the card, so undo the letterboxing
+    var scale = Math.min(rect.width / TPD_CURVE_W, rect.height / TPD_CURVE_H);
+    if (!(scale > 0)) return;
+    var offX = (rect.width - TPD_CURVE_W * scale) * 0.5;
+    var svgX = (e.clientX - rect.left - offX) / scale;
+    var best = st.coords[0], bestDist = Math.abs(st.coords[0].x - svgX);
+    for (var i = 1; i < st.coords.length; i++) {
+      var d = Math.abs(st.coords[i].x - svgX);
+      if (d < bestDist) { bestDist = d; best = st.coords[i]; }
+    }
+    var bx = best.x.toFixed(2);
+    st.shown.setAttribute('x1', bx);
+    st.shown.setAttribute('x2', bx);
+    st.shown.style.display = '';
+    st.dot.setAttribute('cx', bx);
+    st.dot.setAttribute('cy', best.y.toFixed(2));
+    st.dot.style.display = '';
+    if (st.info) st.info.textContent = tpdCurveReadout(best.pt);
   }
 
   function tpdChip(label, value, unit, cls, filter) {
@@ -143,18 +213,23 @@
     if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push(uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b>');
     if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push(uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b>');
     meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
-    var cum = lane.subagentTokens > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '';
+    var cum = lane.subagentCount > 0
+      ? uiT('dashMetaSwarm') + fmt(lane.subagentTokens)
+      : '';
+    // the two session chips read whole-session accounting (mainOutTokens /
+    // mainReqCount), not the speed-sample subset the 段 counter uses: a turn
+    // too short to sample still really produced its tokens (review 2026-12-06)
     var stat4 =
       tpdChip(uiT('dashCardAvg'), sp.sessionAvgTps != null ? Number(sp.sessionAvgTps).toFixed(1) : '—', '') +
       tpdChip(uiT('dashCardPeak'), sp.peakTps != null ? Number(sp.peakTps).toFixed(1) : '—', '') +
-      tpdChip(uiT('dashCardCum'), fmt(lane.subagentTokens), ' tok') +
-      tpdChip(uiT('dashCardReqs'), String(sp.sampleCount || 0), uiT('reqUnit'));
+      tpdChip(uiT('dashCardCum'), fmt(sp.mainOutTokens || 0), ' tok') +
+      tpdChip(uiT('dashCardReqs'), String(sp.mainReqCount || 0), uiT('reqUnit'));
     return big +
       '<div class="zp-tpd-meta">' + meta.join(' · ') + cum + '</div>' +
       '<div class="zp-tpd-stat4">' + stat4 + '</div>' +
       '<div class="zp-tpd-card"><div class="zp-tpd-card-k"><span>' + uiT('dashCurveLab') + '</span>' +
-      '<span>' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
-      tpdCurveSvg(sp.recent) + '</div>' +
+      '<span id="zp-tpd-curve-info">' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
+      tpdCurveHtml(sp.recent) + '</div>' +
       tpdSwarmCard(lane);
   }
 
@@ -167,9 +242,8 @@
       if (s.generating) gen++;
       if (s.updated && now - Number(s.updated) < 10 * 60 * 1000) active++;
       var spj = s.speed;
-      if (spj && Array.isArray(spj.recent)) {
-        for (var k = 0; k < spj.recent.length; k++) totalOut += Number(spj.recent[k].out) || 0;
-      }
+      // whole-session output, not the last-14-segments window the curve shows
+      if (spj) totalOut += Number(spj.mainOutTokens) || 0;
     }
     // the three count chips are the pool filter itself (review 2026-12-06);
     // a trailing '+' marks that the snapshot hit the data-layer cap, so the
@@ -342,7 +416,12 @@
         '#zprism-tps-dash .zp-tpd-stat4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}' +
         '#zprism-tps-dash .zp-tpd-card{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
         'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:9px 11px}' +
-        '#zprism-tps-dash .zp-tpd-card-k{display:flex;justify-content:space-between;font-size:9.5px;opacity:.6;margin-bottom:6px}' +
+        '#zprism-tps-dash .zp-tpd-card-k{display:flex;justify-content:space-between;gap:10px;font-size:9.5px;opacity:.6;margin-bottom:6px}' +
+        /* hover readout lives in the curve card head: keep it from reflowing
+         * the label as the numbers change under the pointer */
+        '#zprism-tps-dash .zp-tpd-card-k>span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap;' +
+        'overflow:hidden;text-overflow:ellipsis;opacity:1}' +
+        '#zprism-tps-dash .zp-tpd-curve{cursor:crosshair}' +
         '#zprism-tps-dash .zp-tpd-nocurve{opacity:.4;text-align:center;padding:14px 0}' +
         '#zprism-tps-dash .zp-tpd-swarm{margin-top:8px}' +
         '#zprism-tps-dash svg{display:block;max-width:100%}' +
@@ -396,6 +475,14 @@
         if (e.target && e.target.closest && e.target.closest('#zp-tpd-close')) {
           tpsDashClose();
         }
+      });
+      zpAddListener(root, 'pointermove', function (e) {
+        if (zpStale()) return;
+        tpdCurveMove(e);
+      });
+      zpAddListener(root, 'pointerleave', function () {
+        if (zpStale()) return;
+        tpdCurveReset();
       });
       zpAddDisposer(function () { TPD_STATE.wired = false; });
     }
