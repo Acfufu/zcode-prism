@@ -1036,7 +1036,10 @@ function readProviderCatalog() {
 export function classifyProvider(providerId) {
   const raw = typeof providerId === 'string' ? providerId.trim() : '';
   if (!raw) return null;
-  if (/^(?:account|builtin):(?:bigmodel|zai)-.*plan\b/i.test(raw)) return 'plan';
+  // `offpeak-idle-plan` is the host's canonical id for the off-peak idle plan
+  // (its own legacy→canonical map rewrites account:zai-offpeak-idle-plan to
+  // this bare form); it is a plan, not a third-party provider.
+  if (/^(?:account|builtin):(?:bigmodel|zai)-.*plan\b/i.test(raw) || /^offpeak-idle-plan$/i.test(raw)) return 'plan';
   if (/^(?:account|builtin):(?:bigmodel|zai)$/i.test(raw)) return 'apikey';
   return 'third';
 }

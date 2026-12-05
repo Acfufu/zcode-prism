@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增 — 草稿卡跟随模型选择
+- **草稿会话的试管卡实时跟随 composer 选择**：未发送草稿 `data-session-id="draft"` 没有 `model_usage` 行，旧逻辑固定落回 Coding Plan /「暂无数据」。`09-session.js` 新增选择投影：优先读 `chat-model-select-trigger[data-model-current-value]`（宿主 4.1.2 `custom:<enc(provider)>[:<enc(model)>]`，兼容旧式 `builtin:<id>:<model>`），回退草稿 pane 的 `data-initial-draft-*`；分类镜像 `data.mjs classifyProvider`（含 `offpeak-idle-plan` 归 plan），并把 `providerId/providerKind/providerName/model` 写回草稿 ctx，provider 页签 / 模型行 / 无计划脚注 / 隐藏 ↻ 与首轮完成后的卡片一致。属性观察器只多挂 3 个 `data-*`，同会话内模型热切走 120ms 防抖重投影。
+
+### 测试
+- `third-party-provider-test` 新增 11 条草稿断言（draft 翻转 → provider 页签/模型行/无计划行；活体热切 UUID → custom 兜底；切回 plan → Coding Plan 三行；清空选择 → 回落 Coding Plan）；`data-plane-test` 补 `offpeak-idle-plan` 裸 id 归类断言。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 

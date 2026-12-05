@@ -994,7 +994,7 @@
     var nonPlan = (typeof vialIsNonPlan === 'function') && vialIsNonPlan(c);
     if (nonPlan !== vialLastNonPlan) {
       vialLastNonPlan = nonPlan;
-      vialPopTab = nonPlan ? 'trend' : 'quota';
+      vialPopTab = nonPlan ? (isEmpty ? 'quota' : 'trend') : 'quota'; // draft: provider tab
     }
 
     /* chrome labels */

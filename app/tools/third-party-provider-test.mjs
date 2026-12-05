@@ -70,7 +70,9 @@ body{margin:0;height:100vh;background:#0f0f10}
   <section data-workspace-conversation-frame="true">
     <div data-testid="v4-session-pane-workspace-main" data-session-id="${SID}" data-session-lifecycle="ready">
       <div data-testid="v4-timeline"></div>
-      <div data-testid="v4-composer" style="position:fixed;left:40px;right:40px;bottom:20px;height:60px"></div>
+      <div data-testid="v4-composer" style="position:fixed;left:40px;right:40px;bottom:20px;height:60px">
+        <button data-testid="chat-model-select-trigger" style="display:none"></button>
+      </div>
     </div>
   </section>
 </div>
@@ -102,6 +104,10 @@ const QUOTA_DATA = {
   },
   usage: { requests: 12, tokensIn: 400000, tokensOut: 20000, cacheRead: 360000, models: [] },
 };
+
+/* Synthetic UUID provider id for the draft-following switch (name falls back
+ * to the "custom" label until the provider catalog ships). */
+const UUID_PROV = 'aaaa0000-0000-4000-8000-000000000001';
 
 const SPEED_DATA = {
   sessionId: SID,
@@ -395,7 +401,140 @@ try {
      s6.mainQuotaRows === 3 && !s6.bgTrigExists && !s6.provTagExists,
     'switching back to official Coding Plan restores 3 main quota rows, header ↻ & hides bg trigger', s6);
 
-  /* ---- 7. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */
+  /* ---- 7. Draft session follows the composer's live model selection -----
+   * An unsent draft (data-session-id="draft") has no model_usage rows, so the
+   * daemon ctx carries no provider metadata and the card used to fall back
+   * to Coding Plan / "暂无数据" even when a third-party model was selected.
+   * The payload projects the host's live selection onto the draft ctx:
+   *   1) chat-model-select-trigger[data-model-current-value] (host 4.1.2
+   *      encodes as custom:<enc(provider)>[:<enc(model)>]; legacy unencoded
+   *      builtin:<id>:<model> is handled too)
+   *   2) [data-session-id="draft"][data-initial-draft-provider|-model]
+   * Phase 1 projects provider/model/kind/name only; protocol and capacity
+   * arrive with the provider-catalog push (phase 2). */
+  const PANE_SEL = '[data-testid="v4-session-pane-workspace-main"]';
+  const TRIG_SEL = '[data-testid="chat-model-select-trigger"]';
+  const DRAFT_CTX = {
+    sessionId: 'draft', model: null, input: 0, output: 0,
+    cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, at: null,
+    compacted: false, empty: true,
+  };
+  const selValue = (pid, mid) => 'custom:' + encodeURIComponent(pid) + ':' + encodeURIComponent(mid);
+
+  await ev(`(function(){
+    window.__zprism.setData(${JSON.stringify(QUOTA_DATA)});
+    window.__zprism.setContext(${JSON.stringify(DRAFT_CTX)});
+    document.querySelector(${JSON.stringify(TRIG_SEL)}).setAttribute('data-model-current-value', ${JSON.stringify(selValue('magpie', 'workbuddy/glm-5.3-flash'))});
+    document.querySelector(${JSON.stringify(PANE_SEL)}).setAttribute('data-session-id', 'draft');
+  })()`);
+  const draftReady = await waitFor(() => ev(`(function(){
+    var c = window.__zprism.getContext();
+    return Boolean(c && c.sessionId === 'draft' && c.providerId === 'magpie');
+  })()`), 5000, 60);
+  ok(draftReady, 'flipping data-session-id to draft enriches the ctx from the composer selection');
+
+  const s7a = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var qtab = pop.querySelector('.zp-vc-tab[data-vtab="quota"]');
+    var provTag = pop.querySelector('[data-zp-prov-tag]');
+    var c = window.__zprism.getContext();
+    return {
+      ctx: { providerId: c.providerId, providerKind: c.providerKind, providerName: c.providerName,
+             protocol: c.protocol, model: c.model, capacity: c.capacity, capacitySource: c.capacitySource, empty: c.empty },
+      open: pop.style.display === 'block',
+      rebtnHidden: Boolean(document.getElementById('zp-vc-refresh').hidden),
+      tabOn: Boolean(qtab && qtab.classList.contains('on')),
+      tabText: qtab ? qtab.textContent : null,
+      planName: pop.querySelector('.zp-vc-planname').textContent,
+      provTagKind: provTag ? provTag.getAttribute('data-zp-prov-tag') : null,
+      provTagText: provTag ? provTag.textContent : null,
+      modelText: pop.querySelector('.zp-vc-mname').textContent,
+      qRows: pop.querySelectorAll('.zp-vc-quota .zp-vc-qrow').length,
+      qBoxText: pop.querySelector('.zp-vc-quota').textContent
+    };
+  })())`));
+  ok(s7a.ctx.providerId === 'magpie' && s7a.ctx.providerKind === 'third' && s7a.ctx.providerName === 'magpie' &&
+     s7a.ctx.model === 'workbuddy/glm-5.3-flash' && s7a.ctx.capacity === 0 &&
+     s7a.ctx.protocol === undefined && s7a.ctx.capacitySource === undefined && s7a.ctx.empty === true,
+    'draft ctx carries the selected provider/model (capacity/protocol await the catalog push)', s7a.ctx);
+  ok(s7a.open && s7a.rebtnHidden && s7a.tabOn && s7a.tabText === '提供商' &&
+     s7a.planName === 'magpie' && s7a.provTagKind === 'third' && s7a.provTagText === 'magpie' &&
+     s7a.modelText === 'workbuddy/glm-5.3-flash' && s7a.qRows === 0,
+    'draft popover opens on the provider tab with model row, no Coding Plan rows & no ↻', s7a);
+  ok(s7a.qBoxText.includes('magpie') && !s7a.qBoxText.includes('配置校准') && !s7a.qBoxText.includes('暂无数据'),
+    'draft provider tab shows the provider name and no capacity row yet', s7a.qBoxText);
+
+  /* 7b. Live model switch while the draft is open (no session flip) */
+  await ev(`document.querySelector(${JSON.stringify(TRIG_SEL)}).setAttribute('data-model-current-value', ${JSON.stringify(selValue(UUID_PROV, 'minimax-m2.7'))})`);
+  const draftSwitched = await waitFor(() => ev(`(function(){
+    var c = window.__zprism.getContext();
+    return Boolean(c && c.providerId === ${JSON.stringify(UUID_PROV)} && c.providerName === 'custom');
+  })()`), 5000, 60);
+  ok(draftSwitched, 'live data-model-current-value switch re-enriches the same draft ctx');
+  const s7b = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var provTag = pop.querySelector('[data-zp-prov-tag]');
+    var c = window.__zprism.getContext();
+    return {
+      ctx: { providerId: c.providerId, providerName: c.providerName, model: c.model, capacity: c.capacity },
+      provTagText: provTag ? provTag.textContent : null,
+      modelText: pop.querySelector('.zp-vc-mname').textContent,
+      qBoxText: pop.querySelector('.zp-vc-quota').textContent
+    };
+  })())`));
+  ok(s7b.ctx.providerName === 'custom' && s7b.ctx.model === 'minimax-m2.7' && s7b.ctx.capacity === 0 &&
+     s7b.provTagText === 'custom' && s7b.modelText === 'minimax-m2.7' &&
+     !s7b.qBoxText.includes('200k') && !s7b.qBoxText.includes('配置校准'),
+    'draft card follows the UUID selection with the custom fallback label', s7b);
+
+  /* 7c. Selecting an official plan model restores the Coding Plan panel */
+  await ev(`document.querySelector(${JSON.stringify(TRIG_SEL)}).setAttribute('data-model-current-value', ${JSON.stringify(selValue('account:bigmodel-individual-coding-plan', 'GLM-5.3-Flash'))})`);
+  const draftPlan = await waitFor(() => ev(`(function(){
+    var c = window.__zprism.getContext();
+    return Boolean(c && c.providerKind === 'plan');
+  })()`), 5000, 60);
+  ok(draftPlan, 'selecting a plan model flips the draft ctx back to plan kind');
+  const s7c = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var qtab = pop.querySelector('.zp-vc-tab[data-vtab="quota"]');
+    return {
+      planName: pop.querySelector('.zp-vc-planname').textContent,
+      rebtnVisible: Boolean(document.getElementById('zp-vc-refresh') && !document.getElementById('zp-vc-refresh').hidden),
+      tabOn: Boolean(qtab && qtab.classList.contains('on')),
+      tabText: qtab ? qtab.textContent : null,
+      mainQuotaRows: pop.querySelectorAll('.zp-vc-quota .zp-vc-qrow').length,
+      provTagExists: Boolean(pop.querySelector('[data-zp-prov-tag]'))
+    };
+  })())`));
+  ok(s7c.planName === 'Coding Plan' && s7c.rebtnVisible && s7c.tabOn && s7c.tabText === '额度' &&
+     s7c.mainQuotaRows === 3 && !s7c.provTagExists,
+    'draft card restores the native Coding Plan panel when a plan model is selected', s7c);
+
+  /* 7d. No selection at all (fresh draft, trigger unset) → Coding Plan */
+  await ev(`document.querySelector(${JSON.stringify(TRIG_SEL)}).removeAttribute('data-model-current-value')`);
+  const draftNone = await waitFor(() => ev(`(function(){
+    var c = window.__zprism.getContext();
+    return Boolean(c && c.sessionId === 'draft' && c.providerId === null);
+  })()`), 5000, 60);
+  ok(draftNone, 'clearing the selection clears the draft provider fields');
+  const s7d = JSON.parse(await ev(`JSON.stringify((function(){
+    var pop = document.getElementById('zprism-vial-pop');
+    var qtab = pop.querySelector('.zp-vc-tab[data-vtab="quota"]');
+    var c = window.__zprism.getContext();
+    return {
+      providerKind: c.providerKind, providerName: c.providerName, capacity: c.capacity,
+      sid: window.__zprism.getSessionId(),
+      planName: pop.querySelector('.zp-vc-planname').textContent,
+      tabText: qtab ? qtab.textContent : null,
+      mainQuotaRows: pop.querySelectorAll('.zp-vc-quota .zp-vc-qrow').length,
+      provTagExists: Boolean(pop.querySelector('[data-zp-prov-tag]'))
+    };
+  })())`));
+  ok(s7d.providerKind === null && s7d.providerName === null && s7d.capacity === 0 && s7d.sid === 'draft' &&
+     s7d.planName === 'Coding Plan' && s7d.tabText === '额度' && s7d.mainQuotaRows === 3 && !s7d.provTagExists,
+    'selection-free draft falls back to the Coding Plan panel', s7d);
+
+  /* ---- 8. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */
   await ev(UNMOUNT_SNIPPET);
   const s7 = JSON.parse(await ev(`JSON.stringify({
     card: Boolean(document.getElementById('zprism-bgquota-card')),

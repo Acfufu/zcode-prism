@@ -1575,8 +1575,9 @@ try {
   resetDataPlaneForTest();
   ok(classifyProvider('account:bigmodel-individual-coding-plan') === 'plan' &&
      classifyProvider('account:bigmodel-offpeak-idle-plan') === 'plan' &&
+     classifyProvider('offpeak-idle-plan') === 'plan' &&
      classifyProvider('builtin:zai-start-plan') === 'plan',
-    'official coding/start/offpeak plans classify as plan');
+    'official coding/start/offpeak plans classify as plan (bare offpeak canonical id too)');
   ok(classifyProvider('builtin:bigmodel') === 'apikey' && classifyProvider('builtin:zai') === 'apikey',
     'direct official API key providers classify as apikey');
   ok(classifyProvider('magpie') === 'third' &&

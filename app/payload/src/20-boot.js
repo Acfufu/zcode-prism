@@ -48,7 +48,11 @@
     try {
       var sessObs = new MutationObserver(zpOnSessionAttr);
       sessObs.observe(document.body, {
-        attributes: true, attributeFilter: ['data-session-id'], subtree: true,
+        attributes: true,
+        // data-model-current-value / data-initial-draft-*: the draft card
+        // follows the composer's live model selection (see 09-session.js)
+        attributeFilter: ['data-session-id', 'data-model-current-value', 'data-initial-draft-provider', 'data-initial-draft-model'],
+        subtree: true,
       });
       zpAddObserver(sessObs);
       zpAddDisposer(function () { clearTimeout(zpSessionTimer); zpSessionTimer = 0; });

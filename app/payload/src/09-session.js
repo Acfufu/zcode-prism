@@ -9,6 +9,7 @@
    * the previous session mid-switch must never repaint the vial. */
   var zpSessionId = null;
   var zpSessionTimer = 0;
+  var zpSessionModelDirty = false; // draft model/provider attr changed → re-enrich
   var SESS_ID_RE = /^sess_[A-Za-z0-9-]{6,80}$/;
   function zpReadSessionId() {
     var el = document.querySelector('[data-session-id]');
@@ -23,6 +24,103 @@
     if (!sid || !obj || typeof obj.sessionId !== 'string') return true;
     return obj.sessionId === sid;
   }
+
+  /* ---- draft provider following (v0.21.x) --------------------------------
+   * An unsent draft has no model_usage rows, so the daemon ctx carries no
+   * provider metadata and the popover used to fall back to the Coding Plan
+   * panel ("暂无数据") even when the composer had a third-party model
+   * selected. The host exposes the live selection twice:
+   *   • chat-model-select-trigger[data-model-current-value] =
+   *       custom:<encodeURIComponent(providerId)>[:<encodeURIComponent(modelId)>]
+   *     (host 4.1.2 builds every supplier value through this format; the
+   *      legacy unencoded `builtin:<id>:<model>` shape is handled too)
+   *   • [data-session-id="draft"] data-initial-draft-provider / -model
+   *     (written by the pane only while its sessionId is null, i.e. draft)
+   * Projecting that selection onto the draft ctx makes every consumer
+   * (vialIsNonPlan / provider tab / model row / bg quota trigger) behave
+   * exactly as it will after the first completed turn. Classification mirrors
+   * data.mjs classifyProvider; the display name comes from the provider id
+   * (plan/apikey labels, stripped custom id), matching resolveProviderInfo's
+   * fail-open behavior. Protocol/capacity enrichment ships separately with
+   * the provider-catalog push. */
+  var ZP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function zpDecodeUri(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+  function zpModelSelection() {
+    var trig = document.querySelector('[data-testid="v4-composer"] [data-testid="chat-model-select-trigger"]') ||
+      document.querySelector('[data-testid="chat-model-select-trigger"]');
+    var raw = trig ? trig.getAttribute('data-model-current-value') : null;
+    var pid = null, mid = null;
+    if (raw && raw.indexOf('custom:') === 0) {
+      var rest = raw.slice(7);
+      var parts = rest.split(':');
+      if (parts.length >= 3 && parts[0] === 'builtin') {
+        // legacy unencoded builtin id — host's own parser keeps the same case
+        pid = parts[0] + ':' + parts[1];
+        mid = parts.slice(2).join(':');
+      } else {
+        pid = parts[0];
+        mid = parts.slice(1).join(':');
+      }
+      pid = pid ? zpDecodeUri(pid) : null;
+      mid = mid ? zpDecodeUri(mid) : null;
+    }
+    if (!pid) {
+      var pane = document.querySelector('[data-session-id="draft"]');
+      if (pane) {
+        var p = pane.getAttribute('data-initial-draft-provider');
+        var m = pane.getAttribute('data-initial-draft-model');
+        if (p) pid = p;
+        if (!mid && m) mid = m;
+      }
+    }
+    return (pid || mid) ? { providerId: pid || null, modelId: mid || null } : null;
+  }
+  function zpProviderKind(pid) {
+    if (!pid) return null;
+    if (/^(?:account|builtin):(?:bigmodel|zai)-.*plan\b/i.test(pid) || /^offpeak-idle-plan$/i.test(pid)) return 'plan';
+    if (/^(?:account|builtin):(?:bigmodel|zai)$/i.test(pid)) return 'apikey';
+    return 'third';
+  }
+  function zpProviderInfo(pid) {
+    var kind = zpProviderKind(pid);
+    var name = null;
+    if (kind === 'plan') name = 'Coding Plan';
+    else if (kind === 'apikey') name = /^[^:]+:zai$/i.test(pid || '') ? 'Z.ai API' : 'BigModel API';
+    else if (pid) {
+      var stripped = String(pid).replace(/^(?:account|builtin):/i, '');
+      name = ZP_UUID_RE.test(stripped) ? 'custom' : stripped;
+    }
+    return { kind: kind, name: name };
+  }
+  function zpDraftCtxEnrich(ctx) {
+    if (!ctx || ctx.sessionId !== 'draft') return ctx;
+    var sel = zpModelSelection();
+    var pid = sel ? sel.providerId : null;
+    var mid = sel ? (sel.modelId || ctx.model) : null;
+    var info = pid ? zpProviderInfo(pid) : null;
+    var next = ctx;
+    function put(k, v) {
+      if (next[k] === v) return;
+      if (next === ctx) next = Object.assign({}, ctx);
+      next[k] = v;
+    }
+    put('providerId', pid);
+    put('providerKind', info ? info.kind : null);
+    put('providerName', info ? info.name : null);
+    put('model', mid || null);
+    return next;
+  }
+  function zpDraftProviderSync() {
+    if (zpStale() || !ctxData || ctxData.sessionId !== 'draft') return;
+    var next = zpDraftCtxEnrich(ctxData);
+    if (next === ctxData) return;
+    ctxData = next;
+    renderVial();
+    vialRefreshOpenPop();
+  }
+
   function zpSessionPull() {
     if (!zpSessionId) return;
     var seq = (zpSessionPull._seq = (zpSessionPull._seq || 0) + 1);
@@ -30,11 +128,11 @@
       // unsent brand-new session (data-session-id="draft", verified live
       // 2026-12-02): no db.sqlite row exists yet — render the dormant empty
       // vial immediately without hitting the gateway (which stays sess_-only)
-      ctxData = {
+      ctxData = zpDraftCtxEnrich({
         sessionId: 'draft', model: null, input: 0, output: 0,
         cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, at: null,
         compacted: false, empty: true,
-      };
+      });
       speedData = null;
       compactData = null; // draft session: no db rows yet, badge back to idle
       renderVial();
@@ -86,7 +184,13 @@
   function zpOnSessionCheck() {
     if (zpStale()) return;
     var sid = zpReadSessionId();
-    if (sid === zpSessionId) return;
+    var modelDirty = zpSessionModelDirty;
+    zpSessionModelDirty = false;
+    if (sid === zpSessionId) {
+      // same session: only a draft re-enriches on a live model switch
+      if (modelDirty && sid === 'draft') zpDraftProviderSync();
+      return;
+    }
     zpSessionId = sid;
     zpSessionPull(); // fast path; daemon per-target push is the fallback
     // the workbench outline re-scopes on the same signal: its own observer
@@ -97,8 +201,16 @@
     if (typeof zpDraftCheckRestore === 'function') zpDraftCheckRestore();
     if (typeof zpWorkSync === 'function') zpWorkSync();
   }
-  function zpOnSessionAttr() {
+  function zpOnSessionAttr(records) {
     if (zpStale()) return; // stale generation: its observer never disconnects, so just go inert
+    if (records) {
+      for (var i = 0; i < records.length; i++) {
+        var an = records[i].attributeName;
+        if (an === 'data-model-current-value' || an === 'data-initial-draft-provider' || an === 'data-initial-draft-model') {
+          zpSessionModelDirty = true;
+        }
+      }
+    }
     if (zpSessionTimer) return;
     zpSessionTimer = setTimeout(function () {
       zpSessionTimer = 0;

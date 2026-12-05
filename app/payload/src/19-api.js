@@ -59,8 +59,10 @@
       return this.setTheme(next);
     },
     setContext: function (ctx) {
-      ctxData = ctx;
-      if (ctx) renderVial();
+      // draft ctx has no model_usage row behind it — enrich it from the
+      // composer's live model selection (provider tab / model row / capacity)
+      ctxData = zpDraftCtxEnrich(ctx);
+      if (ctxData) renderVial();
       else {
         if (VBP) { VBP.target = 0; VBP.settled = true; if (VBP.raf) { cancelAnimationFrame(VBP.raf); VBP.raf = 0; } }
         vialPopClose();
