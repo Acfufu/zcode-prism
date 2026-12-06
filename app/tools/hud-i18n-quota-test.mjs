@@ -609,11 +609,13 @@ try {
 
   // 9. Phase B (v0.14.1): Vial Bezier sparkline + hover crosshair + cache anomaly pill + Omni external open-with
   {
-    // GH runners expose %TEMP% as an NTFS junction: mkdtempSync spelling and
-    // realpathSync spelling diverge. The gateway vetts paths via realpath, so
-    // the fixture paths planted into page text must use the same canonical
-    // spelling or the linkify target is rejected and the menu never builds.
-    const phaseBDir = realpathSync(mkdtempSync(join(tmpdir(), 'zprism-hud-phaseb-')));
+    // GH runners: %TEMP% (C:\Users\RUNNER~1\...) differs from the real
+    // profile (C:\Users\runneradmin\...), and fs.promises.realpath (what the
+    // gateway's vetFile uses) expands to the real name while the JS
+    // realpathSync keeps the input spelling (nodejs/node#50019). Fixture
+    // paths must use realpathSync.native — same libuv binding as the
+    // promises API — or the vetted target and the spawn args diverge.
+    const phaseBDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'zprism-hud-phaseb-')));
     const fakeApps = join(phaseBDir, 'Apps');
     // Windows has no POSIX exec bit (mode & 0o111 is always 0), so the whole
     // whitelist would collapse to Ghostty there. The production rule stays the
@@ -633,7 +635,7 @@ try {
     mkdirSync(join(fakeApps, 'Ghostty.app', 'Contents'), { recursive: true });
     const sampleFile = join(phaseBDir, 'demo.ts');
     writeFileSync(sampleFile, 'export const x = 1;\n');
-    const realSample = realpathSync(sampleFile);
+    const realSample = realpathSync.native(sampleFile);
 
     const spawns = [];
     const gwPb = new OmniGateway({

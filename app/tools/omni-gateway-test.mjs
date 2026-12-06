@@ -513,7 +513,7 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   // realpathSync spelling diverge (two user-name segments in one tree). The
   // gateway vetts/launches via realpath, so every fixture path handed to it
   // must use the same canonical spelling or string comparisons mismatch.
-  const rootReal = realpathSync(root);
+  const rootReal = realpathSync.native(root);
   const fakeApps = join(rootReal, 'Applications');
   // Windows has no POSIX exec bit: statSync().mode & 0o111 is always 0 there,
   // so on that host every fixture CLI would look non-executable and the whole
@@ -521,7 +521,11 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   // The production rule stays "mode & 0o111"; the fixture remembers which
   // paths were created 0644 and injects the equivalent predicate instead.
   const nonExecPaths = new Set();
-  const realpathOr = (p) => { try { return realpathSync(p); } catch { return p; } };
+  // realpathSync.native == fs.promises.realpath (same libuv binding). The JS
+  // realpathSync keeps the input spelling on GH runners where %TEMP% differs
+  // from the real profile name (nodejs/node#50019), so the fixture must use
+  // the same implementation the gateway's vetFile uses (promises realpath).
+  const realpathOr = (p) => { try { return realpathSync.native(p); } catch { return p; } };
   const mkCliApp = (bundleRel, cliRel, mode = 0o755) => {
     const cliFull = join(fakeApps, bundleRel, cliRel);
     mkdirSync(join(cliFull, '..'), { recursive: true });
