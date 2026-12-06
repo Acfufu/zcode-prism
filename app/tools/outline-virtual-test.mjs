@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -303,13 +303,14 @@ chrome.stderr.on('data', (chunk) => { stderr += chunk; });
 let c = null;
 try {
   const m = await waitFor(() => {
-    const hit = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+    const hit = devToolsPortMatch(profile, stderr);
     return hit ? Number(hit[1]) : false;
   }, 15_000, 100);
   if (!m) throw new Error('Chrome DevTools port did not appear: ' + stderr.slice(0, 400));
 
-  const targets = await listTargets(m);
-  const page = targets.find((t) => t.type === 'page' && t.url.startsWith(`http://127.0.0.1:${portHttp}`));
+  // the port file lands BEFORE the first page target on Windows, so a single
+  // listTargets() snapshot races the navigation and comes back empty
+  const page = await waitForPageTarget(listTargets, m);
   if (!page) throw new Error('fixture page target not found');
 
   c = new CdpClient(page.webSocketDebuggerUrl);

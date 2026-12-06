@@ -12,7 +12,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets, getBrowserWsUrl, sandboxIframeTargets, mainRendererPages, auxiliaryRendererPages } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const SANDBOX_SRC = readFileSync(join(APP_DIR, 'payload', 'sandbox.js'), 'utf8');
@@ -191,7 +191,7 @@ chrome.stderr.on('data', (c) => { stderrAll += c; });
 
 try {
   const port = await until(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
+    const m = devToolsPortMatch(profile, stderrAll);
     return m ? Number(m[1]) : null;
   }, { ms: 20_000, label: 'headless chrome port' });
 

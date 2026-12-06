@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -178,7 +178,7 @@ let cdp = null;
 try {
   let portCdp = 0;
   const ready = await waitFor(() => {
-    const m = stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { portCdp = Number(m[1]); return true; }
     return false;
   }, 15_000, 100);

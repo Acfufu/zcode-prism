@@ -701,8 +701,24 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
 {
   // 6a. Tracked forbidden paths & zero-npm-dependency boundary (enforced in CI, not just opt-in pre-commit)
   const gitRes = spawnSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' });
-  ok(gitRes.status === 0 && gitRes.stdout.length > 0, 'git ls-files lists tracked repository files');
-  if (gitRes.status === 0) {
+  /* This whole block asks "is anything forbidden TRACKED", which is only a
+   * meaningful question inside a git work tree. A source tree copied into a VM
+   * or a tarball extract has no index, and failing there reported a repo-hygiene
+   * violation that does not exist. CI always has the work tree, so the real
+   * guard still runs where it matters. */
+  const gitAvailable = gitRes.status === 0 && gitRes.stdout.length > 0;
+  if (gitAvailable) {
+    ok(true, 'git ls-files lists tracked repository files');
+  } else {
+    const inWorkTree = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    const isTree = inWorkTree.status === 0 && String(inWorkTree.stdout).trim() === 'true';
+    if (isTree) {
+      ok(false, 'git ls-files lists tracked repository files', 'inside a work tree but the index is empty — real failure');
+    } else {
+      console.log('  SKIP tracked-file guard (not a git work tree; CI runs it with the index present)');
+    }
+  }
+  if (gitAvailable) {
     const tracked = gitRes.stdout.split('\0').filter(Boolean);
     const forbiddenPathRules = [
       { re: /^reference(?:\/|$)/, tag: 'clean-room:reference' },

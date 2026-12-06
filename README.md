@@ -26,7 +26,7 @@
 <p align="center">
   <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
   <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux Beta" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -48,7 +48,7 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.21.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta** 运行时（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`），涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
+**zcode-prism (`v0.21.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta**（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`）与 **Windows Beta**（x64 / arm64 安装包，已在 Windows 11 arm64 + `ZCode 4.1.2` 实机验证 CDP 注入链）运行时，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
@@ -137,8 +137,8 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 
 | 依赖项 | 最低要求 | 说明 |
 | :--- | :--- | :--- |
-| **操作系统** | macOS（Apple Silicon，主目标）/ Linux（Beta） | macOS 走 `launchd`；Linux 走 systemd user unit（无 systemd 时 XDG autostart），详见 [docs/LINUX.md](./docs/LINUX.md) |
-| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152）；Linux 实测基线：`ZCode Linux Beta 4.1.2`（deb） |
+| **操作系统** | macOS（Apple Silicon，主目标）/ Linux（Beta）/ Windows（Beta） | macOS 走 `launchd`；Linux 走 systemd user unit（无 systemd 时 XDG autostart，见 [docs/LINUX.md](./docs/LINUX.md)）；Windows 走 Task Scheduler 登录任务（见 [docs/WINDOWS.md](./docs/WINDOWS.md)） |
+| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152）；Linux 实测基线：`ZCode Linux Beta 4.1.2`（deb）；Windows 实测基线：`ZCode 4.1.2 win-arm64`（NSIS） |
 | **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
 | **可选凭证（GLM 翻译）** | `~/.zcode/v2/config.json` | 思考字幕默认 `off`；仅当手动开启并切换 `GLM` 引擎时按需读取本地 Coding Plan API Key（无需额外环境变量） |
 
@@ -306,6 +306,10 @@ zcode-prism/
 
 ### Linux 能用吗？支持到什么程度？
 可以。Linux 为 **Beta 级**支持：daemon、全部前端能力、控制/卸载脚本与离线 CI 均已在 Ubuntu 26.04 + `ZCode Linux Beta 4.1.2` 实机验证；systemd user unit 与 XDG autostart 两种守护模式都可用。已知差异（`/open-with` 编辑器发现为空、AppImage 需设 `ZPRISM_APP_PATH`、macOS launcher/TCC 相关能力不适用）见 [docs/LINUX.md](./docs/LINUX.md)。
+
+### Windows 能用吗？支持到什么程度？
+
+可以，同样是 **Beta 级**，且已在树内维护：`install-win.ps1` / `prismctl-win.ps1` / `uninstall-win.ps1` 三个 PowerShell 脚本 + `windows-fast` CI job。Windows 11 arm64 + `ZCode 4.1.2`（NSIS 安装包，默认落 `C:\Program Files\ZCode`）实机已跑通两条链：**离线全量** `--ci-windows` **36/36 全绿**（首轮实机只有 10/36，由此修掉 headless 端口发现、POSIX 专有假设、payload 路径识别与两处动态 `import` 等四类只有该平台才暴露的缺陷），以及 **端到端** `install → resume → 退出 ZCode → 从开始菜单重开 → 自动接管并恢复注入`（约 25 秒）。需要预先知道的行为差异：Windows 版 ZCode 默认「关窗隐藏到托盘」，所以 `taskkill`/WM_CLOSE **关不掉**它——daemon 改用 `WM_QUERYENDSESSION + WM_ENDSESSION`（注销/关机时那对消息）让它干净退出，实测 1 秒；且**绝不自动升级为强杀**（那会丢掉进行中的一轮对话）。细节见 [docs/WINDOWS.md](./docs/WINDOWS.md)。
 
 ### 首次弹框选择“暂不重启”，或未来官方彻底移除调试端口怎么办？
 拒绝重启确认框会立刻进入 30 分钟温和冷却，绝不抢焦点强关进程。即便强行接入失败（连续 3 次重试按 `2min / 5min` 退避后），daemon 也会自动切换到 `suspend` 挂起态并发送一条 macOS 系统通知停手。

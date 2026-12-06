@@ -53,3 +53,30 @@ jobs:
       # and relaunch-guard-test (macOS lsof/ps/osascript).
       - name: Run macOS native guard suites
         run: node app/tools/check.mjs --ci-macos
+
+  windows-fast:
+    name: Windows Fast Path (Node 24 + Edge)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # windows-latest ships Edge, which speaks the same CDP protocol as
+      # Chrome; find-chrome.mjs picks it up via Program Files. Assert it is
+      # really there so a missing browser fails here, not inside a suite.
+      - name: Verify Edge (CDP host) availability
+        shell: pwsh
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) { throw "Edge not found at $edge" }
+          Write-Host "Edge: $edge"
+
+      # Same cross-platform suite set as Linux CI, plus the PowerShell parse
+      # gate on install-win/prismctl-win/uninstall-win.
+      - name: Run offline verification suites (Windows CI)
+        shell: pwsh
+        run: node app/tools/check.mjs --ci-windows

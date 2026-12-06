@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -177,7 +177,7 @@ if (!chromePath) {
 
   try {
     const port = await until(() => {
-      const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
+      const m = devToolsPortMatch(profile, stderrAll);
       return m ? Number(m[1]) : null;
     }, { ms: 20_000, label: 'headless chrome port' });
     const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 15_000, every: 120, label: 'browser WS url' });

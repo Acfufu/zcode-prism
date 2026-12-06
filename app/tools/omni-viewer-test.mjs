@@ -7,7 +7,7 @@
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 import { CdpClient, listTargets, getBrowserWsUrl } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, rmRf, waitForPageTarget } from './find-chrome.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -99,7 +99,7 @@ let stderrAll = '';
 chrome.stderr.on('data', (chunk) => { stderrAll += chunk; });
 
 const wsPort = await until(() => {
-  const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrAll);
+  const m = devToolsPortMatch(profile, stderrAll);
   return m ? Number(m[1]) : null;
 }, { ms: 20_000, label: 'chrome DevTools port' });
 const cdpPort = wsPort;
@@ -110,8 +110,7 @@ const base = info.baseUrl;
 const tok = info.token;
 console.log(`gateway ${base} · chrome cdp ${cdpPort} · fixtures ${root}`);
 
-const targets = await listTargets(cdpPort);
-const page = targets.find((t) => t.type === 'page');
+const page = await waitForPageTarget(listTargets, cdpPort);
 if (!page) { console.error('no page target'); chrome.kill('SIGKILL'); process.exit(1); }
 const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();

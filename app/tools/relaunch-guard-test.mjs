@@ -15,7 +15,7 @@
 // 全程隔离:ZPRISM_APP_PATH / ZPRISM_SESSION_DIR / ZPRISM_STATE_DIR /
 // ZPRISM_CONFIG / ZPRISM_V2_CONFIG 全部指向临时目录,永不触碰真实 ZCode。
 import { spawn } from 'node:child_process';
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -118,6 +118,22 @@ const readLog = (env) => { try { return readFileSync(env.logFile, 'utf8'); } cat
 // Guard pid > 0: process.kill(0, …) signals the caller's whole process group
 // (a failed scenario reading pid 0 would otherwise kill the test suite itself).
 const killTree = async (pid) => { if (Number(pid) > 0) { try { process.kill(pid, 'SIGKILL'); } catch {} } };
+const isAlive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// Each scenario mkdtemp's a root; leaving them behind littered 130 dirs in
+// $TMPDIR across one afternoon of runs. A SIGKILLed child can still finish a
+// pending write ~ms later and recreate the tree after we deleted it (S2's
+// state.json did exactly that), so wait for the pids to really disappear and
+// re-check the path after a beat instead of deleting once.
+const cleanupRoot = async (root, ...pids) => {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && pids.some((p) => Number(p) > 0 && isAlive(p))) await sleep(100);
+  for (let i = 0; i < 4; i++) {
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    await sleep(200);
+    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    if (!existsSync(root)) return;
+  }
+};
 
 /* ---- static preflight: LaunchServices launch ----------------------------- */
 // 2026-12-05: real app bundles must go through `open`, not a direct spawn. A
@@ -163,6 +179,7 @@ async function scenario1() {
   console.log('S1 cleanup');
   await killTree(daemon.pid);
   await killTree(mock.pid);
+  await cleanupRoot(env.root, daemon.pid, mock.pid);
 }
 
 /* ---- S2: genuinely unflagged instance + stale dead port file → relaunch -- */
@@ -203,9 +220,54 @@ async function scenario2() {
 
   console.log('S2 cleanup');
   await killTree(daemon.pid);
-  const relaunchedPid = Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8'));
+  let relaunchedPid = 0;
+  try { relaunchedPid = Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8')); } catch {}
   if (relaunchedPid > 0) { try { process.kill(relaunchedPid, 'SIGKILL'); } catch {} }
   if (srv.pid > 0) { try { process.kill(srv.pid, 'SIGKILL'); } catch {} }
+  await cleanupRoot(env.root, daemon.pid, relaunchedPid, srv.pid);
+}
+
+/* ---- S3: stale-but-fresh port file must not shield a NEWER instance ------ */
+// The user-visible bug this guards (2026-12-06 Windows review): quit ZCode,
+// reopen from the Start menu. Chromium leaves DevToolsActivePort behind (the
+// file survived a clean quit with the OLD port inside), so for the next 60s
+// portFileFresh() waved the unflagged instance through and nothing happened.
+// Measured live: 57s of silence before the daemon even looked at the instance.
+async function scenario3() {
+  console.log('\nS3 — 陈旧但仍「新鲜」的端口文件不得屏蔽刚重开的新实例');
+  const env = makeRoot('s3');
+  env.__root = env.root; env.__logFile = env.logFile;
+
+  // 1. write a stale port file pointing at a dead port, mtime = now (fresh)
+  const { createServer } = await import('node:http');
+  const probe = createServer(() => {});
+  await new Promise((r) => probe.listen(0, '127.0.0.1', r));
+  const deadPort = probe.address().port;
+  await new Promise((r) => probe.close(r));
+  writeFileSync(env.portFile, `${deadPort}\n/devtools/browser/stale\n`);
+  // 2. only THEN start the unflagged instance: it is strictly newer than the file
+  await sleep(1500);
+  const app = spawn(env.mockPath, [], { cwd: env.root, stdio: 'ignore', env: { ...process.env, ZPRISM_SESSION_DIR: env.sessionDir, ZPRISM_STATE_DIR: env.stateDir } });
+  await sleep(500);
+
+  const daemon = startDaemon(env);
+  // Without the age comparison this never happens: the fresh file shields the
+  // instance for a full minute and the log stays silent.
+  const relaunched = await waitFor(() => readLog(env).includes('relaunch: quitting'), 25_000, 1000);
+  ok(relaunched, 'S3 新实例不因陈旧端口文件被放行(25s 内进入重启)');
+  const termDone = await waitFor(() => readdirSync(env.stateDir).some((f) => f.startsWith('mock-terminated-')), 15_000);
+  ok(termDone, 'S3 未开 flag 的新实例被温和重启(按设计)');
+  const newPidReady = await waitFor(() => { try { return Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8')) > 0; } catch { return false; } }, 20_000);
+  ok(newPidReady, 'S3 flagged 实例被拉起');
+
+  console.log('S3 cleanup');
+  await killTree(daemon.pid);
+  try {
+    const pid = Number(readFileSync(join(env.stateDir, 'mock-flagged-pid'), 'utf8'));
+    if (pid > 0) process.kill(pid, 'SIGKILL');
+  } catch {}
+  if (app.pid > 0) { try { process.kill(app.pid, 'SIGKILL'); } catch {} }
+  await cleanupRoot(env.root, daemon.pid, app.pid);
 }
 
 /* ---- main ----------------------------------------------------------------- */
@@ -213,5 +275,6 @@ async function scenario2() {
 console.log('relaunch-guard-test: 隔离环境(临时目录 + mock app),不触碰真实 ZCode');
 await scenario1();
 await scenario2();
+await scenario3();
 console.log(`\n==== ${pass}/${pass + fail} PASS ====`);
 process.exit(fail ? 1 : 0);

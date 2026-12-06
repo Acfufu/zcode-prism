@@ -26,7 +26,7 @@
 <p align="center">
   <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
   <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux Beta" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -48,7 +48,7 @@
 
 ## What is zcode-prism?
 
-**zcode-prism (`v0.21.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
+**zcode-prism (`v0.21.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) and a **Windows Beta** runtime (x64/arm64 installers; the CDP injection chain verified on Windows 11 arm64 + `ZCode 4.1.2`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
 
 Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three strict invariants:
 
@@ -136,8 +136,8 @@ Configure all 6 settings tabs, presets, and font overrides directly inside ZCode
 
 | Requirement | Minimum | Notes |
 | :--- | :--- | :--- |
-| **OS** | macOS (Apple Silicon, primary) / Linux (Beta) | macOS uses `launchd`; Linux uses a systemd user unit (XDG autostart fallback) — see [docs/LINUX.md](./docs/LINUX.md) |
-| **Host App** | ZCode Desktop (Electron) | macOS baseline: `ZCode 4.0.0.10870`; Linux baseline: `ZCode Linux Beta 4.1.2` (deb) |
+| **OS** | macOS (Apple Silicon, primary) / Linux (Beta) / Windows (Beta) | macOS uses `launchd`; Linux uses a systemd user unit (XDG autostart fallback, see [docs/LINUX.md](./docs/LINUX.md)); Windows uses a Task Scheduler logon task (see [docs/WINDOWS.md](./docs/WINDOWS.md)) |
+| **Host App** | ZCode Desktop (Electron) | macOS baseline: `ZCode 4.0.0.10870`; Linux baseline: `ZCode Linux Beta 4.1.2` (deb); Windows baseline: `ZCode 4.1.2 win-arm64` (NSIS) |
 | **Node.js** | `>= 24.0.0` (native ESM) | Zero external npm packages (`v24.19.0` verified) |
 | **Optional Auth (GLM)** | `~/.zcode/v2/config.json` | Thought Subtitles default to `off`; when explicitly enabled with engine `GLM`, reads the local Coding Plan key from ZCode config (no extra env var needed) |
 
@@ -305,6 +305,10 @@ Yes. When a third-party API key or non-plan model route is detected, the HUD aut
 
 ### Does it run on Linux?
 Yes — Linux is a **Beta** target. The daemon, every frontend capability, the control/uninstall scripts, and offline CI have been verified on Ubuntu 26.04 with `ZCode Linux Beta 4.1.2`; both systemd user units and XDG autostart are supported. Known differences (`/open-with` editor discovery is empty, AppImage needs `ZPRISM_APP_PATH`, macOS launcher/TCC features do not apply) are documented in [docs/LINUX.md](./docs/LINUX.md).
+
+### What about Windows?
+
+Also **Beta**, and shipped in-tree: `install-win.ps1` / `prismctl-win.ps1` / `uninstall-win.ps1`, plus a `windows-fast` CI job. Two chains are verified on Windows 11 arm64 with `ZCode 4.1.2` (NSIS installer at `C:\Program Files\ZCode`): the **full offline suite** (`--ci-windows`, **36/36 green** — the first real run was 10/36, which is how four Windows-only defects got found and fixed: headless port discovery, POSIX-only assumptions, the payload's path recognition, and two dynamic `import()` calls), and the **end-to-end reopen path** `install → resume → quit ZCode → reopen from the Start menu → taken over and re-injected` (about 25 seconds). One behavioural difference worth knowing: ZCode hides to the tray on window close by default, so `taskkill`/WM_CLOSE does **not** quit it — the daemon sends `WM_QUERYENDSESSION + WM_ENDSESSION` (the pair Windows itself uses on logoff) instead, measured at 1 second, and it never escalates to a hard kill on its own. See [docs/WINDOWS.md](./docs/WINDOWS.md).
 
 ### What happens if I decline relaunch or ZCode removes debugging flags?
 Declining enters a 30-minute cooldown without disturbing active chats. If relaunch checks fail three consecutive times (with `2min / 5min` backoff), the daemon automatically suspends itself and raises one macOS notification.

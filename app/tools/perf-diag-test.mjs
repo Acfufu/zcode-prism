@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -315,13 +315,13 @@ let parkedNet = 0; // net document listeners while parked (residue reference)
 try {
   let cdpPort = 0;
   const ready = await waitFor(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
   }, 15_000, 100);
   ok(ready, 'headless Chrome booted with the timeline fixture', ready ? '' : stderr.slice(-240));
 
-  const target = (await listTargets(cdpPort)).find((t) => t.type === 'page');
+  const target = await waitForPageTarget(listTargets, cdpPort);
   if (!target) throw new Error(`no page target (stderr tail: ${stderr.slice(-240)})`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
@@ -465,7 +465,6 @@ try {
     await ev('window.__zprism.settings.mount()');
     await sleep(200);
     const s = (await ev(SNAP)).value;
-    quietTopText = s.topList; // no injected stalls: the quiet-window wording
     ok(s.hasRoot === true && s.open === true, 'sub-card survives the remount still expanded', s);
     const wantCls = s.state.verdict === 'ok' ? 'ok' : (s.state.verdict === 'bad' ? 'err' : '');
     ok(s.badgeCls === wantCls, 'badge tint follows the verdict (ok / warn-neutral / bad)', { wantCls, got: s.badgeCls, verdict: s.state.verdict });
@@ -500,6 +499,16 @@ try {
     const cl = (await ev(SNAP)).value;
     ok(cl.state.verdict === 'none' && cl.badgeCls === '' && /0 rAF/.test(cl.badge), 'clear returns the badge to standby', cl);
     ok(cl.stats.p95 === '—', 'metric cells fall back to the placeholder after clear', cl.stats);
+    /* Captured AFTER the explicit clear, not before it: section 3's burst leaves
+     * a result behind, and on Windows LoAF reports long frames there, so the
+     * "no rows" wording was the unattributed one — making section 4b compare
+     * that string against itself (red on Windows CI only). Post-clear is a
+     * genuine no-result slate on every platform, so assert THAT property
+     * directly rather than "the two strings differ" (which is vacuously true
+     * on macOS, where the pre-clear slate already carries no LoAF frames). */
+    quietTopText = cl.topList;
+    ok(/no measurement|尚无测量/i.test(quietTopText || ''),
+      'the quiet wording is the no-result copy, not a leftover verdict', quietTopText);
   }
 
   /* ---- 4b. attribution rows from real LoAF entries ------------------------

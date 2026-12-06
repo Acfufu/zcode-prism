@@ -4,12 +4,13 @@
 // contract: token auth, host pinning, Range streaming, text slicing with
 // UTF-8 tail handling, binary sniffing, sensitive-path blocking, and the
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
-import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile } from '../omni.mjs';
+import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile, stripPathDecorations } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { rmRf } from './find-chrome.mjs';
 
 const keep = process.argv.includes('--keep');
 const root = mkdtempSync(join(tmpdir(), 'zprism-omni-test-'));
@@ -129,6 +130,19 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(r.res.status === 200 && JSON.parse(r.body).name === 'plain.txt', 'file:// scheme decoded');
   r = await hit(g(`/meta?path=${encodeURIComponent('@' + join(root, 'plain.txt'))}`));
   ok(r.res.status === 200, '@ mention prefix stripped');
+  /* The decoration stripper used to treat only "/" as an absolute start, so a
+   * pasted `@C:\\Users\\me\\a.ts` (the Windows mention form) kept its "@" and
+   * /meta answered 404. Pin the Windows spelling explicitly — on POSIX the
+   * drive-letter branch is inert, so this asserts the same rule everywhere. */
+  {
+    const drivePath = process.platform === 'win32'
+      ? join(root, 'plain.txt')
+      : 'C:\\Users\\nobody\\a.txt';
+    const stripped = stripPathDecorations('@' + drivePath);
+    ok(stripped === drivePath, 'a drive-letter path behind @ loses the prefix (Windows mention form)', stripped);
+    const posixKept = stripPathDecorations('@not-a-path');
+    ok(posixKept === '@not-a-path', 'a non-path @ mention is left alone', posixKept);
+  }
   r = await hit(g(`/meta?path=${encodeURIComponent('"' + join(root, 'plain.txt') + '"')}`));
   ok(r.res.status === 200, 'surrounding quotes stripped');
   r = await hit(g(`/meta?path=${encodeURIComponent('\\\\server\\share\\x.txt')}`));
@@ -215,7 +229,12 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 /* ---- workbench page ------------------------------------------------------------ */
 {
   console.log('workbench page:');
-  const escName = 'we"rd<name>.txt';
+  // Windows forbids " < > : | ? * in filenames, so the hostile-name fixture is
+  // chosen per platform: POSIX keeps the quote/angle-bracket case, Windows
+  // exercises the HTML-entity and JSON-quote paths with characters that are
+  // legal on NTFS (& ' # are all valid).
+  const posixHostile = process.platform !== 'win32';
+  const escName = posixHostile ? 'we"rd<name>.txt' : "we'r&d#name.txt";
   writeFileSync(join(root, escName), 'hello');
   const r = await hit(g(`/viewer?path=${encodeURIComponent(join(root, escName))}`));
   ok(r.res.status === 200, 'viewer 200');
@@ -223,9 +242,15 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(csp.includes("script-src 'unsafe-inline'") && csp.includes('connect-src'), 'viewer CSP present', csp.slice(0, 60));
   const html = r.body.toString('utf8');
   ok(html.includes('data-wb-theme="dark"'), 'theme attr embedded');
-  ok(!html.includes('<name>') && html.includes('&lt;name&gt;'), 'hostile name escaped in markup');
-  ok(html.includes('\\u003c') || !html.includes('</script>\\n</'.slice(0, 0)), 'INIT embedded with < escaped');
-  ok(html.includes(escName.replace(/"/g, '\\"')) || html.includes('we\\"rd'), 'path embedded safely in INIT');
+  if (posixHostile) {
+    ok(!html.includes('<name>') && html.includes('&lt;name&gt;'), 'hostile name escaped in markup');
+    ok(html.includes('\\u003c') || !html.includes('</script>\\n</'.slice(0, 0)), 'INIT embedded with < escaped');
+    ok(html.includes(escName.replace(/"/g, '\\"')) || html.includes('we\\"rd'), 'path embedded safely in INIT');
+  } else {
+    ok(!/<name>/.test(html) && html.includes('&amp;'), 'hostile name HTML-escaped in markup (win32 variant)');
+    ok(html.includes('\\u0026') || html.includes('&amp;'), 'ampersand escaped on the way into INIT (win32 variant)');
+    ok(html.includes("we'r") || html.includes("we\\'r"), 'apostrophe survives into INIT (win32 variant)');
+  }
   ok(html.includes('wb-table') && html.includes('parseCsv'), 'table machinery inlined');
   const r2 = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'tiny.png'))}`));
   ok(r2.res.status === 200 && r2.body.toString('utf8').includes('图片'), 'image viewer badge zh');
@@ -485,13 +510,25 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 {
   console.log('/open-with (whitelist apps, header-only auth, spawn args):');
   const fakeApps = join(root, 'Applications');
+  // Windows has no POSIX exec bit: statSync().mode & 0o111 is always 0 there,
+  // so on that host every fixture CLI would look non-executable and the whole
+  // whitelist would collapse to the bundle-only entries (Xcode/Ghostty).
+  // The production rule stays "mode & 0o111"; the fixture remembers which
+  // paths were created 0644 and injects the equivalent predicate instead.
+  const nonExecPaths = new Set();
+  const realpathOr = (p) => { try { return realpathSync(p); } catch { return p; } };
   const mkCliApp = (bundleRel, cliRel, mode = 0o755) => {
     const cliFull = join(fakeApps, bundleRel, cliRel);
     mkdirSync(join(cliFull, '..'), { recursive: true });
     writeFileSync(cliFull, '#!/bin/sh\nexit 0\n');
     chmodSync(cliFull, mode);
+    if ((mode & 0o111) === 0) nonExecPaths.add(realpathOr(cliFull));
     return cliFull;
   };
+  // Injected only where the host cannot express the POSIX bit.
+  const execOpts = process.platform === 'win32'
+    ? { isExecutable: (cliPath) => !nonExecPaths.has(realpathOr(cliPath)) }
+    : {};
   const cursorCli = mkCliApp('Cursor.app', 'Contents/Resources/app/bin/cursor');
   const vscodeCli = mkCliApp('Visual Studio Code.app', 'Contents/Resources/app/bin/code');
   const zedCli = mkCliApp('Zed.app', 'Contents/MacOS/cli');
@@ -502,10 +539,10 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   mkdirSync(join(fakeApps, 'EvilApp.app', 'Contents'), { recursive: true }); // non-whitelisted -> ignored
 
   clearOpenWithCache();
-  const nonDarwin = discoverOpenWithApps({ platform: 'linux', appsDirs: [fakeApps], noCache: true });
+  const nonDarwin = discoverOpenWithApps({ platform: 'linux', appsDirs: [fakeApps], noCache: true, ...execOpts });
   ok(Array.isArray(nonDarwin) && nonDarwin.length === 0, 'discoverOpenWithApps returns [] on non-darwin');
 
-  const darwinApps = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps], noCache: true });
+  const darwinApps = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps], noCache: true, ...execOpts });
   ok(
     darwinApps.some((a) => a.id === 'cursor' && a.kind === 'editor') &&
     darwinApps.some((a) => a.id === 'zed' && a.kind === 'editor') &&
@@ -519,8 +556,8 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   );
 
   // 60s cache hit test
-  const cachedA = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps] });
-  const cachedB = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps] });
+  const cachedA = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps], ...execOpts });
+  const cachedB = discoverOpenWithApps({ platform: 'darwin', appsDirs: [fakeApps], ...execOpts });
   ok(cachedA.length === cachedB.length && cachedA.length === 6, 'discoverOpenWithApps caches 6-app list', cachedA);
 
   const spawns = [];
@@ -534,7 +571,7 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   };
 
   const gwOpen = new OmniGateway({
-    openWith: { appsDirs: [fakeApps], platform: 'darwin', noCache: true, spawnImpl: mockSpawn },
+    openWith: { appsDirs: [fakeApps], platform: 'darwin', noCache: true, spawnImpl: mockSpawn, ...execOpts },
   });
   const openInfo = await gwOpen.start();
   const oBase = openInfo.baseUrl;
@@ -734,5 +771,5 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 }
 
 console.log(`\n${pass} pass, ${fail} fail (fixtures ${keep ? 'kept at ' + root : ''})`);
-if (!keep) rmSync(root, { recursive: true, force: true });
+if (!keep) await rmRf(root);
 process.exit(fail ? 1 : 0);

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -118,15 +118,15 @@ function encodeTextFrame(str) {
   mkdirSync(stateDir, { recursive: true });
 
   // Mock ZCode holding a file under sessionDir so detectApp() identifies it.
-  const mockBin = join(bin, 'ZCode');
-  writeFileSync(mockBin, `#!/usr/bin/env node
+  // POSIX: a shebang script named ZCode. Windows: node.exe copied to ZCode.exe
+  // (Win32_Process reports an image name, not a script name).
+  const mock = makeMockZCodeApp(bin, `
 const { openSync } = require('node:fs');
 const { join } = require('node:path');
 process.title = 'ZCode';
 const fd = openSync(join(process.env.ZPRISM_SESSION_DIR, 'lock-marker'), 'a');
 setInterval(() => {}, 60000);
 `);
-  chmodSync(mockBin, 0o755);
   writeFileSync(join(root, 'v2-config.json'), JSON.stringify({ provider: { 'builtin:bigmodel-coding-plan': { options: { apiKey: 'dummy' } } } }));
   writeFileSync(join(root, 'config.json'), JSON.stringify({ paused: false, omniModule: 'off', mcpIframe: 'off' }));
 
@@ -223,7 +223,7 @@ setInterval(() => {}, 60000);
   ];
   writeFileSync(join(sessionDir, 'DevToolsActivePort'), `${cdpPort}\n/devtools/browser/mock\n`);
 
-  const mockApp = spawn(mockBin, ['--remote-debugging-port=0'], {
+  const mockApp = spawn(mock.command, [...mock.argsPrefix, '--remote-debugging-port=0'], {
     cwd: root,
     stdio: 'ignore',
     env: { ...process.env, ZPRISM_SESSION_DIR: sessionDir },
@@ -235,7 +235,7 @@ setInterval(() => {}, 60000);
     stdio: ['ignore', out, out],
     env: {
       ...process.env,
-      ZPRISM_APP_PATH: join(root, 'Mock.app'),
+      ZPRISM_APP_PATH: mock.appPath,
       ZPRISM_SESSION_DIR: sessionDir,
       ZPRISM_STATE_DIR: stateDir,
       ZPRISM_CONFIG: join(root, 'config.json'),
@@ -265,7 +265,7 @@ setInterval(() => {}, 60000);
     try { process.kill(daemon.pid, 'SIGKILL'); } catch {}
     try { process.kill(mockApp.pid, 'SIGKILL'); } catch {}
     server.close();
-    rmSync(root, { recursive: true, force: true });
+    await rmRf(root);
   }
 }
 
@@ -299,11 +299,11 @@ console.log('3. headless Chrome boot.js windowKind guard:');
   try {
     let cdpPort = 0;
     await waitFor(() => {
-      const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+      const m = devToolsPortMatch(profile, stderr);
       if (m) { cdpPort = Number(m[1]); return true; }
       return false;
-    }, 10_000, 100);
-    const t = (await listTargets(cdpPort)).find((x) => x.type === 'page');
+    }, 25_000, 100);
+    const t = await waitForPageTarget(listTargets, cdpPort);
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
     await waitFor(async () => String((await c.evalJson('location.href')).value || '').includes('windowKind=update-status'), 5_000, 50);

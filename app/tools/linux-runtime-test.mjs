@@ -197,16 +197,26 @@ console.log('5b. Linux session env recovery (reboot / unit env race):');
 /* ---- 6. Linux control scripts ------------------------------------------ */
 console.log('6. Linux control scripts:');
 {
+  // This suite is registered as platform:'all' so it also runs in Windows CI.
+  // bash/sh and the POSIX exec bit do not exist there; the scripts' CONTENT
+  // invariants below still matter on every host (they are what a Linux user
+  // will run), so only the interpreter-dependent probes are gated.
+  const canRunPosix = process.platform !== 'win32';
   const bashScripts = ['install-linux.sh', 'prismctl-linux', 'uninstall-linux.sh'];
   for (const f of bashScripts) {
     const r = spawnSync('bash', ['-n', join(APP_DIR, f)], { encoding: 'utf8' });
-    ok(r.status === 0, `bash -n ${f}`, r.stderr);
-    let mode = 0;
-    try { mode = statSync(join(APP_DIR, f)).mode; } catch {}
-    ok((mode & 0o111) !== 0, `${f} is executable`);
+    if (canRunPosix) {
+      ok(r.status === 0, `bash -n ${f}`, r.stderr);
+      let mode = 0;
+      try { mode = statSync(join(APP_DIR, f)).mode; } catch {}
+      ok((mode & 0o111) !== 0, `${f} is executable`);
+    } else {
+      console.log(`  SKIP bash -n ${f} (no bash on Windows) — control-script invariants below still run`);
+    }
   }
   const shRes = spawnSync('sh', ['-n', join(APP_DIR, 'daemon-linux.sh')], { encoding: 'utf8' });
-  ok(shRes.status === 0, 'sh -n daemon-linux.sh', shRes.stderr);
+  if (canRunPosix) ok(shRes.status === 0, 'sh -n daemon-linux.sh', shRes.stderr);
+  else console.log('  SKIP sh -n daemon-linux.sh (no POSIX sh on Windows)');
 
   const inst = read('install-linux.sh');
   ok(inst.includes('KillMode=process'), 'systemd unit keeps the spawned ZCode out of control-group kill');

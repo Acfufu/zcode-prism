@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { translateText, MAX_INFLIGHT } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -100,10 +100,13 @@ const SENSITIVE_NAMES = new Set([
   'authorized_keys', 'known_hosts', 'secring.gpg', 'kubeconfig',
 ]);
 
-function stripPathDecorations(raw) {
+export function stripPathDecorations(raw) {
   let s = String(raw || '').trim();
-  // chat mention prefix (`@/Users/..`); an absolute path behind `@` is unambiguous
-  if (s.startsWith('@') && s.slice(1).trimStart().startsWith('/')) s = s.slice(1).trimStart();
+  // chat mention prefix (`@/Users/..`, `@C:\\Users\\..`); an absolute path
+  // behind `@` is unambiguous. The drive-letter form has to be accepted too —
+  // a Windows user pastes `@C:\Users\me\a.ts` and the `@` used to survive
+  // because only `/` counted as absolute, so /meta answered 404.
+  if (s.startsWith('@') && /^(?:\/|[A-Za-z]:[\\/])/.test(s.slice(1).trimStart())) s = s.slice(1).trimStart();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     s = s.slice(1, -1).trim();
   }
@@ -226,6 +229,13 @@ export function clearOpenWithCache() {
 function resolveOpenWithEntries(opts = {}) {
   const platform = opts.platform || process.platform;
   if (platform !== 'darwin') return [];
+  // Executability is a POSIX mode bit on macOS. Windows has no such bit
+  // (statSync().mode & 0o111 is always 0), so the offline suite injects this
+  // predicate to keep exercising the whitelist/launch-arg contract there.
+  // Production never passes it — the default below is the only shipped path.
+  const isExecFile = typeof opts.isExecutable === 'function'
+    ? opts.isExecutable
+    : (_cliPath, st) => (st.mode & 0o111) !== 0;
   const customDirs = Array.isArray(opts.appsDirs) ? opts.appsDirs : null;
   const baseDirs = customDirs || ['/Applications', path.join(homedir(), 'Applications')];
   const now = typeof opts.now === 'number' ? opts.now : Date.now();
@@ -251,7 +261,7 @@ function resolveOpenWithEntries(opts = {}) {
           const cliPath = path.join(bundlePath, relCli);
           let cst;
           try { cst = fs.statSync(cliPath); } catch { continue; }
-          if (cst && cst.isFile() && (cst.mode & 0o111) !== 0) {
+          if (cst && cst.isFile() && isExecFile(cliPath, cst)) {
             found = { id: spec.id, label: spec.label, kind: spec.kind, style: spec.style, bundlePath, cliPath };
             break;
           }
@@ -806,6 +816,9 @@ export class OmniGateway {
     if (this.openWith.appsDirs) opts.appsDirs = this.openWith.appsDirs;
     if (this.openWith.platform) opts.platform = this.openWith.platform;
     if (this.openWith.noCache) opts.noCache = true;
+    // Test seam: the suite injects the POSIX exec-bit predicate because Windows
+    // has no such mode bit. Production never sets it (see resolveOpenWithEntries).
+    if (typeof this.openWith.isExecutable === 'function') opts.isExecutable = this.openWith.isExecutable;
     return resolveOpenWithEntries(opts);
   }
 
@@ -1100,7 +1113,11 @@ export class OmniGateway {
         html = await Promise.resolve(this.renderWorkbench(ctx));
       } else {
         if (!this._wbPromise) {
-          this._wbPromise = import(path.join(APP_DIR, 'omni-workbench.mjs')).catch(() => null);
+          // pathToFileURL, not the bare path: a Windows absolute path (`C:\…`)
+          // is read as a URL SCHEME by the ESM resolver and throws
+          // ERR_UNSUPPORTED_ESM_URL_SCHEME, which silently fell back to the
+          // stub page on every Windows install
+          this._wbPromise = import(pathToFileURL(path.join(APP_DIR, 'omni-workbench.mjs')).href).catch(() => null);
         }
         const wb = await this._wbPromise;
         html = wb && typeof wb.renderWorkbenchHtml === 'function' ? wb.renderWorkbenchHtml(ctx) : null;
@@ -1148,7 +1165,7 @@ export class OmniGateway {
         html = await Promise.resolve(this.renderContextPage(ctx));
       } else {
         if (!this._ctxPromise) {
-          this._ctxPromise = import(path.join(APP_DIR, 'context-page.mjs')).catch(() => null);
+          this._ctxPromise = import(pathToFileURL(path.join(APP_DIR, 'context-page.mjs')).href).catch(() => null);
         }
         const cp = await this._ctxPromise;
         html = cp && typeof cp.renderContextPageHtml === 'function' ? cp.renderContextPageHtml(ctx) : null;

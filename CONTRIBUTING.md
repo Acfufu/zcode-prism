@@ -3,7 +3,7 @@
 > **English TL;DR**
 > - **Community & Conduct**: Please follow our [Code of Conduct](./CODE_OF_CONDUCT.md). For Q&A, troubleshooting, or `custom.css` theme sharing, use [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) (see [.github/SUPPORT.md](./.github/SUPPORT.md)).
 > - **Hard Invariants**: Zero npm/Python dependencies in `app/` and `poc/`; strict clean-room (never copy code from `reference/` or external repos); never touch `ZCode.app` / `app.asar`; read-only data plane; edit `app/payload/src/*` and rebuild via `node app/payload/build.mjs` (never hand-edit `app/payload/boot.js`).
-> - **Scope**: macOS Apple Silicon is the primary target; Linux (deb/rpm/AppImage) is a **Beta** runtime maintained in-tree (see [docs/LINUX.md](./docs/LINUX.md)). Community Windows PRs are welcome *only* if they stay zero-dependency, ship isolated offline tests, do not regress macOS, and align design in an Issue/Discussion first. Custom skins belong in `custom.css` (shared in Discussions), not new built-in themes.
+> - **Scope**: macOS Apple Silicon is the primary target; Linux (deb/rpm/AppImage) and Windows (x64/arm64) are **Beta** runtimes maintained in-tree (see [docs/LINUX.md](./docs/LINUX.md) and [docs/WINDOWS.md](./docs/WINDOWS.md)). Platform PRs must stay zero-dependency, ship isolated offline tests, and not regress macOS/Linux/the other Beta platform. Custom skins belong in `custom.css` (shared in Discussions), not new built-in themes.
 > - **AI-Assisted PRs**: Permitted with full transparency and human accountability — disclose the exact AI model and agent/tool in the PR template, follow [AGENTS.md](./AGENTS.md), review every line yourself, run `node app/tools/check.mjs`, and attach **redacted before/after screenshots** for any UI/visual changes.
 > - **License**: Inbound = Outbound under **`GPL-3.0-only`** (no CLA / no mandatory DCO). Contributors retain copyright to their own contributions.
 
@@ -14,7 +14,7 @@
 请按场景选择对应通道（详见 [.github/SUPPORT.md](./.github/SUPPORT.md)）：
 
 - **使用问答 / 排障 / `custom.css` 皮肤分享 / 开放想法**：请发往 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions)，保持 Issue 列表聚焦。
-- **缺陷报告**：使用 Bug Report 表单，附 `./app/prismctl status` 与 `./app/prismctl logs 100`；UI 问题附截图。**务必打码你的会话内容、配额数字、凭据与敏感路径**。
+- **缺陷报告**：使用 Bug Report 表单，附控制台状态与日志（macOS `./app/prismctl status` / `logs 100`；Linux `./app/prismctl-linux status` / `logs 100`；Windows `powershell -File app\prismctl-win.ps1 status` / `logs 100`）；UI 问题附截图。**务必打码你的会话内容、配额数字、凭据与敏感路径**。
 - **官方更新导致失灵**：使用 Host Breakage 表单并注明 ZCode 版本号（关于页可查）。宿主更新动 `DevToolsActivePort` / renderer 路径 / `v4-composer` testid / `diffs-container` / `composer-model-panel` 结构任一处都会让对应模块失能——这类报告尤其有价值。
 - **功能建议**：先看 [CHANGELOG.md](./CHANGELOG.md) 的 `[Unreleased]` 区与 [HANDOFF.md](./HANDOFF.md) 的「下一步」，避免重复。
 - **安全漏洞**：请勿公开披露，直接走 [GitHub Security Advisories](https://github.com/Acfufu/zcode-prism/security/advisories/new)（详见 [SECURITY.md](./SECURITY.md)）。
@@ -22,7 +22,7 @@
 ## 接纳范围与非目标 (Scope & Non-Goals)
 
 - **大改动先对齐设计**：除明确的小修补丁、文档修正或已有 Issue 认领的任务外，提交非平凡新功能或跨模块重构 PR 前，请**先开 Issue 或 Discussion 对齐方案**，避免投入大量时间却因方向不符无法合入。
-- **跨平台适配**：项目主力目标为 **macOS（Apple Silicon）+ Node.js 24.x**；**Linux 已作为 Beta 运行时在树内维护**（systemd user unit / XDG autostart，见 [docs/LINUX.md](./docs/LINUX.md)），Linux 修复与平台胶水层改进可直接提 PR。Windows 仍为有限开放：欢迎社区提交适配 PR，但须同时满足：**零第三方依赖、零宿主磁盘篡改、自带隔离的离线测试、不拖累或破坏现有 macOS / Linux 路径**，且先开 Issue 对齐设计边界。
+- **跨平台适配**：项目主力目标为 **macOS（Apple Silicon）+ Node.js 24.x**；**Linux 与 Windows 均已作为 Beta 运行时在树内维护**（Linux：systemd user unit / XDG autostart，见 [docs/LINUX.md](./docs/LINUX.md)；Windows：Task Scheduler 登录任务，见 [docs/WINDOWS.md](./docs/WINDOWS.md)），两个 Beta 平台的修复与平台胶水层改进可直接提 PR。任何平台改动须同时满足：**零第三方依赖、零宿主磁盘篡改、自带隔离的离线测试、不拖累或破坏现有 macOS / Linux / Windows 路径**。
 - **自定义皮肤与视觉主题**：仓库已内置 3 套光学主题并提供 `custom.css` TOCTOU 安全热重载（见 [docs/CUSTOM_CSS_GUIDE.md](./docs/CUSTOM_CSS_GUIDE.md)）。个性化皮肤请优先通过 `custom.css` 实现并在 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) 分享，原则上不持续往 `boot.js` 堆叠新的内置主题预设。
 - **明确拒收方向**：任何绕过或篡改 ZCode 鉴权、配额核销/写接口、解包修改 `app.asar`、引入 npm/Python 外部依赖、或复制外部项目代码的 PR 将被直接关闭。
 

@@ -212,7 +212,7 @@
           // mirror omniSetMeta's validation; a null/invalid root clears the
           // previous session's root instead of letting relative links
           // resolve against the wrong workspace until the next meta push
-          if (typeof j.wsRoot === 'string' && j.wsRoot.charAt(0) === '/') omniMeta.wsRoot = j.wsRoot;
+          if (typeof j.wsRoot === 'string' && omniIsAbsPath(j.wsRoot)) omniMeta.wsRoot = j.wsRoot;
           else delete omniMeta.wsRoot;
         }
         var api = window.__zprism;

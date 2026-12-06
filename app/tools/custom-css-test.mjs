@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CUSTOM_CSS_MAX_BYTES, CustomCssWatcher, readCustomCssSafe } from '../custom-css.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -101,7 +101,7 @@ try {
   ok(w.setEnabled(false) === true && w.snapshot().enabled === false && w.snapshot().css === '', 'disabling watcher emits empty snapshot');
   ok(readFileSync(cssFile, 'utf8').includes('--z-test'), 'disabling customCss never deletes file on disk');
 } finally {
-  rmSync(dir, { recursive: true, force: true });
+  await rmRf(dir);
 }
 
 /* ---- 2. sandbox.js unit checks (revision order & head-end cascade) ------- */
@@ -198,13 +198,15 @@ chrome.stderr.on('data', (c) => { stderr += c; });
 try {
   let cdpPort = 0;
   const booted = await until(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  });
+  }, 25_000);
   ok(booted, 'headless Chrome booted');
 
-  const target = (await listTargets(cdpPort)).find((t) => t.type === 'page');
+  const target = await waitForPageTarget(listTargets, cdpPort);
+
+  if (!target) throw new Error(`no page target on cdp ${cdpPort} (waited 15s)`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
   const ev = (expr) => c.evalJson(expr);

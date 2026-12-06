@@ -16,6 +16,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import { rmRf } from './find-chrome.mjs';
 
 const rootDir = dirname(fileURLToPath(import.meta.url)) + '/..';
 const workDir = mkdtempSync(join(tmpdir(), 'zprism-cat-'));
@@ -245,7 +246,7 @@ try {
 
   /* ---- 5. payload injection: lanes + drawer + dashboard ------------------- */
   console.log('5. payload lanes & dashboard (Headless Chrome):');
-  const { findChrome, chromeHeadlessArgs, rmRf } = await import('./find-chrome.mjs');
+  const { findChrome, chromeHeadlessArgs, devToolsPortMatch, waitForPageTarget } = await import('./find-chrome.mjs');
   const { CdpClient, listTargets } = await import('../cdp.mjs');
   const chromePath = findChrome();
   if (!chromePath) {
@@ -268,11 +269,11 @@ try {
     try {
       let cdpPort = 0;
       ok(await waitFor(() => {
-        const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+        const m = devToolsPortMatch(profile, stderr);
         if (m) { cdpPort = Number(m[1]); return true; }
         return false;
       }, 15_000, 100), 'chrome devtools endpoint up');
-      const t = (await listTargets(cdpPort)).find((x) => x.type === 'page');
+      const t = await waitForPageTarget(listTargets, cdpPort);
       ok(Boolean(t), 'page target present');
       const c = new CdpClient(t.webSocketDebuggerUrl);
       await c.connect();
@@ -573,7 +574,7 @@ try {
 } finally {
   try { writer.close(); } catch (e) {}
   try { closeUsageDb(); } catch (e) {}
-  rmSync(workDir, { recursive: true, force: true });
+  await rmRf(workDir);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

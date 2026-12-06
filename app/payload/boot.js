@@ -8590,7 +8590,7 @@ var zpBootMain = function () {
           // mirror omniSetMeta's validation; a null/invalid root clears the
           // previous session's root instead of letting relative links
           // resolve against the wrong workspace until the next meta push
-          if (typeof j.wsRoot === 'string' && j.wsRoot.charAt(0) === '/') omniMeta.wsRoot = j.wsRoot;
+          if (typeof j.wsRoot === 'string' && omniIsAbsPath(j.wsRoot)) omniMeta.wsRoot = j.wsRoot;
           else delete omniMeta.wsRoot;
         }
         var api = window.__zprism;
@@ -9664,13 +9664,20 @@ var zpBootMain = function () {
     '#zprism-omni-panel, #zprism-omni-menu, [data-zprism-owned]';
   var OMNI_URL_RE = /https?:\/\/[^\s<>"'`\]]+/g;
   var OMNI_LOCALHOST_RE = /localhost:[0-9]{2,5}(?:\/[^\s<>"'`\]]*)?/g;
-  var OMNI_ABS_PATH_RE = /(?:~\/|\.{1,2}\/|\/)(?:[\w.@+\-]+\/)*[\w.@+\-]+\.[A-Za-z0-9]{1,8}/g;
-  var OMNI_REL_PATH_RE = /(?<![\w@:/.-])(?:[\w@+\-]+\/)+[\w@+\-]*\.[A-Za-z0-9]{1,8}/g;
+  /* Path shape regexes accept BOTH separators and a Windows drive prefix.
+   * Windows chat text spells paths `C:\Users\me\a.ts`; a POSIX-only `\/` body
+   * left every such path dark, so the whole omni layer (highlight → hit test →
+   * context menu → open-with) never engaged there. A bare leading `\` is
+   * deliberately NOT an absolute lead-in: `\\server\share\x.ts` is a UNC
+   * remote share and the gateway rejects those (isRemoteSharePath), so it must
+   * stay dark instead of offering a menu that always 403s. */
+  var OMNI_ABS_PATH_RE = /(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/)(?:[\w.@+\-]+[\\/])*[\w.@+\-]+\.[A-Za-z0-9]{1,8}/g;
+  var OMNI_REL_PATH_RE = /(?<![\\\w@:/.+-])(?:[\w@+\-]+[\\/])+[\w@+\-]*\.[A-Za-z0-9]{1,8}/g;
   var OMNI_LINE_SUFFIX_RE = /^(#L(\d+)(?:-L?(\d+))?|:(\d+)(?:(?::(\d+))|-(\d+))?)/;
   var OMNI_TRAILING_PUNCT_RE = /[.,;:!?\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\uff09\u3011\u300b"')\]]+$/;
-  var OMNI_QUICK_RE = /https?:\/\/|localhost:[0-9]|~\/|\.\.?\//;
-  var OMNI_REL_HINT_RE = /[\w@+\-]\.[A-Za-z0-9]{1,8}\//;
-  var OMNI_PATH_HINT_RE = /\/[\w.@+\-]+\.[A-Za-z0-9]{1,8}/;
+  var OMNI_QUICK_RE = /https?:\/\/|localhost:[0-9]|~[\\/]|\.{1,2}[\\/]|[A-Za-z]:[\\/]/;
+  var OMNI_REL_HINT_RE = /[\w@+\-]\.[A-Za-z0-9]{1,8}[\\/]/;
+  var OMNI_PATH_HINT_RE = /[\\/][\w.@+\-]+\.[A-Za-z0-9]{1,8}/;
   /* path candidates must end in a KNOWN extension (upstream-parity semantic
    * gate): shape regexes alone light up model ids like magpie/workbuddy/glm-5.3
    * (.3 parses as an ext). Union of the upstream hand list and the gateway's
@@ -9970,25 +9977,39 @@ var zpBootMain = function () {
     return null;
   }
 
+  /* absolute-path test shared by the resolver and the meta validators.
+   * Windows drive (`C:\x`, `C:/x`), UNC (`\\srv\share`) and both POSIX forms
+   * count; `~` alone counts because the gateway expands it. */
+  var OMNI_ABS_RE = /^(?:[A-Za-z]:[\\/]|[\\/]|~(?:[\\/]|$))/;
+  function omniIsAbsPath(p) {
+    return OMNI_ABS_RE.test(String(p || ''));
+  }
+
   /* relative chat-path link → absolute, against the daemon-pushed wsRoot.
-   * Absolute (/, ~/) paths pass through; without wsRoot (old daemon, or
+   * Absolute (/, ~/, C:\\) paths pass through; without wsRoot (old daemon, or
    * resolution unavailable) the raw path flows on unchanged — the gateway
    * then falls back to its own cwd behavior. */
   function omniResolvePath(raw) {
     var p = String(raw || '');
-    if (!p || p.charAt(0) === '/' || p.charAt(0) === '~') return p;
+    if (!p || omniIsAbsPath(p)) return p;
     var m = omniMeta;
     var root = m && typeof m.wsRoot === 'string' ? m.wsRoot : '';
     if (!root) return p;
-    var parts = root.split('/');
-    var segs = p.split('/');
+    /* a Windows root joins with its own separator (`C:\ws/rel` is a mixed
+     * spelling Windows tools choke on), and the UNC / POSIX lead-in has to
+     * survive the segment walk: splitting and re-joining drops an empty first
+     * segment, so `\\srv\share` and `/Users/me` both lose their root marker */
+    var sep = root.indexOf('\\') >= 0 ? '\\' : '/';
+    var lead = /^\\\\/.test(root) ? '\\\\' : (root.charAt(0) === '/' ? '/' : '');
+    var parts = root.split(/[\\/]/).filter(function (s) { return !!s; });
+    var segs = p.split(/[\\/]/);
     for (var i = 0; i < segs.length; i++) {
       var s = segs[i];
       if (!s || s === '.') continue;
       if (s === '..') { if (parts.length > 1) parts.pop(); continue; }
       parts.push(s);
     }
-    return parts.join('/');
+    return lead + parts.join(sep);
   }
 
   function omniViewerUrl(rec) {
@@ -10236,6 +10257,26 @@ var zpBootMain = function () {
     if (m) m.remove();
   }
 
+  /* Filesystem-ui wording follows the host OS: there is no Finder on Windows. */
+  function omniRevealLabel() {
+    try { return /Windows/i.test(navigator.userAgent || '') ? '在资源管理器中显示' : '在访达中显示'; } catch (e) { return '在访达中显示'; }
+  }
+
+  /* path → file:// URL for the system handler. POSIX keeps the historical raw
+   * form (`file:///Users/..`, or `file://~/..` when the daemon never pushed a
+   * wsRoot); a Windows path needs `/` separators and the empty authority —
+   * `file://C:\..` parses the drive letter as a HOST and Electron refuses it. */
+  function omniFileUrl(abs, forDir) {
+    var p = String(abs || '');
+    var cut = forDir ? (p.replace(/[\\/][^\\/]*$/, '') || p) : p;
+    if (/^[A-Za-z]:[\\/]/.test(p)) {
+      var u = cut.replace(/\\/g, '/');
+      if (/:$/.test(u)) u += '/';
+      return 'file:///' + u;
+    }
+    return 'file://' + (cut.charAt(0) === '/' ? cut : '~/' + cut);
+  }
+
   function omniOpenMenu(rec, x, y) {
     var api = window.__zprism;
     if (zpStale() || !api || api.version !== PRISM_VERSION) return;
@@ -10250,12 +10291,11 @@ var zpBootMain = function () {
       items.push({ ico: '⧉', label: '复制绝对路径', fn: function () { omniCopy(abs, '已复制路径'); } });
       items.push({ ico: '@', label: '作为 @引用 填入输入框', fn: function () { omniMention(rec.raw); } });
       items.push({ sep: true });
-      items.push({ ico: '⌖', label: '在访达中显示', fn: function () {
-        var dir = abs.replace(/\/[^/]*$/, '') || '/';
-        omniExternalOpen(abs.startsWith('/') ? 'file://' + dir : 'file://~/' + dir);
+      items.push({ ico: '⌖', label: omniRevealLabel(), fn: function () {
+        omniExternalOpen(omniFileUrl(abs, true));
       } });
       items.push({ ico: '↗', label: '用系统默认程序打开', fn: function () {
-        omniExternalOpen(abs.startsWith('/') ? 'file://' + abs : 'file://~/' + abs);
+        omniExternalOpen(omniFileUrl(abs, false));
       } });
       if (omniMeta && omniOpenApps.length) {
         var extEditors = [];
@@ -10485,7 +10525,7 @@ var zpBootMain = function () {
       omniMeta = { baseUrl: String(m.baseUrl), token: String(m.token) };
       /* wsRoot = workspace root pushed by the daemon (live session's
        * `session.directory`); optional — meta without it keeps old behavior */
-      if (m.wsRoot && typeof m.wsRoot === 'string' && m.wsRoot.charAt(0) === '/') {
+      if (m.wsRoot && typeof m.wsRoot === 'string' && omniIsAbsPath(m.wsRoot)) {
         omniMeta.wsRoot = m.wsRoot;
       }
       try { localStorage.setItem(LS_OMNI_META_KEY, JSON.stringify(omniMeta)); } catch (e) {}

@@ -6,14 +6,15 @@
 // Modes:
 //   node app/tools/check.mjs                  # full local offline check for current OS
 //   node app/tools/check.mjs --fast           # sub-second gate: syntax + orphan check + build + ratchet
-//   node app/tools/check.mjs --ci             # auto CI mode (--ci-linux on Linux, --ci-macos on macOS)
-//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + 31 cross-platform suites)
+//   node app/tools/check.mjs --ci             # auto CI mode (--ci-windows/--ci-linux/--ci-macos by OS)
+//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + 32 cross-platform suites)
+//   node app/tools/check.mjs --ci-windows     # Windows Fast Path CI (same cross-platform suites)
 //   node app/tools/check.mjs --ci-macos       # macOS Guard CI (zsh -n + 2 macOS native suites)
 //   node app/tools/check.mjs --suite a,b      # run specific suite(s) by id or filename
 //   node app/tools/check.mjs --list           # print registered suite manifest and exit
 //   node app/tools/check.mjs --bail           # stop on first failure
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,7 +27,7 @@ const REPO_ROOT = dirname(APP_DIR);
  * Adding a new `*-test.mjs` without registering it here fails the orphan guard.
  *
  * platform:
- *   - 'all'         : runs in `linux-fast` CI and locally on all OSes
+ *   - 'all'         : runs in `linux-fast` / `windows-fast` CI and locally on all OSes
  *   - 'macos'       : runs in `macos-guard` CI and locally on macOS
  *   - 'local-macos' : runs locally on macOS only (MediaRecorder proprietary codecs absent from Linux CI Chromium)
  */
@@ -37,6 +38,7 @@ export const SUITES = [
   { id: 'session-catalog', file: 'session-catalog-test.mjs', platform: 'all',         fast: false, label: 'Session catalog lanes + swarm (3/5) + TPS dashboard' },
   { id: 'config-bridge',   file: 'config-bridge-test.mjs',   platform: 'all',         fast: true,  label: 'Settings ↔ config.json bridge validator (pure Node)' },
   { id: 'linux-runtime',   file: 'linux-runtime-test.mjs',   platform: 'all',         fast: true,  label: 'Linux runtime (platform paths / /proc ownership / install scripts)' },
+  { id: 'windows-runtime', file: 'windows-runtime-test.mjs', platform: 'all',         fast: true,  label: 'Windows runtime (paths / Win32 ownership / tray-close / install scripts)' },
   { id: 'omni-gateway',    file: 'omni-gateway-test.mjs',    platform: 'all',         fast: false, label: 'Omni streaming gateway & security vetting' },
   { id: 'omni-linkify',    file: 'omni-linkify-test.mjs',    platform: 'all',         fast: false, label: 'Omni chat linkifier token recognition (ext whitelist gate)' },
   { id: 'thought-gateway', file: 'thought-gateway-test.mjs', platform: 'all',         fast: false, label: 'Thought subtitle translation gateway' },
@@ -70,6 +72,7 @@ export const SUITES = [
 const ZSH_SCRIPTS = ['app/prismctl', 'app/install.sh', 'app/uninstall.sh'];
 const LINUX_SHELL_SCRIPTS = ['app/install-linux.sh', 'app/prismctl-linux', 'app/uninstall-linux.sh'];
 const LINUX_SH_SCRIPTS = ['app/daemon-linux.sh'];
+const WINDOWS_SCRIPTS = ['app/install-win.ps1', 'app/prismctl-win.ps1', 'app/uninstall-win.ps1'];
 const IS_GHA = process.env.GITHUB_ACTIONS === 'true';
 
 function groupStart(title) {
@@ -208,6 +211,75 @@ function checkLinuxShellSyntax() {
   return { id: 'linux-shell-syntax', ok: bad === 0, ms: Date.now() - t0 };
 }
 
+/**
+ * PowerShell parse check for the Windows control scripts.
+ *
+ * No PowerShell on macOS/Linux runners, so the files are parsed by name only
+ * when a host is available: on Windows CI `powershell -NoProfile -Command`
+ * with the AST splitter reports syntax errors without executing anything.
+ * Everywhere else this degrades to a structural presence check (the files must
+ * exist and carry their mandatory directives), which the windows-runtime suite
+ * also pins — that keeps a macOS-only dev from silently deleting them.
+ */
+function checkWindowsShellSyntax() {
+  const t0 = Date.now();
+  groupStart('Windows control script syntax check');
+  let bad = 0;
+  const missing = WINDOWS_SCRIPTS.filter((p) => !existsSync(join(REPO_ROOT, p)));
+  if (missing.length) {
+    bad++;
+    console.error(`  FAIL missing Windows script(s): ${missing.join(', ')}`);
+  }
+
+  const psProbe = spawnSync('powershell', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
+  const hasPwsh = (() => {
+    const p = spawnSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
+    return p.status === 0 ? 'pwsh' : (psProbe.status === 0 ? 'powershell' : null);
+  })();
+
+  if (hasPwsh) {
+    for (const rel of WINDOWS_SCRIPTS) {
+      if (!existsSync(join(REPO_ROOT, rel))) continue;
+      const abs = join(REPO_ROOT, rel);
+      const script = [
+        '$ErrorActionPreference = "Stop"',
+        `$tokens = $null; $errors = $null;`,
+        `[System.Management.Automation.Language.Parser]::ParseFile('${abs.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors) | Out-Null`,
+        'if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }',
+      ].join('; ');
+      const res = spawnSync(hasPwsh, ['-NoProfile', '-NonInteractive', '-Command', script], { cwd: REPO_ROOT, encoding: 'utf8' });
+      if (res.status !== 0) {
+        bad++;
+        console.error(`  FAIL ${rel}`);
+        if (res.stderr) console.error(res.stderr.trim());
+      } else {
+        console.log(`  PASS ${hasPwsh} parse ok (${rel})`);
+      }
+    }
+  } else {
+    // No PowerShell here: assert the invariants that do not need a parser.
+    const required = {
+      'app/install-win.ps1': ['schtasks|ScheduledTask', 'daemon.mjs', 'paused'],
+      'app/prismctl-win.ps1': ['optIn', 'ZPRISM_ASSUME_YES', 'daemon.mjs'],
+      'app/uninstall-win.ps1': ['custom.css', 'Purge|purge'],
+    };
+    for (const [rel, needles] of Object.entries(required)) {
+      if (!existsSync(join(REPO_ROOT, rel))) continue;
+      const src = readFileSync(join(REPO_ROOT, rel), 'utf8');
+      for (const needle of needles) {
+        if (!new RegExp(needle, 'i').test(src)) {
+          bad++;
+          console.error(`  FAIL ${rel} is missing the /${needle}/ invariant`);
+        }
+      }
+    }
+    if (bad === 0) console.log('  SKIP PowerShell parse (no powershell/pwsh on this runner) — structural invariants ok');
+  }
+
+  groupEnd();
+  return { id: 'windows-shell-syntax', ok: bad === 0, ms: Date.now() - t0 };
+}
+
 function runSuite(suite, extraEnv = {}) {
   const t0 = Date.now();
   const fullPath = join(TOOLS_DIR, suite.file);
@@ -232,6 +304,7 @@ function parseArgs(argv) {
     ci: false,
     ciLinux: false,
     ciMacos: false,
+    ciWindows: false,
     list: false,
     bail: false,
     suites: null,
@@ -242,6 +315,7 @@ function parseArgs(argv) {
     else if (a === '--ci') opts.ci = true;
     else if (a === '--ci-linux') opts.ciLinux = true;
     else if (a === '--ci-macos') opts.ciMacos = true;
+    else if (a === '--ci-windows') opts.ciWindows = true;
     else if (a === '--list') opts.list = true;
     else if (a === '--bail') opts.bail = true;
     else if (a === '--suite' && argv[i + 1]) {
@@ -255,8 +329,9 @@ function parseArgs(argv) {
         'Usage: node app/tools/check.mjs [options]',
         '  (default)        Run full local offline suites for current OS + syntax + orphan check',
         '  --fast           Run sub-second gate (syntax + orphan check + payload-build + static-ratchet)',
-        '  --ci             Auto-select --ci-linux (Linux) or --ci-macos (macOS) with CI=true',
+        '  --ci             Auto-select --ci-windows / --ci-linux / --ci-macos by host OS',
         `  --ci-linux       Run Linux CI job (JS syntax + orphan check + ${allCount} cross-platform suites)`,
+        `  --ci-windows     Run Windows CI job (JS syntax + orphan check + ${allCount} cross-platform suites)`,
         `  --ci-macos       Run macOS CI job (shell syntax + orphan check + ${macosCount} macOS native suites)`,
         '  --suite a,b      Run specific suite(s) by id or filename',
         '  --list           Print all registered suites',
@@ -286,8 +361,10 @@ function main() {
 
   let ciLinux = opts.ciLinux;
   let ciMacos = opts.ciMacos;
-  if (opts.ci && !ciLinux && !ciMacos) {
+  let ciWindows = opts.ciWindows;
+  if (opts.ci && !ciLinux && !ciMacos && !ciWindows) {
     if (process.platform === 'darwin') ciMacos = true;
+    else if (process.platform === 'win32') ciWindows = true;
     else ciLinux = true;
   }
 
@@ -324,9 +401,10 @@ function main() {
     return;
   }
 
-  if (ciLinux) {
+  if (ciLinux || ciWindows) {
     record(checkJsSyntax());
     record(checkLinuxShellSyntax());
+    record(checkWindowsShellSyntax());
     for (const s of SUITES.filter((x) => x.platform === 'all')) {
       record(runSuite(s, { CI: 'true' }));
     }
@@ -338,6 +416,7 @@ function main() {
   record(checkJsSyntax());
   if (process.platform === 'darwin') record(checkShellSyntax());
   record(checkLinuxShellSyntax());
+  record(checkWindowsShellSyntax());
 
   const selected = opts.fast
     ? SUITES.filter((s) => s.fast)

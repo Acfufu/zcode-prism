@@ -1,15 +1,15 @@
 # AGENTS.md — zcode-prism
 
 > 本文件是 `zcode-prism` 仓库的**唯一 Agent 规范真源**（`CLAUDE.md` 仅作 `@AGENTS.md` + `@LESSONS.md` 薄指针）。
-> 项目定位：基于公开 Chrome DevTools Protocol（CDP）与本地 `127.0.0.1` 网关的 **ZCode 桌面版（Electron）净室光学增强套件**，主目标 macOS（Apple Silicon），并提供 Linux Beta 运行时（systemd user unit / XDG autostart；详见 [docs/LINUX.md](docs/LINUX.md)），Node.js 24，零外部依赖。
+> 项目定位：基于公开 Chrome DevTools Protocol（CDP）与本地 `127.0.0.1` 网关的 **ZCode 桌面版（Electron）净室光学增强套件**，主目标 macOS（Apple Silicon），并提供 Linux Beta（systemd user unit / XDG autostart；详见 [docs/LINUX.md](docs/LINUX.md)）与 Windows Beta（Task Scheduler 登录任务；详见 [docs/WINDOWS.md](docs/WINDOWS.md)）运行时，Node.js 24，零外部依赖。
 > - **每次动手改代码前必读**：[LESSONS.md](LESSONS.md)（动态工程错题本，≤150 行，`Seen 3×` 升格进本文件或 `static-ratchet-test.mjs`）。
 > - **改 UI / 交互 / 架构边界前必查**：[docs/DECISIONS.md](docs/DECISIONS.md) 对应模块节（维护者已拍板决策，未经明确指令严禁反转）。
 
 ## 绝对红线（Hard Invariants）
 
-1. **零 npm 依赖**：`app/` 与 `poc/` 严禁引入 `package.json` 或任何第三方 npm / Python 运行时包，只使用 Node 标准库与系统自带工具（macOS：`zsh`、`lsof`、`ps`、`osascript`；Linux：`bash`/`sh`、`systemctl`、`notify-send`、`zenity`/`kdialog`）。
+1. **零 npm 依赖**：`app/` 与 `poc/` 严禁引入 `package.json` 或任何第三方 npm / Python 运行时包，只使用 Node 标准库与系统自带工具（macOS：`zsh`、`lsof`、`ps`、`osascript`；Linux：`bash`/`sh`、`systemctl`、`notify-send`、`zenity`/`kdialog`；Windows：`powershell`、`taskkill`、`Get-CimInstance Win32_Process`）。
 2. **净室与法务边界**：`reference/`（GPL-3.0 上游克隆，已 gitignore）仅限只读研读思路与机制，**严禁复制任何代码进 `app/`**。绝不提交 `reference/`、`app/config.json` 或 `app/evidence/` 下的截图与日志（仅 `app/evidence/v05-demo.csv` 演示夹具例外）。
-3. **零磁盘篡改与最小权限**：不修改宿主 `ZCode.app` / `app.asar` / `zcode.cjs`（Linux：`/opt/ZCode/**`）；数据面只读 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（严禁触碰套餐核销/写接口）；CDP 与 Omni 网关仅绑定 `127.0.0.1` 随机端口；凭据永不回传前端或落盘。
+3. **零磁盘篡改与最小权限**：不修改宿主 `ZCode.app` / `app.asar` / `zcode.cjs`（Linux：`/opt/ZCode/**`；Windows：`%ProgramFiles%\ZCode\**`）；数据面只读 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（严禁触碰套餐核销/写接口）；CDP 与 Omni 网关仅绑定 `127.0.0.1` 随机端口；凭据永不回传前端或落盘。
 4. **Payload 构建唯一入口**：修改渲染层载荷一律编辑 `app/payload/src/00..20*.js`，**严禁手改 `app/payload/boot.js`**（纯机械拼接产物）。改完必须执行 `node app/payload/build.mjs`，否则 `payload-build-test` 拦截漂移。
 5. **不可破坏的静态契约**（由 `static-ratchet-test.mjs` 与 `payload-build-test.mjs` 机械锁死）：
    - `app/daemon.mjs` 中 `UNMOUNT_SNIPPET` 与 `PORT_FILE` 之间**禁止插入新常量**（活体测试正则提取边界）；新常量放 `COOLDOWN_FILE` 之后。
@@ -19,13 +19,14 @@
    - **绝不对活体 ZCode 派发合成 `Escape` 键**——会触发宿主快捷键自中断当前驱动它的工具调用（关弹窗一律改用 `body` 外点 `pointerdown`）。
    - 注入类改动不能只看 `evalJson` 返回无异常，**验收必须落在真实 DOM 存在性断言**（历史上曾出现异常被吞或 `document-start` 静默死亡）。
    - 绝不在未验证实例归属保护的情况下触发真机 relaunch（详见 `docs/HOST_FACTS.md` 事故记录）。
+   - **Windows 绝不自升级为 `taskkill /F`**：ZCode 默认「关窗隐藏到托盘」，WM_CLOSE 关不掉它；`/F` 是 `TerminateProcess`，会丢掉进行中的一轮对话。daemon 发 `WM_QUERYENDSESSION + WM_ENDSESSION`（注销/关机那对消息，实测 1 秒干净退出），WM_CLOSE 仅作一次兜底，仍打不断就计失败、退避、下一 tick 重试（详见 `docs/WINDOWS.md` §6.1）。
 
 ## 仓库架构速查
 
 | 路径 | 职责 |
 | :--- | :--- |
 | `app/daemon.mjs` | 常驻状态机（macOS launchd / Linux systemd）：检测实例 → 首次确认 → 温和带 CDP 重启 → 端口发现 → 主窗与沙盒注入 → WAL 增量/定期推数 |
-| `app/platform.mjs` | 平台胶水层：默认路径（App/会话/状态）、主进程识别、实例归属（macOS `lsof` / Linux `/proc/<pid>/fd` 边界安全匹配）、直启参数、通知命令 |
+| `app/platform.mjs` | 平台胶水层：默认路径（App/会话/状态）、主进程识别、实例归属（macOS `lsof` / Linux `/proc/<pid>/fd` / Windows `Win32_Process` + `--user-data-dir=`，均为边界安全匹配）、直启与关闭参数、通知命令 |
 | `app/cdp.mjs` | 最小 CDP 客户端（`/json/list`、`/json/version`、Browser/Page WS、persist-script、辅助弹窗过滤） |
 | `app/data.mjs` | 只读数据面：双池配额 + 重置卡 + 峰谷倍率 + `db.sqlite`（WAL 只读）上下文/速率/TTFT/子代理 + 区域家族解析 |
 | `app/omni.mjs` | 本地流式网关（`127.0.0.1` + 32B token + Host 钉死）：`/meta`、`/stream`（Range 206）、`/viewer`、`/sandbox`、`/session`、`/api/translate`、`/open-with` |
@@ -36,6 +37,7 @@
 | `app/payload/sandbox.js` | `zcode-sandbox://plugin-*` 独立 iframe 主题同步载荷 |
 | `app/prismctl` / `install.sh` / `uninstall.sh` | macOS launchd 控制、可选直启包装器（`launcher`）与无损卸载脚本 |
 | `app/prismctl-linux` / `install-linux.sh` / `uninstall-linux.sh` / `daemon-linux.sh` | Linux 运行时：systemd user unit（`KillMode=process`，XDG autostart 兜底）、终端 opt-in 控制台、无损卸载（详见 `docs/LINUX.md`） |
+| `app/prismctl-win.ps1` / `install-win.ps1` / `uninstall-win.ps1` | Windows 运行时：Task Scheduler 登录任务（启动文件夹兜底）、终端 opt-in 控制台与 `close` 逃生口、无损卸载（详见 `docs/WINDOWS.md`） |
 | `app/tools/` | 统一校验编排器 `check.mjs` + 离线测试套件（以 `check.mjs --list` 为真源）+ 只读复盘采集 `retro-digest.mjs` + 活体回归 `uitest-*` + 探针 `probe-*`（详见 `app/tools/AGENTS.md`） |
 
 ## 常用开发与验证命令
@@ -53,6 +55,7 @@ node app/tools/check.mjs
 
 # 3b. CI 平台任务（GitHub Actions 同款；--ci 按当前 OS 自动选择）
 node app/tools/check.mjs --ci-linux
+node app/tools/check.mjs --ci-windows
 node app/tools/check.mjs --ci-macos
 
 # 4. 单跑指定离线套件 / 查看全部离线套件清单
@@ -99,5 +102,5 @@ node app/tools/retro-digest.mjs
 - 排查宿主 DOM / Electron / CDP / SQLite 怪癖或历史事故，查 **[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 - 查看当前生产状态、活跃路线图与开放技术债，查 **[HANDOFF.md](HANDOFF.md)**
 - 追溯 `v0.2–v0.16` 逐版历史验收细节，查 **[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
-- 专题文档：`docs/LINUX.md`（Linux 安装/守护模式/限制/CI）、`docs/CUSTOM_CSS_GUIDE.md`、`docs/resource-usage-audit.md`、`docs/design-context-vial-session-following.md`、`docs/absorption-plan-agy-powertools.md`、`docs/absorption-plan-zcode-statusbar.md`
+- 专题文档：`docs/LINUX.md`（Linux 安装/守护模式/限制/CI）、`docs/WINDOWS.md`（Windows 安装/登录任务/托盘陷阱/CI）、`docs/CUSTOM_CSS_GUIDE.md`、`docs/resource-usage-audit.md`、`docs/design-context-vial-session-following.md`、`docs/absorption-plan-agy-powertools.md`、`docs/absorption-plan-zcode-statusbar.md`
 - 协作与安全策略：`CONTRIBUTING.md`、`SECURITY.md`

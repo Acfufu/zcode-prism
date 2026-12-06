@@ -17,12 +17,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
+import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, windowsLaunchSpec, windowsTaskkillSpec, windowsQuitScript, parseWindowsQuitResult, windowsProcessListCommand, parseWindowsProcessList, windowsProcessIsMain, parseUserDataDir, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
 import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
@@ -113,6 +113,11 @@ const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
 // Linux control scripts (prismctl-linux) read this; harmless on macOS.
 const DAEMON_PID_FILE = join(CFG.stateDir, 'daemon.pid');
+// Windows watchdog stop token (run-daemon-watchdog.ps1): an existing,
+// fresh-at-boot token means "a supervisor deliberately stopped us" — a second
+// daemon must not resurrect over it. Written by uninstall/prismctl before
+// stopping the daemon; cleared on every watchdog-mediated start.
+const DAEMON_STOP_FILE = join(CFG.stateDir, 'daemon.stop');
 const CUSTOM_CSS_FILE = join(CFG.stateDir, 'custom.css');
 const SANDBOX_UNMOUNT_SNIPPET =
   '(function(){ try { if (window.__zprismSandbox && window.__zprismSandbox.unmount) window.__zprismSandbox.unmount(); } catch (e) {}' +
@@ -539,6 +544,8 @@ async function lsofHoldsDir(pid, dir) {
 }
 
 async function detectApp() {
+  const userDataDir = dirname(CFG.sessionDir); // e.g. .../ZCode or the test profile
+  if (process.platform === 'win32') return detectAppWindows(userDataDir);
   let rows;
   try {
     rows = (await pexec('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })).stdout;
@@ -546,7 +553,6 @@ async function detectApp() {
     log('ps failed:', e.message);
     return null;
   }
-  const userDataDir = dirname(CFG.sessionDir); // e.g. .../ZCode or the test profile
   for (const line of rows.split('\n')) {
     const parts = line.trim().split(/\s+/);
     if (parts.length < 3) continue;
@@ -563,6 +569,51 @@ async function detectApp() {
     if (await lsofHoldsDir(pid, userDataDir)) return { pid };
   }
   return null;
+}
+
+/* Windows has no ps/lsof//proc. Win32_Process gives image name, command line
+ * and executable path in one CIM query; Chromium puts `--type=` on every
+ * child and leaves the main process bare (verified on ZCode 4.1.2 win-arm64:
+ * main = `"C:\Program Files\ZCode\ZCode.exe" --remote-debugging-port=0`).
+ * Ownership is decided by the executable path against ZPRISM_APP_PATH — the
+ * analogue of the lsof/proc "holds THIS userData dir" rule — because Windows
+ * exposes no open-file list to a non-elevated process. A sibling profile
+ * launched from the same ZCode.exe is therefore indistinguishable by path
+ * alone, so an explicit `--user-data-dir=` on the command line wins when
+ * present (test profiles pass it, real launches do not). */
+async function detectAppWindows(userDataDir) {
+  const spec = windowsProcessListCommand();
+  let raw;
+  try {
+    raw = (await pexec(spec.command, spec.args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 15_000 })).stdout;
+  } catch (e) {
+    // The census failed — that is NOT "the app is gone". Live log: a 15s
+    // PowerShell/CIM timeout mid-relaunch was read as "app vanished", which
+    // reset the attach state, cleared the confirmed-pid guard, and then
+    // aborted the relaunch with "pid N is no longer the managed instance"
+    // (one wasted round). Returning null here would repeat that; undefined
+    // means unknown and the caller skips the round instead.
+    log('Win32_Process query failed (instance state unknown, skipping this tick):', String(e.message).slice(0, 200));
+    return undefined;
+  }
+  const appPath = CFG.appPath;
+  for (const row of parseWindowsProcessList(raw)) {
+    if (!windowsProcessIsMain({ name: 'ZCode', cmdline: row.cmdline, exePath: row.exePath })) continue;
+    const udd = parseUserDataDir(row.cmdline);
+    if (udd) {
+      if (pathWithinDirLoose(udd, userDataDir)) return { pid: row.pid };
+      continue; // a different profile's instance — never touch it
+    }
+    // No explicit profile: the main instance is the one running our app path.
+    if (row.exePath && appPath && !pathWithinDirLoose(row.exePath, appPath)) continue;
+    if (row.exePath && appPath && !/\.[a-z]{2,5}$/i.test(appPath)) {
+      // CFG.appPath may be a directory (bundle-style); accept when the exe
+      // lives underneath it instead of demanding an exact match.
+      if (!pathWithinDirLoose(row.exePath, appPath)) continue;
+    }
+    return { pid: row.pid };
+  }
+  return null; // census succeeded: no managed instance is running
 }
 
 function isPidAlive(pid) {
@@ -583,6 +634,9 @@ async function detectAppCached() {
     }
   }
   const app = await detectApp();
+  // undefined = the census could not run (transient). Do not poison the cache
+  // with "no instance": the next tick must be free to look again.
+  if (app === undefined) return undefined;
   appCache = { pid: app ? app.pid : null, at: Date.now() };
   return app;
 }
@@ -593,9 +647,45 @@ async function detectAppCached() {
  * number can't inherit the guard. */
 
 async function pidLstart(pid) {
+  if (process.platform === 'win32') {
+    // Windows has no ps lstart; the process creation timestamp is the
+    // equivalent pid-reuse guard (a recycled pid gets a new CreationDate).
+    try {
+      const { stdout } = await pexec(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CreationDate`],
+        { encoding: 'utf8', timeout: 8000 },
+      );
+      const t = String(stdout).trim();
+      return t || null;
+    } catch { return null; }
+  }
   try {
     const { stdout } = await pexec('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 4000 });
     return stdout.trim() || null;
+  } catch { return null; }
+}
+
+/* Start time as epoch ms, used to tell "this instance predates the port file"
+ * from "the user just started it". Best-effort: null means unknown, and every
+ * caller falls back to its tolerant branch. */
+async function pidStartMs(pid) {
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await pexec(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command',
+          `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}"; if ($p) { [int64]($p.CreationDate.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds }`],
+        { encoding: 'utf8', timeout: 8000 },
+      );
+      const ms = Number(String(stdout).trim());
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    } catch { return null; }
+  }
+  try {
+    const { stdout } = await pexec('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8', timeout: 4000 });
+    const t = Date.parse(stdout.trim());
+    return Number.isFinite(t) ? t : null;
   } catch { return null; }
 }
 
@@ -644,6 +734,7 @@ async function discoverPort() {
 async function confirmDialog() {
   if (CFG.autoApprove) { log('auto-approve (test mode)'); return true; }
   if (process.platform === 'linux') return linuxConfirmDialog();
+  if (process.platform === 'win32') return windowsConfirmDialog();
   const script =
     'display dialog "ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\\n\\n' +
     'ZCode 将温和重启一次,会话已自动持久化。\\n\\n随时可用 uninstall.sh 完全还原。" ' +
@@ -684,9 +775,60 @@ async function linuxConfirmDialog() {
   return false;
 }
 
+/* Windows has no osascript/zenity. MessageBox through WScript.Shell COM is
+ * the one dialog every supported Windows image ships with (no extra module,
+ * no spawned console window: Popup blocks the hidden powershell host, not the
+ * user's desktop). Exit code 6 = 是/Yes. A COM failure declines — the
+ * terminal path (`prismctl-win.ps1 resume`) is the primary Windows consent
+ * route, exactly like Linux. */
+async function windowsConfirmDialog() {
+  const text = 'ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\n\nZCode 将温和重启一次,会话已自动持久化。\n\n随时可用 uninstall-win.ps1 完全还原。';
+  const psText = text.replace(/'/g, "''");
+  const script =
+    `$s = New-Object -ComObject WScript.Shell; ` +
+    `$r = $s.Popup('${psText}', 90, 'ZCode Prism', 4 + 32); ` +
+    `exit $r`;
+  try {
+    const { stdout } = await pexec('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 120_000 });
+    return /\b6\b/.test(String(stdout).trim()) || String(stdout).trim() === '6';
+  } catch (e) {
+    // powershell exits non-zero when the script's `exit $r` is 7 (No) or 2 (timeout)
+    const out = String(e.stdout || '').trim();
+    if (out === '6') return true;
+    log('confirm dialog (WScript.Shell Popup) error:', String(e.stderr || e.message).slice(0, 200));
+    return false;
+  }
+}
+
 /* ---- relaunch sequence --------------------------------------------------- */
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/* Ask a Windows app process to quit through WM_QUERYENDSESSION/WM_ENDSESSION.
+ * The script goes through a temp .ps1 because Windows PowerShell 5.1 mangles
+ * quoted arguments passed to native commands. Returns { ok, reason }; `ok`
+ * means at least one of the process's windows accepted the session end, which
+ * is what actually triggers Electron's quit path. */
+async function windowsRequestQuit(pid) {
+  const script = windowsQuitScript(pid);
+  const tmp = join(CFG.stateDir, `quit-${pid}-${Date.now()}.ps1`);
+  try {
+    mkdirSync(CFG.stateDir, { recursive: true });
+    writeFileSync(tmp, script, 'utf8');
+    const { stdout } = await pexec(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp],
+      { encoding: 'utf8', timeout: 20_000 },
+    );
+    const r = parseWindowsQuitResult(stdout);
+    if (r.accepted > 0) return { ok: true, reason: `accepted by ${r.accepted}/${r.windows}` };
+    return { ok: false, reason: r.windows === 0 ? 'no windows for pid' : `0/${r.windows} accepted` };
+  } catch (e) {
+    return { ok: false, reason: String(e.stderr || e.message).slice(0, 160) };
+  } finally {
+    try { unlinkSync(tmp); } catch {}
+  }
+}
 
 /* The systemd user manager is the authoritative holder of the desktop-imported
  * session env once gnome-session runs `import-environment`; query it lazily
@@ -716,6 +858,13 @@ async function relaunchWithCdp(app) {
   // belt and braces (TOCTOU): never TERM a pid that is no longer the
   // instance holding this daemon's userData open.
   const current = await detectApp();
+  if (current === undefined) {
+    // Census failed — we cannot prove the pid is still ours, so we must not
+    // TERM it. Not a relaunch failure either: nothing was attempted.
+    log('relaunch abort: instance census failed; refusing to touch the app this round');
+    relaunching = false;
+    return false;
+  }
   if (!current || current.pid !== app.pid) {
     log(`relaunch abort: pid ${app.pid} is no longer the managed instance`);
     return false;
@@ -743,17 +892,53 @@ async function relaunchWithCdp(app) {
   }
   relaunching = true;
   graceUntil = Date.now() + 90_000; // don't judge "unflagged" while relaunching/booting
-  log(`relaunch: quitting pid ${app.pid} (TERM)`);
-  try { process.kill(app.pid, 'SIGTERM'); } catch (e) { log('kill failed:', e.message); }
+  if (process.platform === 'win32') {
+    // Windows needs a different quit verb than the POSIX TERM. Measured on
+    // 4.1.2 win-arm64 inside the logged-on desktop session:
+    //   • taskkill /PID (WM_CLOSE) — 3/3 runs left the process alive past 25s;
+    //     the default "hide to tray when closing window" turns the close into a
+    //     hide, so the instance never exits and the relaunch can never land.
+    //     Worse, each attempt hides the window the user is looking at, and the
+    //     port-miss path below never counted it as a failure, so the daemon
+    //     retried forever (observed live: 'asking pid N to close' → 'did not
+    //     exit in time' every ~100s, injection never restored).
+    //   • WM_QUERYENDSESSION + WM_ENDSESSION — quit in 1s, cleanly, in the same
+    //     test. This is Electron's shutdown path (app 'before-quit' →
+    //     window-all-closed), so the session persists exactly like a tray Quit.
+    // The daemon still never escalates to taskkill /F: an unclean terminate
+    // would drop an in-flight turn. If WM_ENDSESSION is refused we report the
+    // failure and back off instead of looping.
+    log(`relaunch: asking pid ${app.pid} to quit (WM_QUERYENDSESSION + WM_ENDSESSION)`);
+    const quit = await windowsRequestQuit(app.pid);
+    if (!quit.ok) log(`relaunch: WM_ENDSESSION not accepted (${quit.reason}); falling back to WM_CLOSE`);
+  } else {
+    log(`relaunch: quitting pid ${app.pid} (TERM)`);
+    try { process.kill(app.pid, 'SIGTERM'); } catch (e) { log('kill failed:', e.message); }
+  }
   const deadline = Date.now() + CFG.relaunchTimeoutMs;
   let exited = false;
   while (Date.now() < deadline) {
     try { process.kill(app.pid, 0); } catch { exited = true; break; }
     await sleep(300);
   }
+  if (!exited && process.platform === 'win32') {
+    // One more chance with the documented-but-unreliable verb before giving up,
+    // so an image without a window station still gets the old behaviour.
+    log(`relaunch: still alive after WM_ENDSESSION; trying WM_CLOSE once`);
+    const spec = windowsTaskkillSpec(app.pid);
+    try { await pexec(spec.command, spec.args, { encoding: 'utf8', timeout: 10_000 }); } catch (e) {
+      log('taskkill failed:', String(e.stderr || e.message).slice(0, 200));
+    }
+    while (Date.now() < deadline) {
+      try { process.kill(app.pid, 0); } catch { exited = true; break; }
+      await sleep(300);
+    }
+  }
   if (!exited) {
-    log('relaunch abort: app did not exit in time; will retry later');
+    // Count it: without this the tray trap produced an unbounded retry loop.
+    log('relaunch abort: app did not exit in time; counting the attempt and backing off');
     relaunching = false;
+    recordRelaunchFail();
     return false;
   }
   await sleep(700); // let the singleton lock settle
@@ -761,7 +946,11 @@ async function relaunchWithCdp(app) {
   try {
     await launchManagedApp(sessionEnv);
   } catch (e) {
+    // Same policy as a quit that never lands: count it. A spawn that fails
+    // every tick (moved install, deleted exe, EPERM) would otherwise retry
+    // forever with no backoff and never reach the 3-strike suspension.
     log('relaunch: launch failed:', e.message);
+    recordRelaunchFail();
     return false;
   } finally {
     relaunching = false;
@@ -787,6 +976,20 @@ async function relaunchWithCdp(app) {
  * Bare test mocks (no Info.plist) keep the direct-spawn path: LaunchServices
  * cannot launch them and the suites rely on env inheritance. */
 async function launchManagedApp(sessionEnv = {}) {
+  if (process.platform === 'win32') {
+    // No LaunchServices, no TCC: a plain CreateProcess is correct here. The
+    // Windows package honours --remote-debugging-port=0 (verified on 4.1.2
+    // win-arm64: DevToolsActivePort appeared under %APPDATA%\ZCode\session),
+    // and the singleton lock means this spawn becomes THE instance.
+    const spec = windowsLaunchSpec(CFG.appPath);
+    const child = spawn(spec.command, spec.args, { detached: true, stdio: 'ignore', env: withSessionEnv(process.env, sessionEnv), cwd: spec.cwd, windowsHide: true });
+    child.unref();
+    if (child.pid) {
+      appCache = { pid: child.pid, at: Date.now() };
+      await confirmFlagged(child.pid);
+    }
+    return;
+  }
   if (process.platform === 'linux') {
     // deb/rpm installs /opt/ZCode/zcode; spawn directly — there is no
     // LaunchServices/TCC on Linux. sessionEnv is recovered from the app we
@@ -1297,16 +1500,40 @@ async function pushLocalData(pages) {
 
 let lastDataPush = 0;
 
-function portFileFresh() {
-  try {
-    return Date.now() - statSync(PORT_FILE).mtimeMs < 60_000;
-  } catch { return false; }
+/* A recently-written DevToolsActivePort normally means "the app just booted
+ * with the flag; give it a moment". That reasoning only holds for the instance
+ * that WROTE the file. Chromium does not delete DevToolsActivePort on exit
+ * (measured on 4.1.2 win-arm64: the file survived a clean WM_ENDSESSION quit
+ * with the old port still inside), so after the user quits and relaunches by
+ * hand the stale file is still inside the window and the fresh unflagged
+ * instance gets waved through in silence — live log: app gone 14:44:02, first
+ * useful action 14:44:59, 57s of nothing while the user stares at an
+ * uninstrumented window.
+ *
+ * Fix: a fresh file only shields an instance that is not NEWER than the file.
+ * A newer process cannot be the one that wrote it (Chromium writes the file
+ * during its own boot), so the flag cannot be in effect for it and the port
+ * must be probed. Instance age comes from the platform start time (ps lstart /
+ * CreationDate), best-effort: unknown age keeps the old tolerant behaviour.
+ *
+ * No tolerance window: `ps lstart` is second-truncated, which can only make a
+ * live instance look OLDER (→ shielded → the old, safe behaviour), never
+ * newer. Only a genuine re-launch lands on the unsafe side. */
+async function portFileFresh(app) {
+  let mtime;
+  try { mtime = statSync(PORT_FILE).mtimeMs; } catch { return false; }
+  if (Date.now() - mtime >= 60_000) return false;
+  if (!app || !app.pid) return true;
+  const startedAt = await pidStartMs(app.pid);
+  if (!startedAt) return true;
+  return startedAt <= mtime;
 }
 
 async function tick() {
   if (config.paused) { closeTargetWatcher(); syncSandboxThemeTimer(); return; }
   if (suspended) { closeTargetWatcher(); syncSandboxThemeTimer(); return; } // hard stop: no detection, no dialog, no relaunch
   const app = await detectAppCached();
+  if (app === undefined) return; // census failed: state unknown, never "gone"
   if (!app) {
     if (injected.size || sandboxInjected.size) log('app gone; detaching');
     resetAttachedState();
@@ -1323,7 +1550,7 @@ async function tick() {
   const port = await discoverPort();
   if (!port) {
     // no live CDP: relaunch boot-in-progress, fresh port file, or unflagged run
-    if (Date.now() < graceUntil || portFileFresh()) return;
+    if (Date.now() < graceUntil || await portFileFresh(app)) return;
     if (watchPortUntil) {
       // a relaunch we initiated: if the port never came alive, count the miss
       if (Date.now() < watchPortUntil) return;
@@ -1388,7 +1615,46 @@ async function tick() {
   }
 }
 
+async function mainGate() {
+  // Single-instance gate. The Windows watchdog restarts a crashed daemon
+  // automatically now, and the logon task fires on top of a manual start after
+  // a mid-session resume — two live daemons would double-inject (the 12-01
+  // 02:52 incident shape). Exit 0 so the supervisor treats this as a clean,
+  // deliberate exit and does not retry-spin.
+  try {
+    const pid = Number(readFileSync(DAEMON_PID_FILE, 'utf8').trim());
+    if (pid && pid !== process.pid && isPidAlive(pid)) {
+      // A recycled pid must never block a fresh daemon: only trust the guard
+      // when the live process still looks like our daemon. Windows can check
+      // the cmdline; elsewhere the pid file lives in our own state dir and a
+      // signal-0 hit there is trusted (same rule the uninstall scripts use).
+      let ours = true;
+      if (process.platform === 'win32') {
+        ours = false; // prove it: the census must name daemon.mjs
+        try {
+          const spec = windowsProcessListCommand();
+          const raw = (await pexec(spec.command, spec.args, { encoding: 'utf8', timeout: 15_000 })).stdout;
+          const row = parseWindowsProcessList(raw).find((r) => r.pid === pid);
+          ours = Boolean(row && /daemon\.mjs/.test(row.cmdline));
+        } catch { ours = true; } // census failed: keep the conservative gate
+      }
+      if (ours) {
+        log(`another daemon is already running (pid ${pid}); exiting`);
+        process.exit(0);
+      }
+      log(`pid ${pid} holds a stale daemon.pid (not a daemon); taking over`);
+    }
+  } catch { /* no pid file or unreadable: first boot, nothing to gate on */ }
+  try { unlinkSync(DAEMON_STOP_FILE); } catch {}
+}
+
 function main() {
+  mainGate()
+    .catch((e) => log('startup gate failed (continuing):', e.message))
+    .finally(() => mainAfterGate());
+}
+
+function mainAfterGate() {
   log(`zcode-prism daemon start (pid ${process.pid}, platform=${process.platform})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
   if (config.contextCapacity) setCapacityOverride(config.contextCapacity);

@@ -28,6 +28,7 @@ jobs:
             const sha = context.sha;
             const REQUIRED_CHECKS = [
               'Linux Fast Path (Node 24 + Headless Chrome)',
+              'Windows Fast Path (Node 24 + Edge)',
               'macOS Native Relaunch & Launcher Guard',
             ];
             const POLL_INTERVAL_MS = 15_000;

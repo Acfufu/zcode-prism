@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -75,6 +75,21 @@ const CASES = [
   ['c-readme', '改 src/README.md 与 docs/guide.pdf 再提交', 0, 2],
   ['c-unknown', '产物存 output/result.xyz 与 backup.old9 里', 0, 0],
   ['c-line', '重点看 src/app/data.mjs:120-180 与 src/app/omni.js#L32-L40', 0, 2],
+  // Windows spellings: the shape regexes used to be POSIX-only (`\/` bodies),
+  // so `C:\..\a.ts` never reached the hit test and the whole omni layer
+  // (highlight → menu → open-with) stayed dark on that host
+  ['c-win', '打开 C:\\Users\\me\\proj\\demo.ts:42:7 看看', 0, 1],
+  ['c-win-fwd', '保存到 C:/Users/me/proj/demo.ts 里', 0, 1],
+  ['c-win-rel', '改 src\\app\\omni.js 就行', 0, 1],
+  // adjacency forms: the REL lookbehind class used to spell `.-\\`, which
+  // regex reads as the range U+002E–U+005C — silently swallowing `= < > ; ,`
+  // and killing paths glued to punctuation or tag brackets
+  ['c-punct-eq', 'x=src/app/omni.js', 0, 1],
+  ['c-punct-tag', '<src/app/omni.js>', 0, 1],
+  ['c-punct-quote', '"src/app/omni.js"', 0, 1],
+  // UNC is a remote share: the gateway hard-rejects those (isRemoteSharePath),
+  // so it must stay plain instead of offering a menu that always 403s
+  ['c-unc', '共享 \\\\srv\\share\\a.ts 不可用', 0, 0],
 ];
 const FIXTURE_HTML = `<!doctype html><html class="dark"><head><style>
   html, body { margin: 0; padding: 0; background: #111; color: #eee; font-family: monospace; }
@@ -99,7 +114,7 @@ chrome.stderr.on('data', (c) => { stderr += c; });
 try {
   let cdpPort = 0;
   await waitFor(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
   }, 20_000, 100);
@@ -165,6 +180,43 @@ try {
   ok((byId['c-url'] || {}).urls === 1 && (byId['c-url'] || {}).paths === 0,
     'urls still light up (gate never touches url candidates)', JSON.stringify(byId['c-url']));
 
+  /* a count alone cannot tell "C:\..\a.ts" from the drive-less remainder the
+   * old POSIX regex matched (`/Users/me/a.ts` inside it) — pin the exact
+   * tracked token so a partial match can never pass as a whole path */
+  const winToken = await c.evalJson(`(function(){
+    var conv = document.querySelector('[data-testid="conversation"]');
+    conv.innerHTML = '';
+    var line = document.createElement('div');
+    line.textContent = '看 C:\\\\Users\\\\me\\\\proj\\\\demo.ts:42:7 这行';
+    conv.appendChild(line);
+    window.__zprism.omni.scan();
+    return window.__zprism.omni._debug(0, 0).tracked;
+  })()`);
+  ok(winToken.value?.some((t) => t.raw === 'C:\\Users\\me\\proj\\demo.ts'),
+    'the tracked Windows token keeps its drive letter (not just the tail)', winToken.value);
+
+  /* adjacency: a count cannot see this one — the ABS alternative still matches
+   * the `/app/omni.js` tail, so the broken lookbehind yields the SAME count
+   * with a truncated token. Pin the exact tracked token instead. */
+  const adjacency = await c.evalJson(`(function(){
+    var conv = document.querySelector('[data-testid="conversation"]');
+    var out = {};
+    ['x=src/app/omni.js', '<src/app/omni.js>', '"src/app/omni.js"'].forEach(function (txt, i) {
+      conv.innerHTML = '';
+      var line = document.createElement('div');
+      line.textContent = txt;
+      conv.appendChild(line);
+      window.__zprism.omni.scan();
+      var tr = window.__zprism.omni._debug(0, 0).tracked;
+      out['case' + i] = tr.length ? tr[0].raw : null;
+    });
+    return out;
+  })()`);
+  ok(adjacency.value?.case0 === 'src/app/omni.js' &&
+     adjacency.value?.case1 === 'src/app/omni.js' &&
+     adjacency.value?.case2 === 'src/app/omni.js',
+    'a relative path glued to = < > or quotes keeps its first segment', adjacency.value);
+
   // zero DOM mutation: after the per-case rebuild loop the conversation holds
   // only the LAST case's line — assert on it (still one unsplit text node,
   // no element children; the linkifier itself never mutates text)
@@ -183,6 +235,42 @@ try {
     return { urls: st.urls, paths: st.paths };
   })()`);
   ok(excl.value?.urls === 0 && excl.value?.paths === 0, 'excluded ancestors (code/pre/owned) remain ignored', excl.value);
+
+  /* Windows drive path end-to-end through the resolve layer: `omni.meta()`
+   * round-trips wsRoot, and a relative link must join with the host's own
+   * separator (a POSIX-only split emitted the mixed `C:\ws/proj/rel`). */
+  const winMeta = await c.evalJson(`(function(){
+    var o = window.__zprism.omni;
+    o.setMeta({ baseUrl: 'http://127.0.0.1:1', token: 'x'.repeat(32), wsRoot: 'C:\\\\ws\\\\proj' });
+    var kept = o.meta();
+    o.panel.open('src\\\\app\\\\omni.js');
+    var frame = document.getElementById('zp-omni-frame');
+    var src = frame ? frame.getAttribute('src') : '';
+    o.panel.close();
+    o.setMeta(null);
+    var q = src.split('path=')[1] || '';
+    return { wsRoot: kept && kept.wsRoot, resolved: decodeURIComponent(q.split('&')[0] || '') };
+  })()`);
+  ok(winMeta.value?.wsRoot === 'C:\\ws\\proj',
+    'omni.setMeta keeps a Windows drive wsRoot (was POSIX-only validated)', winMeta.value);
+  ok(winMeta.value?.resolved === 'C:\\ws\\proj\\src\\app\\omni.js',
+    'relative link joins a Windows wsRoot with backslashes and keeps the drive prefix', winMeta.value);
+
+  /* the POSIX root marker has to survive the same segment walk — dropping the
+   * empty first segment used to be invisible because it was kept as a part */
+  const posixMeta = await c.evalJson(`(function(){
+    var o = window.__zprism.omni;
+    o.setMeta({ baseUrl: 'http://127.0.0.1:1', token: 'x'.repeat(32), wsRoot: '/Users/me/proj' });
+    o.panel.open('src/app/omni.js');
+    var frame = document.getElementById('zp-omni-frame');
+    var src = frame ? frame.getAttribute('src') : '';
+    o.panel.close();
+    o.setMeta(null);
+    var q = src.split('path=')[1] || '';
+    return decodeURIComponent(q.split('&')[0] || '');
+  })()`);
+  ok(posixMeta.value === '/Users/me/proj/src/app/omni.js',
+    'relative link still joins a POSIX wsRoot with a single leading slash', posixMeta.value);
 } finally {
   try { process.kill(chrome.pid, 'SIGKILL'); } catch {}
   srv.close();

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -124,13 +124,13 @@ const ROOT_STATE = `(function(){
 try {
   let cdpPort = 0;
   const booted = await until(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  });
+  }, 25_000);
   ok(booted, 'headless Chrome booted', booted ? '' : stderr.slice(-200));
 
-  const target = (await listTargets(cdpPort)).find((t) => t.type === 'page');
+  const target = await waitForPageTarget(listTargets, cdpPort);
   if (!target) throw new Error(`no page target on cdp ${cdpPort}`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();

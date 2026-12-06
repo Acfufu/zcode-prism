@@ -30,7 +30,7 @@ import {
 } from '../data.mjs';
 import { OmniGateway } from '../omni.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, findChrome, isCiEnvironment, readDevToolsPort, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -430,18 +430,17 @@ try {
     ]), { stdio: ['ignore', 'ignore', 'pipe'] });
 
     // Wait for DevToolsActivePort file created by Chrome in profile dir
+    // Shared helper: handles the EBUSY race while the browser is still writing
+    // the file, and gives Windows' slower cold start the same budget as the
+    // other suites (this suite predates the helper and used a bare readFileSync).
     let devtoolsPort = 0;
     const portOk = await waitFor(() => {
-      try {
-        const raw = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').trim().split('\n')[0];
-        devtoolsPort = parseInt(raw, 10) || 0;
-        return devtoolsPort > 0;
-      } catch { return false; }
-    }, 10_000, 80);
+      devtoolsPort = readDevToolsPort(profile, '') || 0;
+      return devtoolsPort > 0;
+    }, 25_000, 80);
     ok(portOk, 'Chrome DevToolsActivePort appeared');
 
-    const targets = await listTargets(devtoolsPort);
-    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    const pageTarget = await waitForPageTarget(listTargets, devtoolsPort);
     ok(Boolean(pageTarget), 'found headless page target');
 
     cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);

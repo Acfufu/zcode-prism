@@ -64,3 +64,21 @@
    - 规则：Linux GUI 宿主的 spawn env 以 `systemctl --user show-environment` 为权威兜底，拿不到 `DISPLAY`/`WAYLAND_DISPLAY` 时拒绝 TERM 用户实例、下一 tick 重试；验证环境是否真正生效要看真实窗口（CDP `visibilityState` + 视口尺寸），不要拿目标进程 `/proc/environ` 当证据。
    - Done right: 2026-12-06 登录竞态回归——daemon 无 `DISPLAY`，从 manager env 恢复后 TERM 5137 → 重启 5732 → 注入成功，探针 `visible` / 957×736。
    - Seen 1× (2026-12-06).
+
+11. **同镜像进程族判别须锚定显式入口，退出通道须先实测再写进状态机**
+   - Windows 人工 review「退出 ZCode 再打开不被接管」：`ZCode.exe` 同镜像还跑 `resources\glm\zcode.cjs` app-server 与 `__zcode-plugin-host`，首版主进程判别放行 9 个进程而 `detectAppWindows` 取首个 → 重启命令打到无窗口子进程，单实例锁让新起实例自杀，永不重注。第二版改「argv 后有位置参数即非主进程」又反打真实场景（用户「用 ZCode 打开文件」、mock `ZCode.exe <script.js>`），三个离线套件当场打红。
+   - 规则：进程族判别只认显式入口标记（`--type=`、打包 CLI 路径、plugin-host 名），且用真实用例双向证明（main 接受 + 子进程拒绝）；退出通道必须实测后再写——托盘设置下 `taskkill`/WM_CLOSE 实测 3/3 打不断，`WM_QUERYENDSESSION` + `WM_ENDSESSION` 实测 1s 退出。
+   - Done right: `windowsRunsBundledCli` + `windowsQuitScript`，`windows-runtime-test` 168 断言双向锁死。
+   - Seen 1× (2026-12-06).
+
+12. **重试/重启状态机的每个失败出口都必须计数，否则退避与三振停摆形同虚设**
+   - 同次 review：「退出没落地」与「spawn 失败」两条路径直接 `return false`，不计 `recordRelaunchFail()`；坏安装/log 显示每 ~100s 一次无限重试且无任何 backoff 迹象。
+   - 规则：凡带退避或熔断的重试函数，逐个 exit 点核对是否落到计数；并用源码守卫正则把计数与 `return false` 绑定断言。
+   - Done right: `windows-runtime-test` 对 quit 与 launch 两条路径各加 `/recordRelaunchFail\(\)[\s\S]{0,120}?return false;/` 断言。
+   - Seen 1× (2026-12-06).
+
+13. **「新鲜」类时间窗证明不了归属：必须拿写入者与当前对象比身份**
+   - Chromium 退出**不删** `DevToolsActivePort`（实测干净退出后文件连同旧端口留着），`portFileFresh()` 只看 60s mtime 窗口，于是用户手开的新实例被「刚启动，等等」逻辑放行——日志实测重开到 daemon 第一次动作之间静默 **57 秒**，正是用户报的症状。
+   - 规则：凡「文件/缓存刚写过所以先别动」的短路，都要回答「是谁写的」；能拿到对象启动时间就跟写入时间比（比文件新的对象必然不是写入者）。同时区分「查不到」与「不存在」：普查超时返回未知并跳过本轮，绝不当成对象消失去清状态。
+   - Done right: `portFileFresh(app)` + `pidStartMs()`；`detectAppWindows` 普查失败 `return undefined`，tick 与 TOCTOU 守卫各一处显式分支。
+   - Seen 1× (2026-12-06).

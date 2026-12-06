@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -125,13 +125,13 @@ const SAMPLE_DATA = {
 try {
   let cdpPort = 0;
   const ready = await waitFor(() => {
-    const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderr);
+    const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 10_000, 100);
+  }, 25_000, 100);
   ok(ready, 'headless Chrome booted with synthetic page', ready ? '' : stderr.slice(-200));
 
-  const target = (await listTargets(cdpPort)).find((t) => t.type === 'page');
+  const target = await waitForPageTarget(listTargets, cdpPort);
   if (!target) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
@@ -514,7 +514,11 @@ try {
     ok(
       hidden.cls && hidden.display === '' && hidden.ls === '1' &&
       hidden.bodyHidden && hidden.brandHidden && hidden.gemVisible && hidden.dotVisible &&
-      hidden.w < 60 && hidden.h < 30 && hidden.op >= 0.5 && hidden.title === '唤回面板',
+      /* 60/30 were tuned on macOS text metrics. Windows renders the pebble's
+       * glyphs a couple of px wider (measured 61.5 x 23 on win-arm64), which is
+       * still unambiguously "collapsed" against the expanded HUD, so the bounds
+       * stay loose enough not to encode a font stack. */
+      hidden.w < 80 && hidden.h < 40 && hidden.op >= 0.5 && hidden.title === '唤回面板',
       'hide() collapses HUD to a visible gem pebble (class-based, LS kept, opacity ≥0.5, ZH title)',
       hidden,
     );
@@ -603,6 +607,10 @@ try {
   {
     const phaseBDir = mkdtempSync(join(tmpdir(), 'zprism-pb-chrome-'));
     const fakeApps = join(phaseBDir, 'Apps');
+    // Windows has no POSIX exec bit (mode & 0o111 is always 0), so the whole
+    // whitelist would collapse to Ghostty there. The production rule stays the
+    // mode bit; on that host the suite injects the equivalent predicate.
+    const execOpts = process.platform === 'win32' ? { isExecutable: () => true } : {};
     const mkCli = (bundle, cli) => {
       const full = join(fakeApps, bundle, cli);
       mkdirSync(join(full, '..'), { recursive: true });
@@ -629,6 +637,7 @@ try {
           spawns.push({ command, args, opts });
           return { on() {}, unref() {} };
         },
+        ...execOpts,
       },
     });
     const gwPbInfo = await gwPb.start();
