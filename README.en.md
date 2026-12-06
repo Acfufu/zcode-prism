@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.20.0-0f172a?style=flat-square&logo=semver" alt="Version 0.20.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-32%20Offline%20Suites-0d9488?style=flat-square" alt="32 Offline Checks" />
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
+  <img src="https://img.shields.io/badge/Checks-33%20Offline%20Suites-0d9488?style=flat-square" alt="33 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -37,7 +37,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.20.0) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.21.0) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
 </picture>
 
 <p align="center">
@@ -48,7 +48,7 @@
 
 ## What is zcode-prism?
 
-**zcode-prism (`v0.20.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron) on macOS (Apple Silicon)** — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
+**zcode-prism (`v0.21.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron) on macOS (Apple Silicon)** — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
 
 Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three strict invariants:
 
@@ -63,7 +63,7 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
 ### 1. Dual-Scope Optical Themes & Native Settings Center
 - **3 Optical Presets × Independent Dark/Light Scopes**: Built-in `Prism`, `Forest`, and `Ember` themes stored independently on `scopes.dark` and `scopes.light`, switched automatically via a root-class MutationObserver.
 - **OOPIF MCP Sandbox Sync**: Synchronizes theme tokens into `zcode-sandbox://plugin-*` iframes so embedded plugin surfaces match host aesthetics seamlessly.
-- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.20.0`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset.
+- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.21.0`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset; the `config` group also hosts a **default-folded render-perf checkup sub-card** — arm it, return to the chat, and it samples 10s of frame intervals, long tasks, and LoAF attribution buckets, measured at 0 rAF / 0 observers / 0 timers across all three folded, expanded, and armed states.
 - **TOCTOU-Safe `custom.css` Hot Reload**: Loads `~/Library/Application Support/zcode-prism/custom.css` (max `256 KB`) with POSIX `O_NOFOLLOW` + `dev:ino` re-verification and preserves user stylesheets on uninstall.
 
 ### 2. Coding Plan Quotas, Cache Hit-Rate & `/compact` Diagnostics
@@ -73,6 +73,8 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
   - **Trend Tab & Subagent Drawer**: Sparklines for throughput (`tok/s`) and `TTFT`, plus a sortable **Subagent Telemetry card** (`#zprism-subagent-card`) by tokens, speed, or peak fill.
   - **Cache Tab & Anomaly Attribution**: SVG cache hit-rate sparkline flagging cache clears (`99→0%`), model-switch re-warming, and turn-gap events.
   - **`/compact` Boundary & History Panel**: Reads the host's read-only `autoCompactThreshold`, adds visual warning ticks (`80% / 90% / 95% / off`), and logs historical compaction token deltas.
+  - **Context Audit & `/context` Inspector**: Promotes the breakdown into four buckets (system + tool schemas / injections / messages / tool I/O, plus a fifth "unrecorded" bucket for tail gaps); a stacked micro-card reports unused-tool waste per turn and a session-wide injection timeline, while the Omni workbench gains a `/context` page with a step ledger, total/delta trend bars, and replacement-block diffs.
+  - **Session Speed Lanes & TPS Dashboard**: A permanent HUD header row opens a 24h session pool where generating sessions show live `tok/s`, sparklines, and folded swarm children; the detail pane surfaces last-segment throughput, stat cards, and a hoverable recent curve.
 - **Third-Party API-Key Adaptation & Effort/Peak Bridges**: Automatically detects third-party API-key or non-plan routes to swap into a Today-ledger view with an optional floating background Coding Plan card (`#zprism-bgquota-card`); injects **Peak/Off-Peak credit multiplier pills** (`0.20×`–`1.00×`) in the model selector and bridges native **Thought Effort (`^T`)**.
 
 ### 3. Thought Subtitles, Omni File Workbench & Conversation Tooling
@@ -300,13 +302,13 @@ Run `./app/uninstall.sh`. It unloads the LaunchAgent, deletes runtime state file
 
 ## License & Citation
 
-Copyright (C) 2026 Acfufu. Released under **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** (see [`NOTICE`](./NOTICE) for additional notices). If you reference `zcode-prism` (`v0.20.0`), please cite:
+Copyright (C) 2026 Acfufu. Released under **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** (see [`NOTICE`](./NOTICE) for additional notices). If you reference `zcode-prism` (`v0.21.0`), please cite:
 
 ```bibtex
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.20.0},
+  version      = {0.21.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

@@ -23,7 +23,7 @@ body:
     attributes:
       label: zcode-prism 版本或 Commit / zcode-prism Version or Commit
       description: 运行 `./app/prismctl status` 查看 `payloadVersion` 或 `git rev-parse --short HEAD`
-      placeholder: "0.20.0"
+      placeholder: "0.21.0"
     validations:
       required: true
 

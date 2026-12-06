@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### 计划中
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+
+## [0.21.0] - 2026-12-06
+
+### 新增 — 上下文审计 P1–P3：构成拆解 / `/context` 检视台 / 会话事件流
+- **P1 构成 4/5 桶拆分与堆叠浪费卡（`6554dc8`）**：新模块 [`app/context-audit.mjs`](app/context-audit.mjs)（359 行，只读）解析 rollout `model-io-<sid>.jsonl` 尾窗（起始 1MB，按 ×4 扩至 8MB 上限；mtime/size 缓存）与 DB `synthetic:true` 注入 parts，配加权 token 估算器（ASCII ≈4 字符/tok、CJK ≈1.5，采样 64K 字符）。`08e-ctx-break.js` 无审计数据时保留原 3 桶回退，有数据时升级为「系统 + 工具 schema / 注入 / 消息 / 工具 IO」四桶；tail 保留缺口（实测 > 已记录 ×1.15）时追加斜纹「未记录」第 5 桶。新堆叠微卡 `08k-ctx-audit-card.js`（386 行，沿用 `08i`/`08d` 锚定范式）双页签：Tool Schemas（未用工具数 + 每轮 token 浪费，联查 `tool_usage` 调用数）与 Injections（分组 / 时间线 + 片段预览，≤16 组 / 24 条近期）；点击构成卡诊断药丸打开，外点 `pointerdown` 关闭（不派发合成 `Escape`）。
+- **P2 Omni `/context` 检视台（`c244fbb`）**：新引擎 [`app/context-ledger.mjs`](app/context-ledger.mjs)（1067 行：24MiB 尾窗解析、单行 8MB 上限、主回合与 `session_title` / `compact` 辅调用分离、增量 token 记账，缓存 120 记录 × 8 会话）+ 独立页 [`app/context-page.mjs`](app/context-page.mjs)（1208 行），经 `omni.mjs` 新增 `GET /context` 与 `/api/ctx/summary|step|item` 路由（token 鉴权、`sess_` 白名单正则、严格 CSP、深浅主题同步），可在检视台 iframe 或外置浏览器打开；含步骤账本、总量 / 增量两态 SVG 趋势柱（点柱切步、✂ 标压缩边界）、正文替换块 Diff（≤320 行）与新增 / 移除徽标。试管审计卡与 Omni 菜单各加入口（`#zp-v-audit-omni`）。
+- **P3 会话级上下文事件流（`7c262aa`）**：新模块 [`app/context-events.mjs`](app/context-events.mjs)（642 行）并置 DB `part` / `message` / `session.revert` 与近 3 天 `~/.zcode/cli/log/zcode-*.jsonl`（注入按长度 + SHA-256 匹配 rollout 条目），产出 ≤80 条事件：全会话注入、`model_change` 切换、MCP `tools.snapshot_applied` / 连接、rewind 与 compact 完成（DB 已清时回退日志），并从 active-branch 重建压缩摘要消息（≤60 条）；检视台新增 `/api/ctx/events` 消费面，点 MCP 事件即切「仅显示 MCP 工具」聚焦过滤。
+
+### 新增 — HUD 会话速率泳道与 TPS 仪表盘（`8f3c489`）
+- **只读会话目录**：`data.mjs` 新增 `fetchSessionCatalog()`——24h 窗口 `GROUP BY`（水位缓存、仅主会话为泳道、swarm 按父会话折叠），生成态 = 会话存在 ∧（有 running 行 ∨ 末个主回合 ≤90s），使工具执行阶段不再灭灯（纯流式行会闪断）；daemon 随每轮 `setData` 以全局字段下发。
+- **泳道与仪表盘**：新模块 `08l-hud-lanes.js`（179 行）在 HUD 渲染仅生成态泳道（标题 / 迷你曲线 / TPS / 分段 + 3/5 swarm 徽标与内联抽屉，常驻行头即仪表盘入口，16 字标题 + `min-width:0` 防爆栏）；`08m-tps-dash.js`（490 行）全屏叠加仪表盘——筛选 chip 兼作池页签（24h / 生成中 / 活跃 10min）、泳道池 + 详情窗格（末段大字号 TPS、统计卡、近期曲线、swarm 卡）。
+
+### 新增 — `/compact` 确认提交、叠挂共存与缓存冷启动事件族
+- **确认即提交（`d2b5d1c`）**：新模块 `08j-compact-submit.js`（389 行）——`08i` 徽标 `idle` / `warn` 态点击弹出居中确认卡，压缩面板第四节新增 CTA 与行内确认条，两入口共用一条提交通道：主路在开卡瞬间从最近 trigger fiber 解析 `onSendCompressionCommand`（分屏 pane 归属正确），兜底走 E2E 桥 `setText` + `send` 并以 stop / send / draft 三真值门控；`zprism-compact-submit(-style)` 与 `data-zp-cmp-submit` 对称登记进 `zpSweepStale` 与 daemon `UNMOUNT_SNIPPET`，双语 22 条文案。
+- **叠挂共存（`b4c6cf5`）**：`08i` 新增 `cmpStackPlace` 共享定位（右缘内贴弹卡、水平不越弹卡左右界、垂直自 `pop.top+56` 垂下可越底边、视口兜底、弹卡关闭退回右下角）；确认卡与压缩面板去互斥、后开者在上；`08-vial` 外点关闭豁免两张 compact 浮卡，两卡互豁对方；交互预览留档 `poc/compact-place-preview/`。
+- **冷启动事件族（`7fadc43`）**：`data.mjs` 把超窗间隔（>3min）且 `cacheRead=0` 的断点降级为信息态 `cold` 事件（预期 TTL 失效，带 `idleSec` 与 `warmHit`），红色 `cleared` 异常族仍严格 3 分钟；`08h-cache-tab.js` 以琥珀色卡呈现冷启 / 切模型事件的重预热参考、闲置时长与重算 token。
+
 ### 新增 — 草稿卡跟随模型选择 / 目录推送二期
 - **草稿会话的试管卡实时跟随 composer 选择**：未发送草稿 `data-session-id="draft"` 没有 `model_usage` 行，旧逻辑固定落回 Coding Plan /「暂无数据」。`09-session.js` 新增选择投影：优先读 `chat-model-select-trigger[data-model-current-value]`（宿主 4.1.2 `custom:<enc(provider)>[:<enc(model)>]`，兼容旧式 `builtin:<id>:<model>`），回退草稿 pane 的 `data-initial-draft-*`；分类镜像 `data.mjs classifyProvider`（含 `offpeak-idle-plan` 归 plan），并把 `providerId/providerKind/providerName/protocol/model/capacity/capacitySource` 写回草稿 ctx，provider 页签 / 模型行 / 无计划脚注 / 隐藏 ↻ 与首轮完成后的卡片一致。属性观察器只多挂 3 个 `data-*`，同会话内模型热切走 120ms 防抖重投影。
 - **目录推送二期（provider catalog）**：`data.mjs` 新增 `providerCatalogSnapshot()`——v2 `config.json` 的凭据无关投影（provider 名称 / 协议 / 每模型容量，容量按 override > config limit 预解析），随 daemon 每轮 `setData` 下发；页面据此补齐草稿卡的显示名与 200K/1M 校准，`options/apiKey/baseURL` 永不进入载荷。
@@ -17,15 +36,34 @@
 - **徽标与格值同讲慢帧（人工实测后的可读性调整，同日）**：判定阈值里 `gt100 > 0` 单独就能把健康的 `P95` 打成黄（实测 `P95 17.5ms` + 1 帧 183ms → 「轻微卡顿」），而旧徽标只显示 `P95`，读起来像自相矛盾。现徽标在 `gt100 > 0` 时追加尾串（zh `… · 超100ms {n} 帧` / en `… · {n} over 100ms`），`>100ms` 计数同时并入「最长单帧」格值（`183.4ms · 1×>100`），指标网格保持 6 格 3 列节奏（第 7 格会在与字幕诊断子卡共用的 `.zp-sc-diag-grid` 里产生第一个孤格）。计数为 0 时两处均不追加尾串。
 - **接线**：`build.mjs` `MODULES` 登记（`19e-fonts.js` 之后）、`20-boot.js` 调 `perfDiagBuild()`、`19b-settings-page.js` 三处（`pdHtml` / `pdSync` / `pdOnClick`，卡片卸载**故意不**复位武装态）、`19-api.js` 暴露 `settings.perf.{state,arm,open,run,stop,reset,summary,verdict,classify}`。
 
+### 性能 — `lagfix` Phase 1 热路径减负（`cb0148d`）
+- `17-beam.js` 三重去抖（`beamAppliedRect` / opacity / CSS 表达式）：几何未变即零 DOM 写、`beamPlace()` 走脏标记 + 350ms 重测底限、目标存在性复用上一帧结论；`11-omni.js` 把昂贵的 `closest()` 排除检查移到廉价正则之后并预编译提示正则；daemon 注入源尾附 `//# sourceURL=zcode-prism-boot.js` / `zcode-prism-sandbox.js`，使 LoAF 能把长帧归因到 PRISM（活体与 headless 差异见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 32）；新增只读按需探针 [`app/tools/probe-perf.mjs`](app/tools/probe-perf.mjs)（367 行：CDP 指标增量、rAF `p50/p95/max`、longtask / LoAF 归因、滚动跳变三分类、宿主 4.1.2 契约快照，零 DOM 变更、零方法包装）；launchd plist 补 `ProcessType=Interactive`。
+
 ### 修复
 - **体检子卡「无行」空态不再替 PRISM 下结论**（人工实测暴露）：真机设置页会产出「长帧存在但 LoAF 未记录任何脚本」的条目（渲染 / 合成 / GC 所致），旧文案一律写「本次窗口内 PRISM 无长帧」——在无归因证据时断言了归因结论。现按三态分流：不支持 LoAF / 本窗无长帧 / 长帧未记录到 ≥16ms 脚本（阈值数字取自 `PD_SCRIPT_MS`，不硬编码）。
+- **TPS 仪表盘池与速率窗补齐（`35110b5` + `fccc892`）**：24h chip 计 11 而列表止于 8——池改为渲染完整快照，触到 12 条数据上限时 chip 读 `12+`；`CATALOG_SPEED_SESSIONS` 从最新 6 条扩到整快照（活库 ~1ms/泳道，走水位缓存）；池格改为零自高，行高由详情卡决定、列表内滚。详情卡「会话累计」曾绑错 `lane.subagentTokens`（无子代理时恒 0）、「请求数」回显 `sampleCount` 漏掉无 TPS 样本的回合——data 层新增 `mainOutTokens` / `mainReqCount`，在样本过滤前按整会话计数；速率曲线复用试管 spark 的十字准星悬停读数（`#idx · tps · 段 tokens · 首字`）。
+- **泳道生成态改每读重算 + `genFreshSeconds` 桥键（`6f97686`）**：目录缓存只在 DB 写入时失效，静默库上活体观测到超窗 138s 仍亮灯；生成标志现每读重算（存在性扫描 + 每活跃会话一条索引窄查），昂贵结构仍走水位缓存。新鲜窗成为**第 8 个**配置桥键（`30 / 90 / 180` 分段，非数值回落 90），daemon `applyGenFresh()` 在启动与每次消费桥后即时生效。
+- **试管弹卡展开段不再压住 dock（`e17a161`）**：新增 `vialLayoutPop()` 锚定翻转（上方优先，仅下方更合适才向下）并按所选侧余量封顶 `max-height`，构成段展开时向上生长不滑出屏；弹卡自身纳入 ResizeObserver（含无 ctx 数据时），堆叠卡（compact / ctx-audit / subagent / bgquota）随 `vialSyncStackedCards()` 同步重排。
+- **弹卡右栏 grid 轨道被长模型名撑破（`fe58d4d`）**：`nowrap` 模型名行把隐式轨道撑出内容盒 19px、右对齐数值被裁——`.zp-vc-r` 钉死 `grid-template-columns: minmax(0,1fr)`，长名省略号化并带 `title`；`third-party-provider-test` 补 1 条几何回归。
+- **daemon 改经 LaunchServices 拉起 ZCode（`8e17891`）**：直接 `spawn()` 使受管实例的 TCC responsible process 变成 `node`（无用途描述），麦克风被静默拒绝（`promptPolicy=4`）且重授权无效；真实 bundle 一律 `open -a … --args --remote-debugging-port=0` 自证身份，授权跨 daemon 重启保留（活体：新 pid 的 `ppid=1`、responsible = `dev.zcode.app`、语音 granted）；无 `Info.plist` 的测试 mock 保留直 `spawn`。
+
+### 治理与 CI
+- **工程治理基线（`fc99378`）**：新增根 [LESSONS.md](LESSONS.md)（动态错题本，≤150 行，`Seen 3×` 三级升格漏斗）与人类主权的 [docs/DECISIONS.md](docs/DECISIONS.md)；零依赖只读复盘器 [`app/tools/retro-digest.mjs`](app/tools/retro-digest.mjs)（353 行：返工簇、多修热点、验证 / `Not run` 审计、升格队列）；交付纪律（`fix` 须 Red check + 同类横扫、三类高危 `feat` 须 Break check、显式 `Not run`）写入 `AGENTS.md` / PR 模板 / `pr-triage`；以上不变式锁进 `static-ratchet-test` Guard 7。
+- **公开仓协作与 CI 门禁（`a55aec9`）**：新增 `CODE_OF_CONDUCT.md`、`.github/CODEOWNERS`、`SUPPORT.md`、`dependabot.yml` 与 tag 触发的 `release.yml`（仅 Draft Release）；安全 `pull_request_target` 分流 `pr-triage.yml`（零 `checkout`、零 shell 插值）；许可证口径统一 `GPL-3.0-only`；`static-ratchet` 新增第 6 守卫在 CI 拦截禁入 / 敏感 / npm 路径。
+- **Actions 依赖升级（Dependabot）**：`actions/setup-node` 4→6、`actions/github-script` 7→9、`actions/checkout` 4→7（`969bc59` / `a66523d` / `49295a9`）。
 
 ### 测试
 - `third-party-provider-test` 新增 13 条草稿断言（draft 翻转 → provider 页签/模型行/1M 校准；活体热切 UUID minimax → 200K·配置校准；切回 plan → Coding Plan 三行；`draftCapacity=off` → 仍跟随但 capacity 0；清空选择 → 回落 Coding Plan）；`data-plane-test` 新增目录投影/凭据零泄漏/override 优先级/缺配置 null 断言（170 PASS）；`config-bridge-test` 快照断言纳入只读 `draftCapacity`。
 - **新增离线套件 `perf-diag`（`app/tools/perf-diag-test.mjs`，128 项断言）**：Node 侧纯守卫（`pdPercent` / `pdVerdict` 阈值表 / `pdClassSrc` 归因表 / `PD_I18N` en·zh 键集一致 / 自停与 teardown 的源码级配对）+ Headless Chrome 行为面（三态 0 成本、`cover→chat` 边沿自动起表并 ~10s 自停、观察器/监听器/rAF/定时器归零、结果渲染与复制脱敏、语言切换、覆盖态打断丢弃并保留 arm、跳变三分类与输入窗口、跨代际零残留）。§4b 用夹具服务器真实下发的 `zcode-prism-fixture.js` / `host-fixture.js` 产生**真实 LoAF 条目**（headless 不认 eval 上的 `//# sourceURL=`，见 HOST_FACTS #32），断言归因表逐行 DOM、三桶互不串味与三条「无行」空态文案两两不同；§4b 另造 3 帧真实慢帧，断言折叠徽标尾串与「最长单帧」格值合并同步出现、且网格仍为 6 格。§3 另加两条舍入安全不变量（`max > 100 ⇒ gt100 > 0`、`gt100 > 0 ⇒ max ≥ 100`），§0 加一条源码级守卫锁死慢帧计数用严格 `>`（改成 `>=` 会当场红，且红讯直接列出三个阈值算子）。11 组 Break/Red check 逐条确认能被打穿（归因表、watchdog、监听器解绑、19d 边沿、`fromArm` 语义、无帧回调下的 disposer 释放、空态分支、归因行内容、徽标尾串、格值合并、计数算子漂移）。`settings-center-test` 补 1 条共存断言（子卡折叠位于 `config` 分组、`.zp-sc-row` 仍为 27、位于 about 页脚之前）。
 
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- **新增 4 套离线套件登记 `check.mjs`（29 → 33）**：`session-catalog`（70 断言，目录投影 / 生成态每读重算 / swarm 折叠 / 桥键生效）、`ctx-audit`（23）、`ctx-ledger`（43，含 `/context` 与 `/api/ctx/*` 路由鉴权、注入匹配与检视台 Chrome 面）、`perf-diag`（128，见上）。
+- **既有套件扩面**：`data-plane-test` +46 断言覆盖 `cold` / `switch` / `cleared` 三分（`7fadc43`）；`relaunch-guard-test` +11 断言覆盖 LaunchServices 拉起与 mock 直 `spawn` 分支（`8e17891`）；活体回归 `uitest-v21` 17/17 覆盖确认卡链路（开卡 / 真值行 / 外点关闭 / 取消 / 卡→面板 / 行内条 / 忙态拒绝 / 卸载清扫 + 干净重注），`third-party-provider-test` 补长模型名几何回归。
+- **CI headless Chrome 冷启动加固（`f8b47a4` + `d6f023b`）**：`omni-linkify` / `persist-orphan` / `sandbox` 先等导航离开 `about:blank` 且 `DOMContentLoaded` 完成再注入 `boot.js`；`sandbox-test` 改为 await OOPIF `Target.targetCreated` 事件而非定时赌注，消除 CI 偶发红。
+
+### 变更
+- 离线套件 29 → **33**（本机全量 `check.mjs` 连同编排器清单 / 语法 / shell 前置校验共 36 项，其中 3 项为 `--fast` 亚秒门禁）；`app/payload/src/` 35 → **40** 个模块（新增 `08j-compact-submit` / `08k-ctx-audit-card` / `08l-hud-lanes` / `08m-tps-dash` / `19f-perf-diag`）；`app/` 新增 4 个 daemon 侧只读引擎（`context-audit` / `context-ledger` / `context-page` / `context-events`）。
+- 配置桥 7 → **8** 键（新增 `genFreshSeconds`），导出 / 导入白名单仍 24 键（本次无新增持久化键）；设置中心 `config` 分组新增折叠体检子卡，`.zp-sc-row` 计数与共存契约由 `settings-center-test` 锁死。
+- 发版 boot `#e48b9e30947a9f73`（`PRISM_VERSION 0.21.0`，`build.mjs --check` 与 `src/` 字节一致）。
 
 ## [0.20.0] - 2026-12-04
 

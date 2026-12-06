@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.20.0-0f172a?style=flat-square&logo=semver" alt="Version 0.20.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-32%20Offline%20Suites-0d9488?style=flat-square" alt="32 Offline Checks" />
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
+  <img src="https://img.shields.io/badge/Checks-33%20Offline%20Suites-0d9488?style=flat-square" alt="33 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -37,7 +37,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.20.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.21.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
 </picture>
 
 <p align="center">
@@ -48,7 +48,7 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.20.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
+**zcode-prism (`v0.21.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
@@ -63,7 +63,7 @@
 ### 1. 暗/亮独立双通道主题与原生设置中心
 - **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
 - **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
-- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.20.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认。
+- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.21.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
 - **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
 ### 2. Coding Plan 配额、缓存命中率与 `/compact` 自动压缩遥测
@@ -73,6 +73,8 @@
   - **趋势页签 & 子代理抽屉**：展示近期吞吐 `tok/s` 与首字延迟 `TTFT` 迷你折线，并支持点开按 Token / 速度 / 最高水位排序的 **子代理明细卡**（`#zprism-subagent-card`）。
   - **缓存页签 & 异常归因**：SVG 缓存命中率曲线自动标注 `缓存归零（99→0%）`、`切模型重预热` 与间隔断点事件。
   - **`/compact` 压缩边界与历史面板**：从宿主 compaction 记录读取只读 `autoCompactThreshold`，支持设置 `80% / 90% / 95% / off` 纯视觉阈值预警线，并回溯单会话压缩前后 Token 差额与触发耗时。
+  - **上下文审计与 `/context` 检视台**：构成拆解升级为「系统 + 工具 schema / 注入 / 消息 / 工具 IO」四桶（tail 缺口另计第 5 桶），堆叠微卡给出未用工具的每轮 Token 浪费与会话注入时间线；Omni 检视台新增 `/context` 页——步骤账本、总量 / 增量趋势柱、正文替换块 Diff 与会话级事件流。
+  - **会话速率泳道与 TPS 仪表盘**：HUD 常驻行头展开 24h 会话池，生成中泳道显示实时 `tok/s`、迷你曲线与 swarm 折叠，详情窗格给末段大字号速率、统计卡与可悬停的近期曲线。
 - **第三方 API Key / 异地账号自适应**：检测到当前使用自定义 API Key 或非 Coding Plan 通道时，HUD 与试管自动切换为 **今日用量流水 + 悬浮后台 Coding Plan 配额卡**（B+ 融合布局）。
 - **模型峰谷倍率与思考强度桥接**：模型选择面板自动注入 Coding Plan 各时段倍率徽标（`0.20×`–`1.00×`），HUD 同步桥接原生 `思考强度（^T）` 调节与实时读数。
 
@@ -301,13 +303,13 @@ zcode-prism/
 
 ## 许可证与引用
 
-Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源（附加声明见 [`NOTICE`](./NOTICE)）。如果在研究或工具链工作中参考了本项目（含 `v0.20.0` 架构），欢迎使用以下 BibTeX 引用：
+Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源（附加声明见 [`NOTICE`](./NOTICE)）。如果在研究或工具链工作中参考了本项目（含 `v0.21.0` 架构），欢迎使用以下 BibTeX 引用：
 
 ```bibtex
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.20.0},
+  version      = {0.21.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }
