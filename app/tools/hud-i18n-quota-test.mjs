@@ -609,13 +609,16 @@ try {
 
   // 9. Phase B (v0.14.1): Vial Bezier sparkline + hover crosshair + cache anomaly pill + Omni external open-with
   {
-    // GH runners: %TEMP% (C:\Users\RUNNER~1\...) differs from the real
-    // profile (C:\Users\runneradmin\...), and fs.promises.realpath (what the
-    // gateway's vetFile uses) expands to the real name while the JS
-    // realpathSync keeps the input spelling (nodejs/node#50019). Fixture
-    // paths must use realpathSync.native — same libuv binding as the
-    // promises API — or the vetted target and the spawn args diverge.
-    const phaseBDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'zprism-hud-phaseb-')));
+    // GH runners point %TEMP% at the 8.3 short-name directory (RUNNER~1):
+    // the '~' is not in the payload's path regex char class ([\w.@+\-]),
+    // so a sample path under %TEMP% never matches OMNI_ABS_PATH_RE and the
+    // context menu never builds. Fixture paths must live under the real
+    // profile (USERPROFILE — long name, no '~'), and realpathSync.native is
+    // still applied because the gateway's vetFile expands via the libuv
+    // binding (fs.promises.realpath) whose spelling can differ from the
+    // input (nodejs/node#50019).
+    const realHome = process.env.USERPROFILE || process.env.HOME || tmpdir();
+    const phaseBDir = realpathSync.native(mkdtempSync(join(realHome, 'zprism-hud-phaseb-')));
     const fakeApps = join(phaseBDir, 'Apps');
     // Windows has no POSIX exec bit (mode & 0o111 is always 0), so the whole
     // whitelist would collapse to Ghostty there. The production rule stays the
