@@ -25,8 +25,8 @@
 
 <p align="center">
   <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-33%20Offline%20Suites-0d9488?style=flat-square" alt="33 Offline Checks" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -48,13 +48,13 @@
 
 ## What is zcode-prism?
 
-**zcode-prism (`v0.21.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron) on macOS (Apple Silicon)** — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
+**zcode-prism (`v0.21.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
 
 Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three strict invariants:
 
 1. **Zero Disk Tampering**: Never touches `ZCode.app`, `app.asar`, code signatures, or bundled extensions. Uninstalling and reopening ZCode restores the stock app cleanly.
 2. **Read-Only Data Plane**: Reads only local `~/.zcode/v2/config.json` and `~/.zcode/cli/db/db.sqlite` (read-only SQLite WAL monitoring), without calling any quota mutation or billing APIs.
-3. **Ephemeral Loopback Isolation**: Managed by a macOS `launchd` daemon communicating over random-port loopback CDP and a `127.0.0.1` Omni gateway guarded by a `32-byte` per-session token and strict `Host` header pinning.
+3. **Ephemeral Loopback Isolation**: Managed by a resident daemon (`launchd` on macOS, a systemd user unit on Linux) communicating over random-port loopback CDP and a `127.0.0.1` Omni gateway guarded by a `32-byte` per-session token and strict `Host` header pinning.
 
 ---
 
@@ -136,12 +136,14 @@ Configure all 6 settings tabs, presets, and font overrides directly inside ZCode
 
 | Requirement | Minimum | Notes |
 | :--- | :--- | :--- |
-| **OS** | macOS (Apple Silicon) | Managed by per-user `launchd` LaunchAgent |
-| **Host App** | ZCode Desktop (Electron) | Verified baseline: `ZCode 4.0.0.10870` (Electron 44.7.0 / Chromium 152) |
+| **OS** | macOS (Apple Silicon, primary) / Linux (Beta) | macOS uses `launchd`; Linux uses a systemd user unit (XDG autostart fallback) — see [docs/LINUX.md](./docs/LINUX.md) |
+| **Host App** | ZCode Desktop (Electron) | macOS baseline: `ZCode 4.0.0.10870`; Linux baseline: `ZCode Linux Beta 4.1.2` (deb) |
 | **Node.js** | `>= 24.0.0` (native ESM) | Zero external npm packages (`v24.19.0` verified) |
 | **Optional Auth (GLM)** | `~/.zcode/v2/config.json` | Thought Subtitles default to `off`; when explicitly enabled with engine `GLM`, reads the local Coding Plan key from ZCode config (no extra env var needed) |
 
 ### Four-Step Installation
+
+**macOS (primary)**
 
 ```bash
 git clone https://github.com/Acfufu/zcode-prism.git
@@ -151,6 +153,17 @@ cd zcode-prism/app
 ```
 
 First activation asks once via a native `osascript` dialog before gracefully relaunching ZCode with a loopback random CDP port. Declining triggers a quiet 30-minute cooldown instead of interrupting your session.
+
+**Linux (Beta)**
+
+```bash
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism/app
+bash install-linux.sh      # Registers a systemd user unit (XDG autostart fallback)
+./prismctl-linux resume    # Terminal confirmation -> gentle relaunch with CDP -> inject
+```
+
+Linux consent lives in the terminal (TTY prompt; non-interactive use requires `ZPRISM_ASSUME_YES=1`) and the daemon also starts paused. `KillMode=process` keeps ZCode alive across daemon restarts. Point `ZPRISM_APP_PATH` at AppImage/custom installs. See [docs/LINUX.md](./docs/LINUX.md) for differences, limits, and troubleshooting.
 
 <details>
 <summary>CLI Reference (<code>./app/prismctl</code> &amp; <code>./app/uninstall.sh</code>)</summary>
@@ -164,7 +177,9 @@ First activation asks once via a native `osascript` dialog before gracefully rel
 | `./app/prismctl logs [n]` | Tail the last `n` lines of daemon and gateway logs |
 | `./app/prismctl config` | Print active config path and current JSON settings |
 | `./app/prismctl launcher install\|remove\|status` | Manage the optional `/Applications` macOS launcher wrapper for CDP persistence |
+| `./app/prismctl-linux status\|pause\|resume\|suspend\|logs\|config` | Linux control console (auto-detects systemd unit vs XDG autostart; `resume` confirms in the terminal) |
 | `./app/uninstall.sh` | Clean removal: unloads LaunchAgent, clears runtime state, preserves user `custom.css` |
+| `./app/uninstall-linux.sh [--purge]` | Linux removal: stops unit/autostart, clears runtime state, preserves `custom.css` unless `--purge` |
 
 </details>
 
@@ -175,12 +190,12 @@ First activation asks once via a native `osascript` dialog before gracefully rel
 Paste this prompt into ZCode, Claude Code, Antigravity, or Codex to run safe verification and installation steps automatically:
 
 ```text
-Please verify prerequisites and set up zcode-prism safely on this Mac:
-1. Check that we are on macOS, Node.js is >= v24, and ZCode Desktop is installed.
+Please verify prerequisites and set up zcode-prism safely on this machine:
+1. Check that we are on macOS or Linux, Node.js is >= v24, and ZCode Desktop is installed.
 2. Clone https://github.com/Acfufu/zcode-prism.git and enter the repository root.
 3. Run `node app/tools/check.mjs --fast` to verify static invariants and payload freshness.
-4. Run `bash app/install.sh` to register the launchd daemon in paused mode (without restarting ZCode).
-5. Confirm installation succeeded and tell me to save any active chat work, then run `./app/prismctl resume` and approve the macOS relaunch dialog once.
+4. On macOS run `bash app/install.sh` to register the launchd daemon; on Linux run `bash app/install-linux.sh` to register the systemd user unit (paused mode either way, without restarting ZCode).
+5. Confirm installation succeeded and tell me to save any active chat work, then run `./app/prismctl resume` (Linux: `./app/prismctl-linux resume`) and complete the first-activation confirmation once.
 ```
 
 ---
@@ -242,7 +257,8 @@ node app/tools/check.mjs
 ```text
 zcode-prism/
 ├── app/
-│   ├── daemon.mjs                  # macOS launchd daemon: discovery, consent prompt, CDP injection, WAL sync
+│   ├── daemon.mjs                  # Resident state machine (launchd / systemd): discovery, consent, CDP injection, WAL sync
+│   ├── platform.mjs                # Platform glue: paths, main-process matching, ownership (lsof / /proc fd), spawn, notify
 │   ├── cdp.mjs                     # Minimal pure-Node CDP client & auxiliary window filter
 │   ├── data.mjs                    # Read-only data plane: Coding Plan pools, SQLite WAL telemetry & region resolution
 │   ├── omni.mjs                    # 127.0.0.1 streaming gateway (/meta, Range /stream, /viewer, /api/translate, /open-with)
@@ -258,6 +274,8 @@ zcode-prism/
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe sync script
 │   ├── install.sh / uninstall.sh   # LaunchAgent install and non-destructive uninstall
 │   ├── prismctl                    # Control CLI & managed macOS launcher
+│   ├── install-linux.sh / uninstall-linux.sh / daemon-linux.sh / prismctl-linux
+│   │                               # Linux: systemd user unit (XDG autostart fallback) + control/uninstall
 │   └── tools/                      # check.mjs orchestrator + offline test suites + live probes
 ├── poc/
 │   ├── showcase-stage/             # Clean-room offline rendering stage recording real boot.js screenshots
@@ -284,6 +302,9 @@ No. Telemetry only reads local `~/.zcode/v2/config.json` and `~/.zcode/cli/db/db
 
 ### Does it work with third-party API keys instead of ZCode Coding Plan?
 Yes. When a third-party API key or non-plan model route is detected, the HUD automatically switches to Today's token/subagent ledger with an optional collapsible floating Coding Plan quota card, while the Tier-C Vial, Cache Hit-Rate diagnostics, `/compact` panel, Omni Workbench, and Thought Subtitles continue working normally.
+
+### Does it run on Linux?
+Yes — Linux is a **Beta** target. The daemon, every frontend capability, the control/uninstall scripts, and offline CI have been verified on Ubuntu 26.04 with `ZCode Linux Beta 4.1.2`; both systemd user units and XDG autostart are supported. Known differences (`/open-with` editor discovery is empty, AppImage needs `ZPRISM_APP_PATH`, macOS launcher/TCC features do not apply) are documented in [docs/LINUX.md](./docs/LINUX.md).
 
 ### What happens if I decline relaunch or ZCode removes debugging flags?
 Declining enters a 30-minute cooldown without disturbing active chats. If relaunch checks fail three consecutive times (with `2min / 5min` backoff), the daemon automatically suspends itself and raises one macOS notification.

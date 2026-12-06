@@ -25,8 +25,8 @@
 
 <p align="center">
   <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.21.0-0f172a?style=flat-square&logo=semver" alt="Version 0.21.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-33%20Offline%20Suites-0d9488?style=flat-square" alt="33 Offline Checks" />
-  <img src="https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-222?style=flat-square&logo=apple" alt="Platform macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -48,13 +48,13 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.21.0`)** 是一套专为 **macOS（Apple Silicon）上的 ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
+**zcode-prism (`v0.21.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta** 运行时（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`），涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
 1. **宿主磁盘零改写**：不修改 `ZCode.app`、`app.asar`、签名或任何扩展包；退出并 `./app/uninstall.sh` 后，重新打开 ZCode 即 100% 还原官方原生状态。
 2. **只读数据面**：仅以只读方式读取本地 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（SQLite WAL 增量探测），严禁触碰任何套餐额度核销或写接口。
-3. **沙盒化运行时**：全部增强通过 macOS `launchd` 常驻代理经由 loopback `127.0.0.1` 随机端口的 **Chrome DevTools Protocol（CDP）** 注入渲染层，本地 Omni 网关以 `32-byte` 一次性令牌 + `Host` 钉死（防止 DNS Rebinding）保护。
+3. **沙盒化运行时**：全部增强通过常驻守护进程（macOS `launchd` / Linux systemd user unit）经由 loopback `127.0.0.1` 随机端口的 **Chrome DevTools Protocol（CDP）** 注入渲染层，本地 Omni 网关以 `32-byte` 一次性令牌 + `Host` 钉死（防止 DNS Rebinding）保护。
 
 ---
 
@@ -137,12 +137,14 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 
 | 依赖项 | 最低要求 | 说明 |
 | :--- | :--- | :--- |
-| **操作系统** | macOS（Apple Silicon） | 通过 `launchd` 管理后台轻量化守护进程与窗口发现 |
-| **宿主软件** | ZCode Desktop（Electron） | 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152） |
+| **操作系统** | macOS（Apple Silicon，主目标）/ Linux（Beta） | macOS 走 `launchd`；Linux 走 systemd user unit（无 systemd 时 XDG autostart），详见 [docs/LINUX.md](./docs/LINUX.md) |
+| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152）；Linux 实测基线：`ZCode Linux Beta 4.1.2`（deb） |
 | **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
 | **可选凭证（GLM 翻译）** | `~/.zcode/v2/config.json` | 思考字幕默认 `off`；仅当手动开启并切换 `GLM` 引擎时按需读取本地 Coding Plan API Key（无需额外环境变量） |
 
 ### 四步安装与激活
+
+**macOS（主目标）**
 
 ```bash
 git clone https://github.com/Acfufu/zcode-prism.git
@@ -152,6 +154,17 @@ cd zcode-prism/app
 ```
 
 激活流程采用严格的人机确认设计：执行 `./prismctl resume` 后，首次接入时 macOS 会弹出一次 `osascript` 原生确认对话框，同意后才以带 CDP 随机调试端口的方式温和重启 ZCode（拒绝则进入 30 分钟冷却，绝不未经同意打断工作）。
+
+**Linux（Beta）**
+
+```bash
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism/app
+bash install-linux.sh      # 注册 systemd user unit（无 systemd 时写 XDG autostart）
+./prismctl-linux resume    # 终端确认一次 -> 温和带 CDP 重启 -> 注入
+```
+
+Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPRISM_ASSUME_YES=1`），默认同样 paused。`KillMode=process` 保证重启 daemon 不会带走 ZCode。AppImage / 自定义安装路径用 `ZPRISM_APP_PATH` 指定。完整差异、限制与排障见 [docs/LINUX.md](./docs/LINUX.md)。
 
 <details>
 <summary>完整 CLI 管理命令速查（<code>./app/prismctl</code> / <code>./app/uninstall.sh</code>）</summary>
@@ -165,7 +178,9 @@ cd zcode-prism/app
 | `./app/prismctl logs [n]` | 查看最近 `n` 行 daemon / 网关日志 |
 | `./app/prismctl config` | 在终端打印当前活跃配置路径与内容 |
 | `./app/prismctl launcher install\|remove\|status` | 安装、移除或检查 macOS `/Applications` 直启包装器（避免后续手工开调试端口） |
+| `./app/prismctl-linux status\|pause\|resume\|suspend\|logs\|config` | Linux 等价控制台（systemd unit / XDG autostart 双模式自动识别；`resume` 走终端确认） |
 | `./app/uninstall.sh` | 一键彻底卸载：停用 daemon、移除 LaunchAgent plist、清理运行态并默认保留用户 `custom.css` |
+| `./app/uninstall-linux.sh [--purge]` | Linux 卸载：停 unit/autostart、清运行态，默认保留 `custom.css`（`--purge` 全清） |
 
 </details>
 
@@ -177,11 +192,11 @@ cd zcode-prism/app
 
 ```text
 请帮我按以下步骤在本机克隆并安装 zcode-prism，每一步执行前先确认环境路径：
-1. 检查当前系统是否为 macOS，确认 node -v >= 24，并确认已安装 ZCode 桌面端。
+1. 检查当前系统是否为 macOS 或 Linux，确认 node -v >= 24，并确认已安装 ZCode 桌面端。
 2. 克隆 https://github.com/Acfufu/zcode-prism.git 到本地工程目录并进入仓库根目录。
 3. 运行 `node app/tools/check.mjs --fast` 确认全部静态契约与载荷构建门禁通过。
-4. 运行 `bash app/install.sh` 注册 launchd 守护进程（默认 paused 状态，不会重启 ZCode）。
-5. 告诉我已安装完成，并提示我在方便保存当前对话草稿后亲自运行 `./app/prismctl resume` 并点击 macOS 确认弹窗完成首次激活。
+4. macOS 运行 `bash app/install.sh` 注册 launchd 守护进程；Linux 运行 `bash app/install-linux.sh` 注册 systemd user unit（默认 paused 状态，不会重启 ZCode）。
+5. 告诉我已安装完成，并提示我在方便保存当前对话草稿后亲自运行 `./app/prismctl resume`（Linux 为 `./app/prismctl-linux resume`）并完成首次激活确认。
 ```
 
 ---
@@ -243,7 +258,8 @@ node app/tools/check.mjs
 ```text
 zcode-prism/
 ├── app/
-│   ├── daemon.mjs                  # macOS launchd 状态机：实例探测、确认弹窗、CDP 注入、WAL 增量推数
+│   ├── daemon.mjs                  # 常驻状态机（macOS launchd / Linux systemd）：实例探测、确认、CDP 注入、WAL 增量推数
+│   ├── platform.mjs                # 平台胶水层：路径、主进程识别、实例归属（lsof / /proc fd）、拉起与通知
 │   ├── cdp.mjs                     # 极简原生 CDP WebSocket/HTTP 客户端（含辅助弹窗过滤）
 │   ├── data.mjs                    # 只读数据面：Coding Plan 双池、SQLite WAL 上下文/速度/缓存/子代理解析
 │   ├── omni.mjs                    # 127.0.0.1 流式网关（/meta、Range /stream、/viewer、/api/translate、/open-with）
@@ -257,8 +273,10 @@ zcode-prism/
 │   │   ├── build.mjs               # 无依赖机械构建器（输出 boot.js）
 │   │   ├── boot.js                 # 构建产物（严禁手动编辑）
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe 主题同步载荷
-│   ├── install.sh / uninstall.sh   # launchd 生命周期安装与无损卸载脚本
+│   ├── install.sh / uninstall.sh   # macOS launchd 生命周期安装与无损卸载脚本
 │   ├── prismctl                    # 统一命令行控制台（含 macOS launcher 管理）
+│   ├── install-linux.sh / uninstall-linux.sh / daemon-linux.sh / prismctl-linux
+│   │                               # Linux：systemd user unit（XDG autostart 兜底）+ 控制/卸载脚本
 │   └── tools/                      # check.mjs 统一编排器 + 全部离线测试 + 活体回归脚本
 ├── poc/
 │   ├── showcase-stage/             # Clean-room 离线展示舞台（逐帧录制真实 boot.js 生成文档素材）
@@ -285,6 +303,9 @@ zcode-prism/
 
 ### 我使用第三方 API Key（而非官方 Coding Plan）还能用吗？
 可以。数据面检测到非 Coding Plan 通道或 API Key 模式时，会自动切换至 **今日用量精细流水 + 可收纳悬浮 Coding Plan 后台配额卡**（B+ 融合布局），同时保留 Tier-C 1M 上下文实体试管、缓存命中率分析、`/compact` 监控、大纲、Omni 文件检视台与思考字幕全部能力。
+
+### Linux 能用吗？支持到什么程度？
+可以。Linux 为 **Beta 级**支持：daemon、全部前端能力、控制/卸载脚本与离线 CI 均已在 Ubuntu 26.04 + `ZCode Linux Beta 4.1.2` 实机验证；systemd user unit 与 XDG autostart 两种守护模式都可用。已知差异（`/open-with` 编辑器发现为空、AppImage 需设 `ZPRISM_APP_PATH`、macOS launcher/TCC 相关能力不适用）见 [docs/LINUX.md](./docs/LINUX.md)。
 
 ### 首次弹框选择“暂不重启”，或未来官方彻底移除调试端口怎么办？
 拒绝重启确认框会立刻进入 30 分钟温和冷却，绝不抢焦点强关进程。即便强行接入失败（连续 3 次重试按 `2min / 5min` 退避后），daemon 也会自动切换到 `suspend` 挂起态并发送一条 macOS 系统通知停手。

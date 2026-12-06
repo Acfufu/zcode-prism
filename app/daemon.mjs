@@ -7,20 +7,22 @@
 // pages. Pushes quota/usage data to the mounted HUD.
 //
 // Env overrides for testing (production defaults touch the real app):
-//   ZPRISM_APP_PATH     default /Applications/ZCode.app
-//   ZPRISM_SESSION_DIR  default ~/Library/Application Support/ZCode/session
-//   ZPRISM_STATE_DIR    default ~/Library/Application Support/zcode-prism
+//   ZPRISM_APP_PATH     default /Applications/ZCode.app (macOS) | /opt/ZCode/zcode (Linux)
+//   ZPRISM_SESSION_DIR  default ~/Library/Application Support/ZCode/session (macOS)
+//                       | ${XDG_CONFIG_HOME:-~/.config}/ZCode/session (Linux)
+//   ZPRISM_STATE_DIR    default ~/Library/Application Support/zcode-prism (macOS)
+//                       | ${XDG_STATE_HOME:-~/.local/state}/zcode-prism (Linux)
 //   ZPRISM_NO_RELAUNCH  =1 → never quit/relaunch, only attach to live CDP
 //   ZPRISM_AUTO_APPROVE =1 → skip confirm dialog (tests only)
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { readFileSync, openSync, writeSync, closeSync, renameSync, unlinkSync, fchmodSync, mkdirSync, statSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
+import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
 import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
@@ -28,9 +30,11 @@ import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, norm
 
 const APP_DIR = dirname(fileURLToPath(import.meta.url));
 const CFG = {
-  appPath: process.env.ZPRISM_APP_PATH || '/Applications/ZCode.app',
-  sessionDir: process.env.ZPRISM_SESSION_DIR || join(homedir(), 'Library', 'Application Support', 'ZCode', 'session'),
-  stateDir: process.env.ZPRISM_STATE_DIR || join(homedir(), 'Library', 'Application Support', 'zcode-prism'),
+  // platform.mjs owns the defaults: macOS .app/Library paths, Linux
+  // /opt/ZCode/zcode + XDG paths (both honor the ZPRISM_* overrides above).
+  appPath: defaultAppPath(),
+  sessionDir: defaultSessionDir(),
+  stateDir: defaultStateDir(),
   noRelaunch: process.env.ZPRISM_NO_RELAUNCH === '1',
   autoApprove: process.env.ZPRISM_AUTO_APPROVE === '1',
   pollMs: 3_000,
@@ -107,6 +111,8 @@ const UNMOUNT_SNIPPET =
 const PORT_FILE = join(CFG.sessionDir, 'DevToolsActivePort');
 const STATE_FILE = join(CFG.stateDir, 'state.json');
 const COOLDOWN_FILE = join(CFG.stateDir, 'cooldown');
+// Linux control scripts (prismctl-linux) read this; harmless on macOS.
+const DAEMON_PID_FILE = join(CFG.stateDir, 'daemon.pid');
 const CUSTOM_CSS_FILE = join(CFG.stateDir, 'custom.css');
 const SANDBOX_UNMOUNT_SNIPPET =
   '(function(){ try { if (window.__zprismSandbox && window.__zprismSandbox.unmount) window.__zprismSandbox.unmount(); } catch (e) {}' +
@@ -479,11 +485,8 @@ function markCooldown() {
  * Only `prismctl resume` (or uninstall) lifts a suspension. */
 
 function notifyUser(msg) {
-  pexec(
-    'osascript',
-    ['-e', `display notification ${JSON.stringify(msg)} with title "ZCode Prism" sound name "Glass"`],
-    { timeout: 10_000 },
-  ).catch(() => {}); // notification is best-effort; never fatal
+  const { command, args } = notificationCommand(process.platform, msg);
+  pexec(command, args, { timeout: 10_000 }).catch(() => {}); // best-effort; never fatal
 }
 
 function recordRelaunchFail() {
@@ -515,13 +518,25 @@ function clearRelaunchFails() {
 /* ---- app detection ---------------------------------------------------- */
 /* Electron rewrites the main process title to just "ZCode", so ps args are
  * useless; pgrep is unreliable for LaunchServices-launched mains here. Scan
- * ps for comm == "ZCode" (helpers keep longer names), and every instance of
- * the same .app shares one bundle path — lsof txt cannot tell them apart
- * (this once made a test daemon TERM the user's real app). Discriminate by
- * open file descriptors: the managed instance keeps files open under THIS
- * daemon's configured userData dir (Cookies/Preferences/SingletonSocket all
- * live there). "Has CDP" is decided by port-file liveness plus a
- * post-relaunch grace window. */
+ * ps for comm == "ZCode" (helpers keep longer names on macOS, lowercase
+ * "zcode" on Linux 4.1.2), then discriminate instances by open descriptors:
+ * the managed instance keeps files open under THIS daemon's configured
+ * userData dir (Cookies/Preferences/SingletonSocket all live there). Same
+ * bundle path is not an identity — sibling profiles (ZCode-dev,
+ * ZCodePrismTest) once made a test daemon TERM the user's real app, so the
+ * path compare is boundary-safe, never a substring match. Linux reads
+ * /proc/<pid>/fd directly (no lsof dependency); macOS uses lsof -F n.
+ * "Has CDP" is decided by port-file liveness plus a post-relaunch grace
+ * window. */
+
+async function lsofHoldsDir(pid, dir) {
+  try {
+    // -F n prints one "n<path>" line per open file: paths with spaces stay
+    // intact (a plain table would need fragile column slicing).
+    const out = (await pexec('lsof', ['-n', '-P', '-p', String(pid), '-F', 'n'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 8000 })).stdout;
+    return out.split('\n').some((line) => line.startsWith('n') && pathWithinDirLoose(line.slice(1), dir));
+  } catch { return false; }
+}
 
 async function detectApp() {
   let rows;
@@ -538,13 +553,14 @@ async function detectApp() {
     const pid = Number(parts[0]);
     const comm = parts.slice(2).join(' ');
     if (comm !== 'ZCode') continue; // mains only; helpers keep longer names
-    let txt;
-    try {
-      txt = (await pexec('lsof', ['-n', '-P', '-p', String(pid)], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 8000 })).stdout;
-    } catch { continue; }
-    // managed instance = the one holding files under THIS daemon's userData
-    const ours = txt.split('\n').some((l) => l.includes(userDataDir));
-    if (ours) return { pid };
+    if (process.platform === 'linux') {
+      let cmdline = '';
+      try { cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch {}
+      if (!isMainAppProcess({ comm, cmdline, platform: 'linux' })) continue;
+      if (procFdHoldsDir(pid, userDataDir)) return { pid };
+      continue;
+    }
+    if (await lsofHoldsDir(pid, userDataDir)) return { pid };
   }
   return null;
 }
@@ -627,6 +643,7 @@ async function discoverPort() {
 
 async function confirmDialog() {
   if (CFG.autoApprove) { log('auto-approve (test mode)'); return true; }
+  if (process.platform === 'linux') return linuxConfirmDialog();
   const script =
     'display dialog "ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\\n\\n' +
     'ZCode 将温和重启一次,会话已自动持久化。\\n\\n随时可用 uninstall.sh 完全还原。" ' +
@@ -643,9 +660,46 @@ async function confirmDialog() {
   }
 }
 
+/* Linux has no osascript. Best-effort native dialog via zenity (GNOME) or
+ * kdialog (KDE); when neither exists the daemon declines and the user opts in
+ * explicitly through `prismctl-linux resume` (which records optIn after a
+ * terminal prompt — the primary Linux consent path). */
+async function linuxConfirmDialog() {
+  const text = 'ZCode Prism 需要为 ZCode 开启本地调试通道(loopback 随机端口)以挂载主题与配额面板。\n\nZCode 将温和重启一次,会话已自动持久化。\n\n随时可用 uninstall-linux.sh 完全还原。';
+  const attempts = [
+    ['zenity', ['--question', '--title', 'ZCode Prism', '--text', text, '--ok-label=启用', '--cancel-label=取消', '--timeout=90']],
+    ['kdialog', ['--title', 'ZCode Prism', '--yesno', text, '--yes-label', '启用', '--no-label', '取消', '--timeout', '90']],
+  ];
+  for (const [command, args] of attempts) {
+    try {
+      await pexec(command, args, { encoding: 'utf8', timeout: 120_000 });
+      return true; // exit 0 = 启用
+    } catch (e) {
+      if (e.code === 'ENOENT') continue; // not installed; try the next toolkit
+      log(`confirm dialog (${command}) error:`, String(e.stderr || e.message).slice(0, 200));
+      return false; // explicit cancel / timeout
+    }
+  }
+  log('no GUI confirm tool (zenity/kdialog); decline — run prismctl-linux resume to opt in');
+  return false;
+}
+
 /* ---- relaunch sequence --------------------------------------------------- */
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/* The systemd user manager is the authoritative holder of the desktop-imported
+ * session env once gnome-session runs `import-environment`; query it lazily
+ * instead of trusting the unit's start-time environment. Best-effort. */
+async function readSessionEnvFromManager() {
+  try {
+    const { stdout } = await pexec('systemctl', ['--user', 'show-environment'], { encoding: 'utf8', timeout: 4000 });
+    return parseEnvText(stdout);
+  } catch (e) {
+    log('session env: systemctl --user show-environment failed:', e.message);
+    return {};
+  }
+}
 
 async function relaunchWithCdp(app) {
   if (CFG.noRelaunch) { log('NO_RELAUNCH set; skipping relaunch'); return false; }
@@ -666,6 +720,27 @@ async function relaunchWithCdp(app) {
     log(`relaunch abort: pid ${app.pid} is no longer the managed instance`);
     return false;
   }
+  // Linux: a systemd user unit can start before the desktop exports
+  // DISPLAY/WAYLAND_DISPLAY into the manager environment (login race). The
+  // already-running app still carries the real session env — recover it before
+  // TERM. Without a graphical session the spawn would answer CDP once and die
+  // window-less, so refuse to touch the app instead.
+  let sessionEnv = {};
+  if (process.platform === 'linux') {
+    sessionEnv = readProcEnv(app.pid);
+    if (!hasGraphicalSession(withSessionEnv(process.env, sessionEnv))) {
+      // The unit can start before gnome-session imports the desktop env; the
+      // user manager holds the authoritative DISPLAY/WAYLAND_DISPLAY by now.
+      // App env wins over manager env when both carry a key.
+      const mgrEnv = await readSessionEnvFromManager();
+      sessionEnv = { ...mgrEnv, ...sessionEnv };
+    }
+    if (!hasGraphicalSession(withSessionEnv(process.env, sessionEnv))) {
+      log(`relaunch abort: no DISPLAY/WAYLAND_DISPLAY for pid ${app.pid}; not touching the app (systemd unit env race)`);
+      return false;
+    }
+    log(`relaunch: recovered session env (${Object.keys(sessionEnv).join(',') || 'none'})`);
+  }
   relaunching = true;
   graceUntil = Date.now() + 90_000; // don't judge "unflagged" while relaunching/booting
   log(`relaunch: quitting pid ${app.pid} (TERM)`);
@@ -684,7 +759,7 @@ async function relaunchWithCdp(app) {
   await sleep(700); // let the singleton lock settle
   log('relaunch: starting app with --remote-debugging-port=0');
   try {
-    await launchManagedApp();
+    await launchManagedApp(sessionEnv);
   } catch (e) {
     log('relaunch: launch failed:', e.message);
     return false;
@@ -711,7 +786,21 @@ async function relaunchWithCdp(app) {
  *
  * Bare test mocks (no Info.plist) keep the direct-spawn path: LaunchServices
  * cannot launch them and the suites rely on env inheritance. */
-async function launchManagedApp() {
+async function launchManagedApp(sessionEnv = {}) {
+  if (process.platform === 'linux') {
+    // deb/rpm installs /opt/ZCode/zcode; spawn directly — there is no
+    // LaunchServices/TCC on Linux. sessionEnv is recovered from the app we
+    // just replaced (see relaunchWithCdp) so a unit started before the
+    // desktop exported DISPLAY/WAYLAND_DISPLAY still relaunches correctly.
+    const spec = linuxLaunchSpec(CFG.appPath);
+    const child = spawn(spec.command, spec.args, { detached: true, stdio: 'ignore', env: withSessionEnv(process.env, sessionEnv), cwd: spec.cwd });
+    child.unref();
+    if (child.pid) {
+      appCache = { pid: child.pid, at: Date.now() };
+      await confirmFlagged(child.pid);
+    }
+    return;
+  }
   if (existsSync(join(CFG.appPath, 'Contents', 'Info.plist'))) {
     const args = ['-a', CFG.appPath];
     // tests isolate via ZPRISM_* env vars; carry them across LaunchServices
@@ -1300,13 +1389,16 @@ async function tick() {
 }
 
 function main() {
-  log(`zcode-prism daemon start (pid ${process.pid})`);
+  log(`zcode-prism daemon start (pid ${process.pid}, platform=${process.platform})`);
   log(`app=${CFG.appPath} sessionDir=${CFG.sessionDir} noRelaunch=${CFG.noRelaunch} paused=${config.paused}`);
   if (config.contextCapacity) setCapacityOverride(config.contextCapacity);
   applyGenFresh();
   if (config.omniModule === 'off') log('omni gateway disabled (omniModule=off)');
   syncOmniModule().catch((e) => log('omni gateway boot failed:', e.message));
   mkdirSync(CFG.stateDir, { recursive: true });
+  atomicWriteFile(DAEMON_PID_FILE, String(process.pid));
+  const removePidFile = () => { try { unlinkSync(DAEMON_PID_FILE); } catch {} };
+  process.on('exit', removePidFile);
   // serial ticks: a slow probe or instance scan must never overlap the next
   // tick (two ticks deciding concurrently was the double-inject signature of
   // the 12-01 02:52 incident, and overlapping probes starved each other into
@@ -1317,8 +1409,8 @@ function main() {
     tick().catch((e) => log('tick error:', e.message)).finally(() => { ticking = false; });
   }, CFG.pollMs);
   refreshRemoteQuota(true); // warm quota/reset once at startup; pushData refreshes every CFG.quotaMs
-  process.on('SIGTERM', () => { closeTargetWatcher(); closeUsageDb(); log('SIGTERM; bye'); process.exit(0); });
-  process.on('SIGINT', () => { closeTargetWatcher(); closeUsageDb(); log('SIGINT; bye'); process.exit(0); });
+  process.on('SIGTERM', () => { removePidFile(); closeTargetWatcher(); closeUsageDb(); log('SIGTERM; bye'); process.exit(0); });
+  process.on('SIGINT', () => { removePidFile(); closeTargetWatcher(); closeUsageDb(); log('SIGINT; bye'); process.exit(0); });
 }
 
 main();

@@ -3,7 +3,7 @@
 > **English TL;DR**
 > - **Community & Conduct**: Please follow our [Code of Conduct](./CODE_OF_CONDUCT.md). For Q&A, troubleshooting, or `custom.css` theme sharing, use [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) (see [.github/SUPPORT.md](./.github/SUPPORT.md)).
 > - **Hard Invariants**: Zero npm/Python dependencies in `app/` and `poc/`; strict clean-room (never copy code from `reference/` or external repos); never touch `ZCode.app` / `app.asar`; read-only data plane; edit `app/payload/src/*` and rebuild via `node app/payload/build.mjs` (never hand-edit `app/payload/boot.js`).
-> - **Scope**: macOS Apple Silicon is the primary target. Community Linux/Windows PRs are welcome *only* if they stay zero-dependency, ship isolated offline tests, do not regress macOS, and align design in an Issue/Discussion first. Custom skins belong in `custom.css` (shared in Discussions), not new built-in themes.
+> - **Scope**: macOS Apple Silicon is the primary target; Linux (deb/rpm/AppImage) is a **Beta** runtime maintained in-tree (see [docs/LINUX.md](./docs/LINUX.md)). Community Windows PRs are welcome *only* if they stay zero-dependency, ship isolated offline tests, do not regress macOS, and align design in an Issue/Discussion first. Custom skins belong in `custom.css` (shared in Discussions), not new built-in themes.
 > - **AI-Assisted PRs**: Permitted with full transparency and human accountability — disclose the exact AI model and agent/tool in the PR template, follow [AGENTS.md](./AGENTS.md), review every line yourself, run `node app/tools/check.mjs`, and attach **redacted before/after screenshots** for any UI/visual changes.
 > - **License**: Inbound = Outbound under **`GPL-3.0-only`** (no CLA / no mandatory DCO). Contributors retain copyright to their own contributions.
 
@@ -22,13 +22,13 @@
 ## 接纳范围与非目标 (Scope & Non-Goals)
 
 - **大改动先对齐设计**：除明确的小修补丁、文档修正或已有 Issue 认领的任务外，提交非平凡新功能或跨模块重构 PR 前，请**先开 Issue 或 Discussion 对齐方案**，避免投入大量时间却因方向不符无法合入。
-- **跨平台适配（有限开放）**：项目当前主力目标为 **macOS（Apple Silicon）+ Node.js 24.x**。欢迎社区提交 Linux / Windows 适配 PR，但须同时满足：**零第三方依赖、零宿主磁盘篡改、自带隔离的离线测试、不拖累或破坏现有 macOS 路径**，且先开 Issue 对齐设计边界。
+- **跨平台适配**：项目主力目标为 **macOS（Apple Silicon）+ Node.js 24.x**；**Linux 已作为 Beta 运行时在树内维护**（systemd user unit / XDG autostart，见 [docs/LINUX.md](./docs/LINUX.md)），Linux 修复与平台胶水层改进可直接提 PR。Windows 仍为有限开放：欢迎社区提交适配 PR，但须同时满足：**零第三方依赖、零宿主磁盘篡改、自带隔离的离线测试、不拖累或破坏现有 macOS / Linux 路径**，且先开 Issue 对齐设计边界。
 - **自定义皮肤与视觉主题**：仓库已内置 3 套光学主题并提供 `custom.css` TOCTOU 安全热重载（见 [docs/CUSTOM_CSS_GUIDE.md](./docs/CUSTOM_CSS_GUIDE.md)）。个性化皮肤请优先通过 `custom.css` 实现并在 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) 分享，原则上不持续往 `boot.js` 堆叠新的内置主题预设。
 - **明确拒收方向**：任何绕过或篡改 ZCode 鉴权、配额核销/写接口、解包修改 `app.asar`、引入 npm/Python 外部依赖、或复制外部项目代码的 PR 将被直接关闭。
 
 ## 本地开发准备
 
-要求 Node.js 24.x（主力环境为 macOS Apple Silicon）。克隆后强烈建议启用仓库自带的零依赖 pre-commit hook（仅做只读门禁检查，1–2 秒完成）：
+要求 Node.js 24.x（主力环境为 macOS Apple Silicon；Linux 开发环境同样受支持，离线套件在 Ubuntu 26.04 上全绿）。克隆后强烈建议启用仓库自带的零依赖 pre-commit hook（仅做只读门禁检查，1–2 秒完成）：
 
 ```bash
 git config core.hooksPath .githooks
@@ -55,7 +55,8 @@ git config core.hooksPath .githooks
 5. **一键离线校验**：提交前运行统一编排器（本仓库由单维护者 **Best-Effort** 评审维护）：
    ```bash
    node app/tools/check.mjs --fast   # 亚秒级：语法 + 孤儿测试 + 构建新鲜度 + 静态棘轮（含禁入文件/许可证/版本一致）
-   node app/tools/check.mjs          # 全量离线套件（本机 macOS 33 项：30 跨平台 + 2 macOS + 1 local-macos；CI 自动按平台分流）
+   node app/tools/check.mjs          # 全量离线套件（本机 macOS 34 项：31 跨平台 + 2 macOS + 1 local-macos；CI 自动按平台分流）
+   node app/tools/check.mjs --ci-linux   # Linux CI 任务（31 套跨平台套件；与 GitHub Actions linux-fast 一致）
    ```
    若新增了离线测试 `app/tools/*-test.mjs`，必须同步登记到 `app/tools/check.mjs` 的 `SUITES` 清单中，否则孤儿检测会拦下。
 6. **UI 改动补跑活体回归与对比截图**：涉及渲染层交互的改动，按模块补跑对应的 `app/tools/uitest-v*.mjs`（测试期间需 pause 生产 daemon 或使用页面测试租约 `window.__zprismTestLease`），并将结果与**脱敏前后对比截图**贴进 PR。

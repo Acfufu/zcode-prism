@@ -7,7 +7,7 @@
 //   node app/tools/check.mjs                  # full local offline check for current OS
 //   node app/tools/check.mjs --fast           # sub-second gate: syntax + orphan check + build + ratchet
 //   node app/tools/check.mjs --ci             # auto CI mode (--ci-linux on Linux, --ci-macos on macOS)
-//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + 26 cross-platform suites)
+//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + 31 cross-platform suites)
 //   node app/tools/check.mjs --ci-macos       # macOS Guard CI (zsh -n + 2 macOS native suites)
 //   node app/tools/check.mjs --suite a,b      # run specific suite(s) by id or filename
 //   node app/tools/check.mjs --list           # print registered suite manifest and exit
@@ -36,6 +36,7 @@ export const SUITES = [
   { id: 'data-plane',      file: 'data-plane-test.mjs',      platform: 'all',         fast: false, label: 'Data plane (SQLite / WAL / speed / region)' },
   { id: 'session-catalog', file: 'session-catalog-test.mjs', platform: 'all',         fast: false, label: 'Session catalog lanes + swarm (3/5) + TPS dashboard' },
   { id: 'config-bridge',   file: 'config-bridge-test.mjs',   platform: 'all',         fast: true,  label: 'Settings ↔ config.json bridge validator (pure Node)' },
+  { id: 'linux-runtime',   file: 'linux-runtime-test.mjs',   platform: 'all',         fast: true,  label: 'Linux runtime (platform paths / /proc ownership / install scripts)' },
   { id: 'omni-gateway',    file: 'omni-gateway-test.mjs',    platform: 'all',         fast: false, label: 'Omni streaming gateway & security vetting' },
   { id: 'omni-linkify',    file: 'omni-linkify-test.mjs',    platform: 'all',         fast: false, label: 'Omni chat linkifier token recognition (ext whitelist gate)' },
   { id: 'thought-gateway', file: 'thought-gateway-test.mjs', platform: 'all',         fast: false, label: 'Thought subtitle translation gateway' },
@@ -67,6 +68,8 @@ export const SUITES = [
 ];
 
 const ZSH_SCRIPTS = ['app/prismctl', 'app/install.sh', 'app/uninstall.sh'];
+const LINUX_SHELL_SCRIPTS = ['app/install-linux.sh', 'app/prismctl-linux', 'app/uninstall-linux.sh'];
+const LINUX_SH_SCRIPTS = ['app/daemon-linux.sh'];
 const IS_GHA = process.env.GITHUB_ACTIONS === 'true';
 
 function groupStart(title) {
@@ -174,6 +177,35 @@ function checkShellSyntax() {
   }
   groupEnd();
   return { id: 'shell-syntax', ok: bad === 0, ms: Date.now() - t0 };
+}
+
+function checkLinuxShellSyntax() {
+  const t0 = Date.now();
+  groupStart('Linux control script syntax check');
+  let bad = 0;
+  const bashProbe = spawnSync('bash', ['--version'], { encoding: 'utf8' });
+  if (bashProbe.status === 0) {
+    const res = spawnSync('bash', ['-n', ...LINUX_SHELL_SCRIPTS], { cwd: REPO_ROOT, encoding: 'utf8' });
+    if (res.status !== 0) {
+      bad++;
+      console.error('  FAIL bash -n failed');
+      if (res.stderr) console.error(res.stderr.trim());
+    } else {
+      console.log(`  PASS bash -n ok (${LINUX_SHELL_SCRIPTS.join(', ')})`);
+    }
+    const shRes = spawnSync('sh', ['-n', ...LINUX_SH_SCRIPTS], { cwd: REPO_ROOT, encoding: 'utf8' });
+    if (shRes.status !== 0) {
+      bad++;
+      console.error('  FAIL sh -n failed');
+      if (shRes.stderr) console.error(shRes.stderr.trim());
+    } else {
+      console.log(`  PASS sh -n ok (${LINUX_SH_SCRIPTS.join(', ')})`);
+    }
+  } else {
+    console.log('  SKIP bash -n (bash not installed on this runner)');
+  }
+  groupEnd();
+  return { id: 'linux-shell-syntax', ok: bad === 0, ms: Date.now() - t0 };
 }
 
 function runSuite(suite, extraEnv = {}) {
@@ -284,6 +316,7 @@ function main() {
 
   if (ciMacos) {
     record(checkShellSyntax());
+    record(checkLinuxShellSyntax());
     for (const s of SUITES.filter((x) => x.platform === 'macos')) {
       record(runSuite(s, { CI: 'true' }));
     }
@@ -293,6 +326,7 @@ function main() {
 
   if (ciLinux) {
     record(checkJsSyntax());
+    record(checkLinuxShellSyntax());
     for (const s of SUITES.filter((x) => x.platform === 'all')) {
       record(runSuite(s, { CI: 'true' }));
     }
@@ -303,6 +337,7 @@ function main() {
   // Local modes: --fast or default (full local)
   record(checkJsSyntax());
   if (process.platform === 'darwin') record(checkShellSyntax());
+  record(checkLinuxShellSyntax());
 
   const selected = opts.fast
     ? SUITES.filter((s) => s.fast)

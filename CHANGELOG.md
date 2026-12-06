@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 新增 — Linux Beta 运行时与开发/CI 工具链
+- **平台胶水层**：新增 [`app/platform.mjs`](app/platform.mjs)，集中默认路径（App / 会话 / 状态）、Electron 主进程识别（Linux 排除 `--type=` helper）、实例归属（macOS `lsof -F n` / Linux `/proc/<pid>/fd`，统一边界安全匹配）、直启参数与桌面通知命令；`daemon.mjs` 解耦 launchd 并新增 Linux 分支（`/opt/ZCode/zcode` 直启、pid 文件、`notify-send`、zenity/kdialog 确认）。
+- **Linux 生命周期脚本**：新增 [`app/install-linux.sh`](app/install-linux.sh)（systemd **user** unit，`Restart=on-failure` + `KillMode=process`，无 systemd 时写 XDG autostart）、[`app/prismctl-linux`](app/prismctl-linux)（status / pause / resume / suspend / logs / config；`resume` 为终端 opt-in，非交互需 `ZPRISM_ASSUME_YES=1`）、[`app/uninstall-linux.sh`](app/uninstall-linux.sh)（默认保留 `custom.css`，`--purge` 全清）与 [`app/daemon-linux.sh`](app/daemon-linux.sh) 运行器。
+- **安全修复（同类横扫）**：macOS `lsof` 实例归属改为 `-F n` 路径解析 + 边界安全匹配，修复兄弟 profile（`ZCode-dev` / `ZCodePrismTest`）子串误判；Linux `/proc` 扫描复用同一套边界规则。
+- **工具链**：新增离线套件 `linux-runtime`（82 断言，含 Break check；Linux 实机额外 3 条真实 `/proc` 断言共 85）；`check.mjs` 新增 `--ci-linux`（JS 语法 + 孤儿检测 + 31 套跨平台套件，汇总 34 项）与 Linux 控制脚本 `bash -n` / `sh -n` 门禁；新增 [docs/LINUX.md](docs/LINUX.md) 指南。
+- **修复登录竞态（systemd 模式）**：unit 在登录早期启动时 user manager 尚未导入 `DISPLAY` / `WAYLAND_DISPLAY`，旧逻辑会在无图形环境里 spawn ZCode——Electron 4.1.2 直接 `Missing X server or $DISPLAY` 退出（表现为「重启后 prism 没起来」），且会反复 TERM 用户正常实例。现 relaunch 前按「运行中 app 的 `/proc/<pid>/environ`（Electron 会清空，实测 0 字节）→ `systemctl --user show-environment`」恢复会话变量并合并进 spawn env（app 环境优先），两者都无图形会话时**拒绝 TERM**、下一 tick 重试。实测 daemon 在无 `DISPLAY` 环境恢复出 `DISPLAY=:0 / WAYLAND_DISPLAY=wayland-0`，TERM 用户实例后重启并注入成功（CDP 探针 `hud:true`、`visibility:visible`、957×736 真实窗口）。
+- **实机验证**：Ubuntu 26.04 arm64 + `ZCode Linux Beta 4.1.2`（deb）完成 attach 注入、TERM+relaunch 注入、systemd 安装/激活/暂停/挂起/卸载、daemon 重启隔离（ZCode pid 不变）、systemd 环境内 relaunch、XDG autostart 全生命周期，以及登录竞态回归（无 DISPLAY 的 daemon 恢复 manager env 后重启注入）；`--ci-linux` 34/34 全绿（115.9s）。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 

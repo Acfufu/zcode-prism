@@ -39,7 +39,7 @@
 ## 3. 全目录脚本速查索引
 
 ### 编排器与公共设施
-- `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / 默认全量 / `--list` / `--suite`）
+- `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / `--ci-linux` / `--ci-macos` / 默认全量 / `--list` / `--suite`）
 - `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中满 `Seen 3×` 的待升格条目）
 - `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf`
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
@@ -49,6 +49,7 @@
   - `payload-build-test.mjs` — `src/` 清单完整性、`boot.js` 逐字节新鲜度、注入契约、1200 行棘轮
   - `static-ratchet-test.mjs` — UNMOUNT 对称、`document-start` 纯声明、脚本边界、色值棘轮、文档版本一致性
   - `config-bridge-test.mjs` — 原生设置中心 ↔ `config.json` 桥接白名单与 outbox 校验（纯 Node）
+  - `linux-runtime-test.mjs` — Linux 平台胶水（路径解析、`lsof`/`/proc` 边界安全归属、主进程匹配、启动/通知规格、会话环境恢复、脚本语法与静态守卫，82 断言；Linux 实机 85）
 - **纯 Node 离线单测（Linux CI）**：
   - `data-plane-test.mjs` — `data.mjs` SQLite/WAL/速率/重置卡/峰谷/缓存异常/`/compact`/会话跟随/区域家族
   - `omni-gateway-test.mjs` — `omni.mjs` 鉴权/Host/Range/路径 vetting/sandbox jail/`/session`/`/quota-refresh`/`/open-with`

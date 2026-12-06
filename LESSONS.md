@@ -58,3 +58,9 @@
    - 规则：新增「读 `long-animation-frame` / `PerformanceObserver` 等真实观测数据」的面板，测试第一步先证明夹具能产出**该 API 的真实条目**（headless 只认 HTTP 下发的 `<script src>` 文件里的具名函数，`//# sourceURL=` 标签在 headless 不生效，见 HOST_FACTS #32），再对每一个「空/零」分支断言**互不相同的文案**；Break check 只能打穿已有断言，覆盖空洞要靠真实数据反查。
    - Done right: `perf-diag-test.mjs` §4b——夹具服务器下发 `zcode-prism-fixture.js` / `host-fixture.js` 生成三桶真行，另用打标签 eval 生成「有长帧、无脚本」态，断言三条空态字符串两两不同且不提 PRISM。
    - Seen 1× (2026-12-06).
+
+10. **图形会话环境不得假设守护进程继承；Electron 的 `/proc/<pid>/environ` 不是可信验证面**
+   - systemd user unit 在登录早期启动时 env 只有 `XDG_RUNTIME_DIR`，无 `DISPLAY` 的 spawn 让 ZCode 4.1.2 立即 `Missing X server or $DISPLAY` 退出，用户看到的是「重启后 prism 没起来」，旧逻辑还会反复 TERM 用户正常实例；而 `readProcEnv(app.pid)` 对活着的 Electron 恒返回空（Chromium 置 non-dumpable 并清空 environ，实测 `/proc/<pid>/environ` 为 `400`、0 字节），曾把「读不到」误判成「env 没传进去」。
+   - 规则：Linux GUI 宿主的 spawn env 以 `systemctl --user show-environment` 为权威兜底，拿不到 `DISPLAY`/`WAYLAND_DISPLAY` 时拒绝 TERM 用户实例、下一 tick 重试；验证环境是否真正生效要看真实窗口（CDP `visibilityState` + 视口尺寸），不要拿目标进程 `/proc/environ` 当证据。
+   - Done right: 2026-12-06 登录竞态回归——daemon 无 `DISPLAY`，从 manager env 恢复后 TERM 5137 → 重启 5732 → 注入成功，探针 `visible` / 957×736。
+   - Seen 1× (2026-12-06).

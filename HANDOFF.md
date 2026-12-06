@@ -10,7 +10,8 @@
 - **上一版基线 `v0.20.0`**（2026-12-04）：在 `v0.19.0` 设置中心 P3 四项基础上并入 **缓存命中率页签与断崖归因（`08h-cache-tab.js`）**、**`/compact` 自动压缩边界与历史面板（`08i-compact.js` + `fetchCompactions()`）**、**离线展示渲染舞台（`poc/showcase-stage/`）** 与 **转公开全面脱敏/法务安全加固**（[NOTICE](NOTICE)、[SECURITY.md](SECURITY.md) 外联与 `wsRoot` 口径对齐、纯合成测试夹具、7 键配置桥文案统一）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.20.0]`。
 - **已发布基线 `v0.21.0`**（2026-12-06）：并入 **上下文审计 P1–P3**（[`app/context-audit.mjs`](app/context-audit.mjs) / [`app/context-ledger.mjs`](app/context-ledger.mjs) / [`app/context-page.mjs`](app/context-page.mjs) / [`app/context-events.mjs`](app/context-events.mjs) + `08e` 四/五桶 + `08k` 堆叠浪费卡 + Omni `GET /context`）、**HUD 会话速率泳道与 TPS 仪表盘**（`08l` / `08m` + `fetchSessionCatalog()`）、**`/compact` 确认提交与叠挂共存**（`08j`）、**缓存冷启动事件族**、**草稿卡跟随模型选择与目录推送二期**、**`lagfix` Phase 1 热路径减负 + Phase 2 渲染性能按需体检子卡**（`19f`）、**daemon 经 LaunchServices 拉起以保 TCC 麦克风归属**，以及**工程治理基线**（LESSONS / DECISIONS / retro-digest / `Not run` 门禁 / 公开仓协作与 CI 安全门禁）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.21.0]`。
 - **`lagfix` Phase 2 落地与人工眼验记录（2026-12-06，已并入 `v0.21.0`）**：`zcode-lagfix` 吸收计划 **Phase 2 已落地**——新模块 [`app/payload/src/19f-perf-diag.js`](app/payload/src/19f-perf-diag.js) 在原生设置中心 `config` 分组内挂默认折叠的「渲染性能按需体检」子卡（武装 → `19d` `cover→chat` 边沿自动起表采 10s → 自停 → 回设置看结果），配套新离线套件 `perf-diag`（128 断言）与 11 组 Break check；Phase 1 的 CSS/`sourceURL` 优化与探针 `app/tools/probe-perf.mjs` 同日并入。**活体已验（2026-12-06，只读 CDP 断言）**：`prismctl resume` 热升级后活体 `PRISM_HASH == 697f31e889bc7ead` 与本地 `build.mjs --check` 一致；待机态 `[data-pdiag]` DOM = 0 且 `state()` 全零；`run(true)` 窗口在 ~10s 自停（585 帧 / 58.5fps、p50 16.7 / p95 17.6ms、跳变 0）；LoAF 归因在真机把带 `//# sourceURL=zcode-prism-synthetic.js` 的回调如实记为 `prismMs≈169`、未打标签的落 `other`（详见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 32/33）；`reset()` 后残留归零。**人工眼验已完成（2026-12-06，浅色 + 深色双图）**：子卡在 `config` 分组内渲染正常、武装→返回→自动起表手感成立；**并当场查出一处真 bug**——真机设置页会产出「长帧存在但 LoAF 零脚本条目」的帧（5 条长帧 / `样式布局 9.7ms` / 三桶全 0），旧空态文案却写「本次窗口内 PRISM 无长帧」，属无证据归因。已改为三态分流（不支持 / 无长帧 / 未记录到 ≥`PD_SCRIPT_MS` 脚本），并给离线套件补 §4b：用夹具真实下发的 `.js` 文件产生**真 LoAF 条目**，首次覆盖归因表逐行 DOM 与三条空态文案（套件 103 → **128 断言**，11 组 Break check）。**遗留待办**：折叠态徽标只显示 `P95`、而判定实际由 `>100ms` 帧驱动（本次实测 `P95 17.5ms` 却判「轻微卡顿」，因存在 183ms 单帧）——**已按 C 案落地（同日）**：`gt100 > 0` 时徽标追加 `· 超100ms {n} 帧`，同时把计数并入「最长单帧」格值（`183.4ms · 1×>100`），不新增第 7 格以保住与字幕诊断子卡共用的 3 列节奏；计数为 0 时两处均不加尾串。活体已切至 `d4f000b940c9613a`。**人工眼验已完成（同日，浅色 + 深色双图）**：6 格 3 列不破、徽标在 `gt100 == 0` 时正确地不加尾串、新空态文案「长帧未记录到 ≥16ms 脚本（渲染 / 合成 / GC 所致）」在真机设置路由如实渲染（5 条长帧 / 零脚本条目）。眼验反查出两处此前零覆盖：慢帧计数的严格 `>` 算子无人锁（`>=` 漂移不会变红）与 `max` 格值 0.1ms 舍入同 `gt100` 原始比较的一致性——已补 §0 源码守卫 + §3 两条不变量（套件 125 → **128**，第 11 组 Break check：把 `> 100` 改成 `>= 100` 精准出 1 红）。**发版状态**：仓库 boot 已 bump 至 `#e48b9e30947a9f73`（`PRISM_VERSION 0.21.0`）；活体仍运行发版前同内容 boot `#d4f000b940c9613a`，待 `./app/prismctl resume` 切代际。**仍开放**：≤400px 窄窗下徽标尾串与归因行 `user-callback` 折行的眼验（待拍板）。详见 [docs/absorption-plan-zcode-lagfix.md](docs/absorption-plan-zcode-lagfix.md) §2.3。
-- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 33 套（30 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 3 套 `--fast` 亚秒门禁；连同编排器清单/语法前置校验共 36 项）；`app/payload/src/` 40 个模块；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
+- **Linux Beta 运行时（2026-12-06，已实现未提交）**：新增平台胶水层 [`app/platform.mjs`](app/platform.mjs)（默认路径、主进程识别、实例归属 `lsof` / `/proc/<pid>/fd` 边界安全匹配、直启参数、通知命令、会话环境恢复），`daemon.mjs` 解耦 launchd 并新增 Linux 分支；新增 [`app/install-linux.sh`](app/install-linux.sh)（systemd user unit，`KillMode=process`，XDG autostart 兜底）、[`app/prismctl-linux`](app/prismctl-linux)（终端 opt-in 控制台）、[`app/uninstall-linux.sh`](app/uninstall-linux.sh) 与 [`app/daemon-linux.sh`](app/daemon-linux.sh)；离线新套件 `linux-runtime`（82 断言 + Break check；Linux 实机 85），`check.mjs` 新增 `--ci-linux` 与 Linux 控制脚本语法门禁。**Ubuntu 26.04 arm64 + ZCode Linux Beta 4.1.2（deb）实机已验证**：attach 注入、TERM+relaunch 注入、systemd 安装/激活/暂停/挂起/日志/卸载、daemon 重启不带走 ZCode（`KillMode=process`）、systemd 环境内 relaunch、XDG autostart 全生命周期；**登录竞态回归**——unit 早于桌面环境导入启动（daemon 无 `DISPLAY`），旧逻辑 spawn 的 Electron 直接 `Missing X server or $DISPLAY` 退出并反复 TERM 用户实例；现从 `systemctl --user show-environment` 恢复会话变量、拿不到图形会话时拒绝 TERM，实测恢复后 TERM 5137 → 重启 5732 → 注入成功（探针 `hud:true`、`visibility:visible`、957×736 真实窗口）；`--ci-linux` **34/34 全绿（115.9s）**，macOS 全量 **38/38（180.7s）**。同时修掉 macOS `lsof` 子串误判兄弟 profile（`ZCode-dev` / `ZCodePrismTest`）的归属缺陷。文档见 [docs/LINUX.md](docs/LINUX.md)。
+- **核心运行指标**：稳态综合 CPU ~0.55% 个核（见 [docs/resource-usage-audit.md](docs/resource-usage-audit.md)）；离线套件 34 套（31 套全平台 + 2 套 macOS CI + 1 套本地 macOS `omni-viewer-test.mjs`，其中 4 套 `--fast` 亚秒门禁；连同编排器清单/语法前置校验共 38 项）；`app/payload/src/` 40 个模块；色值棘轮基线 `boot.js: 23 / sandbox.js: 0 / omni-workbench.mjs: 133`。
 
 ## 快速上手与常用校验
 
@@ -20,9 +21,15 @@
 ./app/prismctl pause               # 暂停（daemon 留守但不触碰 app）
 ./app/uninstall.sh                 # 完全还原（默认保留用户 custom.css；--purge 全清）
 
+# Linux（systemd user unit / XDG autostart；命令语义与 macOS 对齐）
+./app/prismctl-linux status        # unit / daemon / app / config / state / log 一览
+./app/prismctl-linux resume        # 终端确认 opt-in -> 温和重启 ZCode -> 注入
+./app/uninstall-linux.sh           # 停 unit/autostart、清运行态（默认保留 custom.css）
+
 node app/payload/build.mjs         # 修改 app/payload/src/ 后重建 boot.js
 node app/tools/check.mjs --fast    # 亚秒级门禁：语法 + 构建新鲜度 + 静态棘轮 + 版本一致性
 node app/tools/check.mjs           # 本机全量离线回归（自动执行当前 OS 全部离线套件）
+node app/tools/check.mjs --ci-linux   # Linux CI 任务（GitHub Actions linux-fast 同款）
 ```
 
 ## 下一步（按需排期，当前无阻断项）
@@ -53,6 +60,7 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 
 | 文档 | 内容 |
 | :--- | :--- |
+| [docs/LINUX.md](docs/LINUX.md) | Linux Beta 指南：安装/激活、systemd 与 XDG autostart、平台差异、限制与排障 |
 | [AGENTS.md](AGENTS.md) | Agent 唯一规则真源、红线与命令 |
 | [LESSONS.md](LESSONS.md) | 动态工程错题本（≤150 行，`Seen 3×` 三级升格） |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 已拍板产品/UI/架构决策账本（人类主权，不可擅自反转） |
@@ -71,5 +79,6 @@ node app/tools/check.mjs           # 本机全量离线回归（自动执行当�
 ## 环境快照
 
 - macOS Apple Silicon arm64 · `ZCode.app 4.1.2`（Electron 44.7.0 / Chromium 152）· Node `v24.19.0` · launchd gui 域
+- Linux 验证环境：Ubuntu 26.04 arm64（GNOME / Wayland）· `ZCode Linux Beta 4.1.2`（deb，`/opt/ZCode/zcode`）· Node `v24.23.0` · systemd user + XDG autostart 双模式
 - launchd label：`dev.acfufu.zcode-prism` · plist：`~/Library/LaunchAgents/` · 日志：`~/Library/Logs/zcode-prism.log` · 状态：`~/Library/Application Support/zcode-prism/state.json`
 - 端口 `9222` 常被本机 Chrome 占用，所有测试严格 `port=0` 随机分配

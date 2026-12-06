@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# prismctl-linux — control the zcode-prism daemon on Linux.
+#   status | pause | resume | suspend | logs [n] | config
+#
+# Works with both install modes: a systemd user unit (preferred) and the XDG
+# autostart fallback (signals + the daemon-linux.sh runner). `resume` is the
+# Linux consent path: it asks in the terminal, records optIn in state.json,
+# then restarts the daemon so the first relaunch needs no GUI dialog.
+set -euo pipefail
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+UNIT_NAME="zcode-prism.service"
+UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME"
+AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/zcode-prism.desktop"
+STATE_DIR="${ZPRISM_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/zcode-prism}"
+LOG="$STATE_DIR/daemon.log"
+CONFIG="${ZPRISM_CONFIG:-$DIR/config.json}"
+STATE="$STATE_DIR/state.json"
+PID_FILE="$STATE_DIR/daemon.pid"
+APP_PATH="${ZPRISM_APP_PATH:-/opt/ZCode/zcode}"
+
+NODE_BIN="${ZPRISM_NODE_BIN:-$(command -v node || true)}"
+if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+  for _cand in /opt/node24/bin/node /usr/local/bin/node /usr/bin/node; do
+    if [ -x "$_cand" ]; then NODE_BIN="$_cand"; break; fi
+  done
+fi
+
+require_node() {
+  if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+    echo "node not found (set ZPRISM_NODE_BIN)" >&2
+    exit 1
+  fi
+}
+
+has_systemd_user() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
+set_cfg() {
+  require_node
+  [ -f "$CONFIG" ] || cp "$DIR/config.default.json" "$CONFIG"
+  "$NODE_BIN" -e '
+    const fs = require("node:fs");
+    const [p, k, raw] = process.argv.slice(1);
+    const d = JSON.parse(fs.readFileSync(p, "utf8"));
+    d[k] = JSON.parse(raw);
+    fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+  ' "$CONFIG" "$1" "$2"
+}
+
+update_state() {
+  # $1 = resume | suspend
+  require_node
+  mkdir -p "$STATE_DIR"
+  "$NODE_BIN" -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [p, mode] = process.argv.slice(1);
+    let d = {};
+    try { d = JSON.parse(fs.readFileSync(p, "utf8")) || {}; } catch {}
+    if (mode === "resume") {
+      for (const k of ["suspended", "suspendedAt", "suspendedReason", "relaunchFails", "nextRetryAt"]) delete d[k];
+      d.optIn = true;
+      d.optedInAt = Date.now();
+    } else if (mode === "suspend") {
+      d.suspended = true;
+      d.suspendedAt = Date.now();
+      d.suspendedReason = "manual";
+    }
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(d, null, 2) + "\n");
+  ' "$STATE" "$1"
+}
+
+daemon_pid() {
+  [ -f "$PID_FILE" ] || return 1
+  local pid
+  pid="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  # pid-reuse guard: the live process must still be our daemon
+  if [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'daemon.mjs' || return 1
+  fi
+  printf '%s\n' "$pid"
+}
+
+stop_daemon() {
+  local pid
+  pid="$(daemon_pid || true)"
+  if [ -n "$pid" ]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.3
+    done
+  fi
+}
+
+start_daemon() {
+  if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    echo "⚠ 当前 shell 没有 DISPLAY/WAYLAND_DISPLAY; daemon 能启动,但自动重启 ZCode 可能失败。" >&2
+  fi
+  setsid /bin/sh "$DIR/daemon-linux.sh" </dev/null >/dev/null 2>&1 &
+  sleep 0.5
+}
+
+restart_daemon() {
+  if has_systemd_user && [ -f "$UNIT_FILE" ]; then
+    systemctl --user daemon-reload
+    systemctl --user restart "$UNIT_NAME"
+  else
+    stop_daemon
+    start_daemon
+  fi
+}
+
+resume_confirm() {
+  if [ "${ZPRISM_ASSUME_YES:-0}" = "1" ]; then return 0; fi
+  if [ ! -t 0 ]; then
+    echo "非交互环境: 请设置 ZPRISM_ASSUME_YES=1 以确认本次 opt-in" >&2
+    return 1
+  fi
+  printf 'ZCode Prism 将温和重启 ZCode 一次(会话自动持久化)。继续? [y/N] ' >&2
+  local ans
+  read -r ans || true
+  case "$ans" in
+    y|Y|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+show_status() {
+  local pid
+  pid="$(daemon_pid || true)"
+  if has_systemd_user && [ -f "$UNIT_FILE" ]; then
+    echo "unit: $(systemctl --user is-active "$UNIT_NAME" 2>/dev/null || echo unknown) ($UNIT_FILE)"
+  elif [ -f "$AUTOSTART" ]; then
+    echo "unit: xdg-autostart ($AUTOSTART)"
+  else
+    echo "unit: not installed"
+  fi
+  if [ -n "$pid" ]; then echo "daemon: running pid $pid"; else echo "daemon: not running"; fi
+  echo "app: $APP_PATH ($([ -x "$APP_PATH" ] && echo present || echo missing))"
+  echo "config: $(cat "$CONFIG" 2>/dev/null | tr -d '\n')"
+  if [ -f "$STATE" ]; then
+    echo "state: $(cat "$STATE" | tr -d '\n')"
+  fi
+  echo "log: $LOG"
+}
+
+case "${1:-status}" in
+  status) show_status ;;
+  pause)
+    set_cfg paused true
+    restart_daemon
+    echo "paused (daemon restarted; ZCode untouched)"
+    ;;
+  resume)
+    if ! resume_confirm; then
+      echo "已取消 (未做任何改动)"
+      exit 1
+    fi
+    set_cfg paused false
+    update_state resume
+    restart_daemon
+    echo "resumed — 若 ZCode 未带调试端口运行,daemon 将温和重启一次。"
+    ;;
+  suspend)
+    set_cfg paused true
+    update_state suspend
+    restart_daemon
+    echo "suspended — daemon 完全不碰 ZCode;prismctl-linux resume 恢复。"
+    ;;
+  logs) tail -n "${2:-50}" "$LOG" 2>/dev/null || echo "no log yet" ;;
+  config) cat "$CONFIG" 2>/dev/null || echo "no config" ;;
+  *)
+    echo "usage: prismctl-linux status|pause|resume|suspend|logs [n]|config" >&2
+    exit 1
+    ;;
+esac
