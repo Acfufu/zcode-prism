@@ -113,4 +113,11 @@
     - Q3 `third-party-provider` §7c 首跑即红：试管打开时的 `access` 轮次返回 `partial`，`settle` 已武装 15s 退避，但 `if (!manual) return;` 使 `vialRefreshSyncBtn()` 从未执行——浮动卡 `↻` 仍挂默认文案「立即刷新额度与重置卡」，点击却被退避静默拒绝；同节「两入口状态一致」断言在两边都停在 idle 时等值通过，把缺陷读成绿灯。
     - 规则：①凡由后台轮询、事件回调、其他窗口推送等**非交互路径**写入的可视状态，写入处必须立即重绘并安排到期复原；只在点击路径重绘，等于让控件「看着可用却拒绝操作」。把裸 `xxxUntil` 时间戳换成 `{ until, kind }` 一类可渲染语义，退避才自带解释。②写「A 与 B 一致」断言时同时钉住期望值（如 `fail === true` + 具体 title），否则初始态相等即假绿。
     - Done right: `08f-vial-refresh.js` `vialRefCool = { until, kind: failed | partial }`，partial/failed 两支无条件 `vialRefreshSyncBtn()` + `vialRefSchedule()`；`third-party-provider-test` §7c 双向（后台不着色 Break、退避不共用 Break）均观察为红。
+    - 同日再命中（T4，不计 Seen 日期）：思考字幕把通道状态镜像到设置诊断卡，`thNotifyDiag()` 只挂在用户动作上，pump 自己走出的 `exhausted` 从不推卡 → 卡停在上一条判决、pill 永久 disabled；补 `thSvcFrom/thSvcReset` 状态跃变处 `if (changed) thNotifyDiag()`。同理「重绘签名」必须把**所有被绘入的输入**算进去（`uiLang` 漏进签名 → 切语言后字幕里的恢复入口仍是旧文案）。
+    - Seen 1× (2026-12-07).
+
+19. **反向验证（Break check）才能抓出的两类假绿：键盘事件夹具的 `text` 与「动作前快照」**
+    - T4 首版 `Input.dispatchKeyEvent({ text: '\\r' })` 打给聚焦按钮，Enter 断言恒红——源码里 `'\\r'` 是**反斜杠加 r** 两个字符，Chrome 只往 `text` 里取真实字符，按键根本没进激活路径；改成 `'\r'` 当场转绿。另一处更阴：为验证「重绘会吞焦点」加了签名守卫，但 Break check 把守卫删掉后套件仍全绿——因为夹具 `b.focus()` 后**立即**发键，350ms 的 tick 还没来得及重建节点；同理「拒绝动作不得留下句子」的断言用了点击**之前**拍的快照，无论产品怎么写都恒真。
+    - 规则：①合成键盘测试的 `keyDown` 必须带真实字符（`'\r'`/`'\t'`），并把 `keydown`/`click` 记录器钉在目标节点上随失败一起 dump，区分「没送达」与「送达没处理」。②凡是「时序才会暴露」的缺陷（重绘吞焦点、防抖、退避），断言窗口必须跨过 ≥2 个真实节拍（`sleep` 到 2× 间隔）并钉**节点身份**（挂标记比 `===` 引用）；写完先做 Break check，把断言逐条打红再恢复，红不了的就是假绿。③凡断言动作的副作用（或无副作用），快照必须在动作之后取，动作前快照只用来钉前置状态。
+    - Done right: `thought-diagnostics-test` §5g（`sameNode` + `stillFocused` 跨 800ms，再发 `'\r'`）、§5f healthy 支 `hPost` 动作后快照；四组 Break（去在途合并 / 去镜像同步 / 去无条件重绘 / 去语言重绘）逐条打红。
     - Seen 1× (2026-12-07).

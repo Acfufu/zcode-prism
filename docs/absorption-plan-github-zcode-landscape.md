@@ -283,10 +283,10 @@
 
 依赖顺序：`P0 → Q1 → Q2 → Q3 → T1 → T2 → T3 → T4 → C1 → C2 → D1 → V1`。配额交付门过后再合入字幕，字幕稳定后再合入兼容性；测试夹具和披露盘点可独立准备。不要并行写同一 daemon、gateway 或 payload 共享模块。
 
-> **执行进度（2026-12-07）**：P0（夹具接缝，浏览器侧可控时钟除外）、Q1、Q2、Q3、T1、T2、T3 已落地并通过离线回归；
-> 完成门以 `node app/tools/check.mjs` **41/41 全绿**（2026-12-07，226.69s）为准，另 `thought-gateway-test` 181 pass、`thought-trigger-test` 81 pass。
+> **执行进度（2026-12-07）**：P0（夹具接缝，浏览器侧可控时钟除外）、Q1、Q2、Q3、T1、T2、T3、T4 已落地并通过离线回归；
+> 完成门以 `node app/tools/check.mjs` **41/41 全绿**（2026-12-07，209.28s）为准，另 `thought-gateway-test` 181 pass、`thought-trigger-test` 81 pass、`thought-diagnostics-test` 75 pass。
 > T2 的四条守卫（准入周期门 / 任务退休门 / `expectedCycleId` 匹配 / `mtRelease` 回滚）与 T3 的七条守卫逐一 Break 后观察为红再还原转绿。
-> Q3 的展示口径与维护者拍板形状（极轻标记 + 详情解释）已落进 UI，逐点 Break 见 §Q3 证据；剩余切片：T4、C1、C2、D1、V1 与 P0 的浏览器侧可控时钟。
+> Q3 的展示口径与维护者拍板形状（极轻标记 + 详情解释）已落进 UI，逐点 Break 见 §Q3 证据；T4 的恢复入口形状（字幕提示文本本身即入口 + 卡内 pill 共用同一动作）与维护者选定一致，见 §T4 证据；剩余切片：C1、C2、D1、V1 与 P0 的浏览器侧可控时钟。
 
 下列是建议的提交边界，不是现在执行 git commit 的授权。每一切片都要保持可运行，不把已合入功能依赖的 UI/取消/清理留为永久半成品。
 
@@ -373,11 +373,22 @@
 
 ### T4 — 共用主动重试与准确诊断
 
-- [ ] 修改 `19b-settings-page.js`、`19-api.js`、`04-i18n-format.js`：两入口调用同一动作，状态文案区分本地可达与上游服务。
-- [ ] 首次提醒、过程更新、耗尽提示去重；无任务、重复点击、旧 cycleId 不发测试文本或复活旧任务。
-- [ ] `thought-diagnostics-test.mjs` 验证状态真实 DOM、按钮可操作性、键盘可达性及双语/主题/窄窗。
+- [x] 修改 `19b-settings-page.js`、`19-api.js`、`04-i18n-format.js`：两入口调用同一动作，状态文案区分本地可达与上游服务。
+- [x] 首次提醒、过程更新、耗尽提示去重；无任务、重复点击、旧 cycleId 不发测试文本或复活旧任务。
+- [x] `thought-diagnostics-test.mjs` 验证状态真实 DOM、按钮可操作性、键盘可达性及双语/主题/窄窗。
 
 完成门：用户明确主动重试才新开恢复周期；默认关闭和不静默付费的边界通过 Break check。
+
+> T4 证据（2026-12-07）：动作唯一入口 `thRetryTask()`（`12b-thought-retry.js`，因 1200 行模块棘轮从 `12-thought.js` 拆出；恢复文案同样拆到 `04c-recovery-i18n.js`，
+> `04-i18n-format.js` 本体已达上限），字幕 `.zp-th-retry` 与卡内 `[data-diag="retry"]` 复用 `zp-sc-pillbtn` 并读同一份 `thRetryView()`；
+> 设置卡把「本地网关可达」与「上游通道判决」拆成两行，本地绿灯不再被当作上游恢复。
+> 套件增量：`thought-diagnostics` 18→**75 / 0**（§5 新增 57 条：入口是真 `<button>`、恰好一句、双击与两入口共用一轮、四种结局各自成句、
+> 无 cycle / 空队列 / 健康通道三态拒绝零出站、真实 `Enter`、双语 × 双主题 × 360px、恢复行零 token）；`thought-trigger` **81 / 0**、`thought-gateway` **181 / 0**。
+> Red check：还原到 T4 之前的 `boot.js` 后 §5 打红 35 条、§1–§4 仍 18 条绿——旧代码在耗尽态只写一句 `MT(通道已停 · 可在设置里重试)` 且没有上游行。
+> Break check 五组逐条转红后还原：A 去在途合并（两入口各发一轮）/ C 去掉字幕重绘签名（焦点被下一个 tick 吞掉，`Enter` 失效）/ D 去健康态拒绝（在正常字幕上写下恢复句子）/
+> E 去语言切换重绘（ZH 下入口残留英文）/ F 去 `thSvcFrom` 状态跃变的卡片同步（字幕已给出入口，诊断卡仍停在旧判决、pill 恒 disabled）。
+> 另有一组 Break 全绿——`thRetryTask` 内的「空队列 / 无 cycle」本地拒绝与 `thRetryNow` 出站前的拒绝等价，属冗余分支，已删除（不是用红灯换整洁）。
+> 两处仅靠时序才暴露的假绿一并修进夹具（见 LESSONS #19）：`Input.dispatchKeyEvent` 的 `text` 必须是真实字符 `'\r'`；焦点与副作用断言必须跨过 ≥2 个重绘节拍并在动作之后取样。
 
 ### C1 — 模块能力状态与局部清理
 

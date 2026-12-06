@@ -288,7 +288,10 @@
       /* current task ownership + the recovery action this window may take */
       task: function () { return thTaskState(); },
       cancelTask: function () { return thCancelTask(); },
-      retryTask: function () { return thRetryNow(); },
+      /* the shared entry: the subtitle hint and the card pill both land here, so
+       * one in-flight promise dedupes a double click and no caller posts its own
+       * text (thRetryNow only ever re-sends the queued chunk of its own cycle) */
+      retryTask: function () { return thRetryTask(); },
       /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {

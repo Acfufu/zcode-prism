@@ -473,6 +473,549 @@ try {
     );
   }
 
+  /* ---- 5. T4 — one recovery action, two entries ------------------------ */
+  console.log('5. T4: stopped hint is the entry, shared round, honest refusals:');
+  const T4_TEXT = 'The reasoning stream stalls here so the recovery entry can be inspected.';
+  const T4_CYCLE = 'cy-t4-1';
+  const EN_STOP = 'channel stopped · click to retry';
+  const EN_RETRY = 'retry now';
+  const EN_RETRYING = 'retrying…';
+  const EN_WAIT = 'waiting on the upstream · resumes on its own';
+  const EN_RETRY_WAIT = 'the upstream is still inside its wait window';
+  const EN_STALE = 'that recovery cycle already closed';
+  const EN_NONE = 'nothing left to translate';
+  const EN_AGAIN = 'still out of recovery rounds';
+  const EN_FAIL = 'the retry request failed';
+  const EN_STOP_TIP = 're-asks the stopped cycle with queued reasoning text only — never a test string';
+  const ZH_STOP = '通道已停 · 点此重试';
+  const ZH_RETRY = '立即重试';
+
+  // One sentence per group: a chunk that already translated successfully lives in
+  // thCache, and a cache hit never reaches the channel — a repeated sentence
+  // would silently start later groups from a healthy, empty queue.
+  const t4Text = (why) => 'The reasoning stream stalls for case ' + why + '.';
+
+  // Gated /api/translate mock: `hold` keeps a round in flight so the busy state
+  // is observable instead of racing a microtask settlement.
+  const t4Mock = (mode, cycle) => `(function (mode, cycle) {
+    window.__t4 = { mode: mode, cycle: cycle, bodies: [], health: 0, hold: false, waiters: [] };
+    window.__t4Release = function () {
+      var w = window.__t4.waiters.splice(0);
+      for (var i = 0; i < w.length; i++) w[i]();
+      return w.length;
+    };
+    window.fetch = function (url, opts) {
+      var u = String(url || '');
+      if (u.indexOf('/health') >= 0) {
+        window.__t4.health++;
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: function () { return Promise.resolve({ ok: true, version: '0.9.0' }); }
+        });
+      }
+      if (u.indexOf('/api/translate') >= 0) {
+        var body = {};
+        try { body = JSON.parse((opts && opts.body) || '{}'); } catch (e) {}
+        window.__t4.bodies.push(body);
+        var m = window.__t4.mode;
+        var reply = function (payload, status) {
+          return new Promise(function (resolve) {
+            var fire = function () {
+              resolve({
+                ok: status < 400, status: status,
+                json: function () { return Promise.resolve(payload); }
+              });
+            };
+            if (window.__t4.hold) window.__t4.waiters.push(fire);
+            else fire();
+          });
+        };
+        var stop = function (withCycle) {
+          var p = { ok: false, status: 'exhausted', roundsLeft: 0, waitMs: 0, errorClass: 'budget' };
+          if (withCycle) p.cycleId = window.__t4.cycle;
+          return reply(p, 503);
+        };
+        if (m === 'exhausted' || m === 'exhaustedNocycle') return stop(m === 'exhausted');
+        if (m === 'retryok') {
+          if (body.op === 'retry') {
+            return reply({ ok: true, skipped: false, translated: 'ZH:' + String(body.text || '').slice(0, 40) }, 200);
+          }
+          return stop(true);
+        }
+        if (m === 'retryagain') return body.op === 'retry' ? stop(true) : stop(true);
+        if (m === 'retrywait') {
+          if (body.op === 'retry') return reply({ ok: false, status: 'waiting', cycleId: 'cy-t4-w', waitMs: 40000 }, 429);
+          return stop(true);
+        }
+        if (m === 'retrynet') {
+          if (body.op === 'retry') return Promise.reject(new TypeError('no route to upstream'));
+          return stop(true);
+        }
+        return reply({ ok: true, skipped: false, translated: 'ZH:' + String(body.text || '').slice(0, 40) }, 200);
+      }
+      return Promise.reject(new Error('unexpected fetch: ' + u));
+    };
+    return 't4-mock';
+  })(${JSON.stringify(mode)}, ${JSON.stringify(cycle)})`;
+
+  // A fresh segment every time: the row is torn down and rebuilt around one
+  // scan, so thSegmentStart clears the mirrored service state before the test
+  // drives it again (a leftover `waiting` would swallow the next submit).
+  const t4Segment = (text) => `(function (t) {
+    var old = document.getElementById('fixture-thought-row');
+    if (old) old.remove();
+    window.__zprism.thought.scan();
+    var host = document.createElement('div');
+    host.id = 'fixture-thought-row';
+    host.style.cssText = 'position:fixed;left:12px;top:12px;width:320px;height:24px;';
+    host.innerHTML = '<span data-reasoning-streaming-text></span>';
+    document.body.appendChild(host);
+    host.querySelector('[data-reasoning-streaming-text]').textContent = t;
+    window.__zprism.thought.set({ mode: 'bilingual', engine: 'mt', trigger: 'stream' });
+    window.__zprism.thought.scan();
+    return 'segment';
+  })(${JSON.stringify(text)})`;
+
+  const T4_SNAP = `(function () {
+    var sub = document.getElementById('zprism-thought-sub');
+    if (!sub) return { present: false };
+    var zh = sub.querySelector('.zp-th-zh');
+    var b = sub.querySelector('.zp-th-retry');
+    var card = document.getElementById('zprism-settings-card');
+    var up = card ? card.querySelector('[data-diag="upstream"]') : null;
+    var pill = card ? card.querySelector('[data-diag="retry"]') : null;
+    var loc = card ? card.querySelector('[data-diag="status"]') : null;
+    var r = b ? b.getBoundingClientRect() : null;
+    return {
+      present: true,
+      text: zh ? zh.textContent : '',
+      btn: b ? {
+        tag: b.tagName, type: b.getAttribute('type'), label: b.textContent,
+        title: b.title, busy: b.getAttribute('aria-disabled')
+      } : null,
+      note: b && b.nextElementSibling ? b.nextElementSibling.textContent : '',
+      btnRect: r ? { w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) } : null,
+      btnColor: b ? getComputedStyle(b).color : null,
+      zhColor: zh ? getComputedStyle(zh).color : null,
+      subOverflow: sub.scrollWidth - sub.clientWidth,
+      up: up ? { text: up.textContent, state: up.getAttribute('data-state') } : null,
+      pill: pill ? { text: pill.textContent, disabled: !!pill.disabled, title: pill.title } : null,
+      local: loc ? { text: loc.textContent, state: loc.getAttribute('data-state') } : null,
+      calls: window.__t4 ? window.__t4.bodies.length : -1,
+      svc: window.__zprism.thought.task().service.state,
+      canRetry: window.__zprism.thought.task().canRetry
+    };
+  })()`;
+
+  const t4Stopped = async (text) => {
+    await ev(`window.__t4.hold = false; window.__t4.mode = 'exhausted'; window.__t4.bodies = []`);
+    await ev(t4Segment(text));
+    return waitFor(async () => (await ev('window.__zprism.thought.task().canRetry')).value === true, 3000, 30);
+  };
+
+  // Mirrored-service tape: an assertion that finds an unexpected state can say
+  // which transitions the page went through instead of just the endpoint.
+  await ev(`(function(){
+    window.__t4trace = [];
+    var last = '';
+    if (window.__t4tick) clearInterval(window.__t4tick);
+    window.__t4tick = setInterval(function () {
+      var s = window.__zprism.thought.task().service;
+      var k = s.state + '/' + (s.cycleId || '-') + '/' + (s.errorClass || '-');
+      if (k !== last) { window.__t4trace.push(k); last = k; }
+    }, 20);
+    return 'trace-on';
+  })()`);
+  const t4Trace = async () => (await ev('window.__t4trace')).value;
+
+  // 5a. the stopped channel renders the entry itself — not a sentence pointing
+  //     at another screen, and not a "still working" ellipsis.
+  {
+    await ev(`window.__zprism.setLang('en')`);
+    await ev(t4Mock('exhausted', T4_CYCLE));
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    await ev(`window.__zprism.settings.tab('thought')`);
+    await ev(`document.querySelector('#zprism-settings-card [data-diag="toggle"]').click()`);
+    const stopped = await t4Stopped(T4_TEXT);
+    const s = (await ev(T4_SNAP)).value;
+    ok(stopped && s.svc === 'exhausted' && s.canRetry === true,
+      'a 503 exhausted answer parks the channel with this window’s cycle and queued text', { svc: s.svc, canRetry: s.canRetry });
+    ok(!!s.btn && s.btn.tag === 'BUTTON' && s.btn.type === 'button',
+      'the hint is a real focusable button in the live subtitle DOM (not a label pointing at settings)', s.btn);
+    ok(s.btn && s.btn.label === EN_STOP && s.btn.title === EN_STOP_TIP,
+      'the entry says what it will do, in the active language, with the no-test-text promise as its title', s.btn);
+    ok(s.text.indexOf('…') < 0 && s.text.indexOf(EN_STOP) >= 0,
+      'a stopped channel never reads as still working: no ellipsis competes with the entry', s.text);
+    ok(s.text.split(EN_STOP).length - 1 === 1,
+      'the stopped sentence appears exactly once (hint / progress / outcome never stack)', { text: s.text });
+
+    // 5b. local reachability and upstream recovery stay two separate answers.
+    ok(s.local && s.local.state === 'ok' && s.local.text.indexOf('gateway reachable') >= 0,
+      'the local row reports the gateway as reachable', s.local);
+    ok(s.up && s.up.state === 'stopped' && s.up.text.indexOf(EN_STOP) >= 0,
+      'while the local row is green the upstream row still says the channel stopped', { local: s.local, up: s.up });
+    ok(s.pill && s.pill.text === EN_RETRY && s.pill.disabled === false && s.pill.title === EN_STOP_TIP,
+      'the diagnostics pill is the second entry to the same action', s.pill);
+  }
+
+  // 5c. one round per two clicks, and only queued text on the wire.
+  {
+    await ev(`window.__t4.mode = 'retryok'; window.__t4.hold = true; window.__t4.bodies = []`);
+    await ev(`(function () {
+      var q = function () { return document.querySelector('#zprism-thought-sub .zp-th-retry'); };
+      q().click(); q().click();
+      return 'dbl';
+    })()`);
+    const busy = (await ev(T4_SNAP)).value;
+    const bodies = (await ev('window.__t4.bodies')).value;
+    ok(busy.calls === 1, 'two synchronous clicks post exactly one op:retry (shared in-flight round)', { calls: busy.calls, bodies });
+    ok(!!busy.btn && busy.btn.label === EN_RETRYING && busy.btn.busy === 'true',
+      'the entry itself reports the round in flight', busy.btn);
+    ok(!!busy.pill && busy.pill.disabled === true && busy.pill.text === EN_RETRYING,
+      'and the card pill mirrors that state instead of offering a second round', busy.pill);
+    const b0 = bodies[0] || {};
+    ok(b0.op === 'retry' && b0.expectedCycleId === T4_CYCLE && typeof b0.actionId === 'string' && !!b0.actionId,
+      'the retry answers the cycle this window was shown and carries a fresh actionId', b0);
+    ok(b0.text === T4_TEXT, 'the retry sends the queued reasoning text itself', { sent: b0.text });
+    ok(!!b0.ownerId && !!b0.sessionId && !!b0.taskId,
+      'the retry stays attributable to this window / session / task',
+      { ownerId: b0.ownerId, sessionId: b0.sessionId, taskId: b0.taskId });
+    await ev('window.__t4Release()');
+    const done = await waitFor(async () => (await ev('window.__zprism.thought.task().service.state')).value === 'ready', 3000, 30);
+    const after = (await ev(T4_SNAP)).value;
+    ok(done && !after.btn,
+      'an answered retry retires the entry entirely: no standing control is left in the subtitle', { svc: after.svc, btn: after.btn });
+    ok(after.text.indexOf('ZH:The reasoning stream') >= 0,
+      'the translated pair lands in the same render that dropped the entry', after.text.slice(0, 80));
+    ok(after.up && after.up.state === 'idle',
+      'the upstream row returns to its no-issue line once the pair arrives', after.up);
+  }
+
+  // 5d. the card pill alone also drives the shared action (reverse direction).
+  {
+    const pillRound = await t4Stopped(t4Text('pill-round'));
+    await ev(`window.__t4.mode = 'retryok'; window.__t4.hold = true; window.__t4.bodies = []`);
+    await ev(`document.querySelector('#zprism-settings-card [data-diag="retry"]').click()`);
+    await ev(`(function(){ var b = document.querySelector('#zprism-thought-sub .zp-th-retry'); if (b) b.click(); return 'also'; })()`);
+    const shared = (await ev(T4_SNAP)).value;
+    const bodies = (await ev('window.__t4.bodies')).value;
+    ok(pillRound && shared.calls === 1,
+      'a pill click plus a hint click is still one round — the entries are not two request paths', { calls: shared.calls, bodies });
+    ok((bodies[0] || {}).op === 'retry', 'the pill path posts a retry, not a fresh submit', bodies[0]);
+    await ev('window.__t4Release()');
+    await waitFor(async () => (await ev('window.__zprism.thought.task().service.state')).value === 'ready', 3000, 30);
+  }
+
+  // 5e. the three outcomes of a retry read differently from the hint that
+  //     invited them, and each one is a single sentence.
+  {
+    const outcomes = [];
+    for (const mode of ['retryok', 'retryagain', 'retrywait', 'retrynet']) {
+      const txt = t4Text('outcome-' + mode);
+      await t4Stopped(txt);
+      await ev(`window.__t4.mode = ${JSON.stringify(mode)}; window.__t4.hold = false; window.__t4.bodies = []`);
+      await ev(`(function(){ var b = document.querySelector('#zprism-thought-sub .zp-th-retry'); b.click(); return 'x'; })()`);
+      const settled = await waitFor(async () => (await ev('window.__t4.bodies')).value.length >= 1, 3000, 30);
+      await sleep(120);
+      const o = (await ev(T4_SNAP)).value;
+      // The click can land before this group's own round finishes settling, so
+      // the group's retry request is measured after the wait, not before it.
+      const sentBody = (await ev('window.__t4.bodies')).value[0] || {};
+      outcomes.push({
+        mode,
+        sent: sentBody.op || 'none',
+        sentText: sentBody.text || null,
+        wantText: txt,
+        svc: o.svc, note: o.note, btn: !!o.btn, up: o.up ? o.up.text : '',
+        stops: o.text.split(EN_STOP).length - 1
+      });
+      await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+    }
+    const byMode = {};
+    for (const o of outcomes) byMode[o.mode] = o;
+    ok(outcomes.length === 4 && outcomes.every((o) => o.sent === 'retry'),
+      'every outcome started from one real retry round carrying the queued text', outcomes.map((o) => [o.mode, o.sent]));
+    ok(outcomes.every((o) => o.sentText === o.wantText),
+      'each outcome round re-asked with the queued reasoning sentence itself, never a placeholder',
+      outcomes.map((o) => [o.mode, o.sentText]));
+    ok(byMode.retryok.note === '' && byMode.retryagain.note === EN_AGAIN &&
+      byMode.retrywait.note === '' && byMode.retrynet.note === EN_FAIL,
+      'success is silent, a wait retires the entry, and each failure names its own reason',
+      outcomes.map((o) => [o.mode, o.note]));
+    ok(new Set([byMode.retryagain.up, byMode.retrywait.up, byMode.retrynet.up]).size === 3,
+      'the three refusal lines are pairwise distinct — no copy-paste status line', {
+        again: byMode.retryagain.up, wait: byMode.retrywait.up, net: byMode.retrynet.up,
+      });
+    ok(byMode.retryagain.btn === true && byMode.retrynet.btn === true && byMode.retryok.btn === false,
+      'a retry that did not clear the stop keeps its entry available', {
+        again: byMode.retryagain.btn, net: byMode.retrynet.btn, ok: byMode.retryok.btn,
+      });
+    ok(byMode.retrywait.btn === false && byMode.retrywait.up.indexOf(EN_WAIT) >= 0 &&
+      byMode.retrywait.up.indexOf(EN_RETRY_WAIT) >= 0,
+      'a retry that opened a wait window hands the sentence back to the channel, not to the button', byMode.retrywait);
+    ok(outcomes.every((o) => o.stops <= 1),
+      'no outcome ever leaves two stopped sentences on screen at once', outcomes.map((o) => [o.mode, o.stops]));
+  }
+
+  // 5f. refusals put nothing on the wire.
+  {
+    // exhausted, but the answer carried no cycle → there is nothing to answer
+    await ev(`window.__t4.hold = false; window.__t4.mode = 'exhaustedNocycle'; window.__t4.bodies = []`);
+    await ev(t4Segment(T4_TEXT + ' A stop without a cycle identifier cannot be retried at all.'));
+    const noCycle = await waitFor(async () => {
+      const v = (await ev(T4_SNAP)).value;
+      return v.svc === 'exhausted' && v.canRetry === false;
+    }, 3000, 30);
+    const beforeNocycle = (await ev('window.__t4.bodies')).value.length;
+    await ev(`(function(){ document.querySelector('#zprism-thought-sub .zp-th-retry').click(); return 'x'; })()`);
+    await sleep(120);
+    const refused = (await ev(T4_SNAP)).value;
+    ok(noCycle && refused.calls === beforeNocycle,
+      'a stopped channel with no cycle never sees an outbound retry', { before: beforeNocycle, after: refused.calls });
+    ok(refused.note === EN_STALE,
+      'the entry explains the refusal instead of pretending the round happened', { note: refused.note });
+    ok(refused.up && refused.up.text.indexOf(EN_STALE) >= 0,
+      'the card quotes the same refusal sentence', refused.up);
+
+    // stopped with the queue gone (a trigger switch drops unposted chunks): the
+    // pill still answers honestly, and fabricates no text to send
+    await ev(`window.__t4.mode = 'exhausted'; window.__t4.bodies = []`);
+    await ev(t4Segment(t4Text('empty-queue')));
+    await waitFor(async () => (await ev('window.__zprism.thought.task().canRetry')).value === true, 3000, 30);
+    await ev(`window.__zprism.thought.set({ trigger: 'expand' })`);
+    const emptyTask = (await ev('window.__zprism.thought.task()')).value;
+    const emptyBefore = (await ev('window.__t4.bodies')).value.length;
+    await ev(`window.__t4trace.length = 0`);
+    await ev(`document.querySelector('#zprism-settings-card [data-diag="retry"]').click()`);
+    await sleep(120);
+    const emptyRefused = (await ev(T4_SNAP)).value;
+    ok(emptyTask.service.state === 'exhausted' && emptyTask.queued === 0 && emptyTask.canRetry === false,
+      'exhausted with an empty queue is not offered as retryable work', {
+        queued: emptyTask.queued, svc: emptyTask.service.state,
+      });
+    ok(emptyRefused.calls === emptyBefore, 'and clicking it stays silent on the wire', {
+      before: emptyBefore, after: emptyRefused.calls,
+    });
+    ok(emptyRefused.up && emptyRefused.up.text.indexOf(EN_NONE) >= 0,
+      'the reason shown is “nothing left to translate”, never a generic error', {
+        up: emptyRefused.up, trace: await t4Trace(),
+      });
+
+    // healthy channel: no entry, and a disabled pill cannot post
+    await ev(`window.__zprism.thought.set({ trigger: 'stream' })`);
+    await ev(`window.__t4.mode = 'ok'`);
+    await ev(t4Segment(T4_TEXT + ' A healthy round that leaves nothing to recover from here on.'));
+    const healthy = await waitFor(async () => {
+      const v = (await ev(T4_SNAP)).value;
+      return v.svc === 'ready' && !v.btn;
+    }, 3000, 30);
+    const hSnap = (await ev(T4_SNAP)).value;
+    const hBefore = (await ev('window.__t4.bodies')).value.length;
+    await ev(`window.__t4Refused = null`);
+    await ev(`document.querySelector('#zprism-settings-card [data-diag="retry"]').click()`);
+    await ev(`window.__zprism.thought.retryTask().then(function (r) { window.__t4Refused = r; })`);
+    await sleep(150);
+    const hAfter = (await ev('window.__t4.bodies')).value.length;
+    const hResult = (await ev('window.__t4Refused || null')).value;
+    // measured after the refused action: a refusal must not leave a sentence
+    // standing over a transcript that is translating just fine
+    const hPost = (await ev(T4_SNAP)).value;
+    ok(healthy && !hSnap.btn, 'a translating channel shows no recovery entry (no standing control)', { svc: hSnap.svc, btn: hSnap.btn });
+    ok(hSnap.pill && hSnap.pill.disabled === true, 'the pill returns to disabled with its own label', hSnap.pill);
+    ok(hPost.up && hPost.up.state === 'idle' && hPost.up.text.indexOf('no issue') >= 0,
+      'the upstream row reads a plain no-issue line, never a “recovered” claim', hPost.up);
+    ok(hAfter === hBefore && hResult && hResult.errorClass === 'stale',
+      'a healthy channel refuses the action outright: no request leaves the page', { hBefore, hAfter, hResult });
+    ok(hPost.up && hPost.up.text.indexOf(EN_STALE) < 0 && hPost.note === '' && !hPost.btn,
+      'and a refusal with nothing to recover never writes a sentence over a healthy transcript', {
+        up: hPost.up, note: hPost.note, btn: hPost.btn,
+      });
+    const leakT4 = (await ev(CHECK_ZERO_TOKEN_LEAK)).value;
+    ok(leakT4.ok === true, 'the recovery rows stay token-free across every retry state', leakT4);
+    const badRetry = (await ev(`window.__t4.bodies.filter(function (b) { return b.op === 'retry' && (!b.text || /ping|probe|test|health/i.test(b.text)); }).length`)).value;
+    ok(badRetry === 0, 'no retry ever carried an empty or synthetic probe string', { badRetry });
+  }
+
+  // 5g. keyboard reachability: focus lands on the entry, Enter activates it.
+  {
+    const kbText = T4_TEXT + ' A stopped round that a keyboard user has to be able to reopen.';
+    const kbReady = await t4Stopped(kbText);
+    const focus = (await ev(`(function(){
+      var b = document.querySelector('#zprism-thought-sub .zp-th-retry');
+      if (!b) return { found: false };
+      window.__kbNode = b;
+      window.__kblog = [];
+      b.addEventListener('click', function () { window.__kblog.push('click'); });
+      b.focus();
+      return { found: true, active: document.activeElement === b, tag: document.activeElement.tagName };
+    })()`)).value;
+    ok(kbReady && focus.found && focus.active === true && focus.tag === 'BUTTON',
+      'the entry takes DOM focus (a real button, so no tabindex patch is needed)', focus);
+    await ev(`window.__t4.bodies = []`);
+    // Focus has to survive the caption's own repaints: a ticker that rebuilds the
+    // row every tick drops the node out from under a keyboard user.
+    await sleep(800);
+    const held = (await ev(`(function(){
+      var b = document.querySelector('#zprism-thought-sub .zp-th-retry');
+      return { sameNode: b === window.__kbNode, stillFocused: b ? document.activeElement === b : false };
+    })()`)).value;
+    ok(held.sameNode === true && held.stillFocused === true,
+      'an unchanged repaint keeps the very node the user is focused on (≥2 ticks)', held);
+    await c.send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r',
+    });
+    await c.send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    const enterFired = await waitFor(async () => (await ev('window.__t4.bodies')).value.length >= 1, 2000, 30);
+    const kb = (await ev('window.__t4.bodies')).value;
+    const kbAct = (await ev(`(function(){
+      var b = document.querySelector('#zprism-thought-sub .zp-th-retry');
+      return { log: window.__kblog, active: b ? document.activeElement === b : false };
+    })()`)).value;
+    ok(enterFired && kb.length === 1 && kb[0].op === 'retry' && kb[0].text === kbText,
+      'Enter on the focused entry fires the same retry with the same queued text',
+      { fired: enterFired, kb, events: kbAct.log, stillFocused: kbAct.active });
+  }
+
+  // 5h. the expanded transcript carries the same entry (innerHTML path).
+  {
+    await ev(`(function(){
+      var old = document.getElementById('fixture-reasoning-content');
+      if (old) old.remove();
+      var c = document.createElement('div');
+      c.id = 'fixture-reasoning-content';
+      c.setAttribute('data-testid', 'chat-reasoning-content');
+      c.style.cssText = 'position:fixed;left:12px;top:60px;width:320px;height:120px;';
+      document.body.appendChild(c);
+      return 'content-on';
+    })()`);
+    // One pair is translated first, then the channel stops mid-segment, so the
+    // expanded list has to hold its content AND the entry at the same time.
+    const hText = t4Text('expanded-form');
+    const hTail = 'A second sentence arrives after the channel stopped.';
+    await ev(`window.__t4.mode = 'ok'; window.__t4.bodies = []`);
+    await ev(t4Segment(hText));
+    const gotPair = await waitFor(async () => (await ev('window.__zprism.thought.task().pairs')).value >= 1, 3000, 30);
+    await ev(`window.__t4.mode = 'exhausted'`);
+    await ev(`(function(){
+      var r = document.querySelector('#fixture-thought-row [data-reasoning-streaming-text]');
+      r.textContent = ${JSON.stringify(hText + ' ' + hTail)};
+      window.__zprism.thought.scan();
+      return 'grew';
+    })()`);
+    const stoppedMid = await waitFor(async () => (await ev('window.__zprism.thought.task().canRetry')).value === true, 4000, 30);
+    await ev(`window.__zprism.thought.set({ trigger: 'expand' })`);
+    await ev(`window.__zprism.thought.flushExpand()`);
+    const expanded = await waitFor(async () => (await ev(`!!document.querySelector('#zprism-thought-sub.zp-th-expanded .zp-th-retry')`)).value === true, 3000, 50);
+    const eSnap = (await ev(`(function(){
+      var sub = document.getElementById('zprism-thought-sub');
+      var b = sub.querySelector('.zp-th-retry');
+      return {
+        present: !!b, label: b ? b.textContent : '', tag: b ? b.tagName : '',
+        title: b ? b.title : '', pend: sub.querySelectorAll('.zp-th-pending').length,
+        ellipsis: /…/.test(sub.querySelector('.zp-th-zh').textContent),
+        overflow: sub.scrollWidth - sub.clientWidth,
+        pairs: sub.querySelectorAll('.zp-th-pair').length
+      };
+    })()`)).value;
+    ok(gotPair && stoppedMid,
+      'the segment reaches the stopped state with one translated pair already in hand', { gotPair, stoppedMid });
+    ok(expanded && eSnap.present && eSnap.tag === 'BUTTON' && eSnap.label === EN_STOP,
+      'the full-text list renders the identical entry, not a second wording', eSnap);
+    ok(eSnap.pairs >= 1 && eSnap.pend === 1 && eSnap.ellipsis === false,
+      'the transcript shows its pairs plus exactly one channel row (pending / hint deduped)', eSnap);
+    ok(eSnap.title === EN_STOP_TIP, 'the entry keeps its no-test-text title in the expanded form', eSnap);
+  }
+
+  // 5i. bilingual, theme and a 360px window.
+  {
+    await ev(`window.__zprism.setLang('zh')`);
+    await ev('window.__zprism.settings.refresh()');
+    await sleep(80);
+    const zh = (await ev(`(function(){
+      var sub = document.getElementById('zprism-thought-sub');
+      var b = sub.querySelector('.zp-th-retry');
+      var card = document.getElementById('zprism-settings-card');
+      return {
+        label: b ? b.textContent : '', title: b ? b.title : '',
+        pill: card.querySelector('[data-diag="retry"]').textContent,
+        pillTitle: card.querySelector('[data-diag="retry"]').title,
+        up: card.querySelector('[data-diag="upstream"]').textContent,
+        local: card.querySelector('[data-diag="status"]').textContent,
+        svcState: window.__zprism.thought.task().service.state
+      };
+    })()`)).value;
+    ok(zh.svcState === 'exhausted' && zh.label === ZH_STOP && zh.up.indexOf(ZH_STOP) >= 0,
+      'ZH reuses one sentence for both entries (no Chinese under EN, no English left under ZH)', zh);
+    ok(zh.pill === ZH_RETRY && zh.pillTitle.indexOf('不会发送测试文本') >= 0,
+      'the pill label and its safety promise localize too', { pill: zh.pill, title: zh.pillTitle });
+    ok(zh.label.indexOf('retry') < 0 && zh.up.indexOf('retry') < 0 && zh.local.indexOf('retry') < 0,
+      'the switched pack leaves no English residue in the recovery rows', zh);
+    await ev(`window.__zprism.setLang('en')`);
+    await ev('window.__zprism.settings.refresh()');
+    await sleep(80);
+
+    const painted = async (dark) => (await ev(`(function(){
+      var root = document.documentElement;
+      if (${dark}) root.classList.add('dark'); else root.classList.remove('dark');
+      var b = document.querySelector('#zprism-thought-sub .zp-th-retry');
+      var pill = document.querySelector('#zprism-settings-card [data-diag="retry"]');
+      var zhEl = document.querySelector('#zprism-thought-sub .zp-th-zh');
+      var cs = b ? getComputedStyle(b) : null;
+      return {
+        color: cs ? cs.color : '', deco: cs ? cs.textDecorationLine : '',
+        pe: cs ? cs.pointerEvents : '', disp: cs ? cs.display : '',
+        zh: zhEl ? getComputedStyle(zhEl).color : '',
+        pillColor: pill ? getComputedStyle(pill).color : '',
+        w: b ? Math.round(b.getBoundingClientRect().width) : 0
+      };
+    })()`)).value;
+    const darkPaint = await painted(true);
+    const lightPaint = await painted(false);
+    ok(darkPaint.pe === 'auto',
+      'the entry takes pointer events back inside the click-through overlay', darkPaint);
+    ok(darkPaint.color === lightPaint.color && lightPaint.color === 'rgb(45, 212, 191)',
+      'the brand token resolves identically under both roots (no dark-only rule, no new literal)', { darkPaint, lightPaint });
+    ok(darkPaint.color !== darkPaint.zh && lightPaint.color !== lightPaint.zh,
+      'the entry stays distinct from caption text in both themes', {
+        dark: darkPaint.color + '/' + darkPaint.zh, light: lightPaint.color + '/' + lightPaint.zh,
+      });
+    ok(/underline/.test(lightPaint.deco), 'the entry is marked actionable by underline, not by colour alone', lightPaint);
+    ok(lightPaint.w > 0, 'the entry keeps a real hit box under the light root too', lightPaint);
+    await ev(`document.documentElement.classList.add('dark')`);
+
+    await c.send('Emulation.setDeviceMetricsOverride', {
+      width: 360, height: 720, deviceScaleFactor: 1, mobile: true,
+    });
+    await sleep(100);
+    const narrow = (await ev(`(function(){
+      var sub = document.getElementById('zprism-thought-sub');
+      var b = sub.querySelector('.zp-th-retry');
+      var r = b ? b.getBoundingClientRect() : null;
+      var card = document.getElementById('zprism-settings-card');
+      var pill = card.querySelector('[data-diag="retry"]');
+      var pr = pill ? pill.getBoundingClientRect() : null;
+      return {
+        subOverflow: sub.scrollWidth - sub.clientWidth,
+        innerW: window.innerWidth,
+        btn: r ? { w: Math.round(r.width), right: Math.round(r.right) } : null,
+        pillRight: pr ? Math.round(pr.right) : 0,
+        cardOverflow: card.scrollWidth - card.clientWidth,
+        text: sub.querySelector('.zp-th-zh').textContent
+      };
+    })()`)).value;
+    ok(narrow.btn && narrow.btn.w > 0 && narrow.btn.right <= narrow.innerW + 1,
+      'at 360px the entry stays clickable inside the viewport', narrow);
+    ok(narrow.subOverflow <= 1, 'the subtitle overlay does not scroll sideways to reach it', { subOverflow: narrow.subOverflow });
+    ok(narrow.pillRight <= narrow.innerW + 1 && narrow.cardOverflow <= 1,
+      'and the card row wraps instead of pushing the pill off-screen', { pillRight: narrow.pillRight, cardOverflow: narrow.cardOverflow });
+    await c.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(60);
+    await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+  }
+
   c.close();
 } finally {
   try { chrome.kill('SIGKILL'); } catch {}

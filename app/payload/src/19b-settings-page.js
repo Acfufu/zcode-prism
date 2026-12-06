@@ -151,6 +151,8 @@
       'border-radius:999px;cursor:pointer;color:var(--color-foreground,#e5e5e5);background:var(--color-input,#1f1f23);' +
       'border:1px solid var(--color-border,#27272a)}' +
       '#zprism-settings-card .zp-sc-pillbtn:hover{border-color:var(--color-input-border-hover,#52525b)}' +
+      '#zprism-settings-card .zp-sc-diag-k{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);' +
+      'margin-right:6px;white-space:nowrap}' +
       '#zprism-settings-card .zp-sc-cfgstatus{min-height:1em;font-size:12px;color:var(--color-brand,#2dd4bf)}' +
       '#zprism-settings-card .zp-sc-cfgstatus.zp-sc-cfg-bad{color:var(--color-destructive,#ef4444)}' +
       '#zprism-settings-card .zp-sc-io{box-sizing:border-box;width:100%;resize:vertical;font:11px/1.6 ui-monospace,Menlo,monospace;' +
@@ -337,8 +339,17 @@
       '<span class="zp-sc-diag-chev" aria-hidden="true"></span></button>' +
       '<div class="zp-sc-diag-body" data-diag="body"' + (spDiagOpen ? '' : ' hidden') + '>' +
       '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-k">' + wbEsc(uiT('thDiagLocal')) + '</span>' +
       '<span class="zp-sc-diag-status" data-diag="status" data-state="idle" role="status">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
       '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="reprobe">' + wbEsc(uiT('thDiagReprobe')) + '</button>' +
+      '</div>' +
+      /* a second row, because /health answers a different question than the
+       * channel does: a reachable local gateway never proves the free upstream
+       * recovered, and the recovery action belongs to this row (T4) */
+      '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-k">' + wbEsc(uiT('thDiagUpstream')) + '</span>' +
+      '<span class="zp-sc-diag-status" data-diag="upstream" data-state="idle" role="status">' + wbEsc(uiT('thDiagUpIdle')) + '</span>' +
+      '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="retry" disabled>' + wbEsc(uiT('thDiagRetry')) + '</button>' +
       '</div>' +
       '<div class="zp-sc-diag-grid" data-diag="stats">' + cells + '</div>' +
       '<div class="zp-sc-diag-errbox">' +
@@ -568,6 +579,45 @@
     var btn = root.querySelector('[data-diag="reprobe"]');
     if (btn) btn.disabled = !!ps.pending;
 
+    /* Upstream row. The words are not re-derived here: the card quotes the very
+     * view object the subtitle hint renders, so the two entries can never
+     * describe one channel state differently. A green local probe says nothing
+     * about the free upstream, which is why this line exists at all. */
+    var up = root.querySelector('[data-diag="upstream"]');
+    var retry = root.querySelector('[data-diag="retry"]');
+    var tv = null;
+    var svcState = 'ready';
+    if ((up || retry) && typeof __zpApi !== 'undefined' && __zpApi.thought &&
+      typeof __zpApi.thought.task === 'function') {
+      var tsk = __zpApi.thought.task();
+      tv = tsk && tsk.retry ? tsk.retry : null;
+      svcState = (tsk && tsk.service && tsk.service.state) || 'ready';
+    }
+    if (tv) {
+      var upState = tv.busy ? 'retrying' :
+        (tv.stopped ? 'stopped' :
+          (svcState === 'waiting' || svcState === 'blocked' ? 'waiting' :
+            (svcState === 'unreachable' ? 'lost' : 'idle')));
+      var upHint = thChannelHint(upState === 'retrying' ? 'exhausted' : svcState);
+      var upTxt = upHint || uiT('thDiagUpIdle');
+      /* the outcome sentence rides on the state sentence, and a retry in flight
+       * replaces both: one channel line at a time, never three stacked */
+      if (tv.busy) upTxt = uiT('thHintRetrying');
+      else if (tv.note) upTxt += ' · ' + tv.note;
+      if (up) {
+        if (up.textContent !== upTxt) up.textContent = upTxt;
+        if (up.getAttribute('data-state') !== upState) up.setAttribute('data-state', upState);
+        up.classList.toggle('zp-sc-diag-err', upState === 'stopped' || upState === 'lost');
+      }
+      if (retry) {
+        var canAct = tv.stopped && !tv.busy;
+        if (retry.disabled === canAct) retry.disabled = !canAct;
+        var rTxt = tv.busy ? uiT('thHintRetrying') : uiT('thDiagRetry');
+        if (retry.textContent !== rTxt) retry.textContent = rTxt;
+        retry.title = uiT('thDiagRetryTip');
+      }
+    }
+
     var st = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.stats === 'function')
       ? __zpApi.thought.stats()
       : null;
@@ -624,6 +674,18 @@
       if (c && c.isConnected) spSyncThoughtDiag(c);
     });
     if (card && card.isConnected) spSyncThoughtDiag(card);
+  }
+
+  /* The card half of the recovery entry (T4). It posts nothing itself: it calls
+   * the same action the subtitle hint calls, and repaints from the same answer,
+   * so a click here and a click there are one round, not two. */
+  function spRunThoughtRetry() {
+    if (typeof __zpApi === 'undefined' || !__zpApi.thought || typeof __zpApi.thought.retryTask !== 'function') return;
+    __zpApi.thought.retryTask().then(function () {
+      if (zpStale()) return;
+      var c = document.getElementById('zprism-settings-card');
+      if (c && c.isConnected) spSyncThoughtDiag(c);
+    });
   }
 
   function spToggleThoughtDiag() {
@@ -733,11 +795,14 @@
     }
     var cfg = t.closest('[data-cfg]');
     if (cfg) { spCfgAction(cfg.getAttribute('data-cfg')); return; }
-    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"]');
+    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"], [data-diag="retry"]');
     if (diag) {
       var da = diag.getAttribute('data-diag');
       if (da === 'toggle') spToggleThoughtDiag();
       else if (da === 'reprobe' && !diag.disabled) { spDiagProbed = true; spRunThoughtProbe(); }
+      /* the pill is not a second request path: it calls the same action the
+       * subtitle hint calls, so the in-flight round stays shared */
+      else if (da === 'retry' && !diag.disabled) spRunThoughtRetry();
       return;
     }
     if (typeof pdOnClick === 'function' && pdOnClick(t)) return; // perf checkup (19f)

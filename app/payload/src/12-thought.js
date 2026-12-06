@@ -252,7 +252,10 @@
   }
 
   function thSvcReset() {
+    var was = thSvc.state;
     thSvc = { state: 'ready', cycleId: null, nextAllowedAt: 0, waitMs: 0, roundsLeft: null, errorClass: null, at: 0 };
+    thRetryNote = '';
+    if (was !== 'ready') thNotifyDiag();
   }
 
   /* Records the service's answer so the page and the diagnostics card speak
@@ -260,6 +263,10 @@
   function thSvcFrom(j) {
     var st = j.status || (j.ok ? 'result' : 'error');
     var abs = Number(j.nextAllowedAt) || 0;
+    /* at most one channel sentence is visible: whatever the service says next
+     * supersedes the outcome line a manual retry left behind */
+    var changed = thSvc.state !== st;
+    if (changed) thRetryNote = '';
     thSvc.state = st;
     thSvc.cycleId = j.cycleId || null;
     thSvc.roundsLeft = typeof j.roundsLeft === 'number' ? j.roundsLeft : null;
@@ -270,6 +277,10 @@
     thSvc.waitMs = Math.max(0, Math.min(TH_WAIT_MAX_MS,
       Math.max(Number(j.waitMs) || 0, abs ? abs - Date.now() : 0)));
     thSvc.at = Date.now();
+    /* The card mirrors this same object, so a stop reached through the ordinary
+     * pump has to reach the card too — otherwise the subtitle offers the entry
+     * while the diagnostics row still reports its previous verdict. */
+    if (changed) thNotifyDiag();
     return st;
   }
 
@@ -474,12 +485,33 @@
       '#zprism-thought-sub .zp-th-psrc{color:var(--color-foreground-subtle,#8a9a91);' +
       'white-space:normal;word-break:break-word}' +
       '#zprism-thought-sub .zp-th-pdst{white-space:normal;word-break:break-word}' +
+      /* the recovery entry (T4): the stopped hint IS the control, so it takes
+       * pointer events back inside an otherwise click-through overlay. Existing
+       * tokens only — no new colour literal. */
+      '#zprism-thought-sub .zp-th-retry{appearance:none;-webkit-appearance:none;border:none;padding:0;' +
+      'margin-left:5px;font:inherit;color:var(--color-brand,#2dd4bf);background:transparent;' +
+      'cursor:pointer;pointer-events:auto;text-decoration:underline dotted;text-underline-offset:2px}' +
+      '#zprism-thought-sub .zp-th-retry:hover{opacity:.78}' +
+      '#zprism-thought-sub .zp-th-retry:focus-visible{outline:2px solid var(--color-brand,#2dd4bf);' +
+      'outline-offset:2px;border-radius:3px}' +
+      '#zprism-thought-sub .zp-th-retry.zp-th-busy{cursor:default;opacity:.65}' +
+      '#zprism-thought-sub .zp-th-note{margin-left:6px;opacity:.75;font-style:italic}' +
       '#zprism-thought-sub .zp-th-pending{opacity:.55;font-style:italic}';
     document.documentElement.appendChild(st);
     var sub = document.createElement('div');
     sub.id = 'zprism-thought-sub';
     sub.setAttribute('data-zprism-owned', '1');
     sub.innerHTML = '<div class="zp-th-orig"></div><div class="zp-th-zh"></div>';
+    /* One delegated listener serves every repaint of both subtitle forms. The
+     * entry is a real <button>, so Enter/Space arrive as a click and keyboard
+     * users need no separate key handler; the host never sees the event. */
+    sub.addEventListener('click', function (e) {
+      var hit = e.target && e.target.closest ? e.target.closest('.zp-th-retry') : null;
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      thRetryTask();
+    });
     document.documentElement.appendChild(sub);
     return sub;
   }
@@ -570,12 +602,18 @@
     sub.classList.add('zp-th-expanded');
     var pend = thBusy || thQueue.length > 0;
     var sig = thMode + '|' + badge + '|' + thTask.length + '|' + (pend ? 'p' : 'i') +
-      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps;
+      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps + '|' + uiLang +
+      /* the entry changes shape without any pair changing: in-flight label and
+       * the outcome sentence are part of the signature */
+      '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
     for (var i = 0; i < thTask.length; i++) {
       sig += '|' + thTask[i].dst;
     }
-    if (zhEl._zpFullSig !== sig) {
-      zhEl._zpFullSig = sig;
+    /* one paint slot, form-prefixed: the ticker and the full-text list share the
+     * same .zp-th-zh node, so a form switch must repaint exactly once */
+    sig = 'f|' + sig;
+    if (zhEl._zpPaintSig !== sig) {
+      zhEl._zpPaintSig = sig;
       var h = '<span class="zp-th-badge">' + badge + '</span>';
       var parts = [thGapNote()];
       for (var q = 0; q < thTask.length; q++) {
@@ -585,11 +623,15 @@
           '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
       }
       var note = thStatusText();
-      if (!note && pend) note = '…';
-      if (!note && !thTask.length) {
+      var stopHtml = thRetryHtml();
+      if (!note && !stopHtml && pend) note = '…';
+      if (!note && !stopHtml && !thTask.length) {
         note = (thBuf.length || thHeadDropped) ? '(尚未译完)' : '(未取得全文)';
       }
       if (note) parts.push('<div class="zp-th-pending">' + note + '</div>');
+      /* a stopped round gets its own row where the hint text IS the action, so
+       * the transcript never reads "…" over a channel that already gave up */
+      if (stopHtml) parts.push('<div class="zp-th-pending">' + stopHtml + '</div>');
       h += parts.join('');
       zhEl.innerHTML = h;
     }
@@ -675,12 +717,12 @@
 
   /* One wording source for both forms, driven only by the service mirror.
    * "未取得全文" is a capture gap a retry cannot fix; "尚未译完" is the
-   * channel's; the stopped budget points at the recovery action the user has. */
+   * channel's. The stopped budget is NOT a sentence here: it renders as the
+   * recovery entry itself, so the hint and the action are one control. */
   function thStatusText() {
-    if (thSvc.state === 'exhausted') return '(通道已停 · 可在设置里重试)';
-    if (thSvc.state === 'waiting' || thSvc.state === 'blocked') return '(等待上游 · 稍后自动继续)';
-    if (thSvc.state === 'unreachable') return '(字幕通道不可用)';
-    return '';
+    if (thSvc.state === 'exhausted') return '';
+    var hint = thChannelHint(thSvc.state);
+    return hint ? '(' + hint + ')' : '';
   }
 
   /* What the transcript knowingly does not contain. */
@@ -698,25 +740,38 @@
     if (!sub) return;
     sub.classList.remove('zp-th-expanded'); // mutual exclusion with the full-text form
     var zh = thLines.map(function (l) { return l.dst; }).join(' ');
+    var stopped = thSvc.state === 'exhausted';
     var note = thStatusText();
     if (note) zh += (zh ? ' ' : '') + note;
-    else if (thBusy || thQueue.length) zh += ' …';
-    else if (thFails > 0 && !zh) zh = '(字幕通道不可用)';
+    /* a stopped channel never reads as "still working": no ellipsis, no
+     * transport fallback under the recovery entry */
+    else if (!stopped && (thBusy || thQueue.length)) zh += ' …';
+    else if (!stopped && thFails > 0 && !zh) zh = '(' + uiT('thHintLost') + ')';
     var orig = sub.querySelector('.zp-th-orig');
     var zhEl = sub.querySelector('.zp-th-zh');
     var badge = thEngine === 'glm' ? 'GLM' : 'MT';
+    var origText = thMode === 'bilingual' ? thCurTicker.slice(-160) : '';
+    /* Identical paint means identical nodes. Rebuilding the caption every tick
+     * threw away keyboard focus (the recovery entry could never be activated)
+     * and churned DOM for text that had not changed. The language is an input
+     * here, so a pack switch repaints instead of stranding the old wording. */
+    var tsig = thMode + '|' + badge + '|' + zh + '|' + origText + '|' + uiLang +
+      '|' + (stopped ? 's' : '') + '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
+    if (thMode === 'bilingual') orig.style.display = '';
+    else orig.style.display = 'none';
+    sub.style.display = 'block';
+    sub.classList.add('show');
+    if (zhEl._zpPaintSig === 't|' + tsig) return;
+    zhEl._zpPaintSig = 't|' + tsig;
     if (thMode === 'bilingual') {
-      orig.style.display = '';
-      orig.textContent = thCurTicker.slice(-160);
+      orig.textContent = origText;
       zhEl.innerHTML = '<span class="zp-th-badge">' + badge + '</span>';
       zhEl.appendChild(document.createTextNode(zh));
     } else {
-      orig.style.display = 'none';
       zhEl.innerHTML = '<span class="zp-th-badge">' + badge + '</span>';
       zhEl.appendChild(document.createTextNode(zh));
     }
-    sub.style.display = 'block';
-    sub.classList.add('show');
+    if (stopped) thMountRetryEntry(zhEl);
   }
 
   function thHide() {
@@ -866,6 +921,9 @@
       headDropped: thHeadDropped, gaps: thGaps,
       pairs: thTask.length || thLines.length,
       canRetry: thSvc.state === 'exhausted' && !!thSvc.cycleId && thQueue.length > 0,
+      /* the very view object the subtitle renders, so the diagnostics card can
+       * never invent a second vocabulary for one channel state (T4) */
+      retry: thRetryView(),
       lastError: thLastError
     };
   }

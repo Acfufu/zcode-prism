@@ -169,7 +169,13 @@ const SNAP = `(function(){
     pendings: sub ? sub.querySelectorAll('.zp-th-pending').length : 0,
     gaps: sub ? sub.querySelectorAll('.zp-th-gap').length : 0,
     gapText: (sub ? (sub.querySelector('.zp-th-gap') || {}).textContent : '') || '',
-    listText: sub ? (sub.querySelector('.zp-th-zh') || {}).textContent || '' : ''
+    listText: sub ? (sub.querySelector('.zp-th-zh') || {}).textContent || '' : '',
+    /* T4: the stopped hint IS a control — assert the node, not just the words */
+    retryEntry: (function () {
+      if (!sub) return null;
+      var b = sub.querySelector('.zp-th-retry');
+      return b ? { tag: b.tagName, label: b.textContent } : null;
+    })()
   };
 })()`;
 
@@ -669,7 +675,9 @@ try {
     ok(sA1.fails === sA0.fails && sA1.waited >= sA0.waited + 1 && gA.svc === 'waiting' && gA.queued === 1,
       'a service wait is obeyed as a wait: no payload failure tally, the chunk stays queued',
       { fails: sA1.fails - sA0.fails, waited: sA1.waited - sA0.waited, svc: gA.svc, queued: gA.queued });
-    ok(/等待上游/.test(snapA.listText), 'the overlay words a wait as a wait, not as a dead channel', snapA.listText.slice(-40));
+    ok(/waiting on the upstream/.test(snapA.listText) && !/stopped/.test(snapA.listText) && snapA.retryEntry === null,
+      'the overlay words a wait as a wait (in the active pack), never as a dead channel or a retry offer',
+      snapA.listText.slice(-46));
     const cA = await calls0();
     await sleep(400);
     ok((await calls0()) === cA, 'a parked wait holds no slot and never polls upstream on its own', { at: cA, mid: await calls0() });
@@ -696,7 +704,10 @@ try {
     ok(gX.svc === 'exhausted' && gX.cycleId === 'cyc-t3-2' && gX.queued === 1,
       'exhausted is mirrored from the service with its cycle id, and the chunk is kept',
       { svc: gX.svc, cycleId: gX.cycleId, queued: gX.queued });
-    ok(/通道已停/.test(snapX.listText), 'a stopped budget points at the action the user actually has', snapX.listText.slice(-40));
+    ok(/channel stopped/.test(snapX.listText) && !!snapX.retryEntry && snapX.retryEntry.tag === 'BUTTON',
+      'a stopped budget points at the action the user actually has, as a real control', {
+        text: snapX.listText.slice(-46), entry: snapX.retryEntry,
+      });
     ok(tX.canRetry === true && tX.service.roundsLeft === 0, 'the task reports exactly one legal recovery action', { canRetry: tX.canRetry, roundsLeft: tX.service.roundsLeft });
     /* Fresh reasoning text is the real pressure on a closed budget: a chunk
      * must pile up in the queue instead of spending another round upstream. */

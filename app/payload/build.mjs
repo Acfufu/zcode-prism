@@ -40,6 +40,7 @@ export const MODULES = [
   '03-themes.js', // THEMES palettes, per-scope theme engine, sandbox snapshot
   '04-i18n-format.js', // UI_I18N strings, formatters, reset pill html
   '04b-quota-cred.js', // expiry/reset formatters + quota credibility marks (1200-line ratchet split)
+  '04c-recovery-i18n.js', // subtitle recovery wording merged into UI_I18N (1200-line ratchet split)
   '05-reset-tip.js', // reset-card hover popover (expiry + live countdown)
   '06-hud.js', // HUD chrome, buildHud, renderBody (float settings panel retired)
   '07-effort.js', // effort row bridging the host thought-slider
@@ -61,6 +62,7 @@ export const MODULES = [
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu
   '12-thought.js', // thought subtitles (live translated captions)
+  '12b-thought-retry.js', // one shared manual recovery action for both entries (1200-line ratchet split)
   '13-peak.js', // peak/off-peak multiplier badges
   '14-custom-css.js', // user custom.css bridge (daemon-pushed revisions)
   '15-drafts.js', // composer draft guard across gentle restarts

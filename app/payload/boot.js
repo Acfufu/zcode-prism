@@ -1913,6 +1913,53 @@ var zpBootMain = function () {
       pool.validity !== 'invalid' && pool.validity !== 'unproven';
   };
 
+  /* ---- thought recovery wording (T4) ------------------------------------
+   * merged into UI_I18N instead of living inside 04-i18n-format.js, which sits
+   * at the 1200-line module ratchet. uiT reads UI_I18N at call time, so a later
+   * fragment may extend either pack; nothing renders before boot() runs. */
+  var ZP_RECOVERY_I18N = {
+    en: {
+      thDiagLocal: 'local gateway',
+      thDiagUpstream: 'upstream service',
+      thDiagUpIdle: 'no issue seen',
+      thDiagRetry: 'retry now',
+      thDiagRetryTip: 're-asks the stopped cycle with queued reasoning text only — never a test string',
+      thHintWait: 'waiting on the upstream · resumes on its own',
+      thHintStop: 'channel stopped · click to retry',
+      thHintLost: 'subtitle channel unavailable',
+      thHintRetrying: 'retrying…',
+      thRetryNone: 'nothing left to translate',
+      thRetryStale: 'that recovery cycle already closed',
+      thRetryWait: 'the upstream is still inside its wait window',
+      thRetryStop: 'still out of recovery rounds',
+      thRetryFail: 'the retry request failed'
+    },
+    zh: {
+      thDiagLocal: '本地网关',
+      thDiagUpstream: '上游服务',
+      thDiagUpIdle: '未见异常',
+      thDiagRetry: '立即重试',
+      thDiagRetryTip: '只重发本轮已排队的原文，不会发送测试文本',
+      thHintWait: '等待上游 · 稍后自动继续',
+      thHintStop: '通道已停 · 点此重试',
+      thHintLost: '字幕通道不可用',
+      thHintRetrying: '重试中…',
+      thRetryNone: '没有待译内容',
+      thRetryStale: '该恢复周期已结束',
+      thRetryWait: '上游仍在等待窗口内',
+      thRetryStop: '恢复轮次仍未放开',
+      thRetryFail: '重试请求失败'
+    }
+  };
+  var zpMergeI18n = function (pack) {
+    for (var lg in pack) {
+      if (!Object.prototype.hasOwnProperty.call(pack, lg) || !UI_I18N[lg]) continue;
+      for (var k in pack[lg]) {
+        if (Object.prototype.hasOwnProperty.call(pack[lg], k)) UI_I18N[lg][k] = pack[lg][k];
+      }
+    }
+  };
+  zpMergeI18n(ZP_RECOVERY_I18N);
   /* ---- reset-card hover popover (expiry timestamp + live 1s countdown) -- */
   var resetTipEl = null;
   var resetTipKind = null;
@@ -2189,6 +2236,7 @@ var zpBootMain = function () {
       vialDockSync();
     }
     if (typeof spSync === 'function') spSync(); // card follows the pref (auto included)
+    if (typeof thLangRepaint === 'function') thLangRepaint(); // live caption is localized too
     return uiLang;
   }
 
@@ -11097,7 +11145,10 @@ var zpBootMain = function () {
   }
 
   function thSvcReset() {
+    var was = thSvc.state;
     thSvc = { state: 'ready', cycleId: null, nextAllowedAt: 0, waitMs: 0, roundsLeft: null, errorClass: null, at: 0 };
+    thRetryNote = '';
+    if (was !== 'ready') thNotifyDiag();
   }
 
   /* Records the service's answer so the page and the diagnostics card speak
@@ -11105,6 +11156,10 @@ var zpBootMain = function () {
   function thSvcFrom(j) {
     var st = j.status || (j.ok ? 'result' : 'error');
     var abs = Number(j.nextAllowedAt) || 0;
+    /* at most one channel sentence is visible: whatever the service says next
+     * supersedes the outcome line a manual retry left behind */
+    var changed = thSvc.state !== st;
+    if (changed) thRetryNote = '';
     thSvc.state = st;
     thSvc.cycleId = j.cycleId || null;
     thSvc.roundsLeft = typeof j.roundsLeft === 'number' ? j.roundsLeft : null;
@@ -11115,6 +11170,10 @@ var zpBootMain = function () {
     thSvc.waitMs = Math.max(0, Math.min(TH_WAIT_MAX_MS,
       Math.max(Number(j.waitMs) || 0, abs ? abs - Date.now() : 0)));
     thSvc.at = Date.now();
+    /* The card mirrors this same object, so a stop reached through the ordinary
+     * pump has to reach the card too — otherwise the subtitle offers the entry
+     * while the diagnostics row still reports its previous verdict. */
+    if (changed) thNotifyDiag();
     return st;
   }
 
@@ -11319,12 +11378,33 @@ var zpBootMain = function () {
       '#zprism-thought-sub .zp-th-psrc{color:var(--color-foreground-subtle,#8a9a91);' +
       'white-space:normal;word-break:break-word}' +
       '#zprism-thought-sub .zp-th-pdst{white-space:normal;word-break:break-word}' +
+      /* the recovery entry (T4): the stopped hint IS the control, so it takes
+       * pointer events back inside an otherwise click-through overlay. Existing
+       * tokens only — no new colour literal. */
+      '#zprism-thought-sub .zp-th-retry{appearance:none;-webkit-appearance:none;border:none;padding:0;' +
+      'margin-left:5px;font:inherit;color:var(--color-brand,#2dd4bf);background:transparent;' +
+      'cursor:pointer;pointer-events:auto;text-decoration:underline dotted;text-underline-offset:2px}' +
+      '#zprism-thought-sub .zp-th-retry:hover{opacity:.78}' +
+      '#zprism-thought-sub .zp-th-retry:focus-visible{outline:2px solid var(--color-brand,#2dd4bf);' +
+      'outline-offset:2px;border-radius:3px}' +
+      '#zprism-thought-sub .zp-th-retry.zp-th-busy{cursor:default;opacity:.65}' +
+      '#zprism-thought-sub .zp-th-note{margin-left:6px;opacity:.75;font-style:italic}' +
       '#zprism-thought-sub .zp-th-pending{opacity:.55;font-style:italic}';
     document.documentElement.appendChild(st);
     var sub = document.createElement('div');
     sub.id = 'zprism-thought-sub';
     sub.setAttribute('data-zprism-owned', '1');
     sub.innerHTML = '<div class="zp-th-orig"></div><div class="zp-th-zh"></div>';
+    /* One delegated listener serves every repaint of both subtitle forms. The
+     * entry is a real <button>, so Enter/Space arrive as a click and keyboard
+     * users need no separate key handler; the host never sees the event. */
+    sub.addEventListener('click', function (e) {
+      var hit = e.target && e.target.closest ? e.target.closest('.zp-th-retry') : null;
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      thRetryTask();
+    });
     document.documentElement.appendChild(sub);
     return sub;
   }
@@ -11415,12 +11495,18 @@ var zpBootMain = function () {
     sub.classList.add('zp-th-expanded');
     var pend = thBusy || thQueue.length > 0;
     var sig = thMode + '|' + badge + '|' + thTask.length + '|' + (pend ? 'p' : 'i') +
-      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps;
+      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps + '|' + uiLang +
+      /* the entry changes shape without any pair changing: in-flight label and
+       * the outcome sentence are part of the signature */
+      '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
     for (var i = 0; i < thTask.length; i++) {
       sig += '|' + thTask[i].dst;
     }
-    if (zhEl._zpFullSig !== sig) {
-      zhEl._zpFullSig = sig;
+    /* one paint slot, form-prefixed: the ticker and the full-text list share the
+     * same .zp-th-zh node, so a form switch must repaint exactly once */
+    sig = 'f|' + sig;
+    if (zhEl._zpPaintSig !== sig) {
+      zhEl._zpPaintSig = sig;
       var h = '<span class="zp-th-badge">' + badge + '</span>';
       var parts = [thGapNote()];
       for (var q = 0; q < thTask.length; q++) {
@@ -11430,11 +11516,15 @@ var zpBootMain = function () {
           '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
       }
       var note = thStatusText();
-      if (!note && pend) note = '…';
-      if (!note && !thTask.length) {
+      var stopHtml = thRetryHtml();
+      if (!note && !stopHtml && pend) note = '…';
+      if (!note && !stopHtml && !thTask.length) {
         note = (thBuf.length || thHeadDropped) ? '(尚未译完)' : '(未取得全文)';
       }
       if (note) parts.push('<div class="zp-th-pending">' + note + '</div>');
+      /* a stopped round gets its own row where the hint text IS the action, so
+       * the transcript never reads "…" over a channel that already gave up */
+      if (stopHtml) parts.push('<div class="zp-th-pending">' + stopHtml + '</div>');
       h += parts.join('');
       zhEl.innerHTML = h;
     }
@@ -11520,12 +11610,12 @@ var zpBootMain = function () {
 
   /* One wording source for both forms, driven only by the service mirror.
    * "未取得全文" is a capture gap a retry cannot fix; "尚未译完" is the
-   * channel's; the stopped budget points at the recovery action the user has. */
+   * channel's. The stopped budget is NOT a sentence here: it renders as the
+   * recovery entry itself, so the hint and the action are one control. */
   function thStatusText() {
-    if (thSvc.state === 'exhausted') return '(通道已停 · 可在设置里重试)';
-    if (thSvc.state === 'waiting' || thSvc.state === 'blocked') return '(等待上游 · 稍后自动继续)';
-    if (thSvc.state === 'unreachable') return '(字幕通道不可用)';
-    return '';
+    if (thSvc.state === 'exhausted') return '';
+    var hint = thChannelHint(thSvc.state);
+    return hint ? '(' + hint + ')' : '';
   }
 
   /* What the transcript knowingly does not contain. */
@@ -11543,25 +11633,38 @@ var zpBootMain = function () {
     if (!sub) return;
     sub.classList.remove('zp-th-expanded'); // mutual exclusion with the full-text form
     var zh = thLines.map(function (l) { return l.dst; }).join(' ');
+    var stopped = thSvc.state === 'exhausted';
     var note = thStatusText();
     if (note) zh += (zh ? ' ' : '') + note;
-    else if (thBusy || thQueue.length) zh += ' …';
-    else if (thFails > 0 && !zh) zh = '(字幕通道不可用)';
+    /* a stopped channel never reads as "still working": no ellipsis, no
+     * transport fallback under the recovery entry */
+    else if (!stopped && (thBusy || thQueue.length)) zh += ' …';
+    else if (!stopped && thFails > 0 && !zh) zh = '(' + uiT('thHintLost') + ')';
     var orig = sub.querySelector('.zp-th-orig');
     var zhEl = sub.querySelector('.zp-th-zh');
     var badge = thEngine === 'glm' ? 'GLM' : 'MT';
+    var origText = thMode === 'bilingual' ? thCurTicker.slice(-160) : '';
+    /* Identical paint means identical nodes. Rebuilding the caption every tick
+     * threw away keyboard focus (the recovery entry could never be activated)
+     * and churned DOM for text that had not changed. The language is an input
+     * here, so a pack switch repaints instead of stranding the old wording. */
+    var tsig = thMode + '|' + badge + '|' + zh + '|' + origText + '|' + uiLang +
+      '|' + (stopped ? 's' : '') + '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
+    if (thMode === 'bilingual') orig.style.display = '';
+    else orig.style.display = 'none';
+    sub.style.display = 'block';
+    sub.classList.add('show');
+    if (zhEl._zpPaintSig === 't|' + tsig) return;
+    zhEl._zpPaintSig = 't|' + tsig;
     if (thMode === 'bilingual') {
-      orig.style.display = '';
-      orig.textContent = thCurTicker.slice(-160);
+      orig.textContent = origText;
       zhEl.innerHTML = '<span class="zp-th-badge">' + badge + '</span>';
       zhEl.appendChild(document.createTextNode(zh));
     } else {
-      orig.style.display = 'none';
       zhEl.innerHTML = '<span class="zp-th-badge">' + badge + '</span>';
       zhEl.appendChild(document.createTextNode(zh));
     }
-    sub.style.display = 'block';
-    sub.classList.add('show');
+    if (stopped) thMountRetryEntry(zhEl);
   }
 
   function thHide() {
@@ -11711,6 +11814,9 @@ var zpBootMain = function () {
       headDropped: thHeadDropped, gaps: thGaps,
       pairs: thTask.length || thLines.length,
       canRetry: thSvc.state === 'exhausted' && !!thSvc.cycleId && thQueue.length > 0,
+      /* the very view object the subtitle renders, so the diagnostics card can
+       * never invent a second vocabulary for one channel state (T4) */
+      retry: thRetryView(),
       lastError: thLastError
     };
   }
@@ -11937,6 +12043,130 @@ var zpBootMain = function () {
   }
 
 
+  /* ---- one recovery action, two entries (T4) ----------------------------
+   * The exhausted subtitle hint and the diagnostics-card pill are the same
+   * control seen from two surfaces, so both call thRetryTask(): one shared
+   * in-flight promise (two clicks post a single op:'retry'), the cycleId this
+   * window was shown (thRetryNow refuses anything else), and only queued
+   * reasoning text — never a probe string. thRetryNote is the sentence the last
+   * attempt left behind; any new service state supersedes it, so at most one
+   * channel sentence is ever visible. Split out of 12-thought.js for the
+   * 1200-line module ratchet. */
+  var thRetryBusy = false;
+  var thRetryInflight = null;
+  var thRetryNote = '';
+
+  /* the one wording source for a channel state, quoted verbatim by the subtitle
+   * and by the diagnostics card so the two can never drift apart */
+  function thChannelHint(st) {
+    if (st === 'exhausted') return uiT('thHintStop');
+    if (st === 'waiting' || st === 'blocked') return uiT('thHintWait');
+    if (st === 'unreachable') return uiT('thHintLost');
+    return '';
+  }
+
+  /* what the gateway's answer means in the user's language */
+  function thRetryNoteKey(r) {
+    if (!r) return 'thRetryFail';
+    if (r.status === 'result') return '';
+    if (r.status === 'waiting' || r.status === 'blocked') return 'thRetryWait';
+    if (r.status === 'exhausted') return 'thRetryStop';
+    if (r.errorClass === 'cooldown') return 'thRetryWait';
+    if (r.errorClass === 'input') return 'thRetryNone';
+    if (r.errorClass === 'stale' || r.errorClass === 'cancelled') return 'thRetryStale';
+    return 'thRetryFail';
+  }
+
+  function thRetryView() {
+    var stopped = thSvc.state === 'exhausted';
+    return {
+      stopped: stopped,
+      /* whether a click can actually put text on the wire */
+      canRetry: stopped && !!thSvc.cycleId && thQueue.length > 0,
+      busy: thRetryBusy,
+      label: thRetryBusy ? uiT('thHintRetrying') : uiT('thHintStop'),
+      note: thRetryNote ? uiT(thRetryNote) : '',
+      tip: uiT('thDiagRetryTip')
+    };
+  }
+
+  /* innerHTML form for the expanded transcript: every string is a localised
+   * constant, escaped exactly like the pairs around it. */
+  function thRetryHtml() {
+    var v = thRetryView();
+    if (!v.stopped) return '';
+    var h = '<button type="button" class="zp-th-retry' + (v.busy ? ' zp-th-busy' : '') + '"' +
+      ' title="' + wbEsc(v.tip) + '"' + (v.busy ? ' aria-disabled="true"' : '') + '>' +
+      wbEsc(v.label) + '</button>';
+    if (v.note) h += '<span class="zp-th-note">' + wbEsc(v.note) + '</span>';
+    return h;
+  }
+
+  /* DOM form for the ticker row, which inserts its text as text nodes. */
+  function thMountRetryEntry(host) {
+    var v = thRetryView();
+    if (!v.stopped || !host) return;
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'zp-th-retry' + (v.busy ? ' zp-th-busy' : '');
+    b.title = v.tip;
+    if (v.busy) b.setAttribute('aria-disabled', 'true');
+    b.textContent = v.label;
+    host.appendChild(b);
+    if (v.note) {
+      var n = document.createElement('span');
+      n.className = 'zp-th-note';
+      n.textContent = v.note;
+      host.appendChild(n);
+    }
+  }
+
+  /* Both surfaces repaint from one call, and neither polls: the subtitle only if
+   * it is on screen, the card only if it is mounted (thNotifyDiag guards). */
+  function thPaintRecovery() {
+    if (zpStale()) return;
+    if (thVisibleOk()) thRender();
+    thNotifyDiag();
+  }
+
+  /* setUiLang() re-syncs every surface that holds localised text; the caption is
+   * one of them now that the stopped hint IS a control. Without this the entry
+   * keeps the previous pack's wording until the next chunk arrives. */
+  function thLangRepaint() {
+    if (zpStale()) return;
+    if (thVisibleOk()) thRender();
+    thNotifyDiag();
+  }
+
+  function thRetryTask() {
+    /* the shared promise, not a second request: a double click, or the card pill
+     * and the subtitle hint racing each other, is still one round for one cycle */
+    if (thRetryInflight) return thRetryInflight;
+    /* Nothing stopped this channel, so there is no cycle to answer. Refuse here,
+     * not through the gateway path: a recovery sentence written over a healthy
+     * transcript would be its own false state, and the entries are not even
+     * rendered in this case. */
+    if (thSvc.state !== 'exhausted') {
+      return Promise.resolve({ ok: false, status: 'error', errorClass: 'stale', cycleId: thSvc.cycleId });
+    }
+    /* a stop with no cycle to answer, or a queue a trigger switch just dropped,
+     * is refused inside thRetryNow before anything leaves the page */
+    thRetryBusy = true;
+    thRetryNote = '';
+    thPaintRecovery();
+    var settle = function (r) {
+      thRetryInflight = null;
+      thRetryBusy = false;
+      thRetryNote = thRetryNoteKey(r);
+      thPaintRecovery();
+      return r;
+    };
+    var p = thRetryNow().then(settle, function () {
+      return settle({ ok: false, status: 'error', errorClass: 'network' });
+    });
+    thRetryInflight = p;
+    return p;
+  }
   /* ---- model selector peak/off-peak rate badges (v0.10.1 / v0.16+) ----- */
   /* Pure local time calculation (zero network requests). Injects compact
    * reference pills onto Coding Plan GLM rows inside
@@ -14500,7 +14730,10 @@ var zpBootMain = function () {
       /* current task ownership + the recovery action this window may take */
       task: function () { return thTaskState(); },
       cancelTask: function () { return thCancelTask(); },
-      retryTask: function () { return thRetryNow(); },
+      /* the shared entry: the subtitle hint and the card pill both land here, so
+       * one in-flight promise dedupes a double click and no caller posts its own
+       * text (thRetryNow only ever re-sends the queued chunk of its own cycle) */
+      retryTask: function () { return thRetryTask(); },
       /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {
@@ -14868,6 +15101,8 @@ var zpBootMain = function () {
       'border-radius:999px;cursor:pointer;color:var(--color-foreground,#e5e5e5);background:var(--color-input,#1f1f23);' +
       'border:1px solid var(--color-border,#27272a)}' +
       '#zprism-settings-card .zp-sc-pillbtn:hover{border-color:var(--color-input-border-hover,#52525b)}' +
+      '#zprism-settings-card .zp-sc-diag-k{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);' +
+      'margin-right:6px;white-space:nowrap}' +
       '#zprism-settings-card .zp-sc-cfgstatus{min-height:1em;font-size:12px;color:var(--color-brand,#2dd4bf)}' +
       '#zprism-settings-card .zp-sc-cfgstatus.zp-sc-cfg-bad{color:var(--color-destructive,#ef4444)}' +
       '#zprism-settings-card .zp-sc-io{box-sizing:border-box;width:100%;resize:vertical;font:11px/1.6 ui-monospace,Menlo,monospace;' +
@@ -15054,8 +15289,17 @@ var zpBootMain = function () {
       '<span class="zp-sc-diag-chev" aria-hidden="true"></span></button>' +
       '<div class="zp-sc-diag-body" data-diag="body"' + (spDiagOpen ? '' : ' hidden') + '>' +
       '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-k">' + wbEsc(uiT('thDiagLocal')) + '</span>' +
       '<span class="zp-sc-diag-status" data-diag="status" data-state="idle" role="status">' + wbEsc(uiT('thDiagIdle')) + '</span>' +
       '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="reprobe">' + wbEsc(uiT('thDiagReprobe')) + '</button>' +
+      '</div>' +
+      /* a second row, because /health answers a different question than the
+       * channel does: a reachable local gateway never proves the free upstream
+       * recovered, and the recovery action belongs to this row (T4) */
+      '<div class="zp-sc-diag-health">' +
+      '<span class="zp-sc-diag-k">' + wbEsc(uiT('thDiagUpstream')) + '</span>' +
+      '<span class="zp-sc-diag-status" data-diag="upstream" data-state="idle" role="status">' + wbEsc(uiT('thDiagUpIdle')) + '</span>' +
+      '<button type="button" class="zp-sc-pillbtn zp-sc-diag-btn" data-diag="retry" disabled>' + wbEsc(uiT('thDiagRetry')) + '</button>' +
       '</div>' +
       '<div class="zp-sc-diag-grid" data-diag="stats">' + cells + '</div>' +
       '<div class="zp-sc-diag-errbox">' +
@@ -15285,6 +15529,45 @@ var zpBootMain = function () {
     var btn = root.querySelector('[data-diag="reprobe"]');
     if (btn) btn.disabled = !!ps.pending;
 
+    /* Upstream row. The words are not re-derived here: the card quotes the very
+     * view object the subtitle hint renders, so the two entries can never
+     * describe one channel state differently. A green local probe says nothing
+     * about the free upstream, which is why this line exists at all. */
+    var up = root.querySelector('[data-diag="upstream"]');
+    var retry = root.querySelector('[data-diag="retry"]');
+    var tv = null;
+    var svcState = 'ready';
+    if ((up || retry) && typeof __zpApi !== 'undefined' && __zpApi.thought &&
+      typeof __zpApi.thought.task === 'function') {
+      var tsk = __zpApi.thought.task();
+      tv = tsk && tsk.retry ? tsk.retry : null;
+      svcState = (tsk && tsk.service && tsk.service.state) || 'ready';
+    }
+    if (tv) {
+      var upState = tv.busy ? 'retrying' :
+        (tv.stopped ? 'stopped' :
+          (svcState === 'waiting' || svcState === 'blocked' ? 'waiting' :
+            (svcState === 'unreachable' ? 'lost' : 'idle')));
+      var upHint = thChannelHint(upState === 'retrying' ? 'exhausted' : svcState);
+      var upTxt = upHint || uiT('thDiagUpIdle');
+      /* the outcome sentence rides on the state sentence, and a retry in flight
+       * replaces both: one channel line at a time, never three stacked */
+      if (tv.busy) upTxt = uiT('thHintRetrying');
+      else if (tv.note) upTxt += ' · ' + tv.note;
+      if (up) {
+        if (up.textContent !== upTxt) up.textContent = upTxt;
+        if (up.getAttribute('data-state') !== upState) up.setAttribute('data-state', upState);
+        up.classList.toggle('zp-sc-diag-err', upState === 'stopped' || upState === 'lost');
+      }
+      if (retry) {
+        var canAct = tv.stopped && !tv.busy;
+        if (retry.disabled === canAct) retry.disabled = !canAct;
+        var rTxt = tv.busy ? uiT('thHintRetrying') : uiT('thDiagRetry');
+        if (retry.textContent !== rTxt) retry.textContent = rTxt;
+        retry.title = uiT('thDiagRetryTip');
+      }
+    }
+
     var st = (typeof __zpApi !== 'undefined' && __zpApi.thought && typeof __zpApi.thought.stats === 'function')
       ? __zpApi.thought.stats()
       : null;
@@ -15341,6 +15624,18 @@ var zpBootMain = function () {
       if (c && c.isConnected) spSyncThoughtDiag(c);
     });
     if (card && card.isConnected) spSyncThoughtDiag(card);
+  }
+
+  /* The card half of the recovery entry (T4). It posts nothing itself: it calls
+   * the same action the subtitle hint calls, and repaints from the same answer,
+   * so a click here and a click there are one round, not two. */
+  function spRunThoughtRetry() {
+    if (typeof __zpApi === 'undefined' || !__zpApi.thought || typeof __zpApi.thought.retryTask !== 'function') return;
+    __zpApi.thought.retryTask().then(function () {
+      if (zpStale()) return;
+      var c = document.getElementById('zprism-settings-card');
+      if (c && c.isConnected) spSyncThoughtDiag(c);
+    });
   }
 
   function spToggleThoughtDiag() {
@@ -15450,11 +15745,14 @@ var zpBootMain = function () {
     }
     var cfg = t.closest('[data-cfg]');
     if (cfg) { spCfgAction(cfg.getAttribute('data-cfg')); return; }
-    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"]');
+    var diag = t.closest('[data-diag="toggle"], [data-diag="reprobe"], [data-diag="retry"]');
     if (diag) {
       var da = diag.getAttribute('data-diag');
       if (da === 'toggle') spToggleThoughtDiag();
       else if (da === 'reprobe' && !diag.disabled) { spDiagProbed = true; spRunThoughtProbe(); }
+      /* the pill is not a second request path: it calls the same action the
+       * subtitle hint calls, so the in-flight round stays shared */
+      else if (da === 'retry' && !diag.disabled) spRunThoughtRetry();
       return;
     }
     if (typeof pdOnClick === 'function' && pdOnClick(t)) return; // perf checkup (19f)
