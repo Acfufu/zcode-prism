@@ -50,6 +50,20 @@ async function until(fn, { ms = 15_000, every = 120, label = '' } = {}) {
   throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}`);
 }
 
+/* Stamp the live document before evalJson('location.reload()'), then wait for
+ * the stamp to disappear plus readyState/body. A busy runner can defer the
+ * reload commit past the first until() poll (12ms), so conditions like
+ * "DOM ready" pass on the OLD document and every later seed/eval/snapshot
+ * evaporates when the reload finally lands. The stamp only survives on the
+ * pre-reload document — its disappearance is a cross-document proof. */
+async function reloadAndWait(client, label) {
+  await client.evalJson(`window.__zpReloadGate = (Date.now() + Math.random()).toString(); location.reload();`);
+  await until(async () => {
+    const r = await client.evalJson(`(!window.__zpReloadGate) && document.readyState !== 'loading' && Boolean(document.body)`);
+    return r.value === true;
+  }, { label: `new document after reload (${label})` });
+}
+
 /* ---- 1. Static contracts: daemon claim branches -------------------------- */
 console.log('1. daemon claim-branch contracts:');
 {
@@ -198,11 +212,7 @@ if (!chromePath) {
     ok(Boolean(idOrphan) && Boolean(idBoot) && idOrphan !== idBoot,
       'A: orphan + current boot registered as persist-scripts (in this order)');
 
-    await cA.evalJson('location.reload()');
-    await until(async () => {
-      const r = await cA.evalJson('window.__zprism && window.__zprism.version');
-      return r.value === BOOT_VER;
-    }, { label: 'fresh boot after reload' });
+    await reloadAndWait(cA, 'page A');
 
     const a = (await cA.evalJson(`(function () {
       return {
@@ -234,11 +244,7 @@ if (!chromePath) {
     await cB.connect();
     await cB.addScriptOnNewDocument(BOOT_SRC);
     await cB.addScriptOnNewDocument(BOOT_SRC); // simulates kickstart-without-upgrade: two generations, same source
-    await cB.evalJson('location.reload()');
-    await until(async () => {
-      const r = await cB.evalJson('window.__zprism && window.__zprism.version');
-      return r.value === BOOT_VER;
-    }, { label: 'boot on page B' });
+    await reloadAndWait(cB, 'page B');
     const b = (await cB.evalJson(`(function () {
       return { gen: window.__zpGen, huds: document.querySelectorAll('#zprism-hud').length };
     })()`)).value;
@@ -294,7 +300,7 @@ if (!chromePath) {
       window.addEventListener('error', function (e) { window.__zpErrs = (window.__zpErrs || []); window.__zpErrs.push(String(e.message || e.error)); }, true);
     })()`);
     await cE.addScriptOnNewDocument(BOOT_SRC);
-    await cE.evalJson('location.reload()');
+    await reloadAndWait(cE, 'page E');
     await until(async () => {
       const r = await cE.evalJson('window.__zprism && window.__zprism.version');
       return r.value === BOOT_VER;
@@ -395,8 +401,7 @@ if (!chromePath) {
       }
       window.open = function (u) { S.opened.push(String(u)); return {}; };
     })()`);
-    await cF.evalJson('location.reload()');
-    await until(async () => (await cF.evalJson(`Boolean(window.__zpTrack) && document.readyState !== 'loading' && Boolean(document.body)`)).value, { label: 'tracker & DOM ready on page F' });
+    await reloadAndWait(cF, 'page F');
     // Seed legacy unbounded __zprism-omni-open:* keys + host composer/timeline before first boot
     await cF.evalJson(`(function () {
       for (var i = 0; i < 5; i++) localStorage.setItem('__zprism-omni-open:http://127.0.0.1:9999/viewer?token=secret' + i, String(Date.now()));
@@ -552,7 +557,7 @@ if (!chromePath) {
     await cG.connect();
     await cG.addScriptOnNewDocument(stampBoot('aaaa1111bbbb2222'));
     await cG.addScriptOnNewDocument(stampBoot('cccc3333dddd4444'));
-    await cG.evalJson('location.reload()');
+    await reloadAndWait(cG, 'page G');
     await until(async () => {
       const r = await cG.evalJson('window.__zprism && window.__zprism.hash');
       return r.value === 'cccc3333dddd4444';

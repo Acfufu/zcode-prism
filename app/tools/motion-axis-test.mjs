@@ -135,6 +135,13 @@ try {
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
   await c.send('Page.enable');
+  // GH Windows runners report prefers-reduced-motion: reduce (the server
+  // image ships with "Show animations" disabled). The vial poke engine honours
+  // that media query by design, so the suite pins no-preference explicitly
+  // instead of inheriting whatever the host OS decided.
+  await c.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
   const ev = (expr) => c.evalJson(expr);
 
   await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);

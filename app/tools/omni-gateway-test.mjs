@@ -509,7 +509,12 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 /* ---- /open-with/apps & POST /open-with (v0.14.1) ------------------------ */
 {
   console.log('/open-with (whitelist apps, header-only auth, spawn args):');
-  const fakeApps = join(root, 'Applications');
+  // GH runners expose %TEMP% as an NTFS junction: mkdtempSync spelling and
+  // realpathSync spelling diverge (two user-name segments in one tree). The
+  // gateway vetts/launches via realpath, so every fixture path handed to it
+  // must use the same canonical spelling or string comparisons mismatch.
+  const rootReal = realpathSync(root);
+  const fakeApps = join(rootReal, 'Applications');
   // Windows has no POSIX exec bit: statSync().mode & 0o111 is always 0 there,
   // so on that host every fixture CLI would look non-executable and the whole
   // whitelist would collapse to the bundle-only entries (Xcode/Ghostty).
@@ -523,14 +528,13 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
     writeFileSync(cliFull, '#!/bin/sh\nexit 0\n');
     chmodSync(cliFull, mode);
     if ((mode & 0o111) === 0) nonExecPaths.add(realpathOr(cliFull));
-    return cliFull;
+    return realpathOr(cliFull);
   };
   // Injected only where the host cannot express the POSIX bit.
   const execOpts = process.platform === 'win32'
     ? { isExecutable: (cliPath) => !nonExecPaths.has(realpathOr(cliPath)) }
     : {};
-  const cursorCli = mkCliApp('Cursor.app', 'Contents/Resources/app/bin/cursor');
-  const vscodeCli = mkCliApp('Visual Studio Code.app', 'Contents/Resources/app/bin/code');
+  const cursorCli = mkCliApp('Cursor.app', 'Contents/Resources/app/bin/cursor');  const vscodeCli = mkCliApp('Visual Studio Code.app', 'Contents/Resources/app/bin/code');
   const zedCli = mkCliApp('Zed.app', 'Contents/MacOS/cli');
   const ideaCli = mkCliApp('IntelliJ IDEA.app', 'Contents/MacOS/idea');
   mkCliApp('Trae.app', 'Contents/Resources/app/bin/trae', 0o644); // non-executable -> ignored
@@ -577,8 +581,7 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   const oBase = openInfo.baseUrl;
   const oTok = openInfo.token;
   const oHdr = { 'X-ZPrism-Token': oTok, 'Content-Type': 'application/json' };
-  const realRoot = realpathSync(root);
-  const realPlain = realpathSync(join(root, 'plain.txt'));
+  const realRoot = realpathSync(root);  const realPlain = realpathSync(join(root, 'plain.txt'));
   const realDirD = realpathSync(join(root, 'dir.d'));
   symlinkSync(join(root, '.ssh', 'id_rsa'), join(root, 'ssh-file-link.txt'));
   symlinkSync(join(root, '.ssh'), join(root, 'ssh-dir-link'));

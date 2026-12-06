@@ -293,10 +293,12 @@ try {
   const obsHits = (await hostClient.evalJson('window.__syncObsHits')).value;
   ok(obsHits >= 3, 'theme transitions wake host style MutationObserver for native Gen-UI/Extension sync', obsHits);
 
-  // Navigate/reload child frame to prove addScriptOnNewDocument re-runs on OOPIF reload
-  await childClient.evalJson('location.reload()');
+  // Navigate/reload child frame to prove addScriptOnNewDocument re-runs on OOPIF reload.
+  // Gate the reload: a busy runner can defer the commit, so "sandbox mounted"
+  // would otherwise pass on the OLD document (which already has it mounted).
+  await childClient.evalJson('window.__zpReloadGate = (Date.now() + Math.random()).toString(); location.reload();');
   await until(async () => {
-    const r = await childClient.evalJson('Boolean(window.__zprismSandbox && window.__zprismSandbox.version)');
+    const r = await childClient.evalJson(`(!window.__zpReloadGate) && Boolean(window.__zprismSandbox && window.__zprismSandbox.version)`);
     return r?.value === true;
   }, { label: 'OOPIF reload persist script' });
   ok(true, 'addScriptOnNewDocument persists across OOPIF reload');

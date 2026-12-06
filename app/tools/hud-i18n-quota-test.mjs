@@ -467,10 +467,14 @@ try {
     );
   }
 
-  // 7. Persistence across page reload (localStorage -> fresh boot)
+  // 7. Persistence across page reload (localStorage -> fresh boot).
+  // Page.reload can be deferred past a fixed sleep on a busy runner: boot then
+  // lands on the OLD document and the reload evaporates it right after. Gate
+  // on a pre-reload stamp disappearing (cross-document proof) instead.
   {
+    await ev('window.__zpReloadGate = (Date.now() + Math.random()).toString(); null');
     await c.send('Page.reload');
-    await sleep(400);
+    await waitFor(async () => ((await ev('!window.__zpReloadGate && document.readyState !== "loading" && Boolean(document.body)')).value === true), 10_000, 60);
     await ev(BOOT_SRC);
     await ev(`window.__zprism.setData(${JSON.stringify(SAMPLE_DATA)})`);
     const persisted = (await ev(`({
@@ -605,7 +609,11 @@ try {
 
   // 9. Phase B (v0.14.1): Vial Bezier sparkline + hover crosshair + cache anomaly pill + Omni external open-with
   {
-    const phaseBDir = mkdtempSync(join(tmpdir(), 'zprism-pb-chrome-'));
+    // GH runners expose %TEMP% as an NTFS junction: mkdtempSync spelling and
+    // realpathSync spelling diverge. The gateway vetts paths via realpath, so
+    // the fixture paths planted into page text must use the same canonical
+    // spelling or the linkify target is rejected and the menu never builds.
+    const phaseBDir = realpathSync(mkdtempSync(join(tmpdir(), 'zprism-hud-phaseb-')));
     const fakeApps = join(phaseBDir, 'Apps');
     // Windows has no POSIX exec bit (mode & 0o111 is always 0), so the whole
     // whitelist would collapse to Ghostty there. The production rule stays the
