@@ -28,9 +28,10 @@
    - Seen 2× (2026-12-04, 2026-12-05).
 
 4. **Headless Chrome 离线套件禁赌固定延迟，须等真实事件或挂载条件**
-   - `ambient=0` rAF 竞态（`5901220`）、`sandbox-test` 未等 `Target.targetCreated` OOPIF 就绪（`d6f023b`）、CI 冷启动与 `DOMContentLoaded` 等待不足（`f8b47a4`）。
-   - 规则：新建或修改 Headless Chrome 套件一律按事件/状态轮询收口（离开 `about:blank` → 夹具就绪 → `window.__zprism` 挂载 → OOPIF/rAF 稳定）。
-   - Seen 1× (2026-12-04).
+   - `ambient=0` rAF 竞态（`5901220`）、`sandbox-test` 未等 `Target.targetCreated` OOPIF 就绪（`d6f023b`）、CI 冷启动与 `DOMContentLoaded` 等待不足（`f8b47a4`）、慢 runner reload 提交晚于 until 首轮轮询致旧文档弱条件提前通过、seed/注入全被蒸发，四套件连红（`c9d49ae`）。
+   - 规则：新建或修改 Headless Chrome 套件一律按事件/状态轮询收口（离开 `about:blank` → 夹具就绪 → `window.__zprism` 挂载 → OOPIF/rAF 稳定）；reload 后的等待必须跨文档证明——reload 前盖 `window.__zpReloadGate` 章，等盖章消失 + readyState + body 三重门。
+   - Done right: `persist-orphan-test` 的 `reloadAndWait` ×5 收口，横扫 sandbox OOPIF 与 hud Page.reload（`c9d49ae`）。
+   - Seen 2× (2026-12-04, 2026-12-07).
 
 5. **安全过滤、路径归属与竞态测试须用对抗夹具做 Red check，防同构假阴性**
    - 2026-12-05 实机审计暴露 `lsof` 子串匹配误判兄弟目录 `ZCode-dev`、`SENSITIVE_NAMES` 漏 `.env.local/.env.production`、TOCTOU 响应按旧 `st.size` 截断致尾部检测串假阴性。
@@ -82,3 +83,9 @@
    - 规则：凡「文件/缓存刚写过所以先别动」的短路，都要回答「是谁写的」；能拿到对象启动时间就跟写入时间比（比文件新的对象必然不是写入者）。同时区分「查不到」与「不存在」：普查超时返回未知并跳过本轮，绝不当成对象消失去清状态。
    - Done right: `portFileFresh(app)` + `pidStartMs()`；`detectAppWindows` 普查失败 `return undefined`，tick 与 TOCTOU 守卫各一处显式分支。
    - Seen 1× (2026-12-06).
+
+14. **异构 CI 宿主夹具纪律：路径比较基座必须「输入拼写 == realpath 展开」，浏览器媒体查询显式钉死**
+   - GH windows-latest 四套件 CI 红本地绿，三轮迭代（`c9d49ae`→`e28f196`/`b99915e`→`1c74141`）收口：`%TEMP%` 是 8.3 短名目录，`~` 段不在 payload 路径正则字符类 `[\w.@+\-]`（linkify 零命中→右键菜单不建）；Node Windows 双 realpath——`fs.realpathSync` 保留输入拼写、`fs.promises.realpath`（vetFile 在用）展开真名，`realpathSync.native` 同 binding 但**对短名基座同样不展开**，换实现对齐无效（nodejs/node#50019 族）；Edge 镜像默认 `prefers-reduced-motion: reduce`，动效套件被产品逻辑按设计早退。
+   - 规则：①夹具路径凡参与「与产品 realpath 输出的字符串等值比较」，整棵夹具树必须种在输入拼写==展开的基座上（win32 = `USERPROFILE` 而非 tmpdir）；行为面断言（状态码类）与拼写无关，可留旧基座。②活体套件连 CI 浏览器先 `Emulation.setEmulatedMedia` 钉 `no-preference`，不继承宿主 OS 动画设置。③CI 红不从本地重跑下结论：先读失败断言 extra JSON 找自洽解释，再逐轮加最小判别字段推探针链，用公开等价面（Highlight ranges / stats()）dump 不可达闭包状态。
+   - Done right: hud-i18n-quota-test 与 omni-gateway-test 的 win32 `USERPROFILE` 夹具基座；motion-axis-test 的 setEmulatedMedia 钉死；探针链 v1–v9 逐层取证。
+   - Seen 1× (2026-12-07).
