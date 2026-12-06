@@ -294,7 +294,7 @@
         }
         if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
-        if (thMode === 'off') thHide();
+        if (thMode === 'off') { thStopQueue(); thHide(); }
         return thSettingsApiGet();
       },
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },

@@ -282,7 +282,8 @@
       '#zprism-hud .zp-lane-swctx{opacity:.4;font-size:8.5px}' +
       '#zprism-hud .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}' +
       '#zprism-hud .zp-lane-swtps small{font-size:8px;opacity:.55;font-weight:400}' +
-      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}';
+      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}' +
+      '#zprism-hud .zp-warn{margin-top:4px;padding:3px 6px;border-radius:4px;font-size:10px;line-height:1.35;color:var(--color-warning,#f59e0b);background:color-mix(in srgb,var(--color-warning,#f59e0b) 10%,transparent);border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 28%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
@@ -487,8 +488,26 @@
           '<div class="zp-lab"><span>' + uiT('rowSpeed') + '</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
       }
     }
+    var warns = [];
+    var warnTips = [];
+    var dbErr = d && d.diag && d.diag.dbError;
+    if (dbErr && dbErr.message) {
+      warns.push(uiT('errDb'));
+      warnTips.push((dbErr.op ? dbErr.op + ': ' : '') + String(dbErr.message));
+    }
+    var provKind = (d && d.ctx && d.ctx.providerKind) || (ctxData && ctxData.providerKind) || null;
+    var monErr = q && q.errors && q.errors.monitor;
+    if (!q.fiveHour && !q.weekly && monErr && provKind !== 'third' && provKind !== 'apikey' && !/coding-plan apiKey not found/i.test(String(monErr))) {
+      warns.push(uiT('errQuota'));
+      warnTips.push(String(monErr));
+    }
+    if (warns.length) {
+      html.push('<div class="zp-warn" id="zp-hud-warn" title="' + wbEsc(warnTips.join(' · ').slice(0, 160)) + '">' + wbEsc(warns.join(' · ')) + '</div>');
+    }
+    var hasLanes = !!(d && d.catalog && Array.isArray(d.catalog.sessions) && d.catalog.sessions.length);
+    if (!html.length && !hasLanes) html.push('<div class="zp-wait">' + uiT('noData') + '</div>');
     html.push('<div class="zp-age" id="zp-age"></div>');
-    body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">' + uiT('noData') + '</div>';
+    body.innerHTML = html.join('');
     // lanes (v0.22) live between the rows and the age line; renderBody runs on
     // every push, so the catalog must repaint here or the next wipe drops it
     renderLanes(d);

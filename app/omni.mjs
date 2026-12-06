@@ -88,10 +88,14 @@ export function lookupMime(filePath, isBinary = false) {
 /* Defense in depth for a token-authed local file server: credentials and
  * key material never stream, no matter what the query says. */
 
-const SENSITIVE_DIR_SEGS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.password-store', '.config/gcloud']);
+const SENSITIVE_DIR_SEGS = new Set([
+  '.ssh', '.aws', '.gnupg', '.kube', '.password-store', '.config/gcloud',
+  '.zcode', '.docker',
+]);
 const SENSITIVE_EXTS = new Set(['.pem', '.key', '.pfx', '.p12', '.kdbx', '.jks', '.keystore', '.ppk', '.ovpn', '.crt']);
 const SENSITIVE_NAMES = new Set([
   '.env', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.pgpass',
+  '.zsh_history', '.bash_history', '.sh_history', '.python_history', '.node_repl_history',
   'credentials.json', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa',
   'authorized_keys', 'known_hosts', 'secring.gpg', 'kubeconfig',
 ]);
@@ -113,10 +117,10 @@ function stripPathDecorations(raw) {
 }
 
 function isSensitivePath(absPath) {
-  const segs = String(absPath || '').split(path.sep);
+  const segs = String(absPath || '').normalize('NFC').split(path.sep);
   const base = segs[segs.length - 1].toLowerCase();
   const ext = path.extname(base);
-  if (SENSITIVE_NAMES.has(base)) return true;
+  if (SENSITIVE_NAMES.has(base) || /^\.env(?:\..+)?$/.test(base)) return true;
   if (SENSITIVE_EXTS.has(ext)) return true;
   const norm = segs.join('/').toLowerCase();
   if (norm.includes('/.config/gcloud/') || norm.endsWith('/.config/gcloud')) return true;
@@ -330,14 +334,46 @@ function trimBrokenUtf8Tail(buf) {
   return 1 + cont < want ? i : len;
 }
 
+/* Open a realpath-vetted file with O_NOFOLLOW and verify fstat dev:ino
+ * match the vetted stat so a concurrent symlink/rename swap cannot slip
+ * between vetFile() and read/stream. */
+export async function openVettedReadFile(realPath, expectedSt = null) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fh;
+  try {
+    fh = await fs.promises.open(realPath, flags);
+  } catch (e) {
+    if (e && (e.code === 'ELOOP' || e.code === 'EMLINK')) {
+      const err = new Error('Symlink race blocked'); err.statusCode = 403; throw err;
+    }
+    if (e && e.code === 'ENOENT') {
+      const err = new Error('File not found'); err.statusCode = 404; throw err;
+    }
+    throw e;
+  }
+  try {
+    const fst = await fh.stat();
+    if (!fst.isFile()) {
+      const err = new Error('Not a regular file'); err.statusCode = 400; throw err;
+    }
+    if (expectedSt && (fst.dev !== expectedSt.dev || fst.ino !== expectedSt.ino)) {
+      const err = new Error('File changed during open'); err.statusCode = 403; throw err;
+    }
+    return { fh, fst };
+  } catch (e) {
+    await fh.close().catch(() => {});
+    throw e;
+  }
+}
+
 async function readHeadSlice(absPath, offset, maxBytes) {
   const { real, st } = await vetFile(absPath);
-  const off = Math.min(Math.max(Math.floor(Number(offset) || 0), 0), Math.max(st.size - 1, 0));
+  const { fh, fst } = await openVettedReadFile(real, st);
+  const off = Math.min(Math.max(Math.floor(Number(offset) || 0), 0), Math.max(fst.size - 1, 0));
   const cap = Math.min(Math.max(Math.floor(Number(maxBytes) || DEFAULT_HEAD_BYTES), 1), MAX_TEXT_SLICE_BYTES);
-  const avail = Math.max(st.size - off, 0);
+  const avail = Math.max(fst.size - off, 0);
   const want = Math.min(avail, cap);
   const buf = Buffer.alloc(want);
-  const fh = await fs.promises.open(real, 'r');
   let got = 0;
   try {
     if (want > 0) got = (await fh.read(buf, 0, want, off)).bytesRead;
@@ -349,14 +385,14 @@ async function readHeadSlice(absPath, offset, maxBytes) {
   let hasNul = false;
   const probe = Math.min(slice.length, BINARY_PROBE_BYTES);
   for (let i = 0; i < probe; i++) if (slice[i] === 0) { hasNul = true; break; }
-  const moreLeft = off + got < st.size;
+  const moreLeft = off + got < fst.size;
   let textLen = got;
   if (!hasNul && moreLeft) textLen = trimBrokenUtf8Tail(slice);
   const clean = slice.subarray(0, textLen);
   return {
-    real, st, buffer: clean, hasNul, offset: off,
-    truncated: off + textLen < st.size,
-    nextOffset: off + textLen < st.size ? off + textLen : null,
+    real, st: fst, buffer: clean, hasNul, offset: off,
+    truncated: off + textLen < fst.size,
+    nextOffset: off + textLen < fst.size ? off + textLen : null,
   };
 }
 
@@ -534,6 +570,24 @@ export class OmniGateway {
     return tokenEquals(this.token, h);
   }
 
+  _allowedOrigin(req) {
+    const raw = req.headers.origin;
+    if (raw === undefined) return { ok: true, header: null };
+    const origin = String(raw).trim();
+    if (origin === 'null') return { ok: true, header: 'null' };
+    if (this.baseUrl && origin === this.baseUrl) return { ok: true, header: origin };
+    // Loopback HTTP pages on 127.0.0.1 (local renderer dev server or test
+    // harnesses) still require Host:127.0.0.1:<port> + 32B X-ZPrism-Token;
+    // external sites, HTTPS, and localhost are rejected against DNS rebinding.
+    try {
+      const u = new URL(origin);
+      if (u.protocol === 'http:' && u.hostname === '127.0.0.1' && !u.username && !u.password && u.origin === origin) {
+        return { ok: true, header: origin };
+      }
+    } catch {}
+    return { ok: false, header: null };
+  }
+
   _json(res, code, obj, extra = {}) {
     if (res.headersSent) return;
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
@@ -543,10 +597,7 @@ export class OmniGateway {
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
-      // the payload fetches from the file:// renderer with a token header —
-      // CORS-gated by browsers; auth is the token (no ambient credentials),
-      // mirroring _serveFile's ACAO:* precedent
-      'Access-Control-Allow-Origin': '*',
+      ...(res._zpCorsHeaders || { Vary: 'Origin' }),
       ...extra,
     });
     res.end(body);
@@ -555,17 +606,27 @@ export class OmniGateway {
   async _handle(req, res) {
     try {
       this.hits++;
+      const orig = this._allowedOrigin(req);
+      res._zpCorsHeaders = orig.header
+        ? { 'Access-Control-Allow-Origin': orig.header, Vary: 'Origin' }
+        : { Vary: 'Origin' };
       // loopback discipline: the Host header must name this exact listener
       const host = String(req.headers.host || '').trim().toLowerCase();
       if (host !== `127.0.0.1:${this.port}` && host !== '127.0.0.1') {
         return this._json(res, 403, { ok: false, error: 'Bad host' });
+      }
+      // Browser origin gate: allow non-browser callers (absent Origin),
+      // same gateway origin, and opaque file:// / sandboxed frames ('null');
+      // reject arbitrary websites before CORS preflight or auth.
+      if (!orig.ok) {
+        return this._json(res, 403, { ok: false, error: 'Bad origin' });
       }
       // CORS preflight for the payload's token-headered fetches: browsers
       // send OPTIONS without the custom header, so this sits before the
       // auth gate; the actual request still carries the token
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
+          ...res._zpCorsHeaders,
           'Access-Control-Allow-Methods': 'GET, HEAD, POST',
           'Access-Control-Allow-Headers': 'X-ZPrism-Token, Content-Type',
           'Access-Control-Max-Age': '600',
@@ -869,7 +930,7 @@ export class OmniGateway {
     } catch (err) {
       return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
     }
-    return this._serveFile(req, res, vetted.real, vetted.st, { livePreview: false });
+    return await this._serveFile(req, res, vetted.real, vetted.st, { livePreview: false });
   }
 
   /* GET/HEAD /sandbox/<id>/<tok>/<rel…> — serve a file from a registered
@@ -911,14 +972,21 @@ export class OmniGateway {
     } catch (err) {
       return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
     }
-    return this._serveFile(req, res, vetted.real, vetted.st, { livePreview: true });
+    return await this._serveFile(req, res, vetted.real, vetted.st, { livePreview: true });
   }
 
   /* Shared byte server: Range 206/416, HEAD, and the per-surface CSP split —
    * raw /stream navigation of executable files stays inert, while files
    * served into the live-preview jail get a `sandbox` CSP (opaque origin even
    * in a bare tab) instead of script-stripping. */
-  _serveFile(req, res, real, st, { livePreview }) {
+  async _serveFile(req, res, real, st, { livePreview }) {
+    let opened;
+    try {
+      opened = await openVettedReadFile(real, st);
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
+    }
+    const { fh, fst } = opened;
     const ext = path.extname(real).toLowerCase();
     const mime = lookupMime(real, true);
     const base = {
@@ -926,7 +994,7 @@ export class OmniGateway {
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'private, max-age=0, must-revalidate',
       'Referrer-Policy': 'no-referrer',
-      'Access-Control-Allow-Origin': '*',
+      ...(res._zpCorsHeaders || { Vary: 'Origin' }),
       'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Range, Content-Length',
       'X-Content-Type-Options': 'nosniff',
     };
@@ -939,28 +1007,38 @@ export class OmniGateway {
         ? 'sandbox allow-scripts allow-forms allow-modals allow-popups'
         : "default-src 'none'; sandbox";
     }
-    const range = parseRange(req.headers.range, st.size);
+    const range = parseRange(req.headers.range, fst.size);
     if (range && range.unsat) {
-      res.writeHead(416, { ...base, 'Content-Range': `bytes */${st.size}`, 'Content-Length': 0 });
+      await fh.close().catch(() => {});
+      res.writeHead(416, { ...base, 'Content-Range': `bytes */${fst.size}`, 'Content-Length': 0 });
       return void res.end();
     }
     if (range) {
       res.writeHead(206, {
         ...base,
-        'Content-Range': `bytes ${range.start}-${range.end}/${st.size}`,
+        'Content-Range': `bytes ${range.start}-${range.end}/${fst.size}`,
         'Content-Length': range.length,
       });
-      if (req.method === 'HEAD') return void res.end();
-      return this._pipe(res, real, { start: range.start, end: range.end });
+      if (req.method === 'HEAD') {
+        await fh.close().catch(() => {});
+        return void res.end();
+      }
+      return this._pipe(res, fh, { start: range.start, end: range.end });
     }
-    res.writeHead(200, { ...base, 'Content-Length': st.size });
-    if (req.method === 'HEAD' || st.size === 0) return void res.end();
-    return this._pipe(res, real, {});
+    res.writeHead(200, { ...base, 'Content-Length': fst.size });
+    if (req.method === 'HEAD' || fst.size === 0) {
+      await fh.close().catch(() => {});
+      return void res.end();
+    }
+    return this._pipe(res, fh, {});
   }
 
-  _pipe(res, real, opts) {
-    const rs = fs.createReadStream(real, opts);
-    const cleanup = () => { if (!rs.destroyed) rs.destroy(); };
+  _pipe(res, fh, opts) {
+    const rs = fh.createReadStream(opts);
+    const cleanup = () => {
+      if (!rs.destroyed) rs.destroy();
+      fh.close().catch(() => {});
+    };
     res.on('close', cleanup);
     rs.on('error', () => {
       cleanup();

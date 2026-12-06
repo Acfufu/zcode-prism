@@ -469,9 +469,9 @@
         if (n && typeof window.__zprism.hide === 'function') window.__zprism.hide();
         else if (!n && typeof window.__zprism.show === 'function') window.__zprism.show();
       } },
-    { key: '__zprism-thought-mode', def: 'bilingual',
+    { key: '__zprism-thought-mode', def: 'off',
       read: function () { return thMode; },
-      normalize: function (v) { return spOneOf(v, ['off', 'bilingual', 'immersive'], 'bilingual'); },
+      normalize: function (v) { return spOneOf(v, ['off', 'bilingual', 'immersive'], 'off'); },
       apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: n }); } },
     { key: '__zprism-thought-engine', def: 'mt',
       read: function () { return thEngine; },

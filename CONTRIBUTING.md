@@ -52,10 +52,10 @@ git config core.hooksPath .githooks
 4. **热升级与版本号口径**：
    - 日常开发与外部 PR：`daemon.mjs` 按 16 位 SHA-256 `BOOT_HASH` / `SANDBOX_HASH` 自动热升级，改完 `src/` + `build.mjs` 后 `./app/prismctl resume` 即可热更（ZCode 零重启）。**外部 PR 无需自行 bump `PRISM_VERSION`**，版本号由维护者发版时统一推进。
    - 正式发版 bump `PRISM_VERSION`（`app/payload/src/00-header.js`）时：必须同步重建 `boot.js` 并更新 `CITATION.cff`、`README.md`、`README.en.md`、`CHANGELOG.md`、`SECURITY.md` 与 `HANDOFF.md`（由 `static-ratchet-test` 版本一致性门禁机械校验）。
-5. **一键离线校验**：提交前运行统一编排器：
+5. **一键离线校验**：提交前运行统一编排器（本仓库由单维护者 **Best-Effort** 评审维护）：
    ```bash
    node app/tools/check.mjs --fast   # 亚秒级：语法 + 孤儿测试 + 构建新鲜度 + 静态棘轮（含禁入文件/许可证/版本一致）
-   node app/tools/check.mjs          # 全量离线套件（macOS 29 套 / 32 项；CI 自动按平台分流）
+   node app/tools/check.mjs          # 全量离线套件（本机 macOS 33 项：30 跨平台 + 2 macOS + 1 local-macos；CI 自动按平台分流）
    ```
    若新增了离线测试 `app/tools/*-test.mjs`，必须同步登记到 `app/tools/check.mjs` 的 `SUITES` 清单中，否则孤儿检测会拦下。
 6. **UI 改动补跑活体回归与对比截图**：涉及渲染层交互的改动，按模块补跑对应的 `app/tools/uitest-v*.mjs`（测试期间需 pause 生产 daemon 或使用页面测试租约 `window.__zprismTestLease`），并将结果与**脱敏前后对比截图**贴进 PR。

@@ -208,13 +208,16 @@ try {
     });
     window.__zprism.setLang('en');
     window.__zprism.omni.setMeta({ baseUrl: base, token: tok });
-    window.__trigMock = { translateCalls: 0, bodies: [], delayMs: 0 };
+    window.__trigMock = { translateCalls: 0, bodies: [], delayMs: 0, urlsWithToken: 0, missingHeader: 0 };
     window.__origFetch = window.fetch;
     window.fetch = function (url, opts) {
       var u = String(url || '');
       if (u.indexOf('/api/translate') >= 0) {
         var m = window.__trigMock;
         m.translateCalls++;
+        if (u.indexOf('token=') >= 0) m.urlsWithToken++;
+        var h = (opts && opts.headers) || {};
+        if ((h['X-ZPrism-Token'] || h['x-zprism-token'] || '') !== tok) m.missingHeader++;
         try { m.bodies.push(JSON.parse((opts && opts.body) || '{}').text || ''); } catch (e) { m.bodies.push('PARSE-ERR'); }
         var body = {};
         try { body = JSON.parse((opts && opts.body) || '{}'); } catch (e) {}
@@ -236,6 +239,24 @@ try {
   const sent = (n, mark) => `Sentence ${n} of the reasoning stream discusses topic ${mark} with enough padding text to pass the chunk threshold. `;
   const para = (from, to, mark) => { let s = ''; for (let i = from; i <= to; i++) s += sent(i, mark); return s; };
 
+  /* ---- 0. opt-in privacy default: mode starts off, zero outbound -------- */
+  console.log('0. opt-in privacy default (mode=off, zero outbound fetch):');
+  {
+    const mode0 = (await ev('window.__zprism.thought.get().mode')).value;
+    ok(mode0 === 'off', 'factory default thought mode is off (opt-in zero outbound)', mode0);
+    const lsTrig0 = (await ev(`localStorage.getItem('__zprism-thought-trigger')`)).value;
+    ok(lsTrig0 === null, 'factory default keeps the LS trigger key unset before first set (mirroring vial-mode precedent)', lsTrig0);
+    await ev(TICKER_ON);
+    await scanTicker(ev, para(1, 3, 'Z'));
+    await ev(TICKER_OFF);
+    await ev('window.__zprism.thought.scan()');
+    await sleep(80);
+    const callsAfterOffSeg = (await ev('window.__trigMock.translateCalls')).value;
+    const s0 = (await ev(SNAP)).value;
+    ok(callsAfterOffSeg === 0 && !s0.subShown, 'mode=off streams + segment end trigger 0 /api/translate calls', { calls: callsAfterOffSeg, shown: s0.subShown });
+    await ev(`window.__zprism.thought.set({ mode: 'bilingual' })`);
+  }
+
   /* ---- 1. stream mode: zero behaviour drift ---------------------------- */
   console.log('1. stream mode (default): live translate + subtitle, LS default:');
   {
@@ -248,8 +269,6 @@ try {
     const s1 = (await ev(SNAP)).value;
     ok(drained && s1.stats.req >= 1 && s1.get.trigger === 'stream', 'stream mode: long ticker translates live through the gateway (legacy behaviour)', { req: s1.stats.req, trigger: s1.get.trigger });
     ok(s1.subShown && !s1.subExpandedForm, 'stream mode: ticker subtitle overlay shows WITHOUT the full-text form', { shown: s1.subShown, expandedForm: s1.subExpandedForm });
-    const lsTrig = (await ev(`localStorage.getItem('__zprism-thought-trigger')`)).value;
-    ok(lsTrig === null, 'factory default keeps the LS key unset (module default stream; key lands on first set, mirroring the vial-mode precedent)', lsTrig);
 
     // clean slate for the expand phase
     await ev(TICKER_OFF);
@@ -510,6 +529,34 @@ try {
     await ev(EXPAND_OFF);
     await ev(TICKER_OFF);
     await ev('window.__zprism.thought.scan()');
+  }
+
+  /* ---- 11. turning mode=off mid-stream stops queue & tail flush -------- */
+  console.log('11. turning mode=off mid-stream drops queue, cancels tail flush, header-only token:');
+  {
+    await ev(`window.__trigMock.delayMs = 180; window.__zprism.thought.set({ mode: 'bilingual', trigger: 'stream' });`);
+    await ev(TICKER_ON);
+    await scanTicker(ev, para(110, 112, 'Q')); // triggers first in-flight POST (busy=true)
+    await scanTicker(ev, para(110, 118, 'Q')); // queues extra chunks while busy
+    const preOff = (await ev('({ get: window.__zprism.thought.get(), calls: window.__trigMock.translateCalls })')).value;
+    await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+    const postOff = (await ev('window.__zprism.thought.get()')).value;
+    await ev(TICKER_OFF);
+    await ev('window.__zprism.thought.scan()'); // segment-end must NOT enqueue when mode=off
+    await sleep(320); // wait past in-flight completion
+    const afterSettle = (await ev('({ get: window.__zprism.thought.get(), mock: window.__trigMock, snap: ' + SNAP + ' })')).value;
+    ok(preOff.calls >= 1 && postOff.queued === 0, 'mode=off clears pending translation queue immediately', { preOff, postOff });
+    ok(
+      afterSettle.mock.translateCalls === preOff.calls && !afterSettle.snap.subShown && afterSettle.get.lines === 0,
+      'mode=off suppresses queued drains, in-flight late renders, and segment-end tail flush',
+      { beforeCalls: preOff.calls, afterCalls: afterSettle.mock.translateCalls, lines: afterSettle.get.lines, shown: afterSettle.snap.subShown },
+    );
+    ok(
+      afterSettle.mock.urlsWithToken === 0 && afterSettle.mock.missingHeader === 0,
+      'POST /api/translate sends token via X-ZPrism-Token header only (never ?token= query)',
+      { urlsWithToken: afterSettle.mock.urlsWithToken, missingHeader: afterSettle.mock.missingHeader },
+    );
+    await ev('window.__trigMock.delayMs = 0');
   }
 
   c.close();

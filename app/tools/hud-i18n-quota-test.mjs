@@ -1220,6 +1220,73 @@ try {
     }
   }
 
+  // 14. Empty HUD noData fallback + DB/Quota warning surfacing (no third-party false positives)
+  {
+    await ev(`window.__zprism.setLang('en')`);
+    await ev(`window.__zprism.setData({ quota: {}, reset: null, usage: null, speed: null, catalog: { sessions: [] } })`);
+    const emptyEn = (await ev(`({
+      wait: document.querySelector('#zp-body .zp-wait')?.textContent || null,
+      hasAge: !!document.getElementById('zp-age'),
+      hasWarn: !!document.getElementById('zp-hud-warn')
+    })`)).value;
+    await ev(`window.__zprism.setLang('zh')`);
+    const emptyZh = (await ev(`({
+      wait: document.querySelector('#zp-body .zp-wait')?.textContent || null,
+      hasWarn: !!document.getElementById('zp-hud-warn')
+    })`)).value;
+    ok(
+      emptyEn.wait === 'no data' && emptyEn.hasAge && !emptyEn.hasWarn &&
+      emptyZh.wait === '暂无数据' && !emptyZh.hasWarn,
+      'empty HUD renders localized noData fallback alongside #zp-age without false warnings',
+      { emptyEn, emptyZh },
+    );
+
+    // Harmless third-party / missing JWT errors must NOT warn
+    await ev(`window.__zprism.setLang('en')`);
+    await ev(`window.__zprism.setData({
+      quota: { errors: { monitor: 'coding-plan apiKey not found', mcp: 'start-plan JWT not found' } },
+      ctx: { providerKind: 'third', tokens: 100, capacity: 1000 },
+      usage: null, speed: null, catalog: { sessions: [] }
+    })`);
+    const thirdWarn = (await ev('!!document.getElementById("zp-hud-warn")')).value;
+    await ev(`window.__zprism.setData({
+      quota: { fiveHour: { used: 10, limit: 100 }, errors: { mcp: 'start-plan JWT not found' } },
+      usage: null, speed: null, catalog: { sessions: [] }
+    })`);
+    const partialWarn = (await ev('!!document.getElementById("zp-hud-warn")')).value;
+    ok(thirdWarn === false && partialWarn === false,
+      'third-party missing coding-plan key and partial missing start-plan JWT never show false warnings',
+      { thirdWarn, partialWarn },
+    );
+
+    // Actionable Coding Plan monitor failure + DB error must render #zp-hud-warn in EN & ZH
+    await ev(`window.__zprism.setData({
+      quota: { errors: { monitor: 'monitor HTTP 401' } },
+      ctx: { providerKind: 'glm', tokens: 100, capacity: 1000 },
+      diag: { dbError: { op: 'usage', code: 'SQLITE_CORRUPT', message: 'database disk image is malformed' } },
+      usage: null, speed: null, catalog: { sessions: [] }
+    })`);
+    const warnEn = (await ev(`({
+      text: document.getElementById('zp-hud-warn')?.textContent || null,
+      title: document.getElementById('zp-hud-warn')?.title || null
+    })`)).value;
+    await ev(`window.__zprism.setLang('zh')`);
+    const warnZh = (await ev(`({
+      text: document.getElementById('zp-hud-warn')?.textContent || null,
+      title: document.getElementById('zp-hud-warn')?.title || null
+    })`)).value;
+    ok(
+      warnEn.text && warnEn.text.includes('SQLite') && warnEn.text.includes('Quota') &&
+      (warnEn.title || '').includes('monitor HTTP 401') && (warnEn.title || '').includes('malformed') &&
+      warnZh.text && warnZh.text.includes('数据库') && warnZh.text.includes('配额'),
+      'HUD surfaces actionable DB & Coding Plan quota warnings concisely in both EN and ZH',
+      { warnEn, warnZh },
+    );
+
+    await ev(`window.__zprism.setLang('en')`);
+    await ev(`window.__zprism.setData(${JSON.stringify(SAMPLE_DATA)})`);
+  }
+
   c.close();
 } finally {
   try { chrome.kill('SIGKILL'); } catch {}

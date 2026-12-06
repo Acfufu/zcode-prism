@@ -708,6 +708,8 @@ var zpBootMain = function () {
       expandTitle: 'expand',
       waitData: 'waiting for data…',
       noData: 'no data',
+      errDb: 'SQLite read error',
+      errQuota: 'Quota fetch failed',
       quotaRowUsedTitle: 'used quota',
       quotaRowRemTitle: 'remaining quota',
       row5h: '5H',
@@ -1162,6 +1164,8 @@ var zpBootMain = function () {
       expandTitle: '展开',
       waitData: '等待数据…',
       noData: '暂无数据',
+      errDb: '数据库读取失败',
+      errQuota: '配额拉取失败',
       quotaRowUsedTitle: '正计（已用额度）',
       quotaRowRemTitle: '倒计（剩余额度）',
       row5h: '5小时',
@@ -2339,7 +2343,8 @@ var zpBootMain = function () {
       '#zprism-hud .zp-lane-swctx{opacity:.4;font-size:8.5px}' +
       '#zprism-hud .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}' +
       '#zprism-hud .zp-lane-swtps small{font-size:8px;opacity:.55;font-weight:400}' +
-      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}';
+      '#zprism-hud .zp-lane-draw-more{opacity:.4;font-size:8.5px;padding:1px 0}' +
+      '#zprism-hud .zp-warn{margin-top:4px;padding:3px 6px;border-radius:4px;font-size:10px;line-height:1.35;color:var(--color-warning,#f59e0b);background:color-mix(in srgb,var(--color-warning,#f59e0b) 10%,transparent);border:1px solid color-mix(in srgb,var(--color-warning,#f59e0b) 28%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}';
     document.documentElement.appendChild(style);
     document.documentElement.appendChild(hud);
 
@@ -2544,8 +2549,26 @@ var zpBootMain = function () {
           '<div class="zp-lab"><span>' + uiT('rowSpeed') + '</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
       }
     }
+    var warns = [];
+    var warnTips = [];
+    var dbErr = d && d.diag && d.diag.dbError;
+    if (dbErr && dbErr.message) {
+      warns.push(uiT('errDb'));
+      warnTips.push((dbErr.op ? dbErr.op + ': ' : '') + String(dbErr.message));
+    }
+    var provKind = (d && d.ctx && d.ctx.providerKind) || (ctxData && ctxData.providerKind) || null;
+    var monErr = q && q.errors && q.errors.monitor;
+    if (!q.fiveHour && !q.weekly && monErr && provKind !== 'third' && provKind !== 'apikey' && !/coding-plan apiKey not found/i.test(String(monErr))) {
+      warns.push(uiT('errQuota'));
+      warnTips.push(String(monErr));
+    }
+    if (warns.length) {
+      html.push('<div class="zp-warn" id="zp-hud-warn" title="' + wbEsc(warnTips.join(' · ').slice(0, 160)) + '">' + wbEsc(warns.join(' · ')) + '</div>');
+    }
+    var hasLanes = !!(d && d.catalog && Array.isArray(d.catalog.sessions) && d.catalog.sessions.length);
+    if (!html.length && !hasLanes) html.push('<div class="zp-wait">' + uiT('noData') + '</div>');
     html.push('<div class="zp-age" id="zp-age"></div>');
-    body.innerHTML = html.length ? html.join('') : '<div class="zp-wait">' + uiT('noData') + '</div>';
+    body.innerHTML = html.join('');
     // lanes (v0.22) live between the rows and the age line; renderBody runs on
     // every push, so the catalog must repaint here or the next wipe drops it
     renderLanes(d);
@@ -10526,7 +10549,7 @@ var zpBootMain = function () {
    * the expansion request bounded; the HEAD is dropped when over. */
   var TH_EXPAND_BUF_MAX = 65536;
 
-  var thMode = 'bilingual';
+  var thMode = 'off';
   var thEngine = 'mt';
   var thTrigger = 'stream';  // 'stream' = live subtitles | 'expand' = buffer until expanded
   var thExpanded = false;    // expand mode: the auto-translate for THIS segment already fired
@@ -10541,6 +10564,8 @@ var zpBootMain = function () {
   var thLastGrowAt = 0;
   var thQueue = [];          // [{src}] awaiting POST
   var thBusy = false;
+  var thRetryTimer = 0;
+  var thEpoch = 0;
   var thFails = 0;
   var thGiveUp = false;
   var thFadeTimer = 0;
@@ -10659,7 +10684,16 @@ var zpBootMain = function () {
     return thQueuedFrom + cut;
   }
 
+  function thStopQueue() {
+    thEpoch++;
+    thQueue = [];
+    thBusy = false;
+    clearTimeout(thRetryTimer);
+    thRetryTimer = 0;
+  }
+
   function thEnqueue(from, to) {
+    if (thMode === 'off') return;
     var src = thBuf.slice(from, to);
     thQueuedFrom = to;
     src = src.replace(/^\s+|\s+$/g, '');
@@ -10678,13 +10712,15 @@ var zpBootMain = function () {
   }
 
   function thPump() {
+    if (zpStale() || thMode === 'off') { thStopQueue(); return; }
     if (thBusy || thGiveUp || !thQueue.length) return;
     if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) return; // gateway not known yet
     var item = thQueue.shift();
+    var epoch = thEpoch;
     thBusy = true;
     thStats.requests++;
     thStats.charsIn += item.src.length;
-    var url = omniMeta.baseUrl + '/api/translate?token=' + encodeURIComponent(omniMeta.token);
+    var url = omniMeta.baseUrl + '/api/translate';
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': omniMeta.token },
@@ -10693,6 +10729,7 @@ var zpBootMain = function () {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (j) {
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
       thFails = 0;
       if (j && j.ok) {
@@ -10706,6 +10743,7 @@ var zpBootMain = function () {
       }
       thPump();
     }).catch(function (e) {
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
       thFails++;
       thStats.fails++;
@@ -10715,7 +10753,8 @@ var zpBootMain = function () {
         thQueue = [];
       } else {
         thQueue.unshift(item); // retry this chunk after a beat
-        setTimeout(thPump, 2000);
+        clearTimeout(thRetryTimer);
+        thRetryTimer = setTimeout(thPump, 2000);
       }
       if (thVisibleOk()) thRender();
     });
@@ -10826,7 +10865,7 @@ var zpBootMain = function () {
    * thought.flushExpand() in tests). Fold + re-expand never re-translates;
    * thSegmentStart resets the flag for the next segment. */
   function thExpandTrigger() {
-    if (thExpanded) return;
+    if (thMode === 'off' || thExpanded) return;
     thExpanded = true;
     thExpandDrain();
     if (thVisibleOk()) thRender(); // routes to the full-text list
@@ -10958,8 +10997,7 @@ var zpBootMain = function () {
     thBuf = '';
     thQueuedFrom = 0;
     thLines = [];
-    thQueue = [];
-    thBusy = false;
+    thStopQueue();
     thFails = 0;
     thGiveUp = false;
     thSkip = false;
@@ -10990,7 +11028,7 @@ var zpBootMain = function () {
         // the block is actually expanded, and an open full-text list keeps
         // showing while the late-expand window lasts.
         thActive = false;
-        if (thTrigger !== 'expand') {
+        if (thMode !== 'off' && thTrigger !== 'expand') {
           var end = thCut(true);
           if (end > thQueuedFrom) thEnqueue(thQueuedFrom, end);
         }
@@ -11059,6 +11097,7 @@ var zpBootMain = function () {
     zpAddDisposer(function () {
       clearTimeout(thInitTimer);
       clearTimeout(thFadeTimer);
+      thStopQueue();
     });
   }
 
@@ -11066,7 +11105,7 @@ var zpBootMain = function () {
     var order = ['bilingual', 'immersive', 'off'];
     thMode = order[(order.indexOf(thMode) + 1) % order.length];
     thSavePrefs();
-    if (thMode === 'off') thHide();
+    if (thMode === 'off') { thStopQueue(); thHide(); }
     return thMode;
   }
   function thCycleEngine() {
@@ -13748,7 +13787,7 @@ var zpBootMain = function () {
         }
         if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
-        if (thMode === 'off') thHide();
+        if (thMode === 'off') { thStopQueue(); thHide(); }
         return thSettingsApiGet();
       },
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },
@@ -15410,9 +15449,9 @@ var zpBootMain = function () {
         if (n && typeof window.__zprism.hide === 'function') window.__zprism.hide();
         else if (!n && typeof window.__zprism.show === 'function') window.__zprism.show();
       } },
-    { key: '__zprism-thought-mode', def: 'bilingual',
+    { key: '__zprism-thought-mode', def: 'off',
       read: function () { return thMode; },
-      normalize: function (v) { return spOneOf(v, ['off', 'bilingual', 'immersive'], 'bilingual'); },
+      normalize: function (v) { return spOneOf(v, ['off', 'bilingual', 'immersive'], 'off'); },
       apply: function (n) { if (typeof __zpApi !== 'undefined' && __zpApi.thought) __zpApi.thought.set({ mode: n }); } },
     { key: '__zprism-thought-engine', def: 'mt',
       read: function () { return thEngine; },

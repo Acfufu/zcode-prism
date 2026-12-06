@@ -139,7 +139,7 @@ Configure all 6 settings tabs, presets, and font overrides directly inside ZCode
 | **OS** | macOS (Apple Silicon) | Managed by per-user `launchd` LaunchAgent |
 | **Host App** | ZCode Desktop (Electron) | Verified baseline: `ZCode 4.0.0.10870` (Electron 44.7.0 / Chromium 152) |
 | **Node.js** | `>= 24.0.0` (native ESM) | Zero external npm packages (`v24.19.0` verified) |
-| **Optional Env** | `GLM_API_KEY` | Needed only if switching Thought Subtitle translation engine to `GLM` |
+| **Optional Auth (GLM)** | `~/.zcode/v2/config.json` | Thought Subtitles default to `off`; when explicitly enabled with engine `GLM`, reads the local Coding Plan key from ZCode config (no extra env var needed) |
 
 ### Four-Step Installation
 
@@ -191,9 +191,9 @@ Please verify prerequisites and set up zcode-prism safely on this Mac:
 | :--- | :--- | :--- |
 | **Host Integrity** | Never writes `ZCode.app`, `app.asar`, or binaries; all UI lives in memory only | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **Loopback-Only Surface** | CDP and Omni gateway bind strictly to `127.0.0.1` ephemeral ports | [`app/cdp.mjs`](./app/cdp.mjs) · [`app/omni.mjs`](./app/omni.mjs) |
-| **Anti-DNS-Rebinding Auth** | Gateway validates a `32-byte` per-session token (`X-ZPrism-Token`) and pins request `Host` | [`app/omni.mjs`](./app/omni.mjs) |
+| **Anti-DNS-Rebinding Auth** | Validates `32-byte` token (`X-ZPrism-Token`), pins `Host`, and filters non-loopback `Origin` headers (never `*`); vets file reads with `O_NOFOLLOW` + `dev:ino`, blocks `.ssh`/`.env*`/`.zcode`/histories, and root-jails `/sandbox/` previews | [`app/omni.mjs`](./app/omni.mjs) |
 | **TOCTOU Process Guard** | Verifies open files via `lsof` + re-checks PID & executable before `SIGTERM`; 25s graceful window, never `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
-| **Read-Only Telemetry** | Reads `~/.zcode/v2/config.json` & `db.sqlite` read-only; `/health` responses never expose auth tokens | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
+| **Read-Only Telemetry & Opt-In Subtitles** | Reads `~/.zcode/v2/config.json` & `db.sqlite` read-only; Thought Subtitles default to `off` (zero egress until enabled), and `/api/translate` & `/health` never put tokens in URLs or logs | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
 | **Failure Backoff** | `2min / 5min` backoff across relaunch errors; auto-suspends with macOS notification after 3 failures | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **Symlink-Safe Stylesheet** | Reads user `custom.css` with POSIX `O_NOFOLLOW`, `dev:ino` re-check, and `256 KB` cap | [`app/custom-css.mjs`](./app/custom-css.mjs) |
 
@@ -252,7 +252,7 @@ zcode-prism/
 │   ├── config-bridge.mjs           # Settings <-> config.json 7-key typed validator
 │   ├── config.default.json         # Default configuration template
 │   ├── payload/
-│   │   ├── src/                    # 35 ordered modules (themes, HUD, Vial, Cache/Compact, outline, subtitles, optics, settings)
+│   │   ├── src/                    # 40 ordered modules (themes, HUD, Vial, Cache/Compact, outline, subtitles, optics, settings)
 │   │   ├── build.mjs               # Zero-dep bundle builder -> boot.js
 │   │   ├── boot.js                 # Generated payload artifact (do not edit directly)
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe sync script
@@ -295,7 +295,7 @@ Run `./app/uninstall.sh`. It unloads the LaunchAgent, deletes runtime state file
 
 ## Clean-Room Attribution, Non-Affiliation & Acknowledgments
 
-- **Unofficial Project & Non-Affiliation**: `zcode-prism` is an independent, unofficial open-source project and is not affiliated with, authorized by, sponsored by, or endorsed by **ZCode**, **Zhipu AI**, **BigModel**, or **Z.ai**. All product names and trademarks remain the property of their respective owners and are cited solely for compatibility (see [`NOTICE`](./NOTICE)).
+- **Unofficial Project & User-Borne Risk**: `zcode-prism` is an independent, unofficial open-source project maintained **best-effort** by a single maintainer with no affiliation, authorization, sponsorship, or endorsement from **ZCode**, **Zhipu AI**, **BigModel**, or **Z.ai** (see [`NOTICE`](./NOTICE)). It runs as an external `GPL-3.0-only` CDP suite without modifying host binaries; host-upgrade breakages, upstream ToS considerations, and any untrusted CSS placed in optional `custom.css` are borne at the user's own risk.
 - **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — Inspiration for the visual language and presentation format. Any upstream clone under `reference/` is strictly read-only study material; `app/` and `poc/` are independent clean-room implementations with zero copied code.
 - Built in **Zero-Dependency Node 24 ESM** with offline verification automated in [`app/tools/check.mjs`](./app/tools/check.mjs). Consult [`HANDOFF.md`](./HANDOFF.md) and [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md) for host-behavior notes and engineering logs.
 - **Contributing & Community**: See [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a PR and [`.github/SUPPORT.md`](./.github/SUPPORT.md) / [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) for Q&A or `custom.css` sharing. Participation is governed by [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md); report security issues privately via [`SECURITY.md`](./SECURITY.md).

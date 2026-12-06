@@ -46,7 +46,7 @@
    * the expansion request bounded; the HEAD is dropped when over. */
   var TH_EXPAND_BUF_MAX = 65536;
 
-  var thMode = 'bilingual';
+  var thMode = 'off';
   var thEngine = 'mt';
   var thTrigger = 'stream';  // 'stream' = live subtitles | 'expand' = buffer until expanded
   var thExpanded = false;    // expand mode: the auto-translate for THIS segment already fired
@@ -61,6 +61,8 @@
   var thLastGrowAt = 0;
   var thQueue = [];          // [{src}] awaiting POST
   var thBusy = false;
+  var thRetryTimer = 0;
+  var thEpoch = 0;
   var thFails = 0;
   var thGiveUp = false;
   var thFadeTimer = 0;
@@ -179,7 +181,16 @@
     return thQueuedFrom + cut;
   }
 
+  function thStopQueue() {
+    thEpoch++;
+    thQueue = [];
+    thBusy = false;
+    clearTimeout(thRetryTimer);
+    thRetryTimer = 0;
+  }
+
   function thEnqueue(from, to) {
+    if (thMode === 'off') return;
     var src = thBuf.slice(from, to);
     thQueuedFrom = to;
     src = src.replace(/^\s+|\s+$/g, '');
@@ -198,13 +209,15 @@
   }
 
   function thPump() {
+    if (zpStale() || thMode === 'off') { thStopQueue(); return; }
     if (thBusy || thGiveUp || !thQueue.length) return;
     if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) return; // gateway not known yet
     var item = thQueue.shift();
+    var epoch = thEpoch;
     thBusy = true;
     thStats.requests++;
     thStats.charsIn += item.src.length;
-    var url = omniMeta.baseUrl + '/api/translate?token=' + encodeURIComponent(omniMeta.token);
+    var url = omniMeta.baseUrl + '/api/translate';
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': omniMeta.token },
@@ -213,6 +226,7 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (j) {
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
       thFails = 0;
       if (j && j.ok) {
@@ -226,6 +240,7 @@
       }
       thPump();
     }).catch(function (e) {
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
       thFails++;
       thStats.fails++;
@@ -235,7 +250,8 @@
         thQueue = [];
       } else {
         thQueue.unshift(item); // retry this chunk after a beat
-        setTimeout(thPump, 2000);
+        clearTimeout(thRetryTimer);
+        thRetryTimer = setTimeout(thPump, 2000);
       }
       if (thVisibleOk()) thRender();
     });
@@ -346,7 +362,7 @@
    * thought.flushExpand() in tests). Fold + re-expand never re-translates;
    * thSegmentStart resets the flag for the next segment. */
   function thExpandTrigger() {
-    if (thExpanded) return;
+    if (thMode === 'off' || thExpanded) return;
     thExpanded = true;
     thExpandDrain();
     if (thVisibleOk()) thRender(); // routes to the full-text list
@@ -478,8 +494,7 @@
     thBuf = '';
     thQueuedFrom = 0;
     thLines = [];
-    thQueue = [];
-    thBusy = false;
+    thStopQueue();
     thFails = 0;
     thGiveUp = false;
     thSkip = false;
@@ -510,7 +525,7 @@
         // the block is actually expanded, and an open full-text list keeps
         // showing while the late-expand window lasts.
         thActive = false;
-        if (thTrigger !== 'expand') {
+        if (thMode !== 'off' && thTrigger !== 'expand') {
           var end = thCut(true);
           if (end > thQueuedFrom) thEnqueue(thQueuedFrom, end);
         }
@@ -579,6 +594,7 @@
     zpAddDisposer(function () {
       clearTimeout(thInitTimer);
       clearTimeout(thFadeTimer);
+      thStopQueue();
     });
   }
 
@@ -586,7 +602,7 @@
     var order = ['bilingual', 'immersive', 'off'];
     thMode = order[(order.indexOf(thMode) + 1) % order.length];
     thSavePrefs();
-    if (thMode === 'off') thHide();
+    if (thMode === 'off') { thStopQueue(); thHide(); }
     return thMode;
   }
   function thCycleEngine() {

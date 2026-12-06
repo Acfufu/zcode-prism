@@ -11,7 +11,7 @@
 // All functions return plain snapshots; failures are returned, never thrown.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -107,8 +107,39 @@ const _stats = {
   watermarkFullScans: 0,
   subagentDetailErrors: 0, // a host SQLite that rejects the detail window loses only the list
 };
+let _lastDbError = null; // { op, code, message, at } when the latest SQLite open/query failed
+
+function setDbError(op, err) {
+  const dbPath = usageDbPath();
+  // Missing db.sqlite simply means ZCode CLI has not initialized telemetry yet;
+  // only existing files that fail to open or query signal an actionable error.
+  if (!existsSync(dbPath)) return;
+  const code = (err && typeof err.code === 'string' && err.code) ||
+    (err && typeof err.errstr === 'string' && err.errstr) || 'SQLITE_ERROR';
+  let msg = String((err && err.message) || err || 'SQLite error').split(/\r?\n/)[0].trim();
+  if (dbPath) msg = msg.split(dbPath).join('db.sqlite');
+  msg = msg.replace(/\/(?:[^\s:'"]+\/)+/g, '').slice(0, 120);
+  _lastDbError = {
+    op: String(op || 'db').slice(0, 24),
+    code: String(code).slice(0, 40),
+    message: msg || 'SQLite error',
+    at: nowMs(),
+  };
+}
+
+function clearDbError(op = null) {
+  if (!_lastDbError) return;
+  if (!op || _lastDbError.op === op || op === 'usage' || op === 'context' || op === 'speed' || op === 'catalog') {
+    _lastDbError = null;
+  }
+}
+
+export function getLastDbError() {
+  return _lastDbError ? { ..._lastDbError } : null;
+}
+
 export function getDataPlaneStats() {
-  return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()] };
+  return { ..._stats, dbOpen: Boolean(_db), frozenSources: [..._authFrozen.keys()], dbError: getLastDbError() };
 }
 export function resetDataPlaneForTest() {
   closeUsageDb();
@@ -129,6 +160,7 @@ export function resetDataPlaneForTest() {
   resetContextEventsCacheForTest();
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
+  _lastDbError = null;
   _stats.usageCacheHits = 0;
   _stats.speedCacheHits = 0;
   _stats.catalogCacheHits = 0;
@@ -1213,8 +1245,11 @@ function querySessionTotals(db, sessionId) {
  * real new fill only re-appears with the next turn → compacted snapshot. */
 export function fetchContext(sessionId = null) {
   try {
-    return fetchContextQuery(sessionId);
-  } catch {
+    const out = fetchContextQuery(sessionId);
+    clearDbError('context');
+    return out;
+  } catch (e) {
+    setDbError('context', e);
     return null; // module contract: failures are returned, never thrown
   }
 }
@@ -1683,7 +1718,8 @@ let _usageCache = null; // { dbPath, since, watermark, value }
 export function fetchUsage(opts = null) {
   try {
     return fetchUsageQuery(opts);
-  } catch {
+  } catch (e) {
+    setDbError('usage', e);
     return null; // module contract: failures are returned, never thrown
   }
 }
@@ -1731,6 +1767,7 @@ function fetchUsageQuery(opts = null) {
       GROUP BY model_id ORDER BY output DESC LIMIT 5`,
   ).all(since);
   const value = { ...totals, models };
+  clearDbError('usage');
   _usageCache = { dbPath, since, watermark, value };
   return { ...value, models: models.map((m) => ({ ...m })) };
 }
@@ -2282,7 +2319,8 @@ function subagentDetail(db, dbPath, watermark, ids, detail) {
 export function fetchSpeed(sessionId = null, opts = null) {
   try {
     return fetchSpeedQuery(sessionId, opts);
-  } catch {
+  } catch (e) {
+    setDbError('speed', e);
     // module contract: failures are returned, never thrown — same shape the
     // no-session path below returns
     return emptySpeedSnapshot(sessionId || null);
@@ -2329,6 +2367,7 @@ function fetchSpeedQuery(sessionId, opts = null) {
         AND (query_source IN ('main_turn', 'compact') OR query_source IS NULL OR query_source = '')
       ORDER BY started_at ASC, rowid ASC`,
   ).all(sid);
+  clearDbError('speed');
 
   let totalOut = 0;
   let totalGenMs = 0;
@@ -2462,7 +2501,8 @@ let _catalogCache = null; // { dbPath, watermark, value }
 export function fetchSessionCatalog(opts = null) {
   try {
     return fetchSessionCatalogQuery(opts);
-  } catch {
+  } catch (e) {
+    setDbError('catalog', e);
     return emptySessionCatalog(); // module contract: failures are returned, never thrown
   }
 }
@@ -2513,6 +2553,7 @@ function fetchSessionCatalogQuery(opts = null) {
       ORDER BY updated DESC
       LIMIT ?`,
   ).all(since, CATALOG_MAX_SESSIONS);
+  clearDbError('catalog');
   const seen = new Map();
   for (const r of rows) seen.set(r.sessionId, r);
   const sids = rows.map((r) => r.sessionId);

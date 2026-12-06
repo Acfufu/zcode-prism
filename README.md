@@ -140,7 +140,7 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 | **操作系统** | macOS（Apple Silicon） | 通过 `launchd` 管理后台轻量化守护进程与窗口发现 |
 | **宿主软件** | ZCode Desktop（Electron） | 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152） |
 | **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
-| **可选环境变量** | `GLM_API_KEY` | 仅当在思考字幕中选用 GLM 模型翻译时需要 |
+| **可选凭证（GLM 翻译）** | `~/.zcode/v2/config.json` | 思考字幕默认 `off`；仅当手动开启并切换 `GLM` 引擎时按需读取本地 Coding Plan API Key（无需额外环境变量） |
 
 ### 四步安装与激活
 
@@ -192,9 +192,9 @@ cd zcode-prism/app
 | :--- | :--- | :--- |
 | **宿主完整性** | 零修改 `ZCode.app`、`app.asar` 及签名，所有增强只存在于进程内存 | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **本地最小通信面** | CDP 与 Omni 网关严格绑定 `127.0.0.1` 随机空闲端口，拒绝非环回地址访问 | [`app/cdp.mjs`](./app/cdp.mjs) · [`app/omni.mjs`](./app/omni.mjs) |
-| **防 DNS Rebinding & 鉴权** | 网关强制校验 `32-byte` 随机会话令牌（`X-ZPrism-Token`）并钉死请求 `Host` 头 | [`app/omni.mjs`](./app/omni.mjs) |
+| **防 DNS Rebinding & 鉴权** | 网关校验 `32-byte` 随机会话令牌（`X-ZPrism-Token`）、钉死 `Host` 并通过 `Origin` 门禁（拒绝对外站及 `*` 通配）；文件读取经 `vetFile()` + `O_NOFOLLOW` + `dev:ino` 复检并硬拦截 `.ssh` / `.env*` / `.zcode` / 历史记录；HTML 预览 `/sandbox/` 落入 root-jail | [`app/omni.mjs`](./app/omni.mjs) |
 | **实例归属 TOCTOU 防护** | 温和重启前通过 `lsof` 校验打开文件是否落在当前用户宿主辖区，发信号前二次校验 PID 与命令路径，25s 优雅等待绝不 `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
-| **只读数据库访问** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考健康探测 `/health` 失败返回永不夹带会话 Token | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
+| **只读数据面与字幕开关** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考字幕出厂默认 `off`（零外联），`/api/translate` 与 `/health` 均不夹带用户凭据或 URL token | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
 | **防死循环退避** | 连续重启失败按 `2min / 5min` 退避，3 连败自动 `suspend` 挂起并推送 macOS 通知 | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **防符号链接逃逸** | 读取用户 `custom.css` 使用 POSIX `O_NOFOLLOW` + 打开前后 `dev:ino` 一致性复检及 `256 KB` 上限 | [`app/custom-css.mjs`](./app/custom-css.mjs) |
 
@@ -253,7 +253,7 @@ zcode-prism/
 │   ├── config-bridge.mjs           # 设置中心 ↔ config.json 7 键类型白名单校验桥接
 │   ├── config.default.json         # 默认配置模板
 │   ├── payload/
-│   │   ├── src/                    # 35 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
+│   │   ├── src/                    # 40 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
 │   │   ├── build.mjs               # 无依赖机械构建器（输出 boot.js）
 │   │   ├── boot.js                 # 构建产物（严禁手动编辑）
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe 主题同步载荷
@@ -296,7 +296,7 @@ zcode-prism/
 
 ## 净室声明、非官方免责声明与致谢
 
-- **非官方与无关联声明**：`zcode-prism` 是独立、非官方的个人开源项目，与 **ZCode**、**智谱 AI（Zhipu AI）**、**BigModel** 或 **Z.ai** 之间不存在任何隶属、授权、赞助或背书关系；文中涉及的产品名称与商标仅用于说明兼容性，版权归各自所有者（详见 [`NOTICE`](./NOTICE)）。
+- **非官方与风险自担声明**：`zcode-prism` 是独立、非官方的个人开源项目（单维护者 **Best-Effort** 维护，无商业 SLA），与 **ZCode**、**智谱 AI（Zhipu AI）**、**BigModel** 或 **Z.ai** 之间不存在任何隶属、授权、赞助或背书关系；文中产品名称与商标仅用于说明兼容性，版权归各自所有者（详见 [`NOTICE`](./NOTICE)）。本工具通过独立外部 CDP 协议驱动宿主进程（`GPL-3.0-only`），宿主更新导致的兼容失效、服务条款（ToS）边界以及开启 `custom.css` 加载外部资源的安全风险均由使用者自行评估与承担。
 - **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — 同类桌面端光学增强套件，也是本项目早期视觉体系与呈现形式的灵感来源。`reference/` 目录下的上游克隆仅作为架构研读参考（`app/` 与 `poc/` 全部为独立净室实现，零代码拷贝）。
 - 本项目使用 **Zero-Dependency Node 24 ESM** 编写，核心测试体系运行在 [`app/tools/check.mjs`](./app/tools/check.mjs)。详细宿主发现、历史问题复盘与测试细节见 [`HANDOFF.md`](./HANDOFF.md) 与 [`docs/HOST_FACTS.md`](./docs/HOST_FACTS.md)。
 - **参与协作**：欢迎通过 [`CONTRIBUTING.md`](./CONTRIBUTING.md) 提交 PR、在 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions) 提问或分享 `custom.css`（详见 [`.github/SUPPORT.md`](./.github/SUPPORT.md)）；所有社区互动须遵守 [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md)，安全漏洞请按 [`SECURITY.md`](./SECURITY.md) 私密上报。

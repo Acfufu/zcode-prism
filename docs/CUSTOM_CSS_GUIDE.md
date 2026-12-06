@@ -13,6 +13,7 @@
 - **安全与保留约束**：
   - 文件必须为普通文件，**拒绝符号链接**（`lstatSync` + `O_NOFOLLOW` + 后置 `dev:ino` TOCTOU 复检）；
   - UTF-8 体积上限 **256 KB**（超限会拒绝注入并在日志告警）；
+  - **无宿主 CSP 防护（仅用可信本地 CSS）**：ZCode 主渲染页面本身不带限制外联资源的 `<meta CSP>`，因此 `custom.css` 内切勿加载来历不明的第三方远程 `@import`、外链字体或陌生 CSS 片段；
   - 注入节点 `<style id="zprism-custom-css">` 始终挂载于 `<head>` 末尾以压过宿主与主题预设的层叠顺序；
   - 仓库更新与默认卸载（`app/uninstall.sh`）**会保留用户 `custom.css`**，仅传入 `app/uninstall.sh --purge` 时才会一并删除。
 

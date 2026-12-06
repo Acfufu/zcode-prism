@@ -267,7 +267,7 @@ try {
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' &&
       s.vals['zp-sc-quota'] === 'used' && s.vals['zp-sc-omni'] === 'panel' &&
-      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' &&
+      s.vals['zp-sc-mode'] === 'off' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' &&
       s.vals['zp-sc-tmodel'] === '' &&
       s.vals['zp-sc-genfresh'] === '90' &&
       s.vals['zp-sc-font-body'] === 'host' && s.vals['zp-sc-font-code'] === 'host' &&
@@ -592,7 +592,7 @@ try {
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-motion'] === 'full' && s.vals['zp-sc-ambient'] === '100' &&
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
-      s.vals['zp-sc-mode'] === 'bilingual' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
+      s.vals['zp-sc-mode'] === 'off' && s.vals['zp-sc-trigger'] === 'stream' && s.vals['zp-sc-eng'] === 'mt' && s.vals['zp-sc-omni'] === 'panel' &&
       s.vals['zp-sc-th-dark'] === 'prism' && s.hideSw === false && s.foldMin === '360px' &&
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&

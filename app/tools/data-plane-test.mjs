@@ -50,6 +50,7 @@ const {
   setFetchImpl,
   setNowFn,
   getDataPlaneStats,
+  getLastDbError,
   resetDataPlaneForTest,
   resolveRegion,
   usageConsoleUrl,
@@ -1868,6 +1869,32 @@ try {
   ok(brkUpdated && brkUpdated.retention === 'full' && brkUpdated.toolAudit.unusedCount === 0 && brkUpdated.toolAudit.totalTools === 1,
     'rollout file mtime+size change busts _cbCache immediately within 5s TTL', brkUpdated?.toolAudit);
   delete process.env.ZPRISM_ROLLOUT_DIR;
+
+  /* ---- DB error tracking (Step 3: stop silent drops, self-heal on recovery) */
+  const badDbPath = join(workDir, 'bad-schema.sqlite');
+  new DatabaseSync(badDbPath).close();
+  process.env.ZPRISM_USAGE_DB = badDbPath;
+  resetDataPlaneForTest();
+  const uBad = fetchUsage();
+  const errUsage = typeof getLastDbError === 'function' ? getLastDbError() : null;
+  ok(
+    uBad === null && errUsage && errUsage.op === 'usage' &&
+    typeof errUsage.message === 'string' && errUsage.message.length > 0 &&
+    !errUsage.message.includes(badDbPath),
+    'fetchUsage failure records sanitized dbError without throwing or leaking full DB path',
+    { uBad, errUsage },
+  );
+  ok(
+    getDataPlaneStats().dbError && getDataPlaneStats().dbError.op === 'usage',
+    'getDataPlaneStats exposes current dbError while unhealthy',
+    getDataPlaneStats().dbError,
+  );
+  process.env.ZPRISM_USAGE_DB = dbPath;
+  closeUsageDb();
+  const uHealed = fetchUsage();
+  const errAfterHeal = typeof getLastDbError === 'function' ? getLastDbError() : 'missing-fn';
+  ok(uHealed && uHealed.requests >= 0 && errAfterHeal === null,
+    'successful DB query clears last dbError automatically', { errAfterHeal });
 
   resetDataPlaneForTest();
   setFetchImpl(null);

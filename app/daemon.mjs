@@ -21,7 +21,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -263,13 +263,13 @@ function sessionSnapshot(sid, watermark = null) {
   const stamp = `${dbStamp()}:${rolloutStamp(sid || null)}`;
   const hit = sessionSnapCache.get(key);
   if (hit && hit.stamp === stamp) return hit.value;
-  const safe = (fn) => { try { return fn(); } catch { return null; } };
+  const safe = (label, fn) => { try { return fn(); } catch (e) { log('snapshot', label, 'failed:', e?.message || e); return null; } };
   const value = {
-    ctx: safe(() => fetchContext(sid || null)),
-    ctxBreak: safe(() => fetchContextBreakdown(sid || null)),
-    speed: safe(() => fetchSpeed(sid || null, watermark)),
-    compact: safe(() => fetchCompactions(sid || null)),
-    wsRoot: safe(() => fetchWorkspaceRoot(sid || null)),
+    ctx: safe('ctx', () => fetchContext(sid || null)),
+    ctxBreak: safe('ctxBreak', () => fetchContextBreakdown(sid || null)),
+    speed: safe('speed', () => fetchSpeed(sid || null, watermark)),
+    compact: safe('compact', () => fetchCompactions(sid || null)),
+    wsRoot: safe('wsRoot', () => fetchWorkspaceRoot(sid || null)),
   };
   if (hit) sessionSnapCache.delete(key); // re-set refreshes insertion order → true LRU
   if (sessionSnapCache.size >= 32) {
@@ -331,7 +331,9 @@ function dataPayloadFor(sid, watermark = null) {
   // exists yet, so the page cannot resolve provider name/protocol/capacity).
   // catalog: 24h per-session lane list for the HUD swimlanes / TPS dashboard;
   // watermark-cached in the data plane, one extra read-only GROUP BY per tick.
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, catalog: fetchSessionCatalog(watermark), usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), ts: Date.now() });
+  const catalog = fetchSessionCatalog(watermark);
+  const dbErr = getLastDbError();
+  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, catalog, usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), diag: dbErr ? { dbError: dbErr } : null, ts: Date.now() });
 }
 
 function peakPushExpr() {
@@ -1111,7 +1113,7 @@ function localDataSig(watermark = null) {
     const s = sessionSnapshot(sid, watermark);
     sessions[sid || ''] = { ctx: s.ctx, ctxBreak: s.ctxBreak, speed: s.speed, wsRoot: s.wsRoot };
   }
-  return JSON.stringify({ usage: lastUsage, sessions });
+  return JSON.stringify({ usage: lastUsage, sessions, dbErr: getLastDbError()?.message || null });
 }
 
 function refreshLocalMetrics(verbose = false) {

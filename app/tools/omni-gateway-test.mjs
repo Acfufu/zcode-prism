@@ -4,9 +4,9 @@
 // contract: token auth, host pinning, Range streaming, text slicing with
 // UTF-8 tail handling, binary sniffing, sensitive-path blocking, and the
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
-import { OmniGateway, discoverOpenWithApps, clearOpenWithCache } from '../omni.mjs';
+import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, chmodSync, realpathSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, chmodSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,10 +78,28 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(r.res.status === 200, 'header token → ok');
   r = await hit('/health?token=' + tok, { method: 'POST' });
   ok(r.res.status === 405, 'POST → 405', r.res.status);
-  const badHost = await fetch(base + '/health?token=' + tok, { headers: { host: 'evil.example:1' } }).catch((e) => ({ status: 0, error: e }));
-  // node's fetch pins host from URL, so emulate via raw socket-lite: just assert
-  // the gateway's check function exists by probing with a tampered Host header
-  ok(badHost.status === 200 || badHost.status === 403, 'host header probe answered', badHost.status);
+  const badHost = await rawHit('/health?token=' + tok, { headers: { Host: 'evil.example:1' } });
+  ok(badHost.status === 403, 'tampered Host header → 403', badHost.status);
+  const localhostHost = await rawHit('/health?token=' + tok, { headers: { Host: `localhost:${info.port}` } });
+  ok(localhostHost.status === 403, 'localhost Host header rejected (127.0.0.1 pinned) → 403', localhostHost.status);
+  r = await hit('/health?token=' + tok, { headers: { Origin: 'https://evil.example' } });
+  ok(r.res.status === 403 && !r.res.headers.get('access-control-allow-origin'), 'evil Origin → 403 with no ACAO', r.res.status);
+  r = await hit('/open-with', { method: 'OPTIONS', headers: { Origin: 'https://evil.example' } });
+  ok(r.res.status === 403 && !r.res.headers.get('access-control-allow-origin'), 'evil Origin preflight OPTIONS → 403', r.res.status);
+  r = await hit('/open-with', { method: 'OPTIONS', headers: { Origin: 'null' } });
+  ok(r.res.status === 204 && r.res.headers.get('access-control-allow-origin') === 'null', 'file:// / sandbox Origin:null preflight → 204 + ACAO:null', r.res.status);
+  r = await hit('/health', { headers: { 'x-zprism-token': tok, Origin: 'null' } });
+  ok(r.res.status === 200 && r.res.headers.get('access-control-allow-origin') === 'null', 'Origin:null allowed with explicit ACAO:null (never *)', r.res.headers.get('access-control-allow-origin'));
+  r = await hit('/health', { headers: { 'x-zprism-token': tok, Origin: base } });
+  ok(r.res.status === 200 && r.res.headers.get('access-control-allow-origin') === base, 'same gateway Origin allowed with explicit ACAO', r.res.headers.get('access-control-allow-origin'));
+  r = await hit('/health', { headers: { 'x-zprism-token': tok, Origin: 'http://127.0.0.1:54321' } });
+  ok(r.res.status === 200 && r.res.headers.get('access-control-allow-origin') === 'http://127.0.0.1:54321', 'loopback 127.0.0.1 Origin allowed with explicit ACAO (never *)', r.res.headers.get('access-control-allow-origin'));
+  r = await hit('/health', { headers: { 'x-zprism-token': tok, Origin: 'http://localhost:3000' } });
+  ok(r.res.status === 403 && !r.res.headers.get('access-control-allow-origin'), 'localhost Origin rejected → 403', r.res.status);
+  r = await hit('/health', { headers: { 'x-zprism-token': tok, Origin: 'https://127.0.0.1:443' } });
+  ok(r.res.status === 403 && !r.res.headers.get('access-control-allow-origin'), 'HTTPS Origin rejected → 403', r.res.status);
+  r = await hit('/health', { headers: { 'x-zprism-token': tok } });
+  ok(r.res.status === 200 && r.res.headers.get('access-control-allow-origin') === null, 'absent Origin omits ACAO header (never *)', r.res.headers.get('access-control-allow-origin'));
   r = await hit('/nope?token=' + tok);
   ok(r.res.status === 404, 'unknown route → 404', r.res.status);
 }
@@ -91,6 +109,18 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   console.log('path vetting:');
   let r = await hit(g(`/meta?path=${encodeURIComponent(join(root, '.ssh', 'id_rsa'))}`));
   ok(r.res.status === 403, 'sensitive dir → 403', r.res.status);
+  writeFileSync(join(root, '.env.local'), 'API_KEY=secret\n');
+  writeFileSync(join(root, '.env.production'), 'API_KEY=prod\n');
+  writeFileSync(join(root, '.zsh_history'), 'export SECRET=1\n');
+  mkdirSync(join(root, '.zcode', 'v2'), { recursive: true });
+  writeFileSync(join(root, '.zcode', 'v2', 'config.json'), '{"apiKey":"k"}');
+  mkdirSync(join(root, '.docker'), { recursive: true });
+  writeFileSync(join(root, '.docker', 'config.json'), '{}');
+  for (const sensRel of ['.env.local', '.env.production', '.zsh_history', join('.zcode', 'v2', 'config.json'), join('.docker', 'config.json')]) {
+    const rm = await hit(g(`/meta?path=${encodeURIComponent(join(root, sensRel))}`));
+    const rs = await hit(g(`/stream?path=${encodeURIComponent(join(root, sensRel))}`));
+    ok(rm.res.status === 403 && rs.res.status === 403, `sensitive path blocked on /meta & /stream (${sensRel})`, { meta: rm.res.status, stream: rs.res.status });
+  }
   r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'missing.txt'))}`));
   ok(r.res.status === 404, 'missing → 404', r.res.status);
   r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'dir.d'))}`));
@@ -107,6 +137,23 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(r.res.status !== 200, 'dot-dot path not served as file');
   r = await hit(g(`/meta?path=${encodeURIComponent('~/definitely-not-here-xyz')}`));
   ok(r.res.status === 404, '~ expanded to homedir (404, not malformed)', r.res.status);
+
+  // TOCTOU race guard: openVettedReadFile rejects symlink swaps (O_NOFOLLOW) and inode swaps (dev:ino)
+  const raceFile = join(root, 'race-target.txt');
+  writeFileSync(raceFile, 'safe-v1');
+  const raceSt = statSync(raceFile);
+  writeFileSync(join(root, 'race-replacement.txt'), 'swapped-v2');
+  rmSync(raceFile);
+  writeFileSync(raceFile, 'swapped-v2'); // new inode
+  let inoErr = null;
+  try { await openVettedReadFile(raceFile, raceSt); } catch (e) { inoErr = e; }
+  ok(inoErr && inoErr.statusCode === 403, 'openVettedReadFile rejects dev:ino swap → 403', inoErr?.message);
+  rmSync(raceFile);
+  symlinkSync(join(root, 'plain.txt'), raceFile);
+  let symErr = null;
+  try { await openVettedReadFile(raceFile, raceSt); } catch (e) { symErr = e; }
+  ok(symErr && symErr.statusCode === 403, 'openVettedReadFile rejects post-vet symlink swap (O_NOFOLLOW) → 403', symErr?.message);
+  rmSync(raceFile);
 }
 
 /* ---- meta & text slicing ---------------------------------------------------- */
@@ -190,6 +237,9 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   mkdirSync(join(site, 'assets'));
   writeFileSync(join(site, 'assets', 'a.png'), Buffer.from([1, 2, 3]));
   writeFileSync(join(site, 'secret.pem'), 'PRIVATE KEY-');
+  writeFileSync(join(site, '.env.local'), 'SECRET=1');
+  mkdirSync(join(site, '.zcode'), { recursive: true });
+  writeFileSync(join(site, '.zcode', 'config.json'), '{}');
   symlinkSync(join(site, 'style.css'), join(site, 'in-link.txt'));     // symlink resolves inside jail → allowed
   const outside = mkdtempSync(join(tmpdir(), 'zprism-omni-out-'));
   writeFileSync(join(outside, 'out.txt'), 'outside');
@@ -241,6 +291,10 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(r.status === 403, 'dot-dot-by-another-name → 403 (server-side decode)', r.status);
   r = await hit(sbBase + '/secret.pem');
   ok(r.res.status === 403, 'sensitive file inside jail → 403', r.res.status);
+  r = await hit(sbBase + '/.env.local');
+  ok(r.res.status === 403, 'sensitive .env.local inside jail → 403', r.res.status);
+  r = await hit(sbBase + '/.zcode/config.json');
+  ok(r.res.status === 403, 'sensitive .zcode inside jail → 403', r.res.status);
   r = await hit(sbBase + '/missing.css');
   ok(r.res.status === 404, 'missing sibling → 404', r.res.status);
   r = await hit(sbBase + '/assets');
@@ -487,6 +541,7 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   symlinkSync(join(root, '.ssh', 'id_rsa'), join(root, 'ssh-file-link.txt'));
   symlinkSync(join(root, '.ssh'), join(root, 'ssh-dir-link'));
   writeFileSync(join(root, '.env'), 'SECRET=1\n');
+  writeFileSync(join(root, '.ENV.LOCAL'), 'SECRET=2\n');
 
   try {
     // GET /open-with/apps
@@ -555,16 +610,18 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 
     const rSensSsh = await postOpen({ path: join(root, '.ssh', 'id_rsa'), appId: 'cursor' });
     const rSensEnv = await postOpen({ path: join(root, '.env'), appId: 'cursor' });
+    const rSensEnvVar = await postOpen({ path: join(root, '.ENV.LOCAL'), appId: 'cursor' });
+    const rSensZcode = await postOpen({ path: join(root, '.zcode', 'v2', 'config.json'), appId: 'cursor' });
     const rSensUnc = await postOpen({ path: '\\\\server\\share\\x.txt', appId: 'cursor' });
     const rSensSymlinkFile = await postOpen({ path: join(root, 'ssh-file-link.txt'), appId: 'cursor' });
     const rSensSymlinkDir = await postOpen({ path: join(root, 'ssh-dir-link'), appId: 'ghostty' });
     const rSensDir = await postOpen({ path: join(root, '.ssh'), appId: 'ghostty' });
     ok(
-      rSensSsh.status === 403 && rSensEnv.status === 403 && rSensUnc.status === 403 &&
+      rSensSsh.status === 403 && rSensEnv.status === 403 && rSensEnvVar.status === 403 && rSensZcode.status === 403 && rSensUnc.status === 403 &&
       rSensSymlinkFile.status === 403 && rSensSymlinkDir.status === 403 && rSensDir.status === 403 &&
       spawns.length === 0,
-      'sensitive files/dirs, UNC, and symlinks into .ssh blocked → 403',
-      { rSensSsh, rSensEnv, rSensUnc, rSensSymlinkFile, rSensSymlinkDir, rSensDir },
+      'sensitive files/dirs (.env*/.zcode/.ssh), UNC, and symlinks into .ssh blocked → 403',
+      { rSensSsh, rSensEnv, rSensEnvVar, rSensZcode, rSensUnc, rSensSymlinkFile, rSensSymlinkDir, rSensDir },
     );
 
     const rMiss = await postOpen({ path: join(root, 'missing-open.txt'), appId: 'cursor' });
