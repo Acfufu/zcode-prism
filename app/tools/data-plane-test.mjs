@@ -40,6 +40,9 @@ const {
   fetchSpeed,
   forecastPool,
   withQuotaForecast,
+  withQuotaCredibility,
+  foldQuotaRound,
+  classifyQuotaRound,
   isBufferedTailFlush,
   fetchWorkspaceRoot,
   dbStamp,
@@ -1895,6 +1898,261 @@ try {
   const errAfterHeal = typeof getLastDbError === 'function' ? getLastDbError() : 'missing-fn';
   ok(uHealed && uHealed.requests >= 0 && errAfterHeal === null,
     'successful DB query clears last dbError automatically', { errAfterHeal });
+
+  /* ---- 19. Quota observation credibility (P0 falsifiable baseline) --------
+   * Contract per docs/absorption-plan-github-zcode-landscape.md §3.1–§3.2 and
+   * matrix rows Q-A / Q-B / Q-C / Q-E: fetchQuota() reports one record per
+   * source (`obs.sources`) with attemptResult / errorClass / acquiredAt and a
+   * per-pool validity flag, never fabricates a number it did not receive,
+   * pins ONE credential context per round, and labels a cached re-serve.
+   * Red-checked against the pre-Q1 tree: the `obs` block is absent, an empty
+   * monitor body fulfils, and `currentValue || 0` turns "unknown" into zero. */
+  console.log('19. quota observation credibility (attempt vs success, unknown vs zero):');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW;
+  writeCreds('key-cred', 'jwt-cred', 40);
+  let monitor19Auth = null;
+  let mcp19Auth = null;
+  let mcp19Bigmodel = null;
+  let rot19Done = false;
+  const mcp19Body = () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ data: { total_usage: { used: 3, limit: 50 }, next_refresh_at: Math.floor(BASE_NOW / 1000) + 3600 } }),
+  });
+  setFetchImpl(async (url, init) => {
+    const u = String(url);
+    const h = (init && init.headers) || {};
+    if (u.includes('/coding-plan/reset/status')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 0, msg: 'success', data: { available_five_hour_resets: [{ expire_at: fakeNow + 3600_000 }], available_week_resets: [] } }),
+      };
+    }
+    if (u.includes('open.bigmodel.cn')) {
+      monitor19Auth = String(h.Authorization || '');
+      // Account rotation lands BETWEEN the two sources: a round that re-reads
+      // credentials per source would splice two accounts into one snapshot.
+      if (!rot19Done) { rot19Done = true; writeCreds('key-rot', 'jwt-rot', 70); }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            limits: [
+              { unit: 3, number: 5, usage: 500, nextResetTime: BASE_NOW + 3600_000 }, // currentValue missing
+              { unit: 6, currentValue: 0, usage: 400, nextResetTime: BASE_NOW + 7 * 3600_000 }, // genuine zero
+            ],
+          },
+        }),
+      };
+    }
+    mcp19Auth = String(h.Authorization || '');
+    mcp19Bigmodel = String(h['X-Bigmodel-Authorization'] || '');
+    return mcp19Body();
+  });
+
+  const q19Cred = await fetchQuota();
+  ok(monitor19Auth === 'key-cred' && mcp19Bigmodel === 'Bearer key-cred',
+    'one quota round pins a single credential context (no spliced accounts)',
+    { monitor19Auth, mcp19Bigmodel });
+  ok(q19Cred.obs?.ownerStable === false && q19Cred.obs?.ownerChangedDuringRound === true,
+    'a mid-round rotation is recorded instead of silently merged', q19Cred.obs);
+  ok(q19Cred.fiveHour === undefined && q19Cred.obs?.sources?.monitor?.pools?.fiveHour === false,
+    'a pool missing currentValue is NOT published as a number', { fiveHour: q19Cred.fiveHour, obs: q19Cred.obs });
+  ok(q19Cred.weekly && q19Cred.weekly.used === 0 && q19Cred.obs?.sources?.monitor?.pools?.weekly === true,
+    'a genuine currentValue 0 stays a valid zero observation', { weekly: q19Cred.weekly });
+  ok(q19Cred.mcp && q19Cred.obs?.sources?.mcp?.pools?.mcp === true && q19Cred.obs.sources.mcp.acquiredAt === BASE_NOW,
+    'a valid observation stamps acquiredAt from the clock, not the push', { mcp: q19Cred.mcp, obs: q19Cred.obs });
+  ok(withQuotaForecast(q19Cred, BASE_NOW).fiveHour === undefined,
+    'an unknown pool gets no forecast at all', withQuotaForecast(q19Cred, BASE_NOW));
+
+  // Q-A: HTTP 200 with nothing usable must read as a FAILED attempt, not empty success
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 1000;
+  writeCreds('key-cred2', 'jwt-cred2', 42);
+  setFetchImpl(async (url) => (String(url).includes('open.bigmodel.cn')
+    ? { ok: true, status: 200, json: async () => ({ data: { limits: [] } }) }
+    : mcp19Body()));
+  const q19Empty = await fetchQuota();
+  ok(q19Empty.obs?.sources?.monitor?.attemptResult === 'failed' && q19Empty.obs.sources.monitor.errorClass === 'empty',
+    'monitor 200 + no usable limit is a failed observation (never a silent success)', q19Empty.obs);
+  ok(q19Empty.obs?.sources?.mcp?.attemptResult === 'ok',
+    'the sibling source still records its own success', q19Empty.obs);
+  ok(!('fiveHour' in q19Empty) && !('weekly' in q19Empty),
+    'an empty monitor round publishes no pool objects', Object.keys(q19Empty));
+
+  // Q-B: hard failure gets a controlled class, not only a message string
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 2000;
+  writeCreds('key-cred3', 'jwt-cred3', 44);
+  setFetchImpl(async (url) => (String(url).includes('open.bigmodel.cn')
+    ? { ok: true, status: 200, json: async () => ({ data: { limits: [{ unit: 3, number: 5, currentValue: 1, usage: 9, nextResetTime: BASE_NOW + 3600_000 }] } }) }
+    : { ok: false, status: 503 }));
+  const q19Part = await fetchQuota();
+  ok(q19Part.obs?.sources?.mcp?.attemptResult === 'failed' && q19Part.obs.sources.mcp.errorClass === 'network',
+    'a 5xx source failure is reported as a controlled errorClass', q19Part.obs);
+  ok(q19Part.obs?.sources?.monitor?.attemptResult === 'ok' && q19Part.obs.sources.monitor.acquiredAt === BASE_NOW + 2000,
+    'partial failure never demotes the source that did answer', q19Part.obs);
+
+  // Q-C: a cached reset re-serve is labelled so it cannot count as a new success
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 3000;
+  writeCreds('key-cred4', 'jwt-cred4', 46);
+  let reset19Calls = 0;
+  setFetchImpl(async (url) => {
+    const u = String(url);
+    if (u.includes('/coding-plan/reset/status')) {
+      reset19Calls++;
+      return { ok: true, status: 200, json: async () => ({ code: 0, msg: 'success', data: { available_five_hour_resets: [{ expire_at: fakeNow + 3600_000 }], available_week_resets: [] } }) };
+    }
+    if (u.includes('open.bigmodel.cn')) {
+      return { ok: true, status: 200, json: async () => ({ data: { limits: [{ unit: 3, number: 5, currentValue: 2, usage: 8, nextResetTime: BASE_NOW + 3600_000 }] } }) };
+    }
+    return mcp19Body();
+  });
+  const rs19Fresh = await fetchResetStatus();
+  const rs19Cached = await fetchResetStatus();
+  ok(reset19Calls === 1 && rs19Fresh?.fromCache === false && rs19Cached?.fromCache === true,
+    'fetchResetStatus distinguishes a fresh read from a cached re-serve', { reset19Calls, rs19Fresh, rs19Cached });
+  ok(rs19Cached?.acquiredAt === rs19Fresh?.acquiredAt,
+    'a cached reset re-serve never advances the success timestamp', { fresh: rs19Fresh?.acquiredAt, cached: rs19Cached?.acquiredAt });
+
+  /* 20. Q2 — round folding, credibility derivation, refresh disposition
+   * (absorption-plan §3.2/§3.3/§3.4): a failed source keeps its last good
+   * numbers with the time they were really acquired; stale and invalid are
+   * different dimensions; and no credential material rides the folded payload. */
+  console.log('\n--- 20. quota round folding, credibility and disposition ---');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW;
+  writeCreds('key-fold', 'jwt-fold', 60);
+  const foldMon = (used5, usedW) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      data: {
+        limits: [
+          { unit: 3, number: 5, currentValue: used5, usage: 100, nextResetTime: BASE_NOW + 3600_000 },
+          { unit: 6, currentValue: usedW, usage: 500, nextResetTime: BASE_NOW + 5 * 3600_000 },
+        ],
+      },
+    }),
+  });
+  const foldMcp = {
+    ok: true,
+    status: 200,
+    json: async () => ({ data: { total_usage: { used: 10, limit: 100 }, next_refresh_at: Math.floor((BASE_NOW + 7200_000) / 1000) } }),
+  };
+  setFetchImpl(async (url) => (String(url).includes('open.bigmodel.cn') ? foldMon(10, 20) : foldMcp));
+  const foldA = foldQuotaRound(null, await fetchQuota(), { refreshId: 'qA' });
+  ok(foldA.fiveHour?.acquiredAt === BASE_NOW && foldA.weekly?.acquiredAt === BASE_NOW && foldA.mcp?.acquiredAt === BASE_NOW,
+    'a fully good round stamps every observed pool', { fiveHour: foldA.fiveHour, mcp: foldA.mcp });
+  ok(classifyQuotaRound(foldA).disposition === 'completed' && foldA.obs.refreshId === 'qA',
+    'the round carries its own correlation id', classifyQuotaRound(foldA));
+
+  // one source down, the other fine: retain the loser, refresh the winner
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 60_000;
+  writeCreds('key-fold', 'jwt-fold', 60);
+  setFetchImpl(async (url) => (String(url).includes('open.bigmodel.cn') ? { ok: false, status: 500 } : foldMcp));
+  const foldB = foldQuotaRound(foldA, await fetchQuota(), { refreshId: 'qB' });
+  ok(foldB.fiveHour?.used === 10 && foldB.fiveHour?.acquiredAt === BASE_NOW,
+    'a failed source keeps last good numbers with the OLD acquisition time', foldB.fiveHour);
+  ok(foldB.mcp?.acquiredAt === BASE_NOW + 60_000,
+    'the source that answered still refreshes its own pool', foldB.mcp);
+  const clsB = classifyQuotaRound(foldB);
+  ok(clsB.disposition === 'partial' && clsB.sources.monitor.errorClass === 'network' && clsB.sources.mcp.attemptResult === 'ok',
+    'a partial round is reported as partial, never as success', clsB);
+  ok(foldB.obs?.refreshId === 'qB' && foldB.fiveHour?.freshness === undefined,
+    'the fold stamps identity only; freshness stays a push-time derivation', { refreshId: foldB.obs.refreshId });
+
+  // re-serve without a new observation advances nothing, even across 11 minutes
+  const viewEdge = withQuotaForecast(foldB, BASE_NOW + 11 * 60_000, 600_000);
+  ok(viewEdge.fiveHour?.freshness === 'stale' && viewEdge.fiveHour?.forecast === null,
+    'a pool retained across a failed round ages from the round that really got it', {
+      acquiredAt: foldB.fiveHour?.acquiredAt, freshness: viewEdge.fiveHour?.freshness,
+    });
+  ok(viewEdge.mcp?.freshness === 'fresh',
+    'the stale boundary is inclusive: exactly 2x the period is still fresh', {
+      acquiredAt: foldB.mcp?.acquiredAt, at: BASE_NOW + 11 * 60_000,
+    });
+  const viewB = withQuotaForecast(foldB, BASE_NOW + 11 * 60_000 + 1, 600_000);
+  ok(viewB.mcp?.freshness === 'stale' && viewB.mcp?.forecast === null,
+    'one millisecond past the boundary the sibling pool ages on its own acquisition time', {
+      acquiredAt: foldB.mcp?.acquiredAt, freshness: viewB.mcp?.freshness,
+    });
+
+  // a totally failed round renews nothing at all
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW + 120_000;
+  writeCreds('key-fold', 'jwt-fold', 60);
+  setFetchImpl(async (url) => (String(url).includes('open.bigmodel.cn')
+    ? { ok: true, status: 200, json: async () => ({ data: { limits: [] } }) }
+    : { ok: false, status: 502 }));
+  const foldC = foldQuotaRound(foldB, await fetchQuota(), { refreshId: 'qC' });
+  ok(foldC.fiveHour?.acquiredAt === BASE_NOW && foldC.mcp?.acquiredAt === BASE_NOW + 60_000,
+    'a round where nothing landed advances no success timestamp', { fiveHour: foldC.fiveHour, mcp: foldC.mcp });
+  ok(classifyQuotaRound(foldC).disposition === 'failed',
+    'empty monitor + dead mcp never reads as completed', classifyQuotaRound(foldC));
+  ok(foldC.limitType === foldA.limitType || (foldA.limitType === undefined && foldC.limitType === undefined),
+    'a monitor miss keeps the plan label of the last good observation', { prev: foldA.limitType, now: foldC.limitType });
+  ok(!('errors' in foldC) && !JSON.stringify(foldC).includes('HTTP'),
+    'upstream error prose is stripped from the page payload', Object.keys(foldC));
+
+  // a round that cannot prove one credential context carries nothing forward
+  const foldD = foldQuotaRound(foldC, {
+    obs: {
+      roundAt: BASE_NOW + 180_000,
+      ownerKnown: true,
+      ownerStable: false,
+      ownerChangedDuringRound: true,
+      sources: {
+        monitor: { source: 'monitor', attemptResult: 'failed', errorClass: 'network', acquiredAt: null, pools: { fiveHour: false, weekly: false } },
+        mcp: { source: 'mcp', attemptResult: 'failed', errorClass: 'network', acquiredAt: null, pools: { mcp: false } },
+      },
+    },
+  }, { refreshId: 'qD' });
+  ok(!foldD.fiveHour && !foldD.weekly && !foldD.mcp,
+    'a mid-round account switch drops retained pools instead of mislabelling them', Object.keys(foldD));
+
+  // staleness vs validity are orthogonal: a crossed boundary invalidates a value
+  // that is still perfectly fresh by time
+  const viewD = withQuotaForecast(foldC, BASE_NOW + 2 * 3600_000, 600_000);
+  ok(viewD.fiveHour?.validity === 'invalid' && viewD.fiveHour?.invalidReason === 'window-reset' && viewD.fiveHour?.forecast === null,
+    'past the known reset boundary a value is invalid immediately, without waiting for a network win',
+    { validity: viewD.fiveHour?.validity, reason: viewD.fiveHour?.invalidReason });
+  ok(viewD.mcp?.validity === 'invalid' && viewD.mcp?.invalidReason === 'window-reset',
+    'the day pool follows the same boundary rule on its own refresh time', viewD.mcp?.invalidReason);
+
+  // a clock that stepped backwards cannot make an expired snapshot current
+  const viewBack = withQuotaForecast(foldC, foldC.fiveHour.acquiredAt - 5 * 60_000, 600_000);
+  ok(viewBack.fiveHour?.freshness === 'unknown' && viewBack.fiveHour?.forecast === null,
+    'an acquisition ahead of the clock reads unknown, never fresh', {
+      acquiredAt: foldC.fiveHour?.acquiredAt, at: foldC.fiveHour.acquiredAt - 5 * 60_000,
+    });
+
+  // unobserved-but-retained numbers are honest history, never a current claim
+  const viewUnproven = withQuotaCredibility(foldB, BASE_NOW + 1000, 600_000);
+  ok(viewUnproven.fiveHour?.validity === 'unproven' && viewUnproven.fiveHour?.invalidReason === 'not-observed',
+    'a retained pool is marked unproven for the round rather than valid', viewUnproven.fiveHour);
+
+  // no observation records at all (legacy/test payloads) keeps old behaviour
+  const legacy = withQuotaForecast({ fiveHour: { used: 1, limit: 10, resetAt: BASE_NOW + 3600_000 } }, BASE_NOW, 600_000);
+  ok(legacy.fiveHour?.forecast && legacy.fiveHour.forecast.status !== undefined,
+    'an uninstrumented payload is not retroactively disqualified', legacy.fiveHour);
+
+  // a source that never applies is not a channel fault, and not a full success
+  const clsAside = classifyQuotaRound({
+    obs: {
+      sources: {
+        monitor: { source: 'monitor', attemptResult: 'ok', errorClass: null, acquiredAt: BASE_NOW, pools: { fiveHour: true, weekly: true } },
+        mcp: { source: 'mcp', attemptResult: 'skipped', errorClass: 'config', acquiredAt: null, pools: { mcp: false } },
+      },
+    },
+  });
+  ok(clsAside.disposition === 'partial' && clsAside.sources.mcp.errorClass === 'config',
+    'a not-applicable source is neither success nor failure', clsAside);
 
   resetDataPlaneForTest();
   setFetchImpl(null);

@@ -201,7 +201,7 @@ export function credentials() {
   const jwt = prov[fam.startPlan]?.options?.apiKey;
   if (!apiKey) {
     _credsCache = { path: null, mtimeMs: -1, size: -1, region, value: null };
-    throw new Error(`coding-plan apiKey not found in v2 config (${fam.codingPlan})`);
+    throw Object.assign(new Error(`coding-plan apiKey not found in v2 config (${fam.codingPlan})`), { quotaClass: 'config' });
   }
   const value = {
     apiKey,
@@ -218,7 +218,7 @@ function checkAuthFreeze(source, fp) {
   const entry = _authFrozen.get(source);
   if (!entry) return;
   if (entry.fingerprint === fp) {
-    throw new Error(`${source} paused after HTTP ${entry.status} (awaiting credential change)`);
+    throw Object.assign(new Error(`${source} paused after HTTP ${entry.status} (awaiting credential change)`), { quotaClass: 'frozen' });
   }
   // credential fingerprint changed -> auto-unfreeze
   _authFrozen.delete(source);
@@ -230,14 +230,59 @@ function recordAuthStatus(source, fp, status) {
   }
 }
 
+/* ---- quota: observation credibility ---------------------------------- */
+
+/* A pool number only exists when the upstream actually sent one. `|| 0` used
+ * to turn a missing field into a real zero, and the depletion forecast then
+ * read that fabrication as an untouched allowance. Unknown stays null. */
+function finiteOrNull(v) {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+function quotaHttpError(source, status) {
+  const e = new Error(`${source} HTTP ${status}`);
+  e.quotaClass = status === 401 || status === 403 ? 'auth' : status >= 500 ? 'network' : 'http';
+  return e;
+}
+
+/* One record per source per round: what was attempted, whether anything
+ * usable came back, and which pools inside that source actually landed. A
+ * monitor round can answer for fiveHour without answering for weekly. */
+function newObsRecord(source, poolNames) {
+  const pools = {};
+  for (const p of poolNames) pools[p] = false;
+  return { source, attemptResult: 'failed', errorClass: null, acquiredAt: null, pools };
+}
+
+function stampObsSuccess(rec) {
+  if (!rec) return;
+  rec.attemptResult = 'ok';
+  rec.errorClass = null;
+  rec.acquiredAt = nowMs();
+}
+
+function classifyObsThrow(rec, err) {
+  if (!rec) return;
+  const name = err && err.name;
+  const cls = (err && err.quotaClass) ||
+    (name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : err instanceof SyntaxError ? 'parse' : 'network');
+  // a source with no credential to use never applied: not a channel fault
+  rec.attemptResult = cls === 'frozen' || cls === 'config' ? 'skipped' : 'failed';
+  rec.errorClass = cls;
+  rec.acquiredAt = null;
+}
+
 /* ---- quota: monitor pool (5h + weekly) ------------------------------- */
 
 // Same path both families (host: resolveAccountProviderQuotaUrl dispatches
 // per-family origins onto this one path); origin comes from REGION_FAMILIES.
 const MONITOR_PATH = '/api/monitor/usage/quota/limit';
 
-export async function fetchMonitorPool() {
-  const { apiKey, region } = credentials();
+/* `creds` is pinned by fetchQuota for the whole round; `rec` (optional) fills
+ * in the observation record. Called bare, it keeps its historical shape. */
+export async function fetchMonitorPool(creds = null, rec = null) {
+  const { apiKey, region } = creds || credentials();
   const fp = fingerprintOf(apiKey);
   checkAuthFreeze('monitor', fp);
   const res = await doFetch(familyFor(region).monitorOrigin + MONITOR_PATH, {
@@ -246,26 +291,34 @@ export async function fetchMonitorPool() {
   });
   if (!res.ok) {
     recordAuthStatus('monitor', fp, res.status);
-    throw new Error(`monitor HTTP ${res.status}`);
+    throw quotaHttpError('monitor', res.status);
   }
   _authFrozen.delete('monitor');
   const body = await res.json();
-  const limits = body?.data?.limits || [];
+  const limits = Array.isArray(body?.data?.limits) ? body.data.limits : [];
   const out = {};
   let limitType = null;
+  let usable = 0;
   for (const l of limits) {
+    if (!l || typeof l !== 'object') continue;
     // unit 3 + number 5 = rolling 5h pool; unit 6 = weekly
-    if (l.unit === 3 && l.number === 5) {
-      out.fiveHour = { used: l.currentValue || 0, limit: l.usage || 0, resetAt: l.nextResetTime };
-      if (!limitType && typeof l.type === 'string' && l.type.trim()) limitType = l.type.trim();
-    } else if (l.unit === 6) {
-      out.weekly = { used: l.currentValue || 0, limit: l.usage || 0, resetAt: l.nextResetTime };
-      if (!limitType && typeof l.type === 'string' && l.type.trim()) limitType = l.type.trim();
-    }
+    const kind = l.unit === 3 && l.number === 5 ? 'fiveHour' : l.unit === 6 ? 'weekly' : null;
+    if (!kind) continue;
+    const used = finiteOrNull(l.currentValue);
+    const limit = finiteOrNull(l.usage);
+    if (used === null || limit === null) continue;
+    out[kind] = { used, limit, resetAt: l.nextResetTime };
+    if (rec) rec.pools[kind] = true;
+    usable++;
+    if (!limitType && typeof l.type === 'string' && l.type.trim()) limitType = l.type.trim();
   }
   if (limitType) out.limitType = limitType;
   if (typeof body?.data?.level === 'string' && body.data.level.trim()) {
     out.level = body.data.level.trim();
+  }
+  if (rec) {
+    if (usable) stampObsSuccess(rec);
+    else { rec.attemptResult = 'failed'; rec.errorClass = 'empty'; }
   }
   return out;
 }
@@ -274,9 +327,11 @@ export async function fetchMonitorPool() {
 
 const MCP_USAGE_URL = 'https://zcode.z.ai/api/v1/mcp/usage';
 
-export async function fetchMcpPool() {
-  const { apiKey, jwt, region } = credentials();
-  if (!jwt) throw new Error(`start-plan JWT not found in v2 config (${familyFor(region).startPlan})`);
+export async function fetchMcpPool(creds = null, rec = null) {
+  const { apiKey, jwt, region } = creds || credentials();
+  if (!jwt) {
+    throw Object.assign(new Error(`start-plan JWT not found in v2 config (${familyFor(region).startPlan})`), { quotaClass: 'config' });
+  }
   const fp = fingerprintOf(`${apiKey}\0${jwt}`);
   checkAuthFreeze('mcp', fp);
   const res = await doFetch(MCP_USAGE_URL, {
@@ -289,23 +344,64 @@ export async function fetchMcpPool() {
   });
   if (!res.ok) {
     recordAuthStatus('mcp', fp, res.status);
-    throw new Error(`mcp pool HTTP ${res.status}`);
+    throw quotaHttpError('mcp pool', res.status);
   }
   _authFrozen.delete('mcp');
   const body = await res.json();
   const t = body?.data?.total_usage;
-  if (!t) throw new Error('mcp pool: unexpected payload');
-  return { used: t.used || 0, limit: t.limit || 0, refreshAt: body?.data?.next_refresh_at ? body.data.next_refresh_at * 1000 : null };
+  if (!t) throw Object.assign(new Error('mcp pool: unexpected payload'), { quotaClass: 'parse' });
+  const used = finiteOrNull(t.used);
+  const limit = finiteOrNull(t.limit);
+  if (used === null || limit === null) {
+    throw Object.assign(new Error('mcp pool: unusable numbers'), { quotaClass: 'parse' });
+  }
+  if (rec) {
+    rec.pools.mcp = true;
+    stampObsSuccess(rec);
+  }
+  return { used, limit, refreshAt: body?.data?.next_refresh_at ? body.data.next_refresh_at * 1000 : null };
 }
 
 export async function fetchQuota() {
   const out = {};
   const errors = {};
-  const settled = await Promise.allSettled([fetchMonitorPool(), fetchMcpPool()]);
+  /* One round reads one credential context. Re-resolving per source let an
+   * account rotation splice the previous account's pool onto the next one's. */
+  let creds = null;
+  let ownerBefore = null;
+  try {
+    creds = credentials();
+    ownerBefore = creds.fingerprint;
+  } catch {
+    creds = null;
+  }
+  const recMonitor = newObsRecord('monitor', ['fiveHour', 'weekly']);
+  const recMcp = newObsRecord('mcp', ['mcp']);
+  const settled = await Promise.allSettled([fetchMonitorPool(creds, recMonitor), fetchMcpPool(creds, recMcp)]);
   if (settled[0].status === 'fulfilled') Object.assign(out, settled[0].value);
-  else errors.monitor = String(settled[0].reason?.message || settled[0].reason);
+  else {
+    errors.monitor = String(settled[0].reason?.message || settled[0].reason);
+    classifyObsThrow(recMonitor, settled[0].reason);
+  }
   if (settled[1].status === 'fulfilled') out.mcp = settled[1].value;
-  else errors.mcp = String(settled[1].reason?.message || settled[1].reason);
+  else {
+    errors.mcp = String(settled[1].reason?.message || settled[1].reason);
+    classifyObsThrow(recMcp, settled[1].reason);
+  }
+  let ownerAfter = ownerBefore;
+  try {
+    ownerAfter = credentials().fingerprint;
+  } catch {
+    ownerAfter = null;
+  }
+  const ownerKnown = Boolean(ownerBefore && ownerAfter);
+  out.obs = {
+    roundAt: nowMs(),
+    ownerKnown,
+    ownerStable: ownerKnown && ownerBefore === ownerAfter,
+    ownerChangedDuringRound: ownerKnown && ownerBefore !== ownerAfter,
+    sources: { monitor: recMonitor, mcp: recMcp },
+  };
   if (Object.keys(errors).length) out.errors = errors;
   return out;
 }
@@ -313,11 +409,12 @@ export async function fetchQuota() {
 /* ---- quota: straight-line depletion forecast -------------------------- */
 
 /* Window length per pool plus the elapsed floor that keeps a fresh window's
- * first request from reading as an infinite burn rate. */
+ * first request from reading as an infinite burn rate. `source` names the
+ * observation that has to vouch for the pool before any forecast ships. */
 const POOL_FORECAST = {
-  fiveHour: { spanMs: 5 * 3600_000, minElapsedMs: 15 * 60_000 },
-  weekly: { spanMs: 7 * 24 * 3600_000, minElapsedMs: 2 * 3600_000 },
-  mcp: { spanMs: 24 * 3600_000, minElapsedMs: 60 * 60_000 },
+  fiveHour: { spanMs: 5 * 3600_000, minElapsedMs: 15 * 60_000, source: 'monitor' },
+  weekly: { spanMs: 7 * 24 * 3600_000, minElapsedMs: 2 * 3600_000, source: 'monitor' },
+  mcp: { spanMs: 24 * 3600_000, minElapsedMs: 60 * 60_000, source: 'mcp' },
 };
 
 /* Straight-line read on one quota pool: assume the window keeps burning at its
@@ -360,13 +457,138 @@ export function forecastPool(pool, kind, tsMs = nowMs()) {
 
 /* Push-time view of a cached quota snapshot with a fresh forecast on every
  * pool. The 5-min poll result is never mutated, so it stays comparable across
- * pushes; the forecast itself ages in seconds, not in poll intervals. */
-export function withQuotaForecast(quota, tsMs = nowMs()) {
+ * pushes; the forecast itself ages in seconds, not in poll intervals.
+ * Credibility gate only — the math below stays untouched: a pool the round
+ * never vouches for stops the conclusion, not the number. */
+/* ---- quota: round folding, credibility & forecast qualification ------- */
+
+const POOL_KINDS = ['fiveHour', 'weekly', 'mcp'];
+
+/* Two consecutive normal collection cycles without a successful observation is
+ * stale by the plan's own definition (quotaMs=5min → 10min). The period stays
+ * with the caller that knows the real schedule. */
+export const QUOTA_STALE_AFTER_MS = 600_000;
+
+/* What a finished round can honestly claim. A source that never applied (no
+ * JWT) or stayed frozen is not a channel fault, and one good source can never
+ * vouch for its sibling pool. */
+export function classifyQuotaRound(quota) {
+  const sources = quota && quota.obs && quota.obs.sources;
+  if (!sources) return { disposition: quota ? 'partial' : 'failed', sources: null };
+  let good = 0;
+  let bad = 0;
+  let aside = 0;
+  const per = {};
+  for (const name of Object.keys(sources)) {
+    const rec = sources[name];
+    per[name] = { attemptResult: rec.attemptResult, errorClass: rec.errorClass, acquiredAt: rec.acquiredAt, pools: rec.pools };
+    if (rec.attemptResult === 'ok') good++;
+    else if (rec.attemptResult === 'failed') bad++;
+    else aside++; // frozen or genuinely not applicable: not a win, not a channel fault
+  }
+  const disposition = good === 0 ? 'failed' : bad === 0 && aside === 0 ? 'completed' : 'partial';
+  return { disposition, sources: per };
+}
+
+/* A manual refresh and a background cycle must not be indistinguishable: the
+ * fold stamps the round's correlation id so a page can tie a button flash to
+ * the round it caused instead of to whichever push arrived last. */
+export function foldQuotaRound(prev, fresh, meta = null) {
+  if (!fresh || typeof fresh !== 'object') return prev ?? null;
+  const out = { ...fresh };
+  const obs = { ...(fresh.obs || {}) };
+  const sources = { ...(obs.sources || {}) };
+  const roundAt = typeof obs.roundAt === 'number' ? obs.roundAt : nowMs();
+  /* A round that cannot prove it stayed inside one credential context must not
+   * carry the previous context's numbers forward: keeping them would show the
+   * old account's balance under the new account's name. */
+  const retain = obs.ownerChangedDuringRound !== true;
+  for (const kind of POOL_KINDS) {
+    const rec = sources[POOL_FORECAST[kind].source];
+    const observed = Boolean(rec && rec.pools && rec.pools[kind] === true);
+    const cur = out[kind] && typeof out[kind] === 'object' ? out[kind] : null;
+    const before = retain && prev && typeof prev[kind] === 'object' ? prev[kind] : null;
+    if (observed) {
+      out[kind] = { ...cur, acquiredAt: roundAt };
+    } else if (before) {
+      // last good numbers, last good time: "not updated" stays visible
+      out[kind] = { ...before, acquiredAt: typeof before.acquiredAt === 'number' ? before.acquiredAt : null };
+    } else if (cur) {
+      out[kind] = { ...cur, acquiredAt: null };
+    } else {
+      delete out[kind];
+    }
+  }
+  if (meta && meta.refreshId) obs.refreshId = String(meta.refreshId);
+  /* Plan family and level ride the monitor answer too. A monitor miss must not
+   * silently switch the account label back to "unknown" while the pools it is
+   * showing are the retained ones. */
+  const monOk = Boolean(sources.monitor && sources.monitor.attemptResult === 'ok');
+  if (!monOk && retain && prev && typeof prev === 'object') {
+    if (out.limitType === undefined && prev.limitType !== undefined) out.limitType = prev.limitType;
+    if (out.level === undefined && prev.level !== undefined) out.level = prev.level;
+  }
+  // upstream prose never travels to the page; only the controlled class does
+  delete out.errors;
+  out.obs = { ...obs, roundAt, sources };
+  return out;
+}
+
+/* Freshness is derived from the last successful acquisition, never from the
+ * moment of serialization; validity answers a different question — whether the
+ * value still describes the current window at all. Past a known reset boundary
+ * a number is invalid immediately, without waiting for the next network win. */
+export function withQuotaCredibility(quota, tsMs = nowMs(), staleAfterMs = QUOTA_STALE_AFTER_MS) {
+  const obs = quota && quota.obs;
+  const sources = obs && obs.sources;
+  const ownerUnknown = Boolean(obs) && obs.ownerKnown === false;
+  const ownerChanged = Boolean(obs) && obs.ownerChangedDuringRound === true;
+  const out = {};
+  for (const kind of POOL_KINDS) {
+    const pool = quota && quota[kind];
+    if (!pool || typeof pool !== 'object') continue;
+    const rec = sources && sources[POOL_FORECAST[kind].source];
+    const acquiredAt = typeof pool.acquiredAt === 'number' ? pool.acquiredAt : null;
+    const observedNow = Boolean(rec && rec.pools && rec.pools[kind] === true);
+    // age is measured from the acquisition itself; a value stamped in the
+    // future means the clock moved, and a moved clock never revives a snapshot
+    const freshness = acquiredAt === null || acquiredAt > tsMs ? 'unknown'
+      : (tsMs - acquiredAt <= staleAfterMs ? 'fresh' : 'stale');
+    const boundary = Number(pool.resetAt ?? pool.refreshAt);
+    let validity = 'valid';
+    let invalidReason = null;
+    if (Number.isFinite(boundary) && boundary > 0 && boundary <= tsMs) {
+      validity = 'invalid';
+      invalidReason = 'window-reset';
+    } else if (ownerChanged) {
+      validity = 'invalid';
+      invalidReason = 'owner-changed';
+    } else if (ownerUnknown || !observedNow) {
+      // unproven for this round: still a usable historical number, never a
+      // claim about the current window
+      validity = 'unproven';
+      invalidReason = ownerUnknown ? 'owner-unknown' : 'not-observed';
+    }
+    out[kind] = { ...pool, freshness, validity, invalidReason };
+  }
+  return { ...quota, ...out };
+}
+
+export function withQuotaForecast(quota, tsMs = nowMs(), staleAfterMs = QUOTA_STALE_AFTER_MS) {
   if (!quota || typeof quota !== 'object') return quota ?? null;
-  const out = { ...quota };
+  const cred = withQuotaCredibility(quota, tsMs, staleAfterMs);
+  const out = { ...cred };
+  const sources = quota.obs && quota.obs.sources;
+  const instrumented = Boolean(sources);
   for (const kind of Object.keys(POOL_FORECAST)) {
-    const pool = quota[kind];
-    if (pool && typeof pool === 'object') out[kind] = { ...pool, forecast: forecastPool(pool, kind, tsMs) };
+    const pool = cred[kind];
+    if (!pool || typeof pool !== 'object') continue;
+    const src = sources && sources[POOL_FORECAST[kind].source];
+    // an uninstrumented payload (no observation records at all) keeps the
+    // historical behaviour; anything from fetchQuota is gated below
+    const credent = !instrumented ||
+      (Boolean(src) && src.pools[kind] === true && pool.freshness !== 'stale' && pool.validity === 'valid');
+    out[kind] = { ...pool, forecast: credent ? forecastPool(pool, kind, tsMs) : null };
   }
   return out;
 }
@@ -405,7 +627,9 @@ function parseResetCards(arr) {
   return { ok: true, items };
 }
 
-function summarizeResetCards(items5h, itemsWeek, now) {
+/* `obs` labels where the answer came from: a cached re-serve must never be
+ * mistaken for a fresh collection success. */
+function summarizeResetCards(items5h, itemsWeek, now, obs = null) {
   const fh = items5h.filter((c) => c.expireAt == null || c.expireAt > now);
   const wk = itemsWeek.filter((c) => c.expireAt == null || c.expireAt > now);
   const fiveHourExpireAts = fh
@@ -425,6 +649,8 @@ function summarizeResetCards(items5h, itemsWeek, now) {
     nearestExpireAt = fiveHourNearestExpireAt ?? weeklyNearestExpireAt;
   }
   return {
+    fromCache: Boolean(obs && obs.fromCache),
+    acquiredAt: obs ? obs.acquiredAt : now,
     fiveHour: fh.length,
     weekly: wk.length,
     total: fh.length + wk.length,
@@ -470,7 +696,7 @@ export async function fetchResetStatus(force = false) {
 
   if (!force && _resetCache.at > 0 && _resetCache.failCount === 0 && now - _resetCache.at < RESET_TTL_MS) {
     _stats.resetCacheHits++;
-    return summarizeResetCards(_resetCache.items5h, _resetCache.itemsWeek, now);
+    return summarizeResetCards(_resetCache.items5h, _resetCache.itemsWeek, now, { fromCache: true, acquiredAt: _resetCache.at });
   }
   if (!force && _resetCache.retryAt > now) {
     return null;
@@ -521,7 +747,7 @@ export async function fetchResetStatus(force = false) {
       return null;
     }
     _resetCache = { fp, items5h: p5.items, itemsWeek: pw.items, at: now, failCount: 0, retryAt: 0 };
-    return summarizeResetCards(p5.items, pw.items, now);
+    return summarizeResetCards(p5.items, pw.items, now, { fromCache: false, acquiredAt: now });
   } catch {
     noteResetFailure(fp, now);
     return null;

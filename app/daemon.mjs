@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, windowsLaunchSpec, windowsTaskkillSpec, windowsQuitScript, parseWindowsQuitResult, windowsProcessListCommand, parseWindowsProcessList, windowsProcessIsMain, parseUserDataDir, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, foldQuotaRound, classifyQuotaRound, providerCatalogSnapshot } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -247,6 +247,13 @@ let suspended = loadState().suspended === true;
 let lastQuota = null;
 let lastQuotaFetchAt = 0;
 let quotaFetching = false;
+/* The one record every refresh path shares: which round is running, what it
+ * actually acquired, and the id a manual click can be tied back to. Memory only
+ * — a daemon restart starts from "unknown" again. */
+let quotaRound = { refreshId: null, startedAt: 0, finishedAt: 0, disposition: 'idle', sources: null };
+let quotaRoundPromise = null;
+let quotaSeq = 0;
+let lastQuotaCredSig = '';
 let lastReset = null;
 let lastUsage = null;
 let lastDbStamp = 0;
@@ -321,17 +328,34 @@ function contextInspectorProvider(action, sessionId, opts) {
  * the renderer's paused check can't fire there (a paused daemon pushes
  * nothing), so this gate is the authoritative backstop. */
 const QUOTA_ACCESS_FRESH_MS = 60_000;
+/* Round bound: the two quota sources run in parallel at 10s each and the reset
+ * card pull follows, so 25s covers an honest round end to end. The page-side
+ * deadline has to exceed this plus transport (see docs/DECISIONS.md Q-series). */
+const QUOTA_REFRESH_WAIT_MS = 25_000;
 async function quotaRefreshProvider(mode) {
-  if (config.paused || suspended) return { ok: true, refreshed: false, reason: 'paused' };
-  if (mode === 'access' && config.quotaRefresh === 'off') return { ok: true, refreshed: false, reason: 'off' };
+  if (config.paused || suspended) return { ok: true, refreshed: false, reason: 'paused', disposition: 'paused', refreshId: quotaRound.refreshId };
+  if (mode === 'access' && config.quotaRefresh === 'off') return { ok: true, refreshed: false, reason: 'off', disposition: 'off', refreshId: quotaRound.refreshId };
   if (mode === 'access' && lastQuotaFetchAt > 0 && Date.now() - lastQuotaFetchAt < QUOTA_ACCESS_FRESH_MS) {
-    return { ok: true, refreshed: false, reason: 'fresh' };
+    // reuse of a recent observation: it must not re-stamp success anywhere
+    return { ok: true, refreshed: false, reason: 'fresh', disposition: 'cached', refreshId: quotaRound.refreshId };
   }
-  if (quotaFetching) return { ok: true, refreshed: false, reason: 'inflight' };
-  await refreshRemoteQuota(true);
-  log(`quota refresh (${mode}): remote fetch done; re-pushing data`);
+  const round = await refreshRemoteQuota(true, { waitMs: QUOTA_REFRESH_WAIT_MS });
+  const d = round.disposition;
+  if (d === 'inflight' || d === 'paused' || d === 'cached') {
+    return { ok: true, refreshed: false, reason: d === 'cached' ? 'fresh' : d, disposition: d, refreshId: round.refreshId };
+  }
+  log(`quota refresh (${mode}): ${d}; re-pushing data`);
   await deliverDataToPages();
-  return { ok: true, refreshed: true };
+  return {
+    ok: true,
+    // "refreshed" keeps its old meaning strictly: every applied source landed
+    refreshed: d === 'completed',
+    reason: d === 'completed' ? null : d,
+    disposition: d,
+    pending: round.pending === true,
+    refreshId: round.refreshId,
+    sources: round.sources,
+  };
 }
 
 function dataPayloadFor(sid, watermark = null) {
@@ -344,7 +368,7 @@ function dataPayloadFor(sid, watermark = null) {
   // watermark-cached in the data plane, one extra read-only GROUP BY per tick.
   const catalog = fetchSessionCatalog(watermark);
   const dbErr = getLastDbError();
-  return JSON.stringify({ quota: withQuotaForecast(lastQuota), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, catalog, usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), diag: dbErr ? { dbError: dbErr } : null, ts: Date.now() });
+  return JSON.stringify({ quota: quotaPayload(), reset: lastReset, usage: lastUsage, ctx: snap.ctx, ctxBreak: snap.ctxBreak, speed: snap.speed, compact: snap.compact, catalog, usageUrl: usageConsoleUrl(), providerCatalog: providerCatalogSnapshot(), diag: dbErr ? { dbError: dbErr } : null, ts: Date.now() });
 }
 
 function peakPushExpr() {
@@ -1399,13 +1423,44 @@ async function attachToPages(pages, port) {
   return { touched, sidChanged, cfgOutbox };
 }
 
+/* The serialized quota view: forecasts and credibility are re-derived at push
+ * time from the last successful acquisition, so a snapshot ages in the page
+ * instead of aging with the poll that produced it. */
+/* Serialization clock with a monotonic floor: a system sleep or an NTP step
+ * backwards must not make an expired window look current again. */
+let quotaSerTs = 0;
+function quotaNow() {
+  const t = Date.now();
+  if (t > quotaSerTs) quotaSerTs = t;
+  return quotaSerTs;
+}
+
+function quotaPayload(now = quotaNow()) {
+  return withQuotaForecast(lastQuota, now, CFG.quotaMs * 2);
+}
+
+/* Only the discrete state buckets — never a time-derived number, which would
+ * change every tick and turn the dedupe into a push loop. */
+function quotaCredSig(now = quotaNow()) {
+  if (!lastQuota) return 'none';
+  const q = quotaPayload(now) || {};
+  const parts = [];
+  for (const kind of ['fiveHour', 'weekly', 'mcp']) {
+    const p = q[kind];
+    parts.push(p ? `${p.freshness || '-'}/${p.validity || '-'}` : '-');
+  }
+  const obs = lastQuota.obs;
+  parts.push(obs && obs.refreshId ? obs.refreshId : String((obs && obs.roundAt) || 0));
+  return parts.join('|');
+}
+
 function localDataSig(watermark = null) {
   const sessions = {};
   for (const sid of collectTargetSids()) {
     const s = sessionSnapshot(sid, watermark);
     sessions[sid || ''] = { ctx: s.ctx, ctxBreak: s.ctxBreak, speed: s.speed, wsRoot: s.wsRoot };
   }
-  return JSON.stringify({ usage: lastUsage, sessions, dbErr: getLastDbError()?.message || null });
+  return JSON.stringify({ usage: lastUsage, sessions, quota: quotaCredSig(), dbErr: getLastDbError()?.message || null });
 }
 
 function refreshLocalMetrics(verbose = false) {
@@ -1423,6 +1478,7 @@ function refreshLocalMetrics(verbose = false) {
 }
 
 async function deliverDataToPages(prelistedPages = null, watermark = null) {
+  lastQuotaCredSig = quotaCredSig();
   const pages = prelistedPages || mainRendererPages(await listTargets(attachedPort));
   for (const page of pages) {
     if (!injected.has(page.id)) continue;
@@ -1440,32 +1496,63 @@ async function deliverDataToPages(prelistedPages = null, watermark = null) {
   }
 }
 
+async function runQuotaRound(force, refreshId) {
+  const startedAt = Date.now();
+  quotaRound = { refreshId, startedAt, finishedAt: 0, disposition: 'inflight', sources: null };
+  let quota = null;
+  try {
+    quota = await fetchQuota();
+  } catch (e) {
+    log('quota fetch failed:', e.message);
+  }
+  let reset = null;
+  try {
+    reset = await fetchResetStatus(force);
+  } catch (e) {
+    log('reset status fetch failed:', e.message);
+  }
+  // only a real observation refreshes a pool; a failed source keeps its last
+  // good numbers with the time they were actually acquired
+  if (quota) lastQuota = foldQuotaRound(lastQuota, quota, { refreshId });
+  if (reset) lastReset = reset;
+  lastQuotaFetchAt = Date.now();
+  quotaRound = { ...classifyQuotaRound(lastQuota), refreshId, startedAt, finishedAt: Date.now() };
+  log(`quota round ${refreshId}: ${quotaRound.disposition}`);
+  return quotaRound;
+}
+
+function awaitQuotaRound(waitMs) {
+  if (!quotaRoundPromise) return Promise.resolve({ ...quotaRound });
+  return Promise.race([
+    quotaRoundPromise,
+    new Promise((resolve) => setTimeout(() => resolve({ ...quotaRound, pending: true }), waitMs)),
+  ]);
+}
+
 /* Single remote quota/reset fetcher shared by startup warmup, the 60s
  * pushData cycle and the popover's manual/access refresh (force=true bypasses
  * the CFG.quotaMs gate and the reset TTL/backoff). Quotas are 5h/weekly
  * windows, so fetching every 5 min (CFG.quotaMs) instead of both a 60s
  * pushData pull and a parallel 5-min loop cuts outbound HTTPS from ~174/hr to
- * ~36/hr with zero visible staleness. */
-async function refreshRemoteQuota(force = false) {
-  if (config.paused || suspended || quotaFetching) return;
-  const now = Date.now();
-  if (!force && lastQuotaFetchAt > 0 && now - lastQuotaFetchAt < CFG.quotaMs) return;
-  quotaFetching = true;
-  try {
-    try {
-      lastQuota = await fetchQuota();
-    } catch (e) {
-      log('quota fetch failed:', e.message);
-    }
-    try {
-      lastReset = await fetchResetStatus(force);
-    } catch (e) {
-      log('reset status fetch failed:', e.message);
-    }
-    lastQuotaFetchAt = Date.now();
-  } finally {
-    quotaFetching = false;
+ * ~36/hr with zero visible staleness.
+ *
+ * Every caller shares one in-flight round: a manual click during a background
+ * cycle joins that round and gets its id instead of opening a second burst.
+ * `waitMs` bounds how long a caller may wait for it; a round that outlives the
+ * wait reports "pending", never a fabricated failure. */
+async function refreshRemoteQuota(force = false, opts = {}) {
+  if (config.paused || suspended || quotaFetching) {
+    if (!config.paused && !suspended && opts.waitMs) return awaitQuotaRound(opts.waitMs);
+    return { ...quotaRound, disposition: config.paused || suspended ? 'paused' : 'inflight' };
   }
+  const now = Date.now();
+  if (!force && lastQuotaFetchAt > 0 && now - lastQuotaFetchAt < CFG.quotaMs) {
+    return { ...quotaRound, disposition: 'cached' };
+  }
+  quotaFetching = true;
+  quotaRoundPromise = runQuotaRound(force, `q${++quotaSeq}`)
+    .finally(() => { quotaFetching = false; });
+  return opts.waitMs ? await awaitQuotaRound(opts.waitMs) : await quotaRoundPromise;
 }
 
 async function pushData(pages) {
@@ -1608,7 +1695,12 @@ async function tick() {
     await deliverDataToPages(pages, wm);
   } else if (injected.size && now - lastLocalPush >= CFG.localPushMinMs) {
     const stamp = dbStamp();
-    if (stamp > 0 && stamp !== lastDbStamp) {
+    /* A quota snapshot can expire while the database stays silent: freshness
+     * and window validity are time-derived, so they get their own wake-up
+     * instead of waiting for the next WAL write or the 60s cycle. No timer —
+     * this rides the tick that already exists. */
+    const credFlip = quotaCredSig() !== lastQuotaCredSig;
+    if ((stamp > 0 && stamp !== lastDbStamp) || credFlip) {
       lastLocalPush = now;
       await pushLocalData(pages);
     }
