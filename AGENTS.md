@@ -33,7 +33,7 @@
 | `app/omni-workbench.mjs` | Omni 检视台单页渲染器（媒体/表格/字体/HTML 沙盒/源码） |
 | `app/translate.mjs` | 思考字幕翻译引擎（4 遍 Markdown 掩码 + GTX POST / Edge / GLM） |
 | `app/custom-css.mjs` | 用户 `custom.css` TOCTOU 安全读取（`O_NOFOLLOW` + `dev:ino` 复检）与热重载指纹 |
-| `app/payload/src/` + `build.mjs` → `boot.js` | 主渲染层注入载荷（40 个有序模块拼接为单 IIFE 文件；详见 `app/payload/AGENTS.md`） |
+| `app/payload/src/` + `build.mjs` → `boot.js` | 主渲染层注入载荷（44 个有序模块拼接为单 IIFE 文件，真源是 `build.mjs` 的 `MODULES`；详见 `app/payload/AGENTS.md`） |
 | `app/payload/sandbox.js` | `zcode-sandbox://plugin-*` 独立 iframe 主题同步载荷 |
 | `app/prismctl` / `install.sh` / `uninstall.sh` | macOS launchd 控制、可选直启包装器（`launcher`）与无损卸载脚本 |
 | `app/prismctl-linux` / `install-linux.sh` / `uninstall-linux.sh` / `daemon-linux.sh` | Linux 运行时：systemd user unit（`KillMode=process`，XDG autostart 兜底）、终端 opt-in 控制台、无损卸载（详见 `docs/LINUX.md`） |
