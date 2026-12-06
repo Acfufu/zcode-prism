@@ -1270,6 +1270,217 @@ try {
     }
   }
 
+  // 12b. Q3: the ↻ feedback follows the round's disposition, never the HTTP 200.
+  //      A shifted page clock (real timers untouched) walks the 5s throttle and
+  //      15s cooldown without sleeping through them.
+  {
+    let verdict = { disposition: 'cached' };
+    const dispHits = [];
+    const gwDisp = new OmniGateway({
+      openWith: false,
+      quotaRefresh: async (mode) => {
+        dispHits.push(mode);
+        await sleep(60);
+        const out = { ok: true };
+        if (verdict.rawRefreshed !== undefined) out.refreshed = verdict.rawRefreshed;
+        if (verdict.disposition !== null) out.disposition = verdict.disposition;
+        out.refreshId = 'r-' + dispHits.length;
+        return out;
+      },
+    });
+    const dispInfo = await gwDisp.start();
+    const dispState = async () => (await ev(`(function(){
+      var b = document.getElementById('zp-vc-refresh');
+      return { text: b.textContent, title: b.title, ok: b.classList.contains('ok'),
+        fail: b.classList.contains('fail'), loading: b.classList.contains('loading') };
+    })()`)).value;
+    const drive = async (v) => {
+      verdict = v;
+      dispHits.length = 0;
+      await ev('window.__zpOff += 6000');
+      await ev('document.getElementById("zp-vc-refresh").click()');
+      const hit = await waitFor(async () => dispHits.length === 1, 3000, 30);
+      if (!hit) return { noRequest: true, hits: dispHits.slice() };
+      await waitFor(async () => !(await dispState()).loading, 3000, 30);
+      await sleep(60);
+      return dispState();
+    };
+    try {
+      await ev(`window.__zpRealNow = Date.now; window.__zpOff = 30000;
+        Date.now = function () { return window.__zpRealNow() + window.__zpOff; };`);
+      await ev(`window.__zprism.setLang('en')`);
+      await ev(`window.__zprism.omni.setMeta(${JSON.stringify({ baseUrl: dispInfo.baseUrl, token: dispInfo.token })})`);
+      await ev('window.__zprism.vial.close()');
+      await ev('window.__zprism.vial.open()');
+      await sleep(200);
+
+      const cached = await drive({ disposition: 'cached' });
+      ok(cached.text === '✓' && cached.ok && cached.title === 'Already up to date',
+        'a cached round earns ✓ with its own words, never "Quota refreshed"', cached);
+
+      const done = await drive({ disposition: 'completed' });
+      ok(done.text === '✓' && done.ok && done.title === 'Quota refreshed',
+        'disposition=completed is the only state that claims a refresh landed', done);
+
+      const inflight = await drive({ disposition: 'inflight' });
+      ok(inflight.text === '↻' && !inflight.ok && !inflight.fail &&
+         inflight.title === 'Refresh quota & reset cards now',
+        'a round that belongs to the background cycle claims nothing for this click', inflight);
+
+      const legacy = await drive({ disposition: null, rawRefreshed: false });
+      ok(legacy.text === '↻' && !legacy.ok && !legacy.fail,
+        'an answer with no disposition and no refreshed flag can never light ✓', legacy);
+
+      const zhCached = await (async () => {
+        await ev(`window.__zprism.setLang('zh')`);
+        const s = await drive({ disposition: 'cached' });
+        await ev(`window.__zprism.setLang('en')`);
+        return s;
+      })();
+      ok(zhCached.text === '✓' && zhCached.title === '已是最新',
+        'the cached wording follows the UI language', zhCached);
+
+      const part = await drive({ disposition: 'partial' });
+      ok(part.text === '↻' && part.fail &&
+         part.title === 'Some sources did not update — retry in a moment',
+        'a partial round shows the amber ↻ + its own tooltip instead of ✓', part);
+
+      dispHits.length = 0;
+      await ev('window.__zpOff += 6000');
+      await ev('document.getElementById("zp-vc-refresh").click()');
+      await sleep(300);
+      ok(dispHits.length === 0,
+        'a partial round keeps the 15s cooldown, so a broken source is not hammered', dispHits);
+    } finally {
+      await ev('if (window.__zpRealNow) { Date.now = window.__zpRealNow; delete window.__zpRealNow; delete window.__zpOff; }');
+      await ev('window.__zprism.omni.setMeta(null)');
+      await gwDisp.stop();
+    }
+  }
+
+  // 13. Q3 credibility marks in the persistent HUD layer: one dot, no new row,
+  //     four distinct sentences, and the state vocabulary stays untranslated.
+  {
+    const base = (stamp) => ({
+      fiveHour: { used: 1700, limit: 2000, resetAt: now + 106 * 60_000 },
+      weekly: { used: 7900, limit: 10000, resetAt: now + 494 * 60_000 },
+      mcp: { used: 0, limit: 1000, refreshAt: now + 26 * 3600_000 },
+      ...stamp,
+    });
+    const readRows = async () => (await ev(`(function(){
+      var out = {};
+      ['5h','week','mcp'].forEach(function(k){
+        var el = document.querySelector('#zp-body [data-zp-quota-kind="' + k + '"]');
+        if (!el) { out[k] = null; return; }
+        var dot = el.querySelector('.zp-qcred');
+        out[k] = {
+          dot: dot ? dot.getAttribute('data-zp-qcred') : null,
+          dotRole: dot ? dot.getAttribute('role') : null,
+          dotAria: dot ? (dot.getAttribute('aria-label') || '') : '',
+          lab: el.querySelector('.zp-lab span:first-child').textContent.trim(),
+          title: el.getAttribute('title') || ''
+        };
+      });
+      out.rowCount = document.querySelectorAll('#zp-body [data-zp-quota-kind]').length;
+      return out;
+    })()`)).value;
+    const push = async (quota) => {
+      await ev(`window.__zprism.setData(${JSON.stringify({ ...SAMPLE_DATA, quota: quota({ ts: Date.now(), old: Date.now() - 22 * 60_000 }) })})`);
+      await sleep(60);
+      return readRows();
+    };
+    await ev(`window.__zprism.setLang('en')`);
+
+    const fresh = await push(({ ts }) => base({
+      fiveHour: { used: 1700, limit: 2000, resetAt: now + 106 * 60_000, freshness: 'fresh', validity: 'valid', acquiredAt: ts },
+    }));
+    ok(fresh.rowCount === 3 && !fresh['5h'].dot && /^5H/.test(fresh['5h'].lab) &&
+       !/Last updated|Stale|Invalid|Unproven/.test(fresh['5h'].lab + fresh.week.lab + fresh.mcp.lab),
+      'a fresh pool renders no mark, adds no row, and puts no sentence in the persistent labels', fresh);
+    ok(!fresh.week.dot && !fresh.mcp.dot, 'pools with no credibility stamps stay unmarked', fresh);
+
+    const mixed = await push(({ ts, old }) => base({
+      fiveHour: { used: 1700, limit: 2000, resetAt: now + 106 * 60_000, freshness: 'stale', validity: 'valid', acquiredAt: old },
+      weekly: { used: 7900, limit: 10000, resetAt: now + 494 * 60_000, freshness: 'fresh', validity: 'invalid', invalidReason: 'window-reset', acquiredAt: ts },
+      mcp: { used: 0, limit: 1000, refreshAt: now + 26 * 3600_000, freshness: 'unknown', acquiredAt: null },
+    }));
+    ok(mixed['5h'].dot === 'stale' && /Stale · not refreshed for over two cycles/.test(mixed['5h'].title),
+      'stale: amber dot plus the last-good sentence in the tooltip', mixed['5h']);
+    ok(mixed.week.dot === 'invalid' && /Invalid · the account or reset point changed/.test(mixed.week.title),
+      'invalid: its own dot state and sentence', mixed.week);
+    ok(mixed.mcp.dot === 'unknown' && /No successful collection yet · blank is not zero/.test(mixed.mcp.title),
+      'unknown: says nothing ever landed, so a zero bar is not read as a zero balance', mixed.mcp);
+    const enTitles = [mixed['5h'].title, mixed.week.title, mixed.mcp.title];
+    ok(new Set(enTitles).size === 3, 'stale / invalid / unknown stay three distinct EN sentences', enTitles);
+    ok(mixed['5h'].dotRole === 'img' && mixed['5h'].dotAria.includes('Stale'),
+      'the colour-only dot is announced (role=img + aria-label carries the sentence)', mixed['5h']);
+    ok(!/#(?:[0-9a-fA-F]{3,8})/.test(mixed['5h'].title + mixed.week.title),
+      'the mark never leaks a raw colour value into the tooltip text', mixed['5h'].title);
+
+    const unproven = await push(({ ts }) => base({
+      fiveHour: { used: 1700, limit: 2000, resetAt: now + 106 * 60_000, freshness: 'fresh', validity: 'unproven', acquiredAt: ts },
+    }));
+    ok(unproven['5h'].dot === 'unproven' && /Unproven this round/.test(unproven['5h'].title) &&
+       unproven['5h'].title !== mixed['5h'].title,
+      'unproven is a fifth sentence, not a synonym of stale or invalid', unproven['5h']);
+
+    await ev(`window.__zprism.setLang('zh')`);
+    const zh = await push(({ ts, old }) => base({
+      fiveHour: { used: 1700, limit: 2000, resetAt: now + 106 * 60_000, freshness: 'stale', validity: 'valid', acquiredAt: old },
+      weekly: { used: 7900, limit: 10000, resetAt: now + 494 * 60_000, freshness: 'fresh', validity: 'invalid', acquiredAt: ts },
+      mcp: { used: 0, limit: 1000, refreshAt: now + 26 * 3600_000, freshness: 'fresh', validity: 'unproven', acquiredAt: ts },
+    }));
+    ok(/陈旧/.test(zh['5h'].title) && /已失效/.test(zh.week.title) && /本轮未被证明/.test(zh.mcp.title),
+      'ZH: each state keeps its own translated sentence', [zh['5h'].title, zh.week.title, zh.mcp.title]);
+    ok(zh['5h'].dot === 'stale' && zh.week.dot === 'invalid' && zh.mcp.dot === 'unproven',
+      'translating the words never translates the state vocabulary (dot keys stay machine-readable)', zh);
+    await ev(`window.__zprism.setLang('en')`);
+  }
+
+  // 13b. Q3 metric scope in the persistent layer: the HUD speed row and each lane
+  //      read the same sentence in both languages, and the values never move.
+  {
+    const SCOPE_EN = 'speed covers completed turns only; history stays valid';
+    const SCOPE_ZH = '速度仅统计已完成的轮次；历史数据不随时间失效';
+    const laneData = {
+      ...SAMPLE_DATA,
+      catalog: {
+        sessions: [{
+          sessionId: SID, title: 'scope lane', directory: '/tmp/scope', updated: Date.now(),
+          requests: 2, generating: true, subagentCount: 0, subagentRunning: 0,
+          subagentTokens: 0, subagentActive: false, speed: SAMPLE_DATA.speed,
+        }],
+        truncated: false, windowMs: 24 * 3600 * 1000,
+      },
+    };
+    const readScope = async () => (await ev(`(function(){
+      var sp = document.getElementById('zp-speed');
+      var lane = document.querySelector('#zp-lanes .zp-lane-tps');
+      return {
+        speedTitle: sp ? (sp.getAttribute('title') || '') : '',
+        speedVal: sp ? sp.querySelector('.zp-val').textContent : '',
+        laneTitle: lane ? (lane.getAttribute('title') || '') : '',
+        laneText: lane ? lane.textContent.trim() : ''
+      };
+    })()`)).value;
+    await ev(`window.__zprism.setData(${JSON.stringify(laneData)})`);
+    await sleep(140);
+    const enScope = await readScope();
+    ok(enScope.laneTitle === SCOPE_EN && enScope.speedTitle.endsWith(SCOPE_EN),
+      'EN: HUD speed row and lane rate both end with the scope sentence', enScope);
+    ok(enScope.speedVal === '68.4 t/s · TTFT 1.2s' && enScope.laneText.startsWith('72.1'),
+      'the scope tooltip changed no number: rate values keep their pre-Q3 contract', enScope);
+    await ev(`window.__zprism.setLang('zh')`);
+    await sleep(140);
+    const zhScope = await readScope();
+    ok(zhScope.laneTitle === SCOPE_ZH && zhScope.speedTitle.endsWith(SCOPE_ZH),
+      'ZH: the same two mount points localize the scope sentence together', zhScope);
+    ok(zhScope.speedVal === enScope.speedVal.replace('TTFT', '首字') &&
+       zhScope.laneText === enScope.laneText && /^68\.4 t\/s/.test(zhScope.speedVal),
+      'only the label translates: 68.4 / 72.1 / 1.2s stay identical across languages', { enScope, zhScope });
+    await ev(`window.__zprism.setLang('en')`);
+  }
+
   // 14. Empty HUD noData fallback + DB/Quota warning surfacing (no third-party false positives)
   {
     await ev(`window.__zprism.setLang('en')`);

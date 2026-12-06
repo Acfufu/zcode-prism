@@ -98,7 +98,7 @@
     var tps = laneTpsText(lane);
     var segs = (lane.speed && lane.speed.sampleCount > 0) ? lane.speed.sampleCount : null;
     var right = tps
-      ? '<div class="zp-lane-tps"><b>' + tps + '</b><small> t/s</small></div>' +
+      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>' +
         '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
         (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>'
       : '<div class="zp-lane-meta">—</div>';

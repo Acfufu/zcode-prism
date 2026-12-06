@@ -79,7 +79,7 @@
       ? ('peak ' + fmtTps(sp.peakTps))
       : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
     var html = '<div class="zp-v-chart" id="zp-v-chart">' +
-      '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
+      '<div class="zp-v-chart-head"><span id="zp-v-spark-info" title="' + wbEsc(uiT('metricScopeTip')) + '">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
       '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
       '<defs><linearGradient id="zp-v-grad" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.28"/>' +

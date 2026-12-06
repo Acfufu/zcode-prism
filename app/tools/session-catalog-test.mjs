@@ -401,6 +401,30 @@ try {
       ok(statChips[0].indexOf('92.1K') === 0, 'session-output chip sums main-turn output tokens', statChips);
       ok(statChips[1].indexOf('132') === 0, 'session-requests chip counts every completed main turn', statChips);
 
+      /* Q3 metric scope: the dashboard clarifies what each rate number means. The
+       * wording itself is language-driven, so the load-bearing checks are identity
+       * (peak + curve share one sentence, TTFT keeps its own) and that no scope
+       * text leaked into a value. Exact EN/ZH strings are pinned in hud-i18n-quota. */
+      const dashTips = JSON.parse((await c.evalJson(`(function(){
+        var spans = document.querySelectorAll('#zprism-tps-dash .zp-tpd-meta span');
+        var info = document.getElementById('zp-tpd-curve-info');
+        var t = function (el) { return el ? String(el.getAttribute('title') || '') : ''; };
+        return JSON.stringify({
+          count: spans.length,
+          ttft: t(spans[0]), ttftText: spans[0] ? String(spans[0].textContent) : '',
+          peak: t(spans[1]), peakText: spans[1] ? String(spans[1].textContent) : '',
+          info: t(info), infoText: info ? String(info.textContent) : ''
+        });
+      })()`)).value);
+      ok(dashTips.count >= 2 && dashTips.ttft && dashTips.peak && dashTips.info &&
+         dashTips.peak === dashTips.info && dashTips.ttft !== dashTips.peak,
+        'dashboard peak chip and curve label carry one shared scope sentence while TTFT keeps its own', dashTips);
+      ok(!/^\s*[\d.,%\s–—-]+$/.test(dashTips.peak) && !/^\s*[\d.,%\s–—-]+$/.test(dashTips.ttft),
+        'the scope tooltips are prose, not a second number rendered as data', dashTips);
+      ok(/\d/.test(dashTips.peakText) && /\d/.test(dashTips.ttftText) && /\d/.test(dashTips.infoText) &&
+         !/轮次|turns/.test(dashTips.peakText + dashTips.ttftText + dashTips.infoText),
+        'the visible chip values stay numeric: the clarification lives only in the tooltip', dashTips);
+
       // hovering the rate curve surfaces that segment's numbers (vial-spark
       // idiom): idx, tps and the segment's own token count
       await c.evalJson(`(function(){

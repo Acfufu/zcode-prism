@@ -188,6 +188,13 @@
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      /* quota credibility: one dot, no permanent text — the words live in title
+       * and, for the vial popover, in a detail line (docs/DECISIONS.md Q-series) */
+      '#zprism-hud .zp-qcred{display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;' +
+      'margin-left:4px;vertical-align:middle;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+      '#zprism-hud .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+      '#zprism-hud .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
       '#zprism-hud .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:0 5px;' +
       'border-radius:999px;font-size:10px;line-height:1.45;font-weight:600;color:var(--color-brand);' +
       'background:color-mix(in srgb,var(--color-brand) 16%,transparent);' +
@@ -442,15 +449,15 @@
       ? resetPillHtml(rst.weekly, rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-reset-week', 'week')
       : '';
     if (q.fiveHour) {
-      html.push(quotaRowHtml(uiT('row5h') + pill5h, q.fiveHour.used, q.fiveHour.limit, q.fiveHour.resetAt, '5h'));
+      html.push(quotaRowHtml(uiT('row5h') + pill5h, q.fiveHour.used, q.fiveHour.limit, q.fiveHour.resetAt, '5h', q.fiveHour));
       pill5h = '';
     }
     if (q.weekly) {
-      html.push(quotaRowHtml(uiT('rowWeek') + pillWeek, q.weekly.used, q.weekly.limit, q.weekly.resetAt, 'week'));
+      html.push(quotaRowHtml(uiT('rowWeek') + pillWeek, q.weekly.used, q.weekly.limit, q.weekly.resetAt, 'week', q.weekly));
       pillWeek = '';
     }
     if (q.mcp) {
-      html.push(quotaRowHtml(uiT('rowMcp'), q.mcp.used, q.mcp.limit, q.mcp.refreshAt || q.mcp.resetAt || null, 'mcp'));
+      html.push(quotaRowHtml(uiT('rowMcp'), q.mcp.used, q.mcp.limit, q.mcp.refreshAt || q.mcp.resetAt || null, 'mcp', q.mcp));
     }
     if (pill5h || pillWeek) {
       html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowReset') + '</span><span>' + pill5h + pillWeek + '</span></div></div>');
@@ -484,6 +491,7 @@
         if (ttftTxt) tipParts.push(uiT('ttft') + ttftTxt);
         tipParts.push(sp.sampleCount + uiT('speedTurnsTip'));
         if (sp.subagentTokens > 0) tipParts.push(uiT('speedSubTip') + fmt(sp.subagentTokens));
+        tipParts.push(uiT('metricScopeTip'));
         html.push('<div class="zp-row zp-speed" id="zp-speed" title="' + tipParts.join(' · ') + '">' +
           '<div class="zp-lab"><span>' + uiT('rowSpeed') + '</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
       }

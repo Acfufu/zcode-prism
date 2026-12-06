@@ -229,6 +229,15 @@
     'font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
     '#zprism-vial-pop .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
     '#zprism-vial-pop .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-vial-pop .zp-qcred{flex:none;width:5px;height:5px;border-radius:50%;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
+    '#zprism-vial-pop .zp-vc-qcred{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qcred[data-zp-qcred="stale"]{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-vc-qcred[data-zp-qcred="invalid"]{color:var(--color-destructive,#ef4444);font-weight:600}' +
     '#zprism-vial-pop .zp-vc-subsum{display:grid;gap:2px}' +
     '#zprism-vial-pop .zp-vc-subline1{cursor:pointer}' +
     '#zprism-vial-pop .zp-vc-subline1:hover .zp-val{color:var(--color-brand,#2dd4bf)}' +
@@ -1096,7 +1105,7 @@
       r.quotaBox.innerHTML = vialProviderTabHtml(c);
     } else {
       if (r.planName) r.planName.textContent = 'Coding Plan';
-      var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset');
+      var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset', true);
       r.quotaBox.innerHTML = built.count
         ? built.html
         : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
@@ -1115,13 +1124,14 @@
     var sparkSpec = null;
     if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentCount > 0 || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
       if (sp.sampleCount > 0 && sp.sessionAvgTps != null) {
+        var mScope = ' title="' + wbEsc(uiT('metricScopeTip')) + '"';
         var avgT = fmtTps(sp.sessionAvgTps);
-        if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
+        if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"' + mScope + '><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
         var lastT = fmtTps(sp.lastTps);
-        if (lastT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + wbEsc(lastT) + '</span></div>');
+        if (lastT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="last-tps"' + mScope + '><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + wbEsc(lastT) + '</span></div>');
         var peakT = fmtTps(sp.peakTps);
-        if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
-        if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
+        if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"' + mScope + '><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
+        if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft" title="' + wbEsc(uiT('metricTtftTip')) + '"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
       }
       if (typeof subSummaryHtml === 'function') {
         var subHtml = subSummaryHtml(sp);

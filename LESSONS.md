@@ -19,7 +19,7 @@
 2. **窄栏 Grid 与动态高度浮层必做长文本防爆与切换后重锚**
    - 长模型名撑破试管右栏 grid 裁字（`fe58d4d`）、vial 切 breakdown 锚点漂移出 dock 上方（`e17a161`）、浮层设置卡被试管弹窗遮挡（`273136c`）、TPS 面板列表与详情卡高度失配（`35110b5`）。
    - 规则：新增或改写浮层/多栏卡片必带 `min-width:0` + 省略号防爆与内容切换后的锚点/高度复算，并顺手横扫同族弹层。
-   - Done right: `8f3c489` 初版对泳道标题即落了 `16-char + min-width:0` 溢出自查。
+   - Done right: `8f3c489` 初版对泳道标题即落了 `16-char + min-width:0` 溢出自查；Q3 可信度详情行落 `grid-column:2 / -1 + min-width:0 + overflow-wrap:anywhere`，并以「360px 有无长句 overflow 完全相等」做证明（不是要求零溢出，旧溢出会被算成新账）。
    - Seen 2× (2026-12-05, 2026-12-06).
 
 3. **关闭功能开关或切离宿主分页，不得只隐藏 DOM——须同步停队列、清定时、卸非托管挂载**
@@ -107,4 +107,10 @@
     - T3 把 `thRetireSession → thCancelTask` 接上后，全量回归的 `session-follow` 当场打红：`op:'cancel'` 是无条件下发的，于是「字幕关闭 / 空闲」的页面在每次切会话时仍打网关——正好违反同一切片要证的「opt-in 之外零出站」。
     - 规则：新增任何清理、切换、热升级交接类的 HTTP 通知，先问「此刻真有东西要取消吗」，用 `live = aborted || busy || queue.length` 一类真实状态短路；同类横扫所有出站点（提交 / 取消 / 重试 / 探测），并各配一条「空闲态零请求」断言。
     - Done right: `12-thought.js thCancelTask` live 门 + `thought-trigger-test` §12i（关闭态切会话零出站；真有在途才要求网关释放槽位），`session-follow-test` 草稿会话零 `/session` 请求。
+    - Seen 1× (2026-12-07).
+
+18. **非交互路径写入的可视状态必须同步重绘；「两个入口状态一致」断言不得停在双方 idle 上假绿**
+    - Q3 `third-party-provider` §7c 首跑即红：试管打开时的 `access` 轮次返回 `partial`，`settle` 已武装 15s 退避，但 `if (!manual) return;` 使 `vialRefreshSyncBtn()` 从未执行——浮动卡 `↻` 仍挂默认文案「立即刷新额度与重置卡」，点击却被退避静默拒绝；同节「两入口状态一致」断言在两边都停在 idle 时等值通过，把缺陷读成绿灯。
+    - 规则：①凡由后台轮询、事件回调、其他窗口推送等**非交互路径**写入的可视状态，写入处必须立即重绘并安排到期复原；只在点击路径重绘，等于让控件「看着可用却拒绝操作」。把裸 `xxxUntil` 时间戳换成 `{ until, kind }` 一类可渲染语义，退避才自带解释。②写「A 与 B 一致」断言时同时钉住期望值（如 `fail === true` + 具体 title），否则初始态相等即假绿。
+    - Done right: `08f-vial-refresh.js` `vialRefCool = { until, kind: failed | partial }`，partial/failed 两支无条件 `vialRefreshSyncBtn()` + `vialRefSchedule()`；`third-party-provider-test` §7c 双向（后台不着色 Break、退避不共用 Break）均观察为红。
     - Seen 1× (2026-12-07).

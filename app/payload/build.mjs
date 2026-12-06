@@ -39,6 +39,7 @@ export const MODULES = [
   '02-state.js', // localStorage keys, doc boot id, z-index tiers, usage console URL
   '03-themes.js', // THEMES palettes, per-scope theme engine, sandbox snapshot
   '04-i18n-format.js', // UI_I18N strings, formatters, reset pill html
+  '04b-quota-cred.js', // expiry/reset formatters + quota credibility marks (1200-line ratchet split)
   '05-reset-tip.js', // reset-card hover popover (expiry + live countdown)
   '06-hud.js', // HUD chrome, buildHud, renderBody (float settings panel retired)
   '07-effort.js', // effort row bridging the host thought-slider

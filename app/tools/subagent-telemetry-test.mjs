@@ -256,6 +256,144 @@ try {
     'quota forecast: ok renders and reset/null omitted', qCheck2.fcs);
   ok(qCheck2.subTodayCount === 0, 'HUD today subagent line omitted when 0');
 
+  // 1b. Q3 credibility marks (ZH): the vial popover is the detail surface, so it
+  //     carries the whole sentence while the persistent HUD carries only the dot;
+  //     a disowned pool keeps no forecast row and each state stays its own words.
+  const credQuota = {
+    fiveHour: { used: 200, limit: 1000, resetAt: now + 90 * 60_000, freshness: 'fresh', validity: 'valid', acquiredAt: now, forecast: { status: 'tight', projectedUsedPct: 61, leftMs: 4 * 3600_000 } },
+    weekly: { used: 9000, limit: 10000, resetAt: now + 3 * 86400_000, freshness: 'stale', validity: 'valid', acquiredAt: now - 22 * 60_000, forecast: null },
+    mcp: { used: 0, limit: 1000, refreshAt: now + 3600_000, freshness: 'fresh', validity: 'invalid', invalidReason: 'owner-changed', acquiredAt: now - 60_000, forecast: null },
+  };
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credQuota }))})`);
+  const cred = await evObj(`(() => {
+    // row order is fixed by vialBuildQuotaRows: 5h, weekly, mcp
+    const rows = [...document.querySelectorAll('#zprism-vial-pop .zp-vc-qrow')].map((el) => ({
+      dot: el.querySelector('.zp-qcred')?.getAttribute('data-zp-qcred') || null,
+      line: el.querySelector('.zp-vc-qcred')?.getAttribute('data-zp-qcred') || null,
+      lineTxt: el.querySelector('.zp-vc-qcred')?.textContent || '',
+      fc: el.querySelector('.zp-vc-qfc')?.getAttribute('data-zp-forecast') || null,
+      title: el.getAttribute('title') || ''
+    }));
+    const hudLab = [...document.querySelectorAll('#zp-body [data-zp-quota-kind] .zp-lab')]
+      .map((el) => el.textContent).join('|');
+    return { rows, hudLab, hudLines: document.querySelectorAll('#zp-body .zp-vc-qcred').length };
+  })()`);
+  const [c5, cw, cm] = cred.rows;
+  ok(cred.rows.length === 3, 'three quota rows still render (no row added for the credibility layer)', cred.rows.length);
+  ok(!c5?.dot && c5?.line === 'fresh' && /上次成功/.test(c5?.lineTxt || ''),
+    'a fresh, valid pool carries no mark but states when it last succeeded', c5);
+  ok(c5?.fc === 'tight', 'a fresh pool keeps its forecast row', c5);
+  ok(cw?.dot === 'stale' && cw?.line === 'stale' && /陈旧/.test(cw?.lineTxt || '') &&
+     /上次成功/.test(cw?.lineTxt || '') && cw?.fc === null,
+    'stale: dot + explanation with the last good time, forecast gone', cw);
+  ok(cm?.dot === 'invalid' && /已失效/.test(cm?.lineTxt || '') && cm?.fc === null,
+    'invalid: a different mark sentence and no forecast', cm);
+  ok(cw?.lineTxt !== cm?.lineTxt && c5?.lineTxt !== cw?.lineTxt,
+    'fresh / stale / invalid never collapse into one warning string', [c5?.lineTxt, cw?.lineTxt, cm?.lineTxt]);
+  ok(cw?.title.includes('陈旧') && cm?.title.includes('已失效'),
+    'the row tooltip repeats the same sentence as the detail line', [cw?.title, cm?.title]);
+  ok(cred.hudLines === 0 && !/陈旧|已失效|上次成功/.test(cred.hudLab),
+    'the persistent HUD keeps only the dot: no credibility sentence in its labels', cred);
+
+  const credMidQuota = {
+    fiveHour: { used: 500, limit: 1000, resetAt: now + 90 * 60_000, freshness: 'fresh', validity: 'unproven', acquiredAt: now, forecast: null },
+    weekly: { used: 0, limit: 10000, resetAt: now + 3 * 86400_000, freshness: 'unknown', validity: 'valid', acquiredAt: null, forecast: null },
+    mcp: { used: 0, limit: 1000, refreshAt: now + 3600_000, freshness: 'fresh', validity: 'valid', acquiredAt: now, forecast: null },
+  };
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credMidQuota }))})`);
+  const cred2 = await evObj(`(() => [...document.querySelectorAll('#zprism-vial-pop .zp-vc-qrow')].map((el) => ({
+    dot: el.querySelector('.zp-qcred')?.getAttribute('data-zp-qcred') || null,
+    lineTxt: el.querySelector('.zp-vc-qcred')?.textContent || ''
+  })))()`);
+  const [u5, uu, um] = cred2;
+  ok(u5?.dot === 'unproven' && /本轮未被证明/.test(u5?.lineTxt || ''),
+    'unproven says the value was not proven this round, not that it died', u5);
+  ok(uu?.dot === 'unknown' && /尚未成功采集/.test(uu?.lineTxt || ''),
+    'unknown says nothing was ever collected — blank is not zero', uu);
+  ok(u5?.lineTxt !== uu?.lineTxt, 'unproven and unknown stay separate sentences', [u5?.lineTxt, uu?.lineTxt]);
+  ok(!um?.dot && um?.lineTxt.includes('上次成功'), 'a fully credible pool stays unmarked but keeps its timestamp line', um);
+
+  // narrow popover: the sentence wraps inside the card instead of widening it
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 720, deviceScaleFactor: 2, mobile: false });
+  await ev(`window.dispatchEvent(new Event('resize'))`);
+  await sleep(120);
+  const narrowProbe = async () => (await evObj(`(() => {
+    const pop = document.getElementById('zprism-vial-pop');
+    const line = document.querySelector('#zprism-vial-pop .zp-vc-qcred');
+    if (!pop || pop.style.display !== 'block') return { hidden: true };
+    const pr = pop.getBoundingClientRect();
+    const lr = line ? line.getBoundingClientRect() : null;
+    return {
+      hidden: false,
+      hasLine: Boolean(line),
+      over: lr ? Math.round(lr.right - pr.right) : null,
+      popOverflow: pop.scrollWidth - pop.clientWidth
+    };
+  })()`));
+  const withSentences = await narrowProbe();
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ count: 7 }))})`);
+  await sleep(80);
+  const withoutSentences = await narrowProbe();
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await ev(`window.dispatchEvent(new Event('resize'))`);
+  await sleep(80);
+  ok(!withSentences.hidden && withSentences.hasLine && withSentences.over <= 1,
+    'a long credibility sentence wraps inside the popover at 360px instead of running past its card', withSentences);
+  ok(withSentences.popOverflow === withoutSentences.popOverflow,
+    'the sentence never widens the card: identical overflow with and without credibility lines',
+    { withSentences, withoutSentences });
+
+  // light host root: the mark is painted by a theme-agnostic selector, so an
+  // appearance flip can never erase it (a dark-only rule would vanish in light)
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credQuota }))})`);
+  await sleep(90);
+  const credPaint = async () => (await evObj(`(() => {
+    const dot = document.querySelector('#zprism-vial-pop .zp-vc-qrow .zp-qcred');
+    const line = document.querySelector('#zprism-vial-pop .zp-vc-qcred');
+    return {
+      dark: document.documentElement.classList.contains('dark'),
+      dotBg: dot ? getComputedStyle(dot).backgroundColor : '',
+      dotW: dot ? dot.getBoundingClientRect().width : 0,
+      lineColor: line ? getComputedStyle(line).color : ''
+    };
+  })()`));
+  const paintDark = await credPaint();
+  await ev(`document.documentElement.classList.remove('dark')`);
+  await sleep(140);
+  const paintLight = await credPaint();
+  await ev(`document.documentElement.classList.add('dark')`);
+  await sleep(140);
+  ok(paintDark.dotBg && paintLight.dotBg && paintLight.dotBg !== 'rgba(0, 0, 0, 0)' &&
+     paintLight.dotBg === paintDark.dotBg && paintLight.dotW === paintDark.dotW,
+    'the credibility dot keeps the same painted colour and box in light and dark host roots',
+    { paintDark, paintLight });
+  ok(paintLight.lineColor && paintLight.lineColor !== 'rgba(0, 0, 0, 0)' &&
+     paintLight.lineColor !== paintLight.dotBg,
+    'the light-root sentence stays readable: neither invisible nor merged into the dot colour', paintLight);
+
+  /* closing repaints nothing; while hidden the payload moves to other credibility
+   * states, so a reopen must follow the newest data instead of trusting its DOM */
+  await ev(`window.__zprism.vial.close()`);
+  await sleep(90);
+  const credClosed = await evObj(`(() => {
+    const nodes = [...document.querySelectorAll('#zprism-vial-pop .zp-qcred, #zprism-vial-pop .zp-vc-qcred')];
+    return { display: getComputedStyle(document.getElementById('zprism-vial-pop')).display,
+             painted: nodes.filter((el) => el.offsetParent !== null).length, nodes: nodes.length };
+  })()`);
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credMidQuota }))})`);
+  await sleep(90);
+  await ev(`window.__zprism.vial.open()`);
+  await sleep(120);
+  const credReopen = await evObj(`(() => ({
+    dots: [...document.querySelectorAll('#zprism-vial-pop .zp-vc-qrow .zp-qcred')]
+      .map((el) => el.getAttribute('data-zp-qcred')),
+    lines: document.querySelectorAll('#zprism-vial-pop .zp-vc-qcred').length
+  }))()`);
+  ok(credClosed.display === 'none' && credClosed.painted === 0,
+    'a closed popover paints no credibility mark (hidden surfaces never leak a warning colour)', credClosed);
+  ok(credReopen.dots.join(',') === 'unproven,unknown' && credReopen.lines === 3,
+    'reopening after a hidden data change shows the NEW credibility states, not the ones it closed with', credReopen);
+
   // 2. Switch to Trend tab — 7 subagents scenario + sorting + nulls last + title
   await ev(`document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="trend"]').click()`);
   const s7 = await evObj(`(() => {
@@ -265,6 +403,33 @@ try {
   })()`);
   ok(s7.hasTrig && s7.text.includes('7') && s7.hasSub2 && s7.sub2Title.includes('均速'),
     'scenario 7: trend tab renders 2-line subagent summary', s7);
+
+  // Q3 metric scope: each speed figure explains itself, TTFT keeps its own wording,
+  // and the clarification never leaks into the value column (numbers stay numbers)
+  const SCOPE_ZH = '速度仅统计已完成的轮次；历史数据不随时间失效';
+  const TTFT_ZH = '最近一次已完成轮次的首字延迟';
+  const mTips = await evObj(`(() => {
+    const g = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? (el.getAttribute('title') || '') : null;
+    };
+    return {
+      avg: g('#zprism-vial-pop .zp-vc-trow[data-zp-metric="avg-tps"]'),
+      last: g('#zprism-vial-pop .zp-vc-trow[data-zp-metric="last-tps"]'),
+      peak: g('#zprism-vial-pop .zp-vc-trow[data-zp-metric="peak-tps"]'),
+      ttft: g('#zprism-vial-pop .zp-vc-trow[data-zp-metric="ttft"]'),
+      spark: g('#zp-v-spark-info'),
+      vals: [...document.querySelectorAll('#zprism-vial-pop .zp-vc-trow[data-zp-metric] .zp-val')]
+        .map((e) => e.textContent.trim())
+    };
+  })()`);
+  ok(mTips.avg === SCOPE_ZH && mTips.last === SCOPE_ZH && mTips.peak === SCOPE_ZH,
+    'avg / last / peak speed rows all carry the same completed-turns scope sentence', mTips);
+  ok(mTips.spark === SCOPE_ZH, 'the rate sparkline header explains the same scope as the rows', mTips);
+  ok(mTips.ttft === TTFT_ZH && mTips.ttft !== mTips.avg,
+    'TTFT gets its own scope instead of borrowing the average-speed wording', mTips);
+  ok(mTips.vals.length >= 3 && mTips.vals.every((v) => v && !/仅统计|首字延迟|轮次/.test(v)),
+    'clarifying the wording never leaks prose into the value column', mTips.vals);
 
   // Open card by clicking trigger
   await ev(`document.getElementById('zp-v-subtrigger').click()`);
@@ -283,6 +448,12 @@ try {
   ok(card7.firstTitle.includes('Task #0') && card7.firstTitle.includes('上轮') && card7.firstTitle.includes('稳健峰值'),
     'row title carries full task & telemetry', card7.firstTitle);
   ok(card7.firstBadge === '通用', 'general-purpose short badge renders as 通用', card7.firstBadge);
+
+  // same scope sentence on every speed affordance of the card (sort chip + column head)
+  const sortTip = await evObj(`(() => [...document.querySelectorAll('#zprism-subagent-card [data-zp-sort="tps"]')]
+    .map((b) => ({ text: b.textContent.trim(), title: b.getAttribute('title') || '' })))()`);
+  ok(sortTip.length === 2 && sortTip.every((b) => b.title === SCOPE_ZH),
+    'both speed affordances in the subagent card carry the identical scope sentence', sortTip);
 
   // Sort by speed (tps) & ctx via real pointerdown + click — must NOT close popover/card, and nulls must sink to bottom
   await ev(`(() => {

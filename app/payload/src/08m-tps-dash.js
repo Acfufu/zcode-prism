@@ -210,8 +210,8 @@
       return big + '<div class="zp-tpd-meta">' + meta0 + '</div>' + tpdSwarmCard(lane);
     }
     var meta = [];
-    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push(uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b>');
-    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push(uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b>');
+    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push('<span title="' + wbEsc(uiT('metricTtftTip')) + '">' + uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b></span>');
+    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push('<span title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b></span>');
     meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
     var cum = lane.subagentCount > 0
       ? uiT('dashMetaSwarm') + fmt(lane.subagentTokens)
@@ -228,7 +228,7 @@
       '<div class="zp-tpd-meta">' + meta.join(' · ') + cum + '</div>' +
       '<div class="zp-tpd-stat4">' + stat4 + '</div>' +
       '<div class="zp-tpd-card"><div class="zp-tpd-card-k"><span>' + uiT('dashCurveLab') + '</span>' +
-      '<span id="zp-tpd-curve-info">' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
+      '<span id="zp-tpd-curve-info" title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
       tpdCurveHtml(sp.recent) + '</div>' +
       tpdSwarmCard(lane);
   }

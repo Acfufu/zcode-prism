@@ -283,10 +283,10 @@
 
 依赖顺序：`P0 → Q1 → Q2 → Q3 → T1 → T2 → T3 → T4 → C1 → C2 → D1 → V1`。配额交付门过后再合入字幕，字幕稳定后再合入兼容性；测试夹具和披露盘点可独立准备。不要并行写同一 daemon、gateway 或 payload 共享模块。
 
-> **执行进度（2026-12-07）**：P0（夹具接缝，浏览器侧可控时钟除外）、Q1、Q2、T1、T2、T3 已落地并通过离线回归；
-> 完成门以 `node app/tools/check.mjs` **41/41 全绿**（2026-12-07，222.69s）为准，另 `thought-gateway-test` 181 pass、`thought-trigger-test` 81 pass。
+> **执行进度（2026-12-07）**：P0（夹具接缝，浏览器侧可控时钟除外）、Q1、Q2、Q3、T1、T2、T3 已落地并通过离线回归；
+> 完成门以 `node app/tools/check.mjs` **41/41 全绿**（2026-12-07，226.69s）为准，另 `thought-gateway-test` 181 pass、`thought-trigger-test` 81 pass。
 > T2 的四条守卫（准入周期门 / 任务退休门 / `expectedCycleId` 匹配 / `mtRelease` 回滚）与 T3 的七条守卫逐一 Break 后观察为红再还原转绿。
-> Q3 停在展示口径决策上（`freshness` / `validity` 的呈现与信息预算），等待维护者拍板后才动 HUD/试管 UI。
+> Q3 的展示口径与维护者拍板形状（极轻标记 + 详情解释）已落进 UI，逐点 Break 见 §Q3 证据；剩余切片：T4、C1、C2、D1、V1 与 P0 的浏览器侧可控时钟。
 
 下列是建议的提交边界，不是现在执行 git commit 的授权。每一切片都要保持可运行，不把已合入功能依赖的 UI/取消/清理留为永久半成品。
 
@@ -320,13 +320,23 @@
 
 ### Q3 — 配额 UI 与历史指标说明纵切片
 
-- [ ] 修改 `19-api.js`、`06-hud.js`、`08b-vial-pop.js`、`08g-bgquota-card.js`、`08f-vial-refresh.js`、`04-i18n-format.js` 必要接缝。
-- [ ] 两个刷新入口共用状态语义；所有预测消费者停用失败/陈旧/失效值；不增加 HUD 常驻项。
-- [ ] TPS/TTFT 只改说明，横扫仪表盘、曲线提示及 catalog 展示，不改统计/查询。
-- [ ] 补 `hud-i18n-quota`、`third-party-provider`、`subagent-telemetry`、`session-follow`、`session-catalog` 的真实 DOM 断言。
-- [ ] 浏览器用合成状态覆盖暗亮、中英、窄窗、长文案、隐藏/关闭、官方/第三方模式和重新定位。
+- [x] 修改 `19-api.js`、`06-hud.js`、`08b-vial-pop.js`、`08g-bgquota-card.js`、`08f-vial-refresh.js`、`04-i18n-format.js` 必要接缝。
+- [x] 两个刷新入口共用状态语义；所有预测消费者停用失败/陈旧/失效值；不增加 HUD 常驻项。
+- [x] TPS/TTFT 只改说明，横扫仪表盘、曲线提示及 catalog 展示，不改统计/查询。
+- [x] 补 `hud-i18n-quota`、`third-party-provider`、`subagent-telemetry`、`session-follow`、`session-catalog` 的真实 DOM 断言。
+- [x] 浏览器用合成状态覆盖暗亮、中英、窄窗、长文案、隐藏/关闭、官方/第三方模式和重新定位。
 
 完成门：一轮真实数据契约贯通到可见结果，部分失败、陈旧与失效互不混淆；既有会话信息及叠层回归通过。
+
+> Q3 证据（2026-12-07）：落地面为 `04-i18n-format.js`（因 1200 行模块棘轮拆出 `04b-quota-cred.js`）、`05-reset-tip.js`、`06-hud.js`、
+> `08b-vial-pop.js`、`08b2-vial-spark.js`、`08d-subagent-card.js`、`08f-vial-refresh.js`、`08g-bgquota-card.js`、`08l-hud-lanes.js`、`08m-tps-dash.js`、`17-beam.js`；
+> `19-api.js` 复核后确认无需新接缝（测试一律走 `setData` 与真实 DOM）。常驻层只出现 5px 小点（`role=img` + `aria-label`，色值全走既有 token 的 `var(--x, 兜底)`），
+> 完整句子只进试管详情、行 `title` 与 HUD 行 `title`；被失效/未证明的池在触发摘要改显 `–`、环境底光不再取色，且 `forecast` 一律停用。
+> 套件增量：`hud-i18n-quota` 58→**80 / 0**、`third-party-provider` 28→**40 / 0**、`subagent-telemetry` 27→**50 / 0**、`session-catalog` 70→**73 / 0**、`session-follow` 26 / 0；
+> 全量 `node app/tools/check.mjs` **41/41 全绿**（226.69s）。
+> 逐组 Break 后观察为红再还原（源文件与 `boot.js` 均字节级还原、`build.mjs --check` 判新鲜）：A 后台部分成功不着色 / B 两入口不再共用 15s 退避 /
+> C 无 `disposition` 却信任 `refreshed:false` 为完成 / D 小点规则被写成 dark-only / F 重开试管沿用旧 DOM 不重绘 / G–J HUD 行、泳道、仪表盘曲线、子代理卡四处口径说明逐个摘除。
+> 窄窗（360px）证明可信度长句只在卡内换行、`scrollWidth` 增量与不带句子时完全一致；亮/暗根节点断言的是“同一色值与盒子”，真机浅色眼验仍列在未跑项。
 
 ### T1 — 翻译错误分类、正文期限与取消基础
 

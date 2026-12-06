@@ -740,6 +740,8 @@ var zpBootMain = function () {
       speedLastTip: 'last ',
       speedTurnsTip: ' turns',
       speedSubTip: 'subagents ',
+      metricScopeTip: 'speed covers completed turns only; history stays valid',
+      metricTtftTip: 'time to first token of the last completed turn',
       syncNow: 'sync now',
       syncAgoPrefix: 'sync ',
       syncAgoSuffix: 's ago',
@@ -1010,6 +1012,13 @@ var zpBootMain = function () {
       vialQuotaRefreshBusy: 'Refreshing quota…',
       vialQuotaRefreshDone: 'Quota refreshed',
       vialQuotaRefreshFail: 'Refresh failed — try again in a moment',
+      vialQuotaRefreshPartialWait: 'Some sources did not update — retry in a moment',
+      vialQuotaRefreshCached: 'Already up to date',
+      qCredTipFresh: 'Last updated {t}',
+      qCredTipStale: 'Stale · not refreshed for over two cycles (last good {t}) · forecasts paused',
+      qCredTipInvalid: 'Invalid · the account or reset point changed · forecasts paused',
+      qCredTipUnproven: 'Unproven this round · shown as history, not as the current window',
+      qCredTipUnknown: 'No successful collection yet · blank is not zero',
       brkTitle: 'context sources',
       brkMessages: 'messages',
       brkInjections: 'runtime injections',
@@ -1207,6 +1216,8 @@ var zpBootMain = function () {
       speedLastTip: '上轮 ',
       speedTurnsTip: ' 轮',
       speedSubTip: '子代理 ',
+      metricScopeTip: '速度仅统计已完成的轮次；历史数据不随时间失效',
+      metricTtftTip: '最近一次已完成轮次的首字延迟',
       syncNow: '刚刚同步',
       syncAgoPrefix: '',
       syncAgoSuffix: '秒前同步',
@@ -1477,6 +1488,13 @@ var zpBootMain = function () {
       vialQuotaRefreshBusy: '正在刷新额度…',
       vialQuotaRefreshDone: '额度已刷新',
       vialQuotaRefreshFail: '刷新失败，稍后再试',
+      vialQuotaRefreshPartialWait: '部分来源未更新，稍后再试',
+      vialQuotaRefreshCached: '已是最新',
+      qCredTipFresh: '上次成功 {t}',
+      qCredTipStale: '陈旧 · 超过两个采集周期未更新（上次成功 {t}）· 预测已停用',
+      qCredTipInvalid: '已失效 · 账号或重置点已变更 · 预测已停用',
+      qCredTipUnproven: '本轮未被证明 · 按历史值展示，不代表当前窗口',
+      qCredTipUnknown: '该来源尚未成功采集 · 空白不等于零',
       brkTitle: '上下文来源',
       brkMessages: '对话消息',
       brkInjections: '隐式注入',
@@ -1777,6 +1795,10 @@ var zpBootMain = function () {
     if (s === 'off' || s === 'none' || s === '关') return 'off';
     return null;
   };
+  /* ---- expiry / reset-card formatters + quota credibility marks -----------
+   * split out of 04-i18n-format.js for the 1200-line module ratchet. Pure
+   * presentation helpers: the page never re-derives freshness or validity, it
+   * only turns the data plane stamps into a dot, a tooltip and a detail line. */
 
   var fmtReset = function (ts) {
     if (!ts) return '';
@@ -1857,6 +1879,38 @@ var zpBootMain = function () {
       if (expStr) tip += ' · expires ' + expStr;
     }
     return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
+  };
+
+  /* Quota credibility (Q3). The page never re-derives freshness or validity: the
+   * data plane stamps both per pool, and a pool that is not fresh and valid
+   * arrives with `forecast: null`, so prediction rows simply stop rendering.
+   * What is left for the UI is the one mark the persistent layer is allowed to
+   * carry — a dot — plus the explanation in the tooltip (HUD) and the detail
+   * line (vial popover). `invalid`, `unproven`, `unknown` and `stale` stay four
+   * different sentences: a number that never landed is not a number that died. */
+  var zpQuotaCred = function (pool) {
+    if (!pool || typeof pool !== 'object') return { level: '', tip: '' };
+    if (pool.validity === 'invalid') return { level: 'invalid', tip: uiT('qCredTipInvalid') };
+    if (pool.validity === 'unproven') return { level: 'unproven', tip: uiT('qCredTipUnproven') };
+    if (pool.freshness === 'unknown') return { level: 'unknown', tip: uiT('qCredTipUnknown') };
+    if (pool.freshness === 'stale') {
+      return { level: 'stale', tip: uiTF('qCredTipStale', { t: fmtExpire(pool.acquiredAt) }) };
+    }
+    return { level: '', tip: '' };
+  };
+  var zpQuotaCredHtml = function (pool) {
+    var c = zpQuotaCred(pool);
+    if (!c.level) return '';
+    return '<span class="zp-qcred" data-zp-qcred="' + c.level + '" role="img" aria-label="' +
+      wbEsc(c.tip) + '" title="' + wbEsc(c.tip) + '"></span>';
+  };
+  /* Derived visuals (ambient beam, trigger chip summary) encode a *current*
+   * state, so a pool the data plane disowns — owner change or a value never
+   * proven this round — must not drive them. `stale` stays usable: it is the
+   * last true observation, only old. */
+  var zpQuotaUsable = function (pool) {
+    return Boolean(pool && typeof pool === 'object') &&
+      pool.validity !== 'invalid' && pool.validity !== 'unproven';
   };
 
   /* ---- reset-card hover popover (expiry timestamp + live 1s countdown) -- */
@@ -2079,7 +2133,7 @@ var zpBootMain = function () {
     var remPct = l > 0 ? Math.max(0, Math.min(100, Math.round((rem / l) * 100))) : 0;
     return { used: u, limit: l, rem: rem, usedPct: usedPct, remPct: remPct };
   };
-  var quotaRowHtml = function (labelHtml, used, limit, resetAt, kind) {
+  var quotaRowHtml = function (labelHtml, used, limit, resetAt, kind, pool) {
     var st = quotaStats(used, limit);
     var isRem = quotaMode === 'remaining';
     var pct = isRem ? st.remPct : st.usedPct;
@@ -2087,9 +2141,13 @@ var zpBootMain = function () {
       ? (st.limit > 0 ? (st.remPct + '% · ' + fmt(st.rem) + '/' + fmt(st.limit)) : (fmt(st.rem) + '/' + fmt(st.limit)))
       : (fmt(st.used) + '/' + fmt(st.limit));
     var title = isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle');
+    /* the persistent layer carries no explanation text — credibility rides on a
+     * dot and its tooltip, so an unstamped payload looks exactly as before */
+    var cred = zpQuotaCred(pool);
+    if (cred.level) title += ' · ' + cred.tip;
     var sub = resetAt ? '<div class="zp-sub">' + fmtReset(resetAt) + '</div>' : '';
     return '<div class="zp-row" data-zp-quota-kind="' + kind + '" data-zp-quota-mode="' + quotaMode + '" title="' + title + '">' +
-      '<div class="zp-lab"><span>' + labelHtml + '</span><span class="zp-val">' + valText + '</span></div>' +
+      '<div class="zp-lab"><span>' + labelHtml + zpQuotaCredHtml(pool) + '</span><span class="zp-val">' + valText + '</span></div>' +
       '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>' +
       sub + '</div>';
   };
@@ -2283,6 +2341,13 @@ var zpBootMain = function () {
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      /* quota credibility: one dot, no permanent text — the words live in title
+       * and, for the vial popover, in a detail line (docs/DECISIONS.md Q-series) */
+      '#zprism-hud .zp-qcred{display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;' +
+      'margin-left:4px;vertical-align:middle;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+      '#zprism-hud .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+      '#zprism-hud .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
       '#zprism-hud .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;margin-left:5px;padding:0 5px;' +
       'border-radius:999px;font-size:10px;line-height:1.45;font-weight:600;color:var(--color-brand);' +
       'background:color-mix(in srgb,var(--color-brand) 16%,transparent);' +
@@ -2537,15 +2602,15 @@ var zpBootMain = function () {
       ? resetPillHtml(rst.weekly, rst.weeklyNearestExpireAt != null ? rst.weeklyNearestExpireAt : rst.nearestExpireAt, 'zp-reset-week', 'week')
       : '';
     if (q.fiveHour) {
-      html.push(quotaRowHtml(uiT('row5h') + pill5h, q.fiveHour.used, q.fiveHour.limit, q.fiveHour.resetAt, '5h'));
+      html.push(quotaRowHtml(uiT('row5h') + pill5h, q.fiveHour.used, q.fiveHour.limit, q.fiveHour.resetAt, '5h', q.fiveHour));
       pill5h = '';
     }
     if (q.weekly) {
-      html.push(quotaRowHtml(uiT('rowWeek') + pillWeek, q.weekly.used, q.weekly.limit, q.weekly.resetAt, 'week'));
+      html.push(quotaRowHtml(uiT('rowWeek') + pillWeek, q.weekly.used, q.weekly.limit, q.weekly.resetAt, 'week', q.weekly));
       pillWeek = '';
     }
     if (q.mcp) {
-      html.push(quotaRowHtml(uiT('rowMcp'), q.mcp.used, q.mcp.limit, q.mcp.refreshAt || q.mcp.resetAt || null, 'mcp'));
+      html.push(quotaRowHtml(uiT('rowMcp'), q.mcp.used, q.mcp.limit, q.mcp.refreshAt || q.mcp.resetAt || null, 'mcp', q.mcp));
     }
     if (pill5h || pillWeek) {
       html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowReset') + '</span><span>' + pill5h + pillWeek + '</span></div></div>');
@@ -2579,6 +2644,7 @@ var zpBootMain = function () {
         if (ttftTxt) tipParts.push(uiT('ttft') + ttftTxt);
         tipParts.push(sp.sampleCount + uiT('speedTurnsTip'));
         if (sp.subagentTokens > 0) tipParts.push(uiT('speedSubTip') + fmt(sp.subagentTokens));
+        tipParts.push(uiT('metricScopeTip'));
         html.push('<div class="zp-row zp-speed" id="zp-speed" title="' + tipParts.join(' · ') + '">' +
           '<div class="zp-lab"><span>' + uiT('rowSpeed') + '</span><span class="zp-val">' + spParts.join(' · ') + '</span></div></div>');
       }
@@ -3524,6 +3590,15 @@ var zpBootMain = function () {
     'font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
     '#zprism-vial-pop .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
     '#zprism-vial-pop .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-vial-pop .zp-qcred{flex:none;width:5px;height:5px;border-radius:50%;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-vial-pop .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
+    '#zprism-vial-pop .zp-vc-qcred{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-qcred[data-zp-qcred="stale"]{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-vial-pop .zp-vc-qcred[data-zp-qcred="invalid"]{color:var(--color-destructive,#ef4444);font-weight:600}' +
     '#zprism-vial-pop .zp-vc-subsum{display:grid;gap:2px}' +
     '#zprism-vial-pop .zp-vc-subline1{cursor:pointer}' +
     '#zprism-vial-pop .zp-vc-subline1:hover .zp-val{color:var(--color-brand,#2dd4bf)}' +
@@ -4391,7 +4466,7 @@ var zpBootMain = function () {
       r.quotaBox.innerHTML = vialProviderTabHtml(c);
     } else {
       if (r.planName) r.planName.textContent = 'Coding Plan';
-      var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset');
+      var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset', true);
       r.quotaBox.innerHTML = built.count
         ? built.html
         : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
@@ -4410,13 +4485,14 @@ var zpBootMain = function () {
     var sparkSpec = null;
     if (sp && ((sp.sampleCount > 0 && sp.sessionAvgTps != null) || sp.subagentCount > 0 || sp.subagentTokens > 0 || (Array.isArray(sp.recent) && sp.recent.length >= 3))) {
       if (sp.sampleCount > 0 && sp.sessionAvgTps != null) {
+        var mScope = ' title="' + wbEsc(uiT('metricScopeTip')) + '"';
         var avgT = fmtTps(sp.sessionAvgTps);
-        if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
+        if (avgT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="avg-tps"' + mScope + '><span>' + uiT('vialAvgSpeed') + '</span><span class="zp-val">' + wbEsc(avgT) + '</span></div>');
         var lastT = fmtTps(sp.lastTps);
-        if (lastT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="last-tps"><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + wbEsc(lastT) + '</span></div>');
+        if (lastT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="last-tps"' + mScope + '><span>' + uiT('vialLastTurn') + '</span><span class="zp-val">' + wbEsc(lastT) + '</span></div>');
         var peakT = fmtTps(sp.peakTps);
-        if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
-        if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
+        if (peakT) tHtml.push('<div class="zp-vc-trow" data-zp-metric="peak-tps"' + mScope + '><span>' + uiT('vialPeakSpeed') + '</span><span class="zp-val">' + wbEsc(peakT) + '</span></div>');
+        if (ttftStr) tHtml.push('<div class="zp-vc-trow" data-zp-metric="ttft" title="' + wbEsc(uiT('metricTtftTip')) + '"><span>' + uiT('vialTtft') + '</span><span class="zp-val">' + wbEsc(ttftStr) + '</span></div>');
       }
       if (typeof subSummaryHtml === 'function') {
         var subHtml = subSummaryHtml(sp);
@@ -4533,7 +4609,7 @@ var zpBootMain = function () {
       ? ('peak ' + fmtTps(sp.peakTps))
       : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
     var html = '<div class="zp-v-chart" id="zp-v-chart">' +
-      '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
+      '<div class="zp-v-chart-head"><span id="zp-v-spark-info" title="' + wbEsc(uiT('metricScopeTip')) + '">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
       '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
       '<defs><linearGradient id="zp-v-grad" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.28"/>' +
@@ -4996,7 +5072,8 @@ var zpBootMain = function () {
     var arrow = sortDir === 'asc' ? ' ↑' : ' ↓';
     var sortHtml = sortDefs.map(function (sd) {
       var on = sd.k === sortKey;
-      return '<button type="button" class="' + (on ? 'on' : '') + '" data-zp-sort="' + sd.k + '">' +
+      var tip = sd.k === 'tps' ? ' title="' + wbEsc(uiT('metricScopeTip')) + '"' : '';
+      return '<button type="button" class="' + (on ? 'on' : '') + '" data-zp-sort="' + sd.k + '"' + tip + '>' +
         wbEsc(sd.label) + (on ? arrow : '') + '</button>';
     }).join('');
     var dotHtml = sp.subagentActive
@@ -5020,7 +5097,7 @@ var zpBootMain = function () {
         '<span>' + wbEsc(uiT('subColType')) + '</span>' +
         '<span>' + wbEsc(uiT('subColTask')) + '</span>' +
         '<span class="zp-sc-num">' + wbEsc(uiT('subColTurns')) + '</span>' +
-        '<button type="button" class="zp-sc-num' + (sortKey === 'tps' ? ' on' : '') + '" data-zp-sort="tps">' + wbEsc(uiT('subColSpeed')) + '</button>' +
+        '<button type="button" class="zp-sc-num' + (sortKey === 'tps' ? ' on' : '') + '" data-zp-sort="tps" title="' + wbEsc(uiT('metricScopeTip')) + '">' + wbEsc(uiT('subColSpeed')) + '</button>' +
         '<button type="button" class="zp-sc-num' + (sortKey === 'tokens' ? ' on' : '') + '" data-zp-sort="tokens">' + wbEsc(uiT('subColTokens')) + '</button>' +
         '<button type="button" class="zp-sc-num' + (sortKey === 'ctx' ? ' on' : '') + '" data-zp-sort="ctx">' + wbEsc(uiT('subColCtx')) + '</button>' +
       '</div>' +
@@ -5480,7 +5557,8 @@ var zpBootMain = function () {
    * popover. Two thin POSTs to the local gateway fix that without a new data
    * channel:
    *   • `force`  — the header ↻ click. 5 s throttle, 15 s failure cooldown,
-   *     spinner while in flight, ✓ flash for 1 s, then back to ↻.
+   *     spinner while in flight, then the daemon's `disposition` decides the
+   *     feedback: ✓ only for a round that landed, amber ↻ for a partial one.
    *   • `access` — fired once when the popover opens. The daemon answers
    *     `fresh` inside its 60 s window, so reopening the popover cannot
    *     hammer the upstream endpoints.
@@ -5497,8 +5575,8 @@ var zpBootMain = function () {
   var VIAL_REF_FAIL_COOLDOWN_MS = 15000; // any failure: no retry before this
   var VIAL_REF_OK_FLASH_MS = 1000;       // ✓ visible for one second
   var vialRefBusy = false;               // manual request in flight (spinner)
-  var vialRefOkUntil = 0;
-  var vialRefFailUntil = 0;
+  var vialRefFlash = null;               // { until, kind: done | cached } — ✓ only follows a click
+  var vialRefCool = null;                // { until, kind: failed | partial } — retry is refused
   var vialRefLastManualAt = 0;
   var vialRefTimer = 0;
   zpAddDisposer(function () { if (vialRefTimer) { clearTimeout(vialRefTimer); vialRefTimer = 0; } });
@@ -5520,16 +5598,20 @@ var zpBootMain = function () {
     if (!btn) return;
     btn.hidden = Boolean(hideBtn);
     var now = Date.now();
-    var ok = !vialRefBusy && now < vialRefOkUntil;
-    var fail = !vialRefBusy && !ok && now < vialRefFailUntil;
+    var kind = (vialRefFlash && now < vialRefFlash.until) ? vialRefFlash.kind : '';
+    var cool = (vialRefCool && now < vialRefCool.until) ? vialRefCool.kind : '';
+    var ok = !vialRefBusy && (kind === 'done' || kind === 'cached');
+    var fail = !vialRefBusy && !ok && cool !== '';
     btn.classList.toggle('loading', vialRefBusy);
     btn.classList.toggle('ok', ok);
     btn.classList.toggle('fail', fail);
     btn.textContent = ok ? '✓' : '↻';
     btn.title = vialRefBusy ? uiT('vialQuotaRefreshBusy')
-      : ok ? uiT('vialQuotaRefreshDone')
-        : fail ? uiT('vialQuotaRefreshFail')
-          : uiT('vialQuotaRefreshTip');
+      : kind === 'cached' ? uiT('vialQuotaRefreshCached')
+        : ok ? uiT('vialQuotaRefreshDone')
+          : cool === 'partial' ? uiT('vialQuotaRefreshPartialWait')
+            : cool === 'failed' ? uiT('vialQuotaRefreshFail')
+              : uiT('vialQuotaRefreshTip');
   }
 
   function vialRefreshSyncBtn() {
@@ -5559,34 +5641,60 @@ var zpBootMain = function () {
     if (!m || !m.baseUrl || !m.token) return; // gateway not ready: silent skip
     var now = Date.now();
     if (vialRefBusy) return;
-    if (now < vialRefFailUntil) return;
+    if (vialRefCool && now < vialRefCool.until) return;
     if (manual) {
       if (now - vialRefLastManualAt < VIAL_REF_THROTTLE_MS) return;
       vialRefLastManualAt = now;
       vialRefBusy = true;
-      vialRefOkUntil = 0;
+      vialRefFlash = null;
       vialRefreshSyncBtn();
     }
-    /* serverOk = the gateway answered { ok: true }: the daemon either
-     * refreshed or explained why not (fresh / inflight / paused / off) —
-     * both are successes from the user's point of view. Transport errors,
-     * non-2xx and { ok: false } count as failures. */
-    var settle = function (serverOk) {
+    /* `ok` means the protocol ran; only `disposition` says what landed. ✓ is
+     * reserved for a round that actually refreshed (or a snapshot the daemon
+     * proves is already current, worded differently) and only follows a click;
+     * a partial round gets the amber ↻ plus the same cooldown whoever asked
+     * for it, so a blocked button never looks idle; `inflight` / `paused` /
+     * `off` / a missing disposition prove nothing — stay neutral. */
+    var settle = function (serverOk, j) {
       if (zpStale()) return;
       if (manual) vialRefBusy = false;
-      if (serverOk) {
-        if (!manual) return;
-        vialRefOkUntil = Date.now() + VIAL_REF_OK_FLASH_MS;
-        vialRefFailUntil = 0;
+      var disp = null;
+      if (serverOk && j) {
+        disp = typeof j.disposition === 'string' ? j.disposition
+          : (j.refreshed === true ? 'completed' : null);
+      }
+      if (disp === 'completed' || disp === 'cached') {
+        /* a healthy round retires the amber even on a background pull, so ↻
+         * never keeps blaming a source that just answered */
+        vialRefCool = null;
+        if (manual) {
+          vialRefFlash = {
+            until: Date.now() + VIAL_REF_OK_FLASH_MS,
+            kind: disp === 'cached' ? 'cached' : 'done',
+          };
+        }
         vialRefreshSyncBtn();
-        vialRefSchedule(VIAL_REF_OK_FLASH_MS + 30);
+        if (manual) vialRefSchedule(VIAL_REF_OK_FLASH_MS + 30);
         return;
       }
-      vialRefFailUntil = Date.now() + VIAL_REF_FAIL_COOLDOWN_MS;
-      if (manual) {
+      if (disp === 'partial') {
+        vialRefCool = { until: Date.now() + VIAL_REF_FAIL_COOLDOWN_MS, kind: 'partial' };
+        if (manual) vialRefFlash = null;
         vialRefreshSyncBtn();
         vialRefSchedule(VIAL_REF_FAIL_COOLDOWN_MS + 30);
+        return;
       }
+      if (serverOk) {
+        if (manual) {
+          vialRefFlash = null;
+          vialRefreshSyncBtn();
+        }
+        return;
+      }
+      vialRefCool = { until: Date.now() + VIAL_REF_FAIL_COOLDOWN_MS, kind: 'failed' };
+      if (manual) vialRefFlash = null;
+      vialRefreshSyncBtn();
+      vialRefSchedule(VIAL_REF_FAIL_COOLDOWN_MS + 30);
     };
     try {
       fetch(m.baseUrl + '/quota-refresh', {
@@ -5597,8 +5705,8 @@ var zpBootMain = function () {
       }).then(function (r) {
         return r.json().catch(function () { return null; });
       }).then(function (j) {
-        settle(Boolean(j && j.ok === true));
-      }).catch(function () { settle(false); });
+        settle(Boolean(j && j.ok === true), j);
+      }).catch(function () { settle(false, null); });
     } catch (e) {
       settle(false);
     }
@@ -5718,6 +5826,15 @@ var zpBootMain = function () {
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
     '#zprism-bgquota-card .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
     '#zprism-bgquota-card .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-bgquota-card .zp-qcred{flex:none;width:5px;height:5px;border-radius:50%;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-bgquota-card .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+    '#zprism-bgquota-card .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
+    '#zprism-bgquota-card .zp-vc-qcred{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'min-width:0;overflow-wrap:anywhere;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-bgquota-card .zp-vc-qcred[data-zp-qcred="stale"]{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-bgquota-card .zp-vc-qcred[data-zp-qcred="invalid"]{color:var(--color-destructive,#ef4444);font-weight:600}' +
     '#zprism-bgquota-card .zp-bq-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:7px;' +
     'border-top:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent);font-size:10.5px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 52%,transparent)}' +
@@ -5769,7 +5886,23 @@ var zpBootMain = function () {
     return '<div class="' + cls + '" data-zp-forecast="' + wbEsc(fc.status) + '">' + wbEsc(txt) + '</div>';
   }
 
-  function vialBuildQuotaRows(q, rst, idPrefix) {
+  /* Detail-surface credibility line: the persistent layers only carry the dot,
+   * the vial popover explains the same state in words (and states the last good
+   * collection even when nothing is wrong). */
+  function vialQuotaCredLineHtml(item) {
+    if (!item) return '';
+    var c = zpQuotaCred(item);
+    var level = c.level;
+    var text = c.tip;
+    if (!level) {
+      if (item.freshness !== 'fresh') return '';
+      level = 'fresh';
+      text = uiTF('qCredTipFresh', { t: fmtExpire(item.acquiredAt) });
+    }
+    return '<div class="zp-vc-qcred" data-zp-qcred="' + level + '">' + wbEsc(text) + '</div>';
+  }
+
+  function vialBuildQuotaRows(q, rst, idPrefix, credDetail) {
     var worstUsed = 0;
     var anyExhaust = false;
     var rows = [];
@@ -5782,14 +5915,17 @@ var zpBootMain = function () {
       if (item.forecast && item.forecast.status === 'exhaust') anyExhaust = true;
       var barPct = isRem ? st.remPct : st.usedPct;
       var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
+      var cred = zpQuotaCred(item);
       var title = (isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle')) +
         ' · ' + fmt(isRem ? st.rem : st.used) + '/' + fmt(st.limit);
+      if (cred.level) title += ' · ' + cred.tip;
       rows.push(
         '<div class="zp-vc-qrow" title="' + wbEsc(title) + '">' +
-          '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
+          '<span class="zp-vc-qlab">' + labelHtml + zpQuotaCredHtml(item) + '</span>' +
           '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
           '<span class="zp-vc-qval">' + barPct + '%' + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
           vialQuotaForecastHtml(item.forecast) +
+          (credDetail ? vialQuotaCredLineHtml(item) : '') +
         '</div>'
       );
     }
@@ -5896,13 +6032,15 @@ var zpBootMain = function () {
     if (!q) return '';
     var isRem = quotaMode === 'remaining';
     var parts = [uiT('bgqTriggerPrefix')];
+    /* a disowned pool has no current percentage: the chip shows a dash rather
+     * than a number the data plane no longer stands behind */
     if (q.fiveHour) {
       var s5 = quotaStats(q.fiveHour.used, q.fiveHour.limit);
-      parts.push('5h ' + (isRem ? s5.remPct : s5.usedPct) + '%');
+      parts.push('5h ' + (zpQuotaUsable(q.fiveHour) ? (isRem ? s5.remPct : s5.usedPct) + '%' : '–'));
     }
     if (q.weekly) {
       var sw = quotaStats(q.weekly.used, q.weekly.limit);
-      parts.push((uiLang === 'zh' ? '周 ' : 'wk ') + (isRem ? sw.remPct : sw.usedPct) + '%');
+      parts.push((uiLang === 'zh' ? '周 ' : 'wk ') + (zpQuotaUsable(q.weekly) ? (isRem ? sw.remPct : sw.usedPct) + '%' : '–'));
     }
     return parts.join(' · ');
   }
@@ -7966,7 +8104,7 @@ var zpBootMain = function () {
     var tps = laneTpsText(lane);
     var segs = (lane.speed && lane.speed.sampleCount > 0) ? lane.speed.sampleCount : null;
     var right = tps
-      ? '<div class="zp-lane-tps"><b>' + tps + '</b><small> t/s</small></div>' +
+      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>' +
         '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
         (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>'
       : '<div class="zp-lane-meta">—</div>';
@@ -8257,8 +8395,8 @@ var zpBootMain = function () {
       return big + '<div class="zp-tpd-meta">' + meta0 + '</div>' + tpdSwarmCard(lane);
     }
     var meta = [];
-    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push(uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b>');
-    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push(uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b>');
+    if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push('<span title="' + wbEsc(uiT('metricTtftTip')) + '">' + uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b></span>');
+    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push('<span title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b></span>');
     meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
     var cum = lane.subagentCount > 0
       ? uiT('dashMetaSwarm') + fmt(lane.subagentTokens)
@@ -8275,7 +8413,7 @@ var zpBootMain = function () {
       '<div class="zp-tpd-meta">' + meta.join(' · ') + cum + '</div>' +
       '<div class="zp-tpd-stat4">' + stat4 + '</div>' +
       '<div class="zp-tpd-card"><div class="zp-tpd-card-k"><span>' + uiT('dashCurveLab') + '</span>' +
-      '<span id="zp-tpd-curve-info">' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
+      '<span id="zp-tpd-curve-info" title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashCurveSpan') + (sp.recent ? sp.recent.length : 0) + uiT('dashCurveSegs') + '</span></div>' +
       tpdCurveHtml(sp.recent) + '</div>' +
       tpdSwarmCard(lane);
   }
@@ -12787,8 +12925,8 @@ var zpBootMain = function () {
   function beamQuotaPct() {
     var q = __zpApi && __zpApi.data && __zpApi.data.quota;
     if (!q) return 0;
-    var p5 = (q.fiveHour && q.fiveHour.limit > 0) ? (q.fiveHour.used / q.fiveHour.limit) * 100 : 0;
-    var pw = (q.weekly && q.weekly.limit > 0) ? (q.weekly.used / q.weekly.limit) * 100 : 0;
+    var p5 = (zpQuotaUsable(q.fiveHour) && q.fiveHour.limit > 0) ? (q.fiveHour.used / q.fiveHour.limit) * 100 : 0;
+    var pw = (zpQuotaUsable(q.weekly) && q.weekly.limit > 0) ? (q.weekly.used / q.weekly.limit) * 100 : 0;
     return Math.max(p5, pw);
   }
   function beamSampleColor() {

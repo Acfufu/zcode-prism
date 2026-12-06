@@ -576,6 +576,156 @@ try {
      s7e.planName === 'Coding Plan' && s7e.tabText === '额度' && s7e.mainQuotaRows === 3 && !s7e.provTagExists,
     'selection-free draft falls back to the Coding Plan panel', s7e);
 
+  /* ---- 7b. Q3 credibility on the third-party surfaces: the floating card gets
+   * the dot only (it is a summary, not the detail page), and a pool the data
+   * plane disowns loses its trigger percentage instead of lying in shorthand ---- */
+  {
+    const t0 = Date.now();
+    const CRED_QUOTA = {
+      quota: {
+        fiveHour: { used: 100, limit: 100, resetAt: t0 + 90 * 60_000, freshness: 'stale', validity: 'valid', acquiredAt: t0 - 22 * 60_000, forecast: null },
+        weekly: { used: 8500, limit: 10000, resetAt: t0 + 5 * 86_400_000, freshness: 'fresh', validity: 'invalid', invalidReason: 'owner-changed', acquiredAt: t0, forecast: null },
+        mcp: { used: 0, limit: 4000, refreshAt: t0 + 19 * 3_600_000, freshness: 'fresh', validity: 'valid', acquiredAt: t0, forecast: null },
+      },
+      reset: { fiveHour: 0, weekly: 4, total: 4 },
+    };
+    const s7b = JSON.parse(await ev(`JSON.stringify((function(){
+      window.__zprism.setContext({
+        sessionId: ${JSON.stringify(SID)}, providerId: 'magpie', providerKind: 'third', providerName: 'magpie',
+        protocol: 'anthropic', model: 'workbuddy/glm-5.3-flash',
+        input: 37800, output: 500, cacheRead: 37300, cacheWrite: 0, tokens: 38300, capacity: 1000000,
+        capacitySource: 'config', at: ${t0},
+        sessionUsage: { turns: 14, tokensIn: 412000, tokensOut: 18400, cacheRead: 396000 }, compacted: false
+      });
+      window.__zprism.setData(${JSON.stringify(CRED_QUOTA)});
+      var trig = document.getElementById('zp-bgq-trigger');
+      if (trig) trig.click();
+      var card = document.getElementById('zprism-bgquota-card');
+      var rows = card ? [...card.querySelectorAll('.zp-vc-qrow')] : [];
+      return {
+        open: Boolean(card && card.classList.contains('open')),
+        dots: rows.map(function (el) { return el.querySelector('.zp-qcred') ? el.querySelector('.zp-qcred').getAttribute('data-zp-qcred') : null; }),
+        sentences: card ? card.querySelectorAll('.zp-vc-qcred').length : -1,
+        titles: rows.map(function (el) { return el.getAttribute('title') || ''; }),
+        forecasts: card ? card.querySelectorAll('[data-zp-forecast]').length : -1,
+        trigText: trig ? trig.textContent.replace(/\\s+/g, ' ').trim() : null
+      };
+    })())`));
+    ok(s7b.open && JSON.stringify(s7b.dots) === '["stale","invalid",null]',
+      'floating bg-quota card marks stale and invalid pools, leaves the credible one clean', s7b.dots);
+    ok(s7b.sentences === 0,
+      'the floating card keeps the mark only: credibility sentences stay in the vial popover', s7b.sentences);
+    ok(/陈旧/.test(s7b.titles[0]) && /已失效/.test(s7b.titles[1]) && !/陈旧|已失效/.test(s7b.titles[2]),
+      'each marked row carries its own sentence in the tooltip; an unmarked row carries none', s7b.titles);
+    ok(s7b.forecasts === 0, 'a stale or invalidated pool never keeps a forecast row', s7b.forecasts);
+    ok(/5h 100%/.test(s7b.trigText) && /–/.test(s7b.trigText) && !/周 85%/.test(s7b.trigText),
+      'trigger summary keeps the last true stale reading but dashes a disowned pool instead of quoting it', s7b.trigText);
+    await ev(`(function(){ var c = document.getElementById('zprism-bgquota-card'); if (c && c.classList.contains('open')) c.querySelector('#zp-bgq-close').click(); })()`);
+    await sleep(60);
+  }
+
+  /* ---- 7c. Both refresh entries share one state machine: a disposition seen by
+   * either the background pull or a click paints the same story on the floating
+   * card ↻ and the popover ↻ (mocked gateway, shifted clock so nothing sleeps) ---- */
+  {
+    const PARTIAL = '部分来源未更新，稍后再试';
+    const DONE = '额度已刷新';
+    const read = async () => JSON.parse(await ev(`JSON.stringify((function(){
+      var pick = function (id) {
+        var b = document.getElementById(id);
+        return b ? { t: b.textContent, title: b.title,
+                     fail: b.classList.contains('fail'), ok: b.classList.contains('ok'),
+                     loading: b.classList.contains('loading') } : null;
+      };
+      return { bg: pick('zp-bgq-refresh'), vc: pick('zp-vc-refresh'),
+               calls: (window.__zpQCalls || []).slice() };
+    })())`));
+    try {
+      await ev(`(function(){
+        window.__zpRealNow = Date.now; window.__zpOff = 40000;
+        Date.now = function () { return window.__zpRealNow() + window.__zpOff; };
+        window.__zpQResp = { ok: true, disposition: 'partial', refreshId: 'r1' };
+        window.__zpQCalls = [];
+        window.__zpRealFetch = window.fetch;
+        window.fetch = function (url, init) {
+          if (String(url).indexOf('/quota-refresh') >= 0) {
+            window.__zpQCalls.push(String((init && init.body) || ''));
+            return Promise.resolve({ ok: true, json: function () { return Promise.resolve(window.__zpQResp); } });
+          }
+          return window.__zpRealFetch.apply(this, arguments);
+        };
+        window.__zprism.setLang('zh');
+        window.__zprism.omni.setMeta({ baseUrl: 'http://127.0.0.1:1', token: 'tk7c' });
+        window.__zprism.vial.open();
+        var trig = document.getElementById('zp-bgq-trigger');
+        if (trig) trig.click();
+      })()`);
+      await sleep(150);
+
+      /* Opening a surface pulls `access`; a partial round has to become visible on
+       * BOTH buttons without a single click — a button that looks idle while it
+       * refuses clicks is the dishonest case this guards. */
+      const seen = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.bg && st.bg.fail && st.bg.title === PARTIAL);
+      }, 3000, 40);
+      const s7c = await read();
+      ok(seen && Boolean(s7c.bg) && s7c.bg.fail && s7c.bg.t === '↻' && s7c.bg.title === PARTIAL,
+        'a partial round from the background pull turns the floating card ↻ amber with its own tooltip, no click needed', s7c);
+      ok(Boolean(s7c.vc) && s7c.vc.fail === true && s7c.vc.fail === s7c.bg.fail &&
+         s7c.vc.ok === s7c.bg.ok && s7c.vc.t === s7c.bg.t && s7c.vc.title === s7c.bg.title,
+        'the popover ↻ reads the identical amber state (one disposition, never two stories)', s7c);
+
+      /* the retry cooldown belongs to the pair, not to whichever entry hit it */
+      const cooled = s7c.calls.length;
+      await ev(`document.getElementById('zp-bgq-refresh').click()`);
+      await sleep(250);
+      const during = await read();
+      ok(during.calls.length === cooled && during.bg.fail && during.bg.title === PARTIAL,
+        'clicking the other entry inside the shared cooldown sends nothing and keeps explaining why', { cooled, after: during.calls });
+
+      /* a completed round clears the tint on both, and the card really forces */
+      await ev(`window.__zpQResp = { ok: true, disposition: 'completed', refreshed: true, refreshId: 'r2' };
+        window.__zpOff += 30000;
+        document.getElementById('zp-bgq-refresh').click();`);
+      const done = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.vc && st.vc.t === '✓' && st.bg && st.bg.t === '✓');
+      }, 3000, 40);
+      const dState = await read();
+      ok(done && dState.bg.ok && !dState.bg.fail && dState.bg.title === DONE &&
+         dState.vc.ok && dState.vc.title === dState.bg.title,
+        'a completed card click turns both ↻ into ✓ with the same wording', dState);
+      ok(dState.calls.some((c) => /"force"/.test(c)),
+        'the floating card really asks the daemon for a force round', dState.calls);
+
+      /* and the reverse door: a click on the popover ↻ repaints the card */
+      await ev(`window.__zpQResp = { ok: true, disposition: 'partial', refreshId: 'r3' };
+        window.__zpOff += 30000;
+        document.getElementById('zp-vc-refresh').click();`);
+      const rev = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.bg && st.bg.fail && st.bg.title === PARTIAL);
+      }, 3000, 40);
+      const rState = await read();
+      ok(rev && rState.vc.fail && rState.vc.title === rState.bg.title,
+        'a partial round started from the popover repaints the floating card too — one state machine, two doors', rState);
+      ok(rState.calls.some((c) => /"access"/.test(c)) && rState.calls.some((c) => /"force"/.test(c)),
+        'the automatic access pull and the manual click both flow through the disposition path', rState.calls);
+    } finally {
+      await ev(`(function(){
+        if (window.__zpRealNow) { Date.now = window.__zpRealNow; delete window.__zpRealNow; delete window.__zpOff; }
+        if (window.__zpRealFetch) { window.fetch = window.__zpRealFetch; delete window.__zpRealFetch; }
+        delete window.__zpQResp; delete window.__zpQCalls;
+        window.__zprism.omni.setMeta(null);
+        var c = document.getElementById('zprism-bgquota-card');
+        if (c && c.classList.contains('open')) c.querySelector('#zp-bgq-close').click();
+        window.__zprism.vial.close();
+      })()`);
+      await sleep(60);
+    }
+  }
+
   /* ---- 8. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */
   await ev(UNMOUNT_SNIPPET);
   const s7 = JSON.parse(await ev(`JSON.stringify({

@@ -218,7 +218,7 @@
     var remPct = l > 0 ? Math.max(0, Math.min(100, Math.round((rem / l) * 100))) : 0;
     return { used: u, limit: l, rem: rem, usedPct: usedPct, remPct: remPct };
   };
-  var quotaRowHtml = function (labelHtml, used, limit, resetAt, kind) {
+  var quotaRowHtml = function (labelHtml, used, limit, resetAt, kind, pool) {
     var st = quotaStats(used, limit);
     var isRem = quotaMode === 'remaining';
     var pct = isRem ? st.remPct : st.usedPct;
@@ -226,9 +226,13 @@
       ? (st.limit > 0 ? (st.remPct + '% · ' + fmt(st.rem) + '/' + fmt(st.limit)) : (fmt(st.rem) + '/' + fmt(st.limit)))
       : (fmt(st.used) + '/' + fmt(st.limit));
     var title = isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle');
+    /* the persistent layer carries no explanation text — credibility rides on a
+     * dot and its tooltip, so an unstamped payload looks exactly as before */
+    var cred = zpQuotaCred(pool);
+    if (cred.level) title += ' · ' + cred.tip;
     var sub = resetAt ? '<div class="zp-sub">' + fmtReset(resetAt) + '</div>' : '';
     return '<div class="zp-row" data-zp-quota-kind="' + kind + '" data-zp-quota-mode="' + quotaMode + '" title="' + title + '">' +
-      '<div class="zp-lab"><span>' + labelHtml + '</span><span class="zp-val">' + valText + '</span></div>' +
+      '<div class="zp-lab"><span>' + labelHtml + zpQuotaCredHtml(pool) + '</span><span class="zp-val">' + valText + '</span></div>' +
       '<div class="zp-bar"><div class="zp-fill" style="width:' + pct + '%"></div></div>' +
       sub + '</div>';
   };

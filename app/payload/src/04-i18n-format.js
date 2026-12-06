@@ -77,6 +77,8 @@
       speedLastTip: 'last ',
       speedTurnsTip: ' turns',
       speedSubTip: 'subagents ',
+      metricScopeTip: 'speed covers completed turns only; history stays valid',
+      metricTtftTip: 'time to first token of the last completed turn',
       syncNow: 'sync now',
       syncAgoPrefix: 'sync ',
       syncAgoSuffix: 's ago',
@@ -347,6 +349,13 @@
       vialQuotaRefreshBusy: 'Refreshing quota…',
       vialQuotaRefreshDone: 'Quota refreshed',
       vialQuotaRefreshFail: 'Refresh failed — try again in a moment',
+      vialQuotaRefreshPartialWait: 'Some sources did not update — retry in a moment',
+      vialQuotaRefreshCached: 'Already up to date',
+      qCredTipFresh: 'Last updated {t}',
+      qCredTipStale: 'Stale · not refreshed for over two cycles (last good {t}) · forecasts paused',
+      qCredTipInvalid: 'Invalid · the account or reset point changed · forecasts paused',
+      qCredTipUnproven: 'Unproven this round · shown as history, not as the current window',
+      qCredTipUnknown: 'No successful collection yet · blank is not zero',
       brkTitle: 'context sources',
       brkMessages: 'messages',
       brkInjections: 'runtime injections',
@@ -544,6 +553,8 @@
       speedLastTip: '上轮 ',
       speedTurnsTip: ' 轮',
       speedSubTip: '子代理 ',
+      metricScopeTip: '速度仅统计已完成的轮次；历史数据不随时间失效',
+      metricTtftTip: '最近一次已完成轮次的首字延迟',
       syncNow: '刚刚同步',
       syncAgoPrefix: '',
       syncAgoSuffix: '秒前同步',
@@ -814,6 +825,13 @@
       vialQuotaRefreshBusy: '正在刷新额度…',
       vialQuotaRefreshDone: '额度已刷新',
       vialQuotaRefreshFail: '刷新失败，稍后再试',
+      vialQuotaRefreshPartialWait: '部分来源未更新，稍后再试',
+      vialQuotaRefreshCached: '已是最新',
+      qCredTipFresh: '上次成功 {t}',
+      qCredTipStale: '陈旧 · 超过两个采集周期未更新（上次成功 {t}）· 预测已停用',
+      qCredTipInvalid: '已失效 · 账号或重置点已变更 · 预测已停用',
+      qCredTipUnproven: '本轮未被证明 · 按历史值展示，不代表当前窗口',
+      qCredTipUnknown: '该来源尚未成功采集 · 空白不等于零',
       brkTitle: '上下文来源',
       brkMessages: '对话消息',
       brkInjections: '隐式注入',
@@ -1114,85 +1132,3 @@
     if (s === 'off' || s === 'none' || s === '关') return 'off';
     return null;
   };
-
-  var fmtReset = function (ts) {
-    if (!ts) return '';
-    var s = Math.max(0, Math.round((ts - Date.now()) / 1000));
-    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-    if (uiLang === 'zh') {
-      if (s <= 0) return '即将重置';
-      if (h >= 24) {
-        var d = Math.floor(h / 24), rh = h % 24;
-        return d + '天' + (rh ? rh + '小时' : '') + '后重置';
-      }
-      if (h > 0) return h + '小时' + (m ? m + '分' : '') + '后重置';
-      return (m > 0 ? m + '分' : s + '秒') + '后重置';
-    }
-    if (s <= 0) return 'reset now';
-    return 'reset ' + (h > 0 ? (h + 'h' + (m ? m + 'm' : '')) : (m > 0 ? m + 'm' : s + 's'));
-  };
-  var pad2 = function (x) { return x < 10 ? '0' + x : String(x); };
-  var fmtExpire = function (ts) {
-    if (!ts || !isFinite(ts)) return '';
-    var dt = new Date(ts);
-    if (isNaN(dt.getTime())) return '';
-    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
-      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
-  };
-  var fmtExpireFull = function (ts) {
-    if (!ts || !isFinite(ts)) return '';
-    var dt = new Date(ts);
-    if (isNaN(dt.getTime())) return '';
-    return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate()) +
-      ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes()) + ':' + pad2(dt.getSeconds());
-  };
-  var fmtExpireShort = function (ts, now) {
-    if (!ts || !isFinite(ts)) return '';
-    var dt = new Date(ts);
-    if (isNaN(dt.getTime())) return '';
-    var refY = new Date(now || Date.now()).getFullYear();
-    var md = pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
-    var prefix = dt.getFullYear() === refY ? md : (dt.getFullYear() + '-' + md);
-    return prefix + ' ' + pad2(dt.getHours()) + ':' + pad2(dt.getMinutes());
-  };
-  var fmtCountdown = function (ts, now) {
-    if (!ts || !isFinite(ts)) return '';
-    var diff = ts - (now != null ? now : Date.now());
-    if (diff <= 0) return uiT('resetExpired');
-    var s = Math.ceil(diff / 1000);
-    var d = Math.floor(s / 86400);
-    var h = Math.floor((s % 86400) / 3600);
-    var m = Math.floor((s % 3600) / 60);
-    var sec = s % 60;
-    if (uiLang === 'zh') {
-      if (d > 0) return d + '天 ' + pad2(h) + '时' + pad2(m) + '分' + pad2(sec) + '秒';
-      if (h > 0) return h + '时' + pad2(m) + '分' + pad2(sec) + '秒';
-      if (m > 0) return m + '分' + pad2(sec) + '秒';
-      return sec + '秒';
-    }
-    if (d > 0) return d + 'd ' + pad2(h) + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
-    if (h > 0) return h + 'h ' + pad2(m) + 'm ' + pad2(sec) + 's';
-    if (m > 0) return m + 'm ' + pad2(sec) + 's';
-    return sec + 's';
-  };
-  var resetUrgencyColor = function (ts, now) {
-    if (!ts || !isFinite(ts)) return 'var(--color-brand,#2dd4bf)';
-    var diff = ts - (now != null ? now : Date.now());
-    if (diff <= 3600 * 1000) return 'var(--color-destructive,#ef4444)';
-    if (diff <= 24 * 3600 * 1000) return 'var(--color-warning,#f59e0b)';
-    return 'var(--color-brand,#2dd4bf)';
-  };
-  var resetPillHtml = function (count, expireAt, id, kind) {
-    if (!(count > 0)) return '';
-    var expStr = fmtExpire(expireAt);
-    var tip;
-    if (uiLang === 'zh') {
-      tip = (kind === '5h' ? '5小时重置卡' : '周重置卡') + ' ' + count + ' 张';
-      if (expStr) tip += ' · 最近到期 ' + expStr;
-    } else {
-      tip = (kind === '5h' ? '5H reset card' : 'Weekly reset card') + ' ×' + count;
-      if (expStr) tip += ' · expires ' + expStr;
-    }
-    return '<span class="zp-reset-pill" id="' + id + '" data-zp-reset="' + kind + '" title="' + tip + '">↺ ' + count + '</span>';
-  };
-

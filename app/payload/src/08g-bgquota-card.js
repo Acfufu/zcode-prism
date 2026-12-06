@@ -113,6 +113,15 @@
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
     '#zprism-bgquota-card .zp-vc-qfc.warn{color:var(--color-warning,#f59e0b)}' +
     '#zprism-bgquota-card .zp-vc-qfc.bad{color:var(--color-destructive,#ef4444);font-weight:600}' +
+    '#zprism-bgquota-card .zp-qcred{flex:none;width:5px;height:5px;border-radius:50%;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent)}' +
+    '#zprism-bgquota-card .zp-qcred[data-zp-qcred="stale"]{background:var(--color-warning,#f59e0b)}' +
+    '#zprism-bgquota-card .zp-qcred[data-zp-qcred="invalid"]{background:var(--color-destructive,#ef4444)}' +
+    '#zprism-bgquota-card .zp-vc-qcred{grid-column:2 / -1;margin-top:-3px;font-size:10.5px;line-height:1.35;' +
+    'min-width:0;overflow-wrap:anywhere;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent)}' +
+    '#zprism-bgquota-card .zp-vc-qcred[data-zp-qcred="stale"]{color:var(--color-warning,#f59e0b)}' +
+    '#zprism-bgquota-card .zp-vc-qcred[data-zp-qcred="invalid"]{color:var(--color-destructive,#ef4444);font-weight:600}' +
     '#zprism-bgquota-card .zp-bq-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:7px;' +
     'border-top:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent);font-size:10.5px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 52%,transparent)}' +
@@ -164,7 +173,23 @@
     return '<div class="' + cls + '" data-zp-forecast="' + wbEsc(fc.status) + '">' + wbEsc(txt) + '</div>';
   }
 
-  function vialBuildQuotaRows(q, rst, idPrefix) {
+  /* Detail-surface credibility line: the persistent layers only carry the dot,
+   * the vial popover explains the same state in words (and states the last good
+   * collection even when nothing is wrong). */
+  function vialQuotaCredLineHtml(item) {
+    if (!item) return '';
+    var c = zpQuotaCred(item);
+    var level = c.level;
+    var text = c.tip;
+    if (!level) {
+      if (item.freshness !== 'fresh') return '';
+      level = 'fresh';
+      text = uiTF('qCredTipFresh', { t: fmtExpire(item.acquiredAt) });
+    }
+    return '<div class="zp-vc-qcred" data-zp-qcred="' + level + '">' + wbEsc(text) + '</div>';
+  }
+
+  function vialBuildQuotaRows(q, rst, idPrefix, credDetail) {
     var worstUsed = 0;
     var anyExhaust = false;
     var rows = [];
@@ -177,14 +202,17 @@
       if (item.forecast && item.forecast.status === 'exhaust') anyExhaust = true;
       var barPct = isRem ? st.remPct : st.usedPct;
       var resetStr = vialFmtShortReset(item.refreshAt || item.resetAt || null);
+      var cred = zpQuotaCred(item);
       var title = (isRem ? uiT('quotaRowRemTitle') : uiT('quotaRowUsedTitle')) +
         ' · ' + fmt(isRem ? st.rem : st.used) + '/' + fmt(st.limit);
+      if (cred.level) title += ' · ' + cred.tip;
       rows.push(
         '<div class="zp-vc-qrow" title="' + wbEsc(title) + '">' +
-          '<span class="zp-vc-qlab">' + labelHtml + '</span>' +
+          '<span class="zp-vc-qlab">' + labelHtml + zpQuotaCredHtml(item) + '</span>' +
           '<div class="zp-vc-qbar"><div class="zp-vc-qfill" style="width:' + barPct + '%"></div></div>' +
           '<span class="zp-vc-qval">' + barPct + '%' + (resetStr ? ' <span class="treset">· ' + wbEsc(resetStr) + '</span>' : '') + '</span>' +
           vialQuotaForecastHtml(item.forecast) +
+          (credDetail ? vialQuotaCredLineHtml(item) : '') +
         '</div>'
       );
     }
@@ -291,13 +319,15 @@
     if (!q) return '';
     var isRem = quotaMode === 'remaining';
     var parts = [uiT('bgqTriggerPrefix')];
+    /* a disowned pool has no current percentage: the chip shows a dash rather
+     * than a number the data plane no longer stands behind */
     if (q.fiveHour) {
       var s5 = quotaStats(q.fiveHour.used, q.fiveHour.limit);
-      parts.push('5h ' + (isRem ? s5.remPct : s5.usedPct) + '%');
+      parts.push('5h ' + (zpQuotaUsable(q.fiveHour) ? (isRem ? s5.remPct : s5.usedPct) + '%' : '–'));
     }
     if (q.weekly) {
       var sw = quotaStats(q.weekly.used, q.weekly.limit);
-      parts.push((uiLang === 'zh' ? '周 ' : 'wk ') + (isRem ? sw.remPct : sw.usedPct) + '%');
+      parts.push((uiLang === 'zh' ? '周 ' : 'wk ') + (zpQuotaUsable(q.weekly) ? (isRem ? sw.remPct : sw.usedPct) + '%' : '–'));
     }
     return parts.join(' · ');
   }

@@ -18,7 +18,7 @@
 - **隐藏语义拆分**：HUD 顶部切换钮收起为珠子（pebble）；仅设置中心总开关才彻底隐藏 HUD（`bcc3119`）。
 - **泳道头空闲常驻 + chips 兼任池 tab**：HUD 泳道头在空闲态依然常驻，作为 TPS 仪表盘固定入口；TPS 仪表盘的筛选 chips 直接兼任泳道池 tab（`24h` / `generating` / `active-10min`）（`8f3c489`）。
 - **常驻件与召唤件层级分离**：`html[data-zp-layer="normal"]` 时常驻件（HUD/珠子/试管/大纲入口）降档为 `42/41/40`，召唤类面板/菜单/弹窗保持顶格（[app/payload/AGENTS.md](../app/payload/AGENTS.md)）。
-- **可信度信息预算（2026-12-07 已拍板，待实现）**：本轮不增 HUD 常驻项，来源/时效/故障解释优先进入现有详情或提示；动态治理先限配额，TPS/TTFT 仅澄清已完成请求口径，不改公式、不把历史事实按时间判为失效（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
+- **可信度信息预算（2026-12-07 已拍板，Q1–Q3 已落地）**：本轮不增 HUD 常驻项，来源/时效/故障解释优先进入现有详情或提示；动态治理先限配额，TPS/TTFT 仅澄清已完成请求口径，不改公式、不把历史事实按时间判为失效（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
   - **展示形状（2026-12-07 维护者选定）**：常驻层只用极轻标记（沿用既有 token 的小点，不加文字后缀、不新增裸色值）；`freshness` / `validity` 的完整解释与「本次未更新」进试管详情既有区块，窄栏按 min-width:0 防爆。
 
 ## 光学试管、`/compact` 与子代理遥测
@@ -26,7 +26,8 @@
 - **子代理遥测采用 C 案**：悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字（[design-subagent-telemetry.md](./design-subagent-telemetry.md) / `26f5532`）。
 - **`/compact` 叠挂共存 + C 案提交流程**：确认卡与压缩面板在试管卡内叠挂共存、不做互斥切换，走 C 案 confirm-to-submit（card + panel CTA + fiber channel）（`d2b5d1c` / `b4c6cf5`）。
 - **配额手动刷新采用收窄 A 案**：↻ 转圈 → ✓ 闪 1s → 恢复，失败轻提示无弹窗，进度条复用既有 500ms transition 且**零新增裸色值**（不碰 `boot.js` 色值基线）（[design-quota-manual-refresh.md](./design-quota-manual-refresh.md) / `3fd995d`）。
-- **配额旧值与成功语义（2026-12-07 已拍板，待实现）**：失败保留同账号/来源/窗口上次成功值并标注，超过两个正常采集周期标陈旧，跨账号或重置点失效；失败/陈旧停止预测判断，缓存重推不续鲜，刷新受理与采集成功分开反馈且不改变既定轻提示风格（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
+- **配额旧值与成功语义（2026-12-07 已拍板，Q1–Q3 已落地）**：失败保留同账号/来源/窗口上次成功值并标注，超过两个正常采集周期标陈旧，跨账号或重置点失效；失败/陈旧停止预测判断，缓存重推不续鲜，刷新受理与采集成功分开反馈且不改变既定轻提示风格（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
+  - **刷新状态机（Q3 落地形状）**：`↻` 的反馈只看 daemon 的 `disposition`——`completed` 才闪 `✓ 额度已刷新`，`cached` 用「已是最新」另措，`partial` 与网络失败共用 15s 退避并显示琥珀 `↻`，`inflight` / `paused` / `off` / 无 `disposition` 一律保持中性；试管弹层与浮动后台额度卡读同一份状态，后台轮次观察到的部分成功同样立即着色，避免按钮看着空闲却静默拒绝点击。
 
 ## 设置中心、底光与按需体检
 

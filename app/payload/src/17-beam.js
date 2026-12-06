@@ -121,8 +121,8 @@
   function beamQuotaPct() {
     var q = __zpApi && __zpApi.data && __zpApi.data.quota;
     if (!q) return 0;
-    var p5 = (q.fiveHour && q.fiveHour.limit > 0) ? (q.fiveHour.used / q.fiveHour.limit) * 100 : 0;
-    var pw = (q.weekly && q.weekly.limit > 0) ? (q.weekly.used / q.weekly.limit) * 100 : 0;
+    var p5 = (zpQuotaUsable(q.fiveHour) && q.fiveHour.limit > 0) ? (q.fiveHour.used / q.fiveHour.limit) * 100 : 0;
+    var pw = (zpQuotaUsable(q.weekly) && q.weekly.limit > 0) ? (q.weekly.used / q.weekly.limit) * 100 : 0;
     return Math.max(p5, pw);
   }
   function beamSampleColor() {

@@ -217,7 +217,8 @@
     var arrow = sortDir === 'asc' ? ' ↑' : ' ↓';
     var sortHtml = sortDefs.map(function (sd) {
       var on = sd.k === sortKey;
-      return '<button type="button" class="' + (on ? 'on' : '') + '" data-zp-sort="' + sd.k + '">' +
+      var tip = sd.k === 'tps' ? ' title="' + wbEsc(uiT('metricScopeTip')) + '"' : '';
+      return '<button type="button" class="' + (on ? 'on' : '') + '" data-zp-sort="' + sd.k + '"' + tip + '>' +
         wbEsc(sd.label) + (on ? arrow : '') + '</button>';
     }).join('');
     var dotHtml = sp.subagentActive
@@ -241,7 +242,7 @@
         '<span>' + wbEsc(uiT('subColType')) + '</span>' +
         '<span>' + wbEsc(uiT('subColTask')) + '</span>' +
         '<span class="zp-sc-num">' + wbEsc(uiT('subColTurns')) + '</span>' +
-        '<button type="button" class="zp-sc-num' + (sortKey === 'tps' ? ' on' : '') + '" data-zp-sort="tps">' + wbEsc(uiT('subColSpeed')) + '</button>' +
+        '<button type="button" class="zp-sc-num' + (sortKey === 'tps' ? ' on' : '') + '" data-zp-sort="tps" title="' + wbEsc(uiT('metricScopeTip')) + '">' + wbEsc(uiT('subColSpeed')) + '</button>' +
         '<button type="button" class="zp-sc-num' + (sortKey === 'tokens' ? ' on' : '') + '" data-zp-sort="tokens">' + wbEsc(uiT('subColTokens')) + '</button>' +
         '<button type="button" class="zp-sc-num' + (sortKey === 'ctx' ? ' on' : '') + '" data-zp-sort="ctx">' + wbEsc(uiT('subColCtx')) + '</button>' +
       '</div>' +
