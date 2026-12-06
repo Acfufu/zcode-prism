@@ -44,6 +44,7 @@ export const MODULES = [
   '07-effort.js', // effort row bridging the host thought-slider
   '08-vial.js', // context vial: WebGL2 optical stage + physics
   '08b-vial-pop.js', // tier-C two-column vial popover + big optical stage
+  '08b2-vial-spark.js', // vial-pop sparkline helpers (1200-line ratchet split)
   '08c-vial-dock.js', // composer toolbar telemetry dock (in-bar pill + meta)
   '08d-subagent-card.js', // subagent floating detail card (Option C) & trend summary
   '08e-ctx-break.js', // cbar hover telemetry line + transcript composition card

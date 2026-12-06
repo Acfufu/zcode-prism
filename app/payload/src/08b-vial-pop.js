@@ -20,7 +20,6 @@
   var VIAL_BIG_R_IN = 18.6, VIAL_BIG_CH_TOP = 18, VIAL_BIG_CH_BOT = 158;
   var VIAL_BIG_BUB = 14;
   var VIAL_TICK_LEVELS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
-  var VIAL_SPARK_W = 240, VIAL_SPARK_H = 48;
 
   var VIAL_GEO_BIG = {
     uw: '46.0', uh: '176.0', cx: '23.0', rOut: '21.0', rIn: '18.6',
@@ -154,6 +153,26 @@
     '#zprism-vial-pop .zp-vc-mlab{font-size:12px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);flex:none}' +
     '#zprism-vial-pop .zp-vc-mval{font-weight:700;font-size:12.5px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '#zprism-vial-pop .zp-vc-mval small{font-weight:500;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent)}' +
+    /* session cumulative row (Option A of poc/session-spend-preview): mirrors mrow */
+    '#zprism-vial-pop .zp-vc-srow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;cursor:default}' +
+    '#zprism-vial-pop .zp-vc-slab{font-size:12px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 62%,transparent);flex:none}' +
+    '#zprism-vial-pop .zp-vc-sval{font-weight:700;font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums;' +
+    'display:inline-flex;align-items:baseline;gap:6px;overflow:hidden;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-sval .zp-vc-ssep{font-weight:400;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 30%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-sval.mute{font-weight:500;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 42%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-ssub{margin-top:2px;font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 48%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#zprism-vial-pop .zp-vc-sopen{display:none;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:8px;' +
+    'padding:8px 9px;border-radius:10px;' +
+    'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 5%,transparent);' +
+    'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 9%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-sopen.on{display:grid}' +
+    '#zprism-vial-pop .zp-vc-sopen .zp-vc-scell{display:grid;gap:1px;min-width:0}' +
+    '#zprism-vial-pop .zp-vc-sopen .zp-vc-scellk{font-size:9.5px;font-weight:700;letter-spacing:.05em;' +
+    'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 42%,transparent)}' +
+    '#zprism-vial-pop .zp-vc-sopen .zp-vc-scellv{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;' +
+    'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#zprism-vial-pop .zp-vc-sopen .zp-vc-scellv.dim{font-weight:600;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 72%,transparent)}' +
     /* quota / trend header & tabs */
     '#zprism-vial-pop .zp-vc-qhead{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
     '#zprism-vial-pop .zp-vc-plan{display:inline-flex;align-items:center;gap:7px;font-weight:800;font-size:13.5px}' +
@@ -582,126 +601,6 @@
     vialBigWake();
   }
 
-  /* ---- sparkline helpers (moved from 08-vial.js) ----------------------- */
-
-  function vialClampY(v, lo, hi) {
-    return Math.max(lo, Math.min(hi, v));
-  }
-
-  function vialBezierPath(coords) {
-    var d = 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2);
-    for (var i = 0; i < coords.length - 1; i++) {
-      var p0 = coords[Math.max(0, i - 1)];
-      var p1 = coords[i];
-      var p2 = coords[i + 1];
-      var p3 = coords[Math.min(coords.length - 1, i + 2)];
-      var minY = Math.min(p1.y, p2.y), maxY = Math.max(p1.y, p2.y);
-      var cp1x = p1.x + (p2.x - p0.x) / 6;
-      var cp1y = vialClampY(p1.y + (p2.y - p0.y) / 6, minY, maxY);
-      var cp2x = p2.x - (p3.x - p1.x) / 6;
-      var cp2y = vialClampY(p2.y - (p3.y - p1.y) / 6, minY, maxY);
-      d += ' C' + cp1x.toFixed(2) + ',' + cp1y.toFixed(2) + ' ' +
-        cp2x.toFixed(2) + ',' + cp2y.toFixed(2) + ' ' +
-        p2.x.toFixed(2) + ',' + p2.y.toFixed(2);
-    }
-    return d;
-  }
-
-  function vialSparkSpec(sp) {
-    var raw = sp && Array.isArray(sp.recent) ? sp.recent : [];
-    var pts = [];
-    for (var i = 0; i < raw.length; i++) {
-      var r = raw[i];
-      if (r && typeof r.tps === 'number' && isFinite(r.tps) && r.tps >= 0) pts.push(r);
-    }
-    if (pts.length < 3) return null;
-    var padX = 6, padTop = 6, padBot = 6;
-    var minV = pts[0].tps, maxV = pts[0].tps;
-    for (var j = 1; j < pts.length; j++) {
-      if (pts[j].tps < minV) minV = pts[j].tps;
-      if (pts[j].tps > maxV) maxV = pts[j].tps;
-    }
-    var padV = Math.max(2, (maxV - minV) * 0.18);
-    var lo = Math.max(0, minV - padV);
-    var hi = maxV + padV;
-    var coords = [];
-    for (var k = 0; k < pts.length; k++) {
-      var cx = padX + (k / (pts.length - 1)) * (VIAL_SPARK_W - 2 * padX);
-      var cy = padTop + (1 - (pts[k].tps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot);
-      coords.push({ x: cx, y: cy, pt: pts[k] });
-    }
-    var lineD = vialBezierPath(coords);
-    var botY = (VIAL_SPARK_H - padBot).toFixed(2);
-    var areaD = lineD + ' L' + coords[coords.length - 1].x.toFixed(2) + ',' + botY +
-      ' L' + coords[0].x.toFixed(2) + ',' + botY + ' Z';
-    var avgLine = '';
-    if (typeof sp.sessionAvgTps === 'number' && isFinite(sp.sessionAvgTps) && sp.sessionAvgTps > 0) {
-      var ay = vialClampY(padTop + (1 - (sp.sessionAvgTps - lo) / (hi - lo)) * (VIAL_SPARK_H - padTop - padBot), padTop, VIAL_SPARK_H - padBot);
-      avgLine = '<line id="zp-v-avg-line" x1="' + padX + '" y1="' + ay.toFixed(2) + '" x2="' + (VIAL_SPARK_W - padX) + '" y2="' + ay.toFixed(2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.55" stroke-dasharray="3 3" stroke-width="1"/>';
-    }
-    var lastC = coords[coords.length - 1];
-    var defLabel = uiT('vialSparkTurnsPrefix') + pts.length + uiT('vialSparkTurnsSuffix');
-    var rightLabel = (sp.peakTps != null && fmtTps(sp.peakTps))
-      ? ('peak ' + fmtTps(sp.peakTps))
-      : (minV.toFixed(0) + '–' + maxV.toFixed(0) + ' t/s');
-    var html = '<div class="zp-v-chart" id="zp-v-chart">' +
-      '<div class="zp-v-chart-head"><span id="zp-v-spark-info">' + wbEsc(defLabel) + '</span><span>' + wbEsc(rightLabel) + '</span></div>' +
-      '<svg class="zp-v-spark" id="zp-v-spark-svg" viewBox="0 0 ' + VIAL_SPARK_W + ' ' + VIAL_SPARK_H + '" preserveAspectRatio="xMidYMid meet">' +
-      '<defs><linearGradient id="zp-v-grad" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.28"/>' +
-      '<stop offset="100%" stop-color="var(--color-brand,#2dd4bf)" stop-opacity="0.02"/>' +
-      '</linearGradient></defs>' +
-      avgLine +
-      '<path class="zp-v-area" d="' + areaD + '" fill="url(#zp-v-grad)"/>' +
-      '<path class="zp-v-line" d="' + lineD + '" fill="none" stroke="var(--color-brand,#2dd4bf)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
-      '<circle class="zp-v-glow" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="5" fill="var(--color-brand,#2dd4bf)" fill-opacity="0.24"/>' +
-      '<circle class="zp-v-lastdot" cx="' + lastC.x.toFixed(2) + '" cy="' + lastC.y.toFixed(2) + '" r="2.4" fill="var(--color-brand,#2dd4bf)"/>' +
-      '<line id="zp-v-xhair" x1="0" y1="2" x2="0" y2="' + (VIAL_SPARK_H - 2) + '" stroke="var(--color-foreground-subtle,#9ca3af)" stroke-opacity="0.7" stroke-dasharray="2 2" stroke-width="1" style="display:none"/>' +
-      '<circle id="zp-v-xdot" cx="0" cy="0" r="3" fill="var(--color-brand,#2dd4bf)" stroke="var(--color-popover,#161616)" stroke-width="1.2" style="display:none"/>' +
-      '</svg></div>';
-    return { html: html, coords: coords, defLabel: defLabel };
-  }
-
-  function vialWireSpark(container, spec) {
-    if (!spec) return;
-    var svg = container.querySelector('#zp-v-spark-svg');
-    var info = container.querySelector('#zp-v-spark-info');
-    var xh = container.querySelector('#zp-v-xhair');
-    var xd = container.querySelector('#zp-v-xdot');
-    if (!svg || !info || !xh || !xd) return;
-    var coords = spec.coords;
-    svg.addEventListener('mousemove', function (e) {
-      var rect = svg.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
-      // xMidYMid meet coordinate correction
-      var scale = Math.min(rect.width / VIAL_SPARK_W, rect.height / VIAL_SPARK_H);
-      if (!(scale > 0)) return;
-      var offX = (rect.width - VIAL_SPARK_W * scale) * 0.5;
-      var svgX = (e.clientX - rect.left - offX) / scale;
-      var best = coords[0], bestDist = Math.abs(coords[0].x - svgX);
-      for (var i = 1; i < coords.length; i++) {
-        var d = Math.abs(coords[i].x - svgX);
-        if (d < bestDist) { bestDist = d; best = coords[i]; }
-      }
-      var bx = best.x.toFixed(2), by = best.y.toFixed(2);
-      xh.setAttribute('x1', bx);
-      xh.setAttribute('x2', bx);
-      xh.style.display = '';
-      xd.setAttribute('cx', bx);
-      xd.setAttribute('cy', by);
-      xd.style.display = '';
-      var pt = best.pt;
-      var idxStr = pt.idx != null ? ('#' + pt.idx + ' · ') : '';
-      var ttftStr = pt.ttftMs != null && fmtMs(pt.ttftMs) ? (' · ' + uiT('ttft') + fmtMs(pt.ttftMs)) : '';
-      info.textContent = idxStr + Number(pt.tps).toFixed(1) + ' t/s' + ttftStr;
-    });
-    svg.addEventListener('mouseleave', function () {
-      xh.style.display = 'none';
-      xd.style.display = 'none';
-      info.textContent = spec.defLabel;
-    });
-  }
-
   /* ---- popover skeleton & open/close/place ----------------------------- */
 
   function vialSyncModeToggle(refs) {
@@ -728,6 +627,56 @@
     if (vialPopTab !== 'quota') hideResetTip();
     if (vialPopTab !== 'trend' && typeof subCardClose === 'function') subCardClose();
     if (vialPopTab === 'cache') renderVialCacheTab(refs);
+  }
+
+  /* Session cumulative row (Option A of poc/session-spend-preview):
+   * left label 本次会话, right total tok, sub-line with in/out/cache/turns.
+   * Data = ctxData.sessionUsage (querySessionTotals, db completed main_turn
+   * rows; input_tokens already includes cache_read — HOST_FACTS #25).
+   * Boundary states per poc: no data → row hidden; compacted → 累计跨压缩保留;
+   * subagent → +Nk suffix on the sub line. Cost intentionally not rendered —
+   * no price table exists yet (poc landing-cost table, phase 2). */
+  function vialRenderSessRow(r, c) {
+    var su = (c && c.sessionUsage && c.sessionUsage.turns > 0) ? c.sessionUsage : null;
+    r.sessRow.style.display = '';
+    r.sessSub.style.display = '';
+    r.sessLab.textContent = uiT('vialSessLab');
+    if (!su) {
+      /* draft / blank session (poc boundary table): muted dash + hint line —
+       * never hide the row, the flanking dividers would leave a dead gap */
+      r.sessVal.textContent = '–';
+      r.sessVal.classList.add('mute');
+      r.sessSub.textContent = uiT('vialSessEmpty');
+      r.sessOpen.classList.remove('on');
+      r.sessOpen.innerHTML = '';
+      return;
+    }
+    r.sessVal.classList.remove('mute');
+    var tot = Math.max(0, (su.tokensIn || 0)) + Math.max(0, (su.tokensOut || 0));
+    r.sessVal.textContent = vialFmtK1(tot) + ' tok';
+
+    /* sub line: 入 x（缓存 y）· 出 z · N 轮 [+ subagent] [· compacted] */
+    var subBits = [su.cacheRead > 0
+      ? uiTF('vialSessIn', { n: vialFmtK1(su.tokensIn), c: vialFmtK1(su.cacheRead) })
+      : uiT('vialSessIn') + ' ' + vialFmtK1(su.tokensIn),
+      uiT('vialSessOut') + ' ' + vialFmtK1(su.tokensOut),
+      su.turns + ' ' + uiT('vialSessTurns')];
+    if (typeof speedData !== 'undefined' && speedData && speedData.subagentTokens > 0) {
+      subBits.push('+' + vialFmtK1(speedData.subagentTokens) + uiT('vialSessSubag'));
+    }
+    if (c && c.compacted) subBits.push(uiT('vialSessCompacted'));
+    r.sessSub.textContent = subBits.join(' · ');
+
+    /* expanded 4-cell grid (展开态 A2) — rebuilt each render, open class persists */
+    r.sessOpen.innerHTML =
+      '<div class="zp-vc-scell"><span class="zp-vc-scellk">' + uiT('vialSessKIn') + '</span>' +
+      '<span class="zp-vc-scellv">' + vialFmtK1(su.tokensIn) + '</span></div>' +
+      '<div class="zp-vc-scell"><span class="zp-vc-scellk">' + uiT('vialSessKCache') + '</span>' +
+      '<span class="zp-vc-scellv dim">' + vialFmtK1(su.cacheRead) + '</span></div>' +
+      '<div class="zp-vc-scell"><span class="zp-vc-scellk">' + uiT('vialSessKOut') + '</span>' +
+      '<span class="zp-vc-scellv">' + vialFmtK1(su.tokensOut) + '</span></div>' +
+      '<div class="zp-vc-scell"><span class="zp-vc-scellk">' + uiT('vialSessKTurns') + '</span>' +
+      '<span class="zp-vc-scellv">' + su.turns + '</span></div>';
   }
 
   function buildVialPopSkeleton(pop) {
@@ -773,6 +722,11 @@
           '<div class="zp-vc-div"></div>' +
           '<div class="zp-vc-mrow"><span class="zp-vc-mlab"></span><span class="zp-vc-mval"></span></div>' +
           '<div class="zp-vc-div"></div>' +
+          /* session cumulative row (Option A, poc/session-spend-preview) */
+          '<div class="zp-vc-srow" id="zp-v-sessrow" role="button" tabindex="0"><span class="zp-vc-slab"></span><span class="zp-vc-sval"></span></div>' +
+          '<div class="zp-vc-ssub" id="zp-v-sesssub"></div>' +
+          '<div class="zp-vc-sopen" id="zp-v-sessopen"></div>' +
+          '<div class="zp-vc-div"></div>' +
           '<div class="zp-vc-qhead">' +
             '<span class="zp-vc-plan"><span class="zp-vc-planname">Coding Plan</span><span class="zp-vc-badge"></span></span>' +
             '<span class="zp-vc-tabs">' +
@@ -810,6 +764,11 @@
       telR: pop.querySelector('.zp-vc-tel-r'),
       mlab: pop.querySelector('.zp-vc-mlab'),
       mval: pop.querySelector('.zp-vc-mval'),
+      sessRow: pop.querySelector('#zp-v-sessrow'),
+      sessLab: pop.querySelector('.zp-vc-slab'),
+      sessVal: pop.querySelector('.zp-vc-sval'),
+      sessSub: pop.querySelector('#zp-v-sesssub'),
+      sessOpen: pop.querySelector('#zp-v-sessopen'),
       planName: pop.querySelector('.zp-vc-planname'),
       badge: pop.querySelector('.zp-vc-badge'),
       tabQuota: pop.querySelector('.zp-vc-tab[data-vtab="quota"]'),
@@ -857,6 +816,19 @@
     refs.rebtn.addEventListener('click', function (e) {
       e.stopPropagation();
       vialQuotaRefresh('force', true); // manual force refresh (08f)
+    });
+    /* session row click → expand 4-cell breakdown (stays open until re-click) */
+    refs.sessRow.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (!refs.sessOpen.children.length) return; // draft state: nothing to expand
+      refs.sessOpen.classList.toggle('on');
+    });
+    refs.sessRow.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (!refs.sessOpen.children.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      refs.sessOpen.classList.toggle('on');
     });
     refs.tabQuota.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -1106,6 +1078,10 @@
       var effSuffix = (eff && eff.label) ? (' <small>· ' + wbEsc(eff.label) + '</small>') : '';
       r.mval.innerHTML = wbEsc(modelName) + effSuffix;
     }
+
+    /* session cumulative row (Option A): token truth from querySessionTotals
+     * (rides ctx payload as ctxData.sessionUsage). */
+    vialRenderSessRow(r, c);
 
     /* bottom panel: Coding Plan quota (plan) OR provider header + details (non-plan) */
     var d = (__zpApi && __zpApi.data) ? __zpApi.data : null;
