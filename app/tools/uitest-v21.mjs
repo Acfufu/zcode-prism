@@ -205,23 +205,110 @@ try {
       var cr = card && card.classList.contains('open') ? card.getBoundingClientRect() : null;
       var pr = pop && pop.style.display === 'block' ? pop.getBoundingClientRect() : null;
       var pan = panel && panel.classList.contains('open') ? panel.getBoundingClientRect() : null;
-      return {
+      /* v0.21.3 paint order: both floaters sit at the same max z-index as
+       * <html> children, so DOM sibling order alone decides stacking */
+      function idx(el){
+        return el ? Array.prototype.indexOf.call(document.documentElement.children, el) : -1;
+      }
+      var out = {
         cardStillOpen: !!(card && card.classList.contains('open')),
         panelOpen: !!(panel && panel.classList.contains('open')),
         cta: !!(panel && panel.querySelector('[data-zp-cs-cta]')),
         inline: !!(panel && panel.querySelector('[data-zp-cs-inline]')),
         iok: !!(panel && panel.querySelector('[data-zp-cs-iok]')),
+        cardIdx: idx(card && card.classList.contains('open') ? card : null),
+        panelIdx: idx(panel && panel.classList.contains('open') ? panel : null),
         /* stacking contract: card right edge inside pop span, hangs below header */
         cardInPopSpan: !!(cr && pr && cr.right <= pr.right + 2 && cr.left >= pr.left - 2),
         cardBelowHeader: !!(cr && pr && cr.top >= pr.top + 20),
         panelInPopSpan: !!(pan && pr && pan.right <= pr.right + 2 && pan.left >= pr.left - 2),
       };
+      /* hit-test: the overlap of both rects must resolve into the panel —
+       * the link's whole job is raising the panel above this card */
+      if (out.cardStillOpen && out.panelOpen && cr && pan) {
+        var x0 = Math.max(cr.left, pan.left), x1 = Math.min(cr.right, pan.right);
+        var y0 = Math.max(cr.top, pan.top), y1 = Math.min(cr.bottom, pan.bottom);
+        if (x1 > x0 + 2 && y1 > y0 + 2) {
+          var hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
+          out.hitInPanel = !!(hit && panel.contains(hit));
+          out.hitInCard = !!(hit && card.contains(hit));
+        }
+      }
+      return out;
     })()`)).value;
     check('card link opens compaction panel + card stays open (v0.21.2 stacking)',
       !!(s && s.cardStillOpen && s.panelOpen && s.cta && s.inline && s.iok), JSON.stringify(s));
     check('stacked card+panel hug inside the vial pop span below its header',
       !!(s && s.cardInPopSpan && s.cardBelowHeader && s.panelInPopSpan), JSON.stringify(s));
+    check('link raises the panel above the confirm card (v0.21.3 paint order + hit-test)',
+      !!(s && s.panelIdx > s.cardIdx && s.hitInPanel === true && s.hitInCard === false), JSON.stringify(s));
     await shot('v21-3-panel-cta');
+    /* close both floaters via outside probe for the next section */
+    await ev(`(function(){
+      var probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:auto';
+      document.documentElement.appendChild(probe);
+      probe.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, view: window }));
+      probe.remove();
+      return 'down';
+    })()`);
+    await sleep(150);
+  }
+
+  // 3b. Reverse order (v0.21.3): panel open FIRST (link path), confirm card
+  //     opened AFTER → card must paint above the panel.
+  {
+    await ev(openPopJs);
+    await sleep(300);
+    /* badge click (idle) opens the confirm card, its link opens the panel
+     * (raised above the card), then the card's cancel button closes ONLY the
+     * card — leaving the panel open alone (the "panel was already open"
+     * scenario from the cache-tab / busy-badge entries) */
+    await ev(clickBadgeJs);
+    await sleep(250);
+    const pre = (await ev(`(function(){
+      var card = document.querySelector('${CARD_SEL}');
+      var l = card && card.classList.contains('open') ? card.querySelector('[data-zp-cs-link]') : null;
+      if (!l) return 'no-link';
+      l.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return 'via-link';
+    })()`)).value;
+    await sleep(250);
+    await ev(`(function(){
+      var c = document.querySelector('${CARD_SEL} [data-zp-cs-cancel]');
+      if (c) c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return 'card-cancel';
+    })()`);
+    await sleep(200);
+    /* now re-open the confirm card on top of the open panel */
+    await ev(clickBadgeJs);
+    await sleep(250);
+    const s3b = (await ev(`(function(){
+      var card = document.querySelector('${CARD_SEL}');
+      var panel = document.getElementById('zprism-compact-card');
+      function idx(el){
+        return el ? Array.prototype.indexOf.call(document.documentElement.children, el) : -1;
+      }
+      var cardOpen = !!(card && card.classList.contains('open'));
+      var panelOpen = !!(panel && panel.classList.contains('open'));
+      var out = { entry: '${pre}', cardOpen: cardOpen, panelOpen: panelOpen,
+        cardIdx: idx(cardOpen ? card : null), panelIdx: idx(panelOpen ? panel : null) };
+      if (cardOpen && panelOpen) {
+        var rc = card.getBoundingClientRect(), rp = panel.getBoundingClientRect();
+        var x0 = Math.max(rc.left, rp.left), x1 = Math.min(rc.right, rp.right);
+        var y0 = Math.max(rc.top, rp.top), y1 = Math.min(rc.bottom, rp.bottom);
+        if (x1 > x0 + 2 && y1 > y0 + 2) {
+          var hit = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
+          out.hitInCard = !!(hit && card.contains(hit));
+          out.hitInPanel = !!(hit && panel.contains(hit));
+        }
+      }
+      return out;
+    })()`)).value;
+    check('3b: confirm card opened after the panel paints above it (reverse order)',
+      !!(s3b && s3b.cardOpen && s3b.panelOpen && s3b.cardIdx > s3b.panelIdx && s3b.hitInCard === true && s3b.hitInPanel === false),
+      JSON.stringify(s3b));
+    await shot('v21-3b-card-on-top');
     /* close both floaters via outside probe for the next section */
     await ev(`(function(){
       var probe = document.createElement('div');

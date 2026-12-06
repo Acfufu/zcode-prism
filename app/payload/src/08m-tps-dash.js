@@ -319,6 +319,7 @@
     if (!root) return;
     if (sid) TPD_STATE.sel = sid;
     tpdRender();
+    zpFloatRaise(root);   // v0.21.3: raise above any same-tier floater created after the last open
     root.classList.add('open');
     if (typeof vialSchedulePlace === 'function') vialSchedulePlace();
   }

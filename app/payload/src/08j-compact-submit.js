@@ -262,6 +262,7 @@
     CMP_SUBMIT_STATE.anchor = null;
     cmpSubmitResolve(document.getElementById('zprism-vial-pop'));   // fiber fn resolved ONCE at open time
     cmpSubmitCardRender(card);
+    zpFloatRaise(card);   // v0.21.3: symmetric raise — re-opening the card paints it above the panel again
     card.classList.add('open');
     /* stack on the vial popover (08i cmpStackPlace): right-aligned inside
      * the pop span, hanging below its header — not viewport-center */

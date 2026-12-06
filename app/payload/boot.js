@@ -101,6 +101,18 @@ var zpBootMain = function () {
     }
     return obs;
   }
+  /* Summon-floater paint order (v0.21.3): every interactive floater mounts
+   * as a direct <html> child at the SAME max z-index, so DOM sibling order
+   * alone decides which one paints on top ("last opened wins"). appendChild
+   * on a live node MOVES it to the end of <html> — call this from every
+   * open path so an already-built floater re-opened later is raised above
+   * its stacked siblings instead of staying buried under ones created
+   * after it (fixes "查看压缩面板" opening UNDER the confirm card). */
+  function zpFloatRaise(el) {
+    if (!el || !el.parentNode) return el;
+    try { document.documentElement.appendChild(el); } catch (e) {}
+    return el;
+  }
   /* Remove the DOM/state left by a stale mount on this document. Keep in sync
    * with UNMOUNT_SNIPPET in daemon.mjs (that copy additionally serves live
    * documents where no API exists to call — both invoke window.__zpCleanup()
@@ -4923,6 +4935,7 @@ var zpBootMain = function () {
     if (!ok) return;
     var card = document.getElementById('zprism-subagent-card');
     if (!card) return;
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     if (anchorEl) subCardPlace(anchorEl);
   }
@@ -5933,6 +5946,7 @@ var zpBootMain = function () {
     if (!bgqCardRender()) return;
     var card = document.getElementById('zprism-bgquota-card');
     if (!card) return;
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     bgqSyncTriggerState();
     if (anchorEl) bgqCardPlace(anchorEl);
@@ -6863,6 +6877,7 @@ var zpBootMain = function () {
     if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpPanelBuild();
     cmpPanelRender(card);
+    zpFloatRaise(card);   // v0.21.3: re-opening an already-built panel must paint above the confirm card
     card.classList.add('open');
     cmpPanelPlace();
   }
@@ -7196,6 +7211,7 @@ var zpBootMain = function () {
     CMP_SUBMIT_STATE.anchor = null;
     cmpSubmitResolve(document.getElementById('zprism-vial-pop'));   // fiber fn resolved ONCE at open time
     cmpSubmitCardRender(card);
+    zpFloatRaise(card);   // v0.21.3: symmetric raise — re-opening the card paints it above the panel again
     card.classList.add('open');
     /* stack on the vial popover (08i cmpStackPlace): right-aligned inside
      * the pop span, hanging below its header — not viewport-center */
@@ -7683,6 +7699,7 @@ var zpBootMain = function () {
     if (typeof cmpSubmitCardClose === 'function') cmpSubmitCardClose();
     var card = ctxAuditCardBuild();
     ctxAuditCardRender(card);
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     ctxAuditCardPlace(card);
   }
@@ -8207,6 +8224,7 @@ var zpBootMain = function () {
     if (!root) return;
     if (sid) TPD_STATE.sel = sid;
     tpdRender();
+    zpFloatRaise(root);   // v0.21.3: raise above any same-tier floater created after the last open
     root.classList.add('open');
     if (typeof vialSchedulePlace === 'function') vialSchedulePlace();
   }

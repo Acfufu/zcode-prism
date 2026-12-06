@@ -396,6 +396,7 @@
     if (typeof ctxAuditCardClose === 'function') ctxAuditCardClose();
     var card = cmpPanelBuild();
     cmpPanelRender(card);
+    zpFloatRaise(card);   // v0.21.3: re-opening an already-built panel must paint above the confirm card
     card.classList.add('open');
     cmpPanelPlace();
   }

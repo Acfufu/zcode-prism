@@ -89,3 +89,9 @@
    - 规则：①夹具路径凡参与「与产品 realpath 输出的字符串等值比较」，整棵夹具树必须种在输入拼写==展开的基座上（win32 = `USERPROFILE` 而非 tmpdir）；行为面断言（状态码类）与拼写无关，可留旧基座。②活体套件连 CI 浏览器先 `Emulation.setEmulatedMedia` 钉 `no-preference`，不继承宿主 OS 动画设置。③CI 红不从本地重跑下结论：先读失败断言 extra JSON 找自洽解释，再逐轮加最小判别字段推探针链，用公开等价面（Highlight ranges / stats()）dump 不可达闭包状态。
    - Done right: hud-i18n-quota-test 与 omni-gateway-test 的 win32 `USERPROFILE` 夹具基座；motion-axis-test 的 setEmulatedMedia 钉死；探针链 v1–v9 逐层取证。
    - Seen 1× (2026-12-07).
+
+15. **同 z-index 叠挂浮层的「后开者在上」必须靠 open 时重挂顶，首次 appendChild 顺序作数不了**
+   - v0.21.2 叠挂方案默认「后开者在上 = 后 appendChild」，但 open 路径对**已建节点**直接复用（`cmpPanelBuild` 幂等 return），重开不重排 DOM——确认卡建得晚就永久压住面板，用户点「查看压缩面板」看到的仍是确认卡（2026-12-07 人工 review 实机截图暴露）。
+   - 规则：同一 z-index 层级的浮层互相叠挂时，每个 open 入口必须 `zpFloatRaise(el)`（appendChild 活节点即移动到 `<html>` 末尾）实现 last-opened-wins；断言叠序不能只看 classList，必须 `document.elementFromPoint` 命中测试重叠区落进谁。
+   - Done right: `01-core zpFloatRaise` + 六处 open 面接线（08i/08j/08d/08g/08k/08m），`compact-stack-test.mjs` 双向叠序 + 命中测试锁死。
+   - Seen 1× (2026-12-07).

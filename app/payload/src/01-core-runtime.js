@@ -57,6 +57,18 @@
     }
     return obs;
   }
+  /* Summon-floater paint order (v0.21.3): every interactive floater mounts
+   * as a direct <html> child at the SAME max z-index, so DOM sibling order
+   * alone decides which one paints on top ("last opened wins"). appendChild
+   * on a live node MOVES it to the end of <html> — call this from every
+   * open path so an already-built floater re-opened later is raised above
+   * its stacked siblings instead of staying buried under ones created
+   * after it (fixes "查看压缩面板" opening UNDER the confirm card). */
+  function zpFloatRaise(el) {
+    if (!el || !el.parentNode) return el;
+    try { document.documentElement.appendChild(el); } catch (e) {}
+    return el;
+  }
   /* Remove the DOM/state left by a stale mount on this document. Keep in sync
    * with UNMOUNT_SNIPPET in daemon.mjs (that copy additionally serves live
    * documents where no API exists to call — both invoke window.__zpCleanup()

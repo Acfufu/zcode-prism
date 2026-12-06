@@ -360,6 +360,7 @@
     if (typeof cmpSubmitCardClose === 'function') cmpSubmitCardClose();
     var card = ctxAuditCardBuild();
     ctxAuditCardRender(card);
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     ctxAuditCardPlace(card);
   }

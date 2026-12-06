@@ -295,6 +295,7 @@
     if (!ok) return;
     var card = document.getElementById('zprism-subagent-card');
     if (!card) return;
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     if (anchorEl) subCardPlace(anchorEl);
   }

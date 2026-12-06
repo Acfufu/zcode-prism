@@ -480,6 +480,7 @@
     if (!bgqCardRender()) return;
     var card = document.getElementById('zprism-bgquota-card');
     if (!card) return;
+    zpFloatRaise(card);   // v0.21.3: raise above any same-tier floater created after the last open
     card.classList.add('open');
     bgqSyncTriggerState();
     if (anchorEl) bgqCardPlace(anchorEl);
