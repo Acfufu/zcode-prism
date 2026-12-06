@@ -4461,6 +4461,14 @@ var zpBootMain = function () {
   }
 
   function vialBezierPath(coords) {
+    /* 2 points: emit a true straight segment. The generic Catmull-Rom path
+     * below clamps p0/p3 to the endpoints themselves, which bends the control
+     * points off the chord — a fresh session's two-sample trend rendered as an
+     * unwarranted S-curve. */
+    if (coords.length === 2) {
+      return 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2) +
+        ' L' + coords[1].x.toFixed(2) + ',' + coords[1].y.toFixed(2);
+    }
     var d = 'M' + coords[0].x.toFixed(2) + ',' + coords[0].y.toFixed(2);
     for (var i = 0; i < coords.length - 1; i++) {
       var p0 = coords[Math.max(0, i - 1)];
@@ -4486,7 +4494,11 @@ var zpBootMain = function () {
       var r = raw[i];
       if (r && typeof r.tps === 'number' && isFinite(r.tps) && r.tps >= 0) pts.push(r);
     }
-    if (pts.length < 3) return null;
+    /* 2 points draw a degenerate straight segment (new sessions/VMs accrue
+     * valid samples slowly — the first rejected sub-200ms turn leaves the
+     * trend tab permanently blank at >=3); a single point still has no
+     * direction to draw, so the empty state stays for length < 2. */
+    if (pts.length < 2) return null;
     var padX = 6, padTop = 6, padBot = 6;
     var minV = pts[0].tps, maxV = pts[0].tps;
     for (var j = 1; j < pts.length; j++) {
@@ -6184,7 +6196,10 @@ var zpBootMain = function () {
       var r = raw[i];
       if (r && typeof r.hit === 'number' && isFinite(r.hit) && r.hit >= 0) pts.push(r);
     }
-    if (pts.length < 3) return null;
+    /* 2 points draw a degenerate straight segment — same rationale as 08b2:
+     * fresh sessions hold 1–2 valid samples for their first turns and the
+     * hit sparkline would stay blank far past the point of feeling broken. */
+    if (pts.length < 2) return null;
     var padX = 6, padTop = 6, padBot = 6;
     var coords = [];
     for (var k = 0; k < pts.length; k++) {

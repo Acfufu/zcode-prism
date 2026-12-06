@@ -727,14 +727,42 @@ try {
         hoverRes,
       );
 
-      // < 3 samples hides sparkline
+      // 1 sample hides the sparkline (no direction to draw)
+      await ev(`window.__zprism.setSpeed(${JSON.stringify({
+        sessionId: SID, sessionAvgTps: 64.0, lastTps: 70.5, lastTtftMs: 900,
+        recent: [{ idx: 1, tps: 60, out: 100, ttftMs: 500, ts: now }],
+        cacheAnomaly: null, sampleCount: 1, subagentTokens: 0, subagentActive: false,
+      })})`);
+      const noSpark = (await ev('({ chart: !!document.getElementById("zp-v-spark-svg"), warn: !!document.getElementById("zp-v-cache-warn") })')).value;
+      ok(!noSpark.chart && !noSpark.warn, 'sparkline hidden when recent < 2 (single sample) and warn hidden when cacheAnomaly is null', noSpark);
+
+      // 2 samples draw a degenerate straight segment (fresh sessions/VMs hold
+      // 1–2 valid samples through their first turns — the old >=3 gate left
+      // the trend tab blank long past the point of feeling broken)
       await ev(`window.__zprism.setSpeed(${JSON.stringify({
         sessionId: SID, sessionAvgTps: 64.0, lastTps: 70.5, lastTtftMs: 900,
         recent: [{ idx: 1, tps: 60, out: 100, ttftMs: 500, ts: now }, { idx: 2, tps: 68, out: 120, ttftMs: 400, ts: now }],
         cacheAnomaly: null, sampleCount: 2, subagentTokens: 0, subagentActive: false,
       })})`);
-      const noSpark = (await ev('({ chart: !!document.getElementById("zp-v-spark-svg"), warn: !!document.getElementById("zp-v-cache-warn") })')).value;
-      ok(!noSpark.chart && !noSpark.warn, 'sparkline hidden when recent < 3 and warn hidden when cacheAnomaly is null', noSpark);
+      const twoSpark = (await ev('(function(){ var svg = document.getElementById("zp-v-spark-svg"); if (!svg) return null; var d = svg.querySelector(".zp-v-line").getAttribute("d"); return { segs: (d.match(/C/g) || []).length, lines: (d.match(/L/g) || []).length, hasDot: !!svg.querySelector(".zp-v-lastdot"), d: d }; })()')).value;
+      ok(twoSpark && twoSpark.segs === 0 && twoSpark.lines === 1 && twoSpark.hasDot &&
+        /^M6\.00,[\d.]+ L234\.00,[\d.]+$/.test(twoSpark.d),
+        '2-sample sparkline draws a true straight segment (no bezier bend) with end dot', twoSpark);
+
+      // cache tab: 2 hit-bearing samples likewise render the hit sparkline as a
+      // straight segment (same vialBezierPath shared by 08h)
+      await ev(`window.__zprism.setSpeed(${JSON.stringify({
+        sessionId: SID, sessionAvgTps: 64.0, lastTps: 70.5, lastTtftMs: 900,
+        recent: [{ idx: 1, tps: 60, out: 100, ttftMs: 500, ts: now, hit: 0.97 }, { idx: 2, tps: 68, out: 120, ttftMs: 400, ts: now, hit: 0.98 }],
+        cacheAnomaly: null, sampleCount: 2, subagentTokens: 0, subagentActive: false,
+      })})`);
+      await ev('document.querySelector("#zprism-vial-pop .zp-vc-tab[data-vtab=cache]").click()');
+      await sleep(60);
+      const twoHit = (await ev('(function(){ var pane = document.querySelector("#zprism-vial-pop .zp-vc-cachetab"); var svg = pane && pane.querySelector("#zp-v-hit-svg"); if (!svg) return null; var d = svg.querySelector(".zp-v-line").getAttribute("d"); return { segs: (d.match(/C/g) || []).length, lines: (d.match(/L/g) || []).length, d: d }; })()')).value;
+      ok(twoHit && twoHit.segs === 0 && twoHit.lines === 1 && /^M6\.00,[\d.]+ L234\.00,[\d.]+$/.test(twoHit.d),
+        'cache-tab hit sparkline draws a straight segment from 2 hit-bearing samples', twoHit);
+      await ev('document.querySelector("#zprism-vial-pop .zp-vc-tab[data-vtab=trend]").click()');
+      await sleep(60);
 
       // Upstream-aligned: no external mini vial; in-toolbar telemetry dock + card-internal vial/bar toggle
       await ev(`(function(){

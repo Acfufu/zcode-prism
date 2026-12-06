@@ -87,7 +87,10 @@
       var r = raw[i];
       if (r && typeof r.hit === 'number' && isFinite(r.hit) && r.hit >= 0) pts.push(r);
     }
-    if (pts.length < 3) return null;
+    /* 2 points draw a degenerate straight segment — same rationale as 08b2:
+     * fresh sessions hold 1–2 valid samples for their first turns and the
+     * hit sparkline would stay blank far past the point of feeling broken. */
+    if (pts.length < 2) return null;
     var padX = 6, padTop = 6, padBot = 6;
     var coords = [];
     for (var k = 0; k < pts.length; k++) {
