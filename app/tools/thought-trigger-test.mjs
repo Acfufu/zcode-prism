@@ -534,7 +534,7 @@ try {
   /* ---- 11. turning mode=off mid-stream stops queue & tail flush -------- */
   console.log('11. turning mode=off mid-stream drops queue, cancels tail flush, header-only token:');
   {
-    await ev(`window.__trigMock.delayMs = 180; window.__zprism.thought.set({ mode: 'bilingual', trigger: 'stream' });`);
+    await ev(`window.__trigMock.delayMs = 350; window.__zprism.thought.set({ mode: 'bilingual', trigger: 'stream' });`);
     await ev(TICKER_ON);
     await scanTicker(ev, para(110, 112, 'Q')); // triggers first in-flight POST (busy=true)
     await scanTicker(ev, para(110, 118, 'Q')); // queues extra chunks while busy
@@ -543,7 +543,7 @@ try {
     const postOff = (await ev('window.__zprism.thought.get()')).value;
     await ev(TICKER_OFF);
     await ev('window.__zprism.thought.scan()'); // segment-end must NOT enqueue when mode=off
-    await sleep(320); // wait past in-flight completion
+    await sleep(520); // wait past in-flight completion
     const afterSettle = (await ev('({ get: window.__zprism.thought.get(), mock: window.__trigMock, snap: ' + SNAP + ' })')).value;
     ok(preOff.calls >= 1 && postOff.queued === 0, 'mode=off clears pending translation queue immediately', { preOff, postOff });
     ok(

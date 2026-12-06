@@ -6,7 +6,7 @@
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
 import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSync, chmodSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -140,18 +140,23 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
 
   // TOCTOU race guard: openVettedReadFile rejects symlink swaps (O_NOFOLLOW) and inode swaps (dev:ino)
   const raceFile = join(root, 'race-target.txt');
+  const raceRepl = join(root, 'race-replacement.txt');
   writeFileSync(raceFile, 'safe-v1');
   const raceSt = statSync(raceFile);
-  writeFileSync(join(root, 'race-replacement.txt'), 'swapped-v2');
-  rmSync(raceFile);
-  writeFileSync(raceFile, 'swapped-v2'); // new inode
+  writeFileSync(raceRepl, 'swapped-v2');
+  // renameSync while raceFile still exists guarantees a distinct inode on Linux ext4/tmpfs as well as APFS
+  renameSync(raceRepl, raceFile);
   let inoErr = null;
-  try { await openVettedReadFile(raceFile, raceSt); } catch (e) { inoErr = e; }
+  let inoRes = null;
+  try { inoRes = await openVettedReadFile(raceFile, raceSt); } catch (e) { inoErr = e; }
+  await inoRes?.fh?.close().catch(() => {});
   ok(inoErr && inoErr.statusCode === 403, 'openVettedReadFile rejects dev:ino swap → 403', inoErr?.message);
   rmSync(raceFile);
   symlinkSync(join(root, 'plain.txt'), raceFile);
   let symErr = null;
-  try { await openVettedReadFile(raceFile, raceSt); } catch (e) { symErr = e; }
+  let symRes = null;
+  try { symRes = await openVettedReadFile(raceFile, raceSt); } catch (e) { symErr = e; }
+  await symRes?.fh?.close().catch(() => {});
   ok(symErr && symErr.statusCode === 403, 'openVettedReadFile rejects post-vet symlink swap (O_NOFOLLOW) → 403', symErr?.message);
   rmSync(raceFile);
 }
