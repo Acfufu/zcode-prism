@@ -496,10 +496,14 @@
       warnTips.push((dbErr.op ? dbErr.op + ': ' : '') + String(dbErr.message));
     }
     var provKind = (d && d.ctx && d.ctx.providerKind) || (ctxData && ctxData.providerKind) || null;
-    var monErr = q && q.errors && q.errors.monitor;
-    if (!q.fiveHour && !q.weekly && monErr && provKind !== 'third' && provKind !== 'apikey' && !/coding-plan apiKey not found/i.test(String(monErr))) {
+    /* The page never sees upstream prose, so the warning keys off the round's
+     * controlled class instead of a message string. A source with no credential
+     * to use never applied and stays quiet, as before. */
+    var monRec = q && q.obs && q.obs.sources && q.obs.sources.monitor;
+    if (monRec && monRec.attemptResult === 'failed' && !q.fiveHour && !q.weekly &&
+        provKind !== 'third' && provKind !== 'apikey') {
       warns.push(uiT('errQuota'));
-      warnTips.push(String(monErr));
+      warnTips.push('quota: ' + (monRec.errorClass || 'unknown'));
     }
     if (warns.length) {
       html.push('<div class="zp-warn" id="zp-hud-warn" title="' + wbEsc(warnTips.join(' · ').slice(0, 160)) + '">' + wbEsc(warns.join(' · ')) + '</div>');

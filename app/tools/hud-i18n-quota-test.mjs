@@ -1294,13 +1294,19 @@ try {
     // Harmless third-party / missing JWT errors must NOT warn
     await ev(`window.__zprism.setLang('en')`);
     await ev(`window.__zprism.setData({
-      quota: { errors: { monitor: 'coding-plan apiKey not found', mcp: 'start-plan JWT not found' } },
+      quota: { obs: { sources: {
+        monitor: { source: 'monitor', attemptResult: 'skipped', errorClass: 'config', acquiredAt: null, pools: { fiveHour: false, weekly: false } },
+        mcp: { source: 'mcp', attemptResult: 'skipped', errorClass: 'config', acquiredAt: null, pools: { mcp: false } },
+      } } },
       ctx: { providerKind: 'third', tokens: 100, capacity: 1000 },
       usage: null, speed: null, catalog: { sessions: [] }
     })`);
     const thirdWarn = (await ev('!!document.getElementById("zp-hud-warn")')).value;
     await ev(`window.__zprism.setData({
-      quota: { fiveHour: { used: 10, limit: 100 }, errors: { mcp: 'start-plan JWT not found' } },
+      quota: { fiveHour: { used: 10, limit: 100 }, weekly: { used: 4, limit: 100 }, obs: { sources: {
+        monitor: { source: 'monitor', attemptResult: 'ok', errorClass: null, acquiredAt: 1, pools: { fiveHour: true, weekly: true } },
+        mcp: { source: 'mcp', attemptResult: 'skipped', errorClass: 'config', acquiredAt: null, pools: { mcp: false } },
+      } } },
       usage: null, speed: null, catalog: { sessions: [] }
     })`);
     const partialWarn = (await ev('!!document.getElementById("zp-hud-warn")')).value;
@@ -1311,7 +1317,9 @@ try {
 
     // Actionable Coding Plan monitor failure + DB error must render #zp-hud-warn in EN & ZH
     await ev(`window.__zprism.setData({
-      quota: { errors: { monitor: 'monitor HTTP 401' } },
+      quota: { obs: { sources: {
+        monitor: { source: 'monitor', attemptResult: 'failed', errorClass: 'auth', acquiredAt: null, pools: { fiveHour: false, weekly: false } },
+      } } },
       ctx: { providerKind: 'glm', tokens: 100, capacity: 1000 },
       diag: { dbError: { op: 'usage', code: 'SQLITE_CORRUPT', message: 'database disk image is malformed' } },
       usage: null, speed: null, catalog: { sessions: [] }
@@ -1327,7 +1335,7 @@ try {
     })`)).value;
     ok(
       warnEn.text && warnEn.text.includes('SQLite') && warnEn.text.includes('Quota') &&
-      (warnEn.title || '').includes('monitor HTTP 401') && (warnEn.title || '').includes('malformed') &&
+      (warnEn.title || '').includes('quota: auth') && (warnEn.title || '').includes('malformed') &&
       warnZh.text && warnZh.text.includes('数据库') && warnZh.text.includes('配额'),
       'HUD surfaces actionable DB & Coding Plan quota warnings concisely in both EN and ZH',
       { warnEn, warnZh },

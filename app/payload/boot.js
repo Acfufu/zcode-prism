@@ -2591,10 +2591,14 @@ var zpBootMain = function () {
       warnTips.push((dbErr.op ? dbErr.op + ': ' : '') + String(dbErr.message));
     }
     var provKind = (d && d.ctx && d.ctx.providerKind) || (ctxData && ctxData.providerKind) || null;
-    var monErr = q && q.errors && q.errors.monitor;
-    if (!q.fiveHour && !q.weekly && monErr && provKind !== 'third' && provKind !== 'apikey' && !/coding-plan apiKey not found/i.test(String(monErr))) {
+    /* The page never sees upstream prose, so the warning keys off the round's
+     * controlled class instead of a message string. A source with no credential
+     * to use never applied and stays quiet, as before. */
+    var monRec = q && q.obs && q.obs.sources && q.obs.sources.monitor;
+    if (monRec && monRec.attemptResult === 'failed' && !q.fiveHour && !q.weekly &&
+        provKind !== 'third' && provKind !== 'apikey') {
       warns.push(uiT('errQuota'));
-      warnTips.push(String(monErr));
+      warnTips.push('quota: ' + (monRec.errorClass || 'unknown'));
     }
     if (warns.length) {
       html.push('<div class="zp-warn" id="zp-hud-warn" title="' + wbEsc(warnTips.join(' · ').slice(0, 160)) + '">' + wbEsc(warns.join(' · ')) + '</div>');
@@ -8770,6 +8774,10 @@ var zpBootMain = function () {
       return;
     }
     zpSessionId = sid;
+    // The subtitle task belongs to the stream that produced it: retire it on
+    // the switch so no old-session chunk is ever posted or backfilled under the
+    // new session's ids (and the gateway can attribute the cancel).
+    if (typeof thRetireSession === 'function') thRetireSession();
     zpSessionPull(); // fast path; daemon per-target push is the fallback
     // the workbench outline re-scopes on the same signal: its own observer
     // watches childList only, so an attribute-only switch (rows swapped in
@@ -10739,7 +10747,12 @@ var zpBootMain = function () {
   var TH_CHUNK_CHARS = 600;      // max chars per translation request
   var TH_IDLE_FLUSH_MS = 900;    // no ticker growth → flush the remainder
   var TH_MIN_CHUNK = 24;         // don't translate fragments
-  var TH_FAIL_GIVEUP = 4;        // consecutive transport failures → idle for this segment
+  /* The recovery budget is the service's, never this module's: these two beats
+   * only pace the page for answers the gateway gave without a schedule
+   * (local admission) or for a socket that produced no answer at all. */
+  var TH_BUSY_RETRY_MS = 700;
+  var TH_LOST_RETRY_MS = 2000;
+  var TH_WAIT_MAX_MS = 150000;   // a service wait is clamped, not trusted blindly
   /* expand-mode raw buffer is a rolling tail window, not the live source:
    * 64KB covers any single reasoning segment's visible tail while keeping
    * the expansion request bounded; the HEAD is dropped when over. */
@@ -10756,6 +10769,11 @@ var zpBootMain = function () {
   var thBuf = '';            // recovered reasoning text so far
   var thQueuedFrom = 0;      // buffer offset the chunker has consumed
   var thLines = [];          // [{src, dst}] translated, in order
+  /* Full ordered pair list for the on-demand expansion. thLines is the live
+   * ticker window (last 8) and its cap must not leak into the expanded
+   * full-text form; thTask owns the whole task and grows only while the
+   * expand trigger is active, so it stays bounded by TH_EXPAND_BUF_MAX. */
+  var thTask = [];           // [{src, dst}] complete expand task, in order
   var thCurTicker = '';
   var thLastGrowAt = 0;
   var thQueue = [];          // [{src}] awaiting POST
@@ -10763,9 +10781,46 @@ var zpBootMain = function () {
   var thRetryTimer = 0;
   var thEpoch = 0;
   var thFails = 0;
-  var thGiveUp = false;
+  /* ---- task ownership (the gateway cannot cancel or retry what it cannot
+   * attribute, and "cancel A must not kill B" is untestable without it) ----
+   * one owner per injected generation, one task per reasoning segment, one
+   * stable chunkId per queued chunk so a retry never looks like new text.
+   * All parts stay inside the gateway id alphabet [A-Za-z0-9._:-]{1,64}. */
+  var TH_OWNER_ID_CACHE = '';
+  /* Lazy: this module's top level runs before 20-boot assigns the generation,
+   * so the id is built on first use, not at parse time. */
+  function thOwner() {
+    if (!TH_OWNER_ID_CACHE) {
+      var g = String(window.__zpGen || (typeof ZP_GEN === 'number' ? ZP_GEN : 0) || 0);
+      TH_OWNER_ID_CACHE = 'w' + g + '-' + String(PRISM_HASH || 'x').slice(0, 8) +
+        '-' + Math.random().toString(36).slice(2, 10);
+    }
+    return TH_OWNER_ID_CACHE;
+  }
+  function thSession() {
+    var s = typeof zpSessionId === 'string' ? zpSessionId : '';
+    return (s || 'none').slice(0, 64);
+  }
+  function thGeneration() {
+    return 'g' + String(window.__zpGen || (typeof ZP_GEN === 'number' ? ZP_GEN : 0) || 0);
+  }
+  var thTaskSeq = 0;
+  var thChunkSeq = 0;
+  var thReqSeq = 0;
+  var thActionSeq = 0;
+  var thTaskId = 't1';
+  var thInflight = null;         // { ctrl, item, reqId, taskId } | null
+  var thWaitArmed = false;       // one wake-up per service window, never a poll loop
+  /* Mirror of the last status the service gave this window. It carries no
+   * counters of its own: the page obeys `nextAllowedAt`, stops on `exhausted`
+   * and resumes when the service (or a user retry) says otherwise. */
+  var thSvc = { state: 'ready', cycleId: null, nextAllowedAt: 0, waitMs: 0, roundsLeft: null, errorClass: null, at: 0 };
+  /* Honesty about what the transcript does NOT contain: raw characters pushed
+   * out of the rolling expand window, and chunks dropped by a switch. */
+  var thHeadDropped = 0;
+  var thGaps = 0;
   var thFadeTimer = 0;
-  var thStats = { requests: 0, cacheHits: 0, fails: 0, charsIn: 0, segments: 0, skipped: 0 };
+  var thStats = { requests: 0, cacheHits: 0, fails: 0, charsIn: 0, segments: 0, skipped: 0, waited: 0, stopped: 0, cancelled: 0, retries: 0 };
   var thLastError = '';
   var thProbeSeq = 0;
   var thProbePending = false;
@@ -10861,6 +10916,8 @@ var zpBootMain = function () {
       var drop = thBuf.length - TH_EXPAND_BUF_MAX;
       thBuf = thBuf.slice(drop);
       thQueuedFrom = thQueuedFrom > drop ? thQueuedFrom - drop : 0;
+      /* dropped raw head is disclosed in the transcript, never silently lost */
+      thHeadDropped += drop;
     }
   }
 
@@ -10884,8 +10941,53 @@ var zpBootMain = function () {
     thEpoch++;
     thQueue = [];
     thBusy = false;
+    thWaitArmed = false;
     clearTimeout(thRetryTimer);
     thRetryTimer = 0;
+    /* An un-posted queue is not a cancelled task. The socket has to actually
+     * close, or the page keeps spending upstream quota (and DOM writes) for
+     * text that was retired several ticks ago. */
+    thAbortInflight();
+  }
+
+  function thAbortInflight() {
+    var inf = thInflight;
+    if (!inf) return false;
+    thInflight = null;
+    if (inf.ctrl) { try { inf.ctrl.abort(); } catch (e) {} }
+    return true;
+  }
+
+  function thSvcReset() {
+    thSvc = { state: 'ready', cycleId: null, nextAllowedAt: 0, waitMs: 0, roundsLeft: null, errorClass: null, at: 0 };
+  }
+
+  /* Records the service's answer so the page and the diagnostics card speak
+   * from one source. A wait never counts as a payload-side failure. */
+  function thSvcFrom(j) {
+    var st = j.status || (j.ok ? 'result' : 'error');
+    var abs = Number(j.nextAllowedAt) || 0;
+    thSvc.state = st;
+    thSvc.cycleId = j.cycleId || null;
+    thSvc.roundsLeft = typeof j.roundsLeft === 'number' ? j.roundsLeft : null;
+    thSvc.errorClass = j.errorClass || null;
+    thSvc.nextAllowedAt = abs;
+    /* the absolute deadline wins when it is later than the relative hint, so a
+     * slow render of the previous answer cannot make the page wake early */
+    thSvc.waitMs = Math.max(0, Math.min(TH_WAIT_MAX_MS,
+      Math.max(Number(j.waitMs) || 0, abs ? abs - Date.now() : 0)));
+    thSvc.at = Date.now();
+    return st;
+  }
+
+  /* One resolved pair: the ticker keeps its rolling last-8 window, the expand
+   * task keeps every pair in order. */
+  function thPushLine(src, dst) {
+    thLines.push({ src: src, dst: dst });
+    if (thLines.length > 8) thLines = thLines.slice(-8);
+    /* fixed ordinal: the expanded transcript is numbered by arrival, so a late
+     * or missing pair is visible as a hole instead of silently renumbering */
+    if (thTrigger === 'expand') thTask.push({ src: src, dst: dst, n: thTask.length + 1 });
   }
 
   function thEnqueue(from, to) {
@@ -10898,62 +11000,151 @@ var zpBootMain = function () {
     var key = thEngine + '|' + thSha(src);
     if (thCache[key]) {
       thStats.cacheHits++;
-      thLines.push({ src: src, dst: thCache[key].d });
-      if (thLines.length > 8) thLines = thLines.slice(-8);
+      thPushLine(src, thCache[key].d);
       if (thVisibleOk()) thRender();
       return;
     }
-    thQueue.push({ src: src, key: key });
+    thQueue.push({ src: src, key: key, taskId: thTaskId, chunkId: 'c' + (++thChunkSeq) });
     thPump();
   }
 
+  /* Attribution for one outbound request. chunkId is pinned to the queue item,
+   * so a retried chunk is recognisably the same text and requestId marks the
+   * attempt; only the gateway's `retry` op adds an actionId. */
+  function thTaskIds(item) {
+    return {
+      ownerId: thOwner(), generation: thGeneration(), sessionId: thSession(),
+      taskId: (item && item.taskId) || thTaskId,
+      chunkId: (item && item.chunkId) || 'c0',
+      requestId: 'r' + (++thReqSeq)
+    };
+  }
+
+  function thArmWait() {
+    if (thWaitArmed) return;
+    thWaitArmed = true;
+    clearTimeout(thRetryTimer);
+    var until = thSvc.nextAllowedAt ? thSvc.nextAllowedAt - Date.now() : thSvc.waitMs;
+    thRetryTimer = setTimeout(function () {
+      thRetryTimer = 0;
+      thWaitArmed = false;
+      /* The service's window has closed, so this page may ask once more on the
+       * service's own budget. Dropping the mirrored wait is what turns "stay
+       * quiet until T" back into "one admitted round after T"; leaving it set
+       * would re-arm forever and the transcript would never finish. */
+      if (thSvc.state === 'waiting' || thSvc.state === 'blocked') thSvcReset();
+      thPump();
+    }, Math.max(250, until));
+  }
+
+  /* One admitted round per service window, owned from post to settlement. The
+   * payload no longer keeps a retry budget of its own: `waiting`/`blocked` are
+   * obeyed against the service deadline, `busy` is local admission, `exhausted`
+   * stops this page until the user acts, and only an answerless socket stays a
+   * page-side transport failure. */
   function thPump() {
     if (zpStale() || thMode === 'off') { thStopQueue(); return; }
-    if (thBusy || thGiveUp || !thQueue.length) return;
+    if (thBusy || !thQueue.length) return;
+    if (thSvc.state === 'exhausted') return;
+    if (thSvc.state === 'waiting' || thSvc.state === 'blocked') { thArmWait(); return; }
     if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) return; // gateway not known yet
     var item = thQueue.shift();
     var epoch = thEpoch;
+    var ids = thTaskIds(item);
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     thBusy = true;
     thStats.requests++;
     thStats.charsIn += item.src.length;
+    thInflight = { ctrl: ctrl, item: item, reqId: ids.requestId, taskId: ids.taskId };
     var url = omniMeta.baseUrl + '/api/translate';
+    var body = { text: item.src, engine: thEngine, target: 'zh-CN', op: 'submit' };
+    for (var k in ids) body[k] = ids[k];
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': omniMeta.token },
-      body: JSON.stringify({ text: item.src, engine: thEngine, target: 'zh-CN' }),
+      body: JSON.stringify(body),
+      signal: ctrl ? ctrl.signal : undefined
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
+      /* the recovery schedule rides in 202/429/503 bodies as well, so the
+       * status line alone can never be the signal the page acts on */
+      return r.json().then(function (j) { return j; }, function () { return null; });
     }).then(function (j) {
       if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
-      thFails = 0;
-      if (j && j.ok) {
+      thInflight = null;
+      var st = j ? thSvcFrom(j) : 'error';
+      if (st === 'result') {
+        thFails = 0;
+        thSvcReset();
         if (j.skipped) { thStats.skipped++; }
         else {
           thCachePut(item.key, item.src, j.translated);
-          thLines.push({ src: item.src, dst: j.translated });
-          if (thLines.length > 8) thLines = thLines.slice(-8);
+          thPushLine(item.src, j.translated);
         }
         if (thVisibleOk()) thRender();
+        thPump();
+        return;
       }
-      thPump();
+      if (st === 'cancelled') { thStats.cancelled++; thPump(); return; }
+      if (st === 'waiting' || st === 'blocked') {
+        thStats.waited++;
+        thQueue.unshift(item);
+        thArmWait();
+        if (thVisibleOk()) thRender();
+        return;
+      }
+      if (st === 'busy') {
+        thQueue.unshift(item);
+        clearTimeout(thRetryTimer);
+        thRetryTimer = setTimeout(thPump, TH_BUSY_RETRY_MS);
+        return;
+      }
+      if (st === 'exhausted') {
+        // the channel stopped spending; only an explicit user retry continues
+        thStats.stopped++;
+        thQueue.unshift(item);
+        if (thVisibleOk()) thRender();
+        return;
+      }
+      if (st === 'error' && j && j.errorClass === 'input') {
+        /* the text's own problem (shape/masking): re-posting it cannot help,
+         * and silently dropping it would leave an unmarked hole */
+        thStats.fails++;
+        thGaps++;
+        thSvcReset();
+        thLastError = thSanitizeErr(new Error(String(j.error || 'input')), omniMeta && omniMeta.token);
+        if (thVisibleOk()) thRender();
+        thPump();
+        return;
+      }
+      thTransportFail(item, null, 'HTTP translate');
     }).catch(function (e) {
       if (zpStale() || epoch !== thEpoch || thMode === 'off') return;
       thBusy = false;
-      thFails++;
-      thStats.fails++;
-      thLastError = thSanitizeErr(e, omniMeta && omniMeta.token);
-      if (thFails >= TH_FAIL_GIVEUP) {
-        thGiveUp = true; // transport dead: idle until the next segment
-        thQueue = [];
-      } else {
-        thQueue.unshift(item); // retry this chunk after a beat
-        clearTimeout(thRetryTimer);
-        thRetryTimer = setTimeout(thPump, 2000);
-      }
-      if (thVisibleOk()) thRender();
+      thInflight = null;
+      if (e && e.name === 'AbortError') { thStats.cancelled++; thPump(); return; }
+      thTransportFail(item, e, null);
     });
+  }
+
+  /* No usable service answer: the page keeps its own single retry beat (the
+   * budget is the channel's, but a socket that never spoke carries no
+   * schedule), and the chunk stays queued so the transcript keeps its order. */
+  function thTransportFail(item, e, fallbackMsg) {
+    thFails++;
+    thStats.fails++;
+    thSvc.state = 'unreachable';
+    thSvc.at = Date.now();
+    thSvc.waitMs = TH_LOST_RETRY_MS;
+    thSvc.cycleId = null;
+    thSvc.roundsLeft = null;
+    thSvc.nextAllowedAt = 0;
+    thLastError = thSanitizeErr(e || new Error(fallbackMsg || 'translate failed'), omniMeta && omniMeta.token);
+    if (item) thQueue.unshift(item);
+    thWaitArmed = false;
+    clearTimeout(thRetryTimer);
+    thRetryTimer = setTimeout(thPump, TH_LOST_RETRY_MS);
+    if (thVisibleOk()) thRender();
   }
 
   function thBuildSub() {
@@ -10982,6 +11173,11 @@ var zpBootMain = function () {
       '-webkit-mask-image:none;mask-image:none}' +
       '#zprism-thought-sub .zp-th-pair + .zp-th-pair{margin-top:6px;padding-top:6px;' +
       'border-top:1px solid var(--color-border,#27272a)}' +
+      /* disclosure row for what the transcript knowingly omits — deliberately
+       * not a .zp-th-pair, so pair counts stay "one row per chunk" */
+      '#zprism-thought-sub .zp-th-gap{margin-bottom:6px;padding-bottom:4px;font-size:10px;' +
+      'color:var(--color-foreground-subtle,#8a9a91);opacity:.8;' +
+      'border-bottom:1px dashed var(--color-border,#27272a)}' +
       '#zprism-thought-sub .zp-th-psrc{color:var(--color-foreground-subtle,#8a9a91);' +
       'white-space:normal;word-break:break-word}' +
       '#zprism-thought-sub .zp-th-pdst{white-space:normal;word-break:break-word}' +
@@ -11079,28 +11275,29 @@ var zpBootMain = function () {
     var badge = thEngine === 'glm' ? 'GLM' : 'MT';
     orig.style.display = 'none';
     sub.classList.add('zp-th-expanded');
-    var sig = thMode + '|' + badge + '|' + thLines.length + '|' + ((thBusy || thQueue.length) ? 'p' : 'i') + '|' + (thFails > 0 && !thLines.length ? 'f' : 'n');
-    for (var i = 0; i < thLines.length; i++) {
-      sig += '|' + thLines[i].dst;
+    var pend = thBusy || thQueue.length > 0;
+    var sig = thMode + '|' + badge + '|' + thTask.length + '|' + (pend ? 'p' : 'i') +
+      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps;
+    for (var i = 0; i < thTask.length; i++) {
+      sig += '|' + thTask[i].dst;
     }
     if (zhEl._zpFullSig !== sig) {
       zhEl._zpFullSig = sig;
       var h = '<span class="zp-th-badge">' + badge + '</span>';
-      if (!thLines.length && thFails > 0 && !(thBusy || thQueue.length)) {
-        h += '<div class="zp-th-pending">(字幕通道不可用)</div>';
-      } else {
-        var parts = [];
-        for (var q = 0; q < thLines.length; q++) {
-          var l = thLines[q];
-          parts.push('<div class="zp-th-pair">' +
-            (thMode === 'bilingual' ? '<div class="zp-th-psrc">' + wbEsc(String(l.src || '')) + '</div>' : '') +
-            '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
-        }
-        if (thBusy || thQueue.length || (!thLines.length && thBuf.length > thQueuedFrom)) {
-          parts.push('<div class="zp-th-pending">…</div>');
-        }
-        h += parts.join('');
+      var parts = [thGapNote()];
+      for (var q = 0; q < thTask.length; q++) {
+        var l = thTask[q];
+        parts.push('<div class="zp-th-pair">' +
+          (thMode === 'bilingual' ? '<div class="zp-th-psrc">' + wbEsc(String(l.src || '')) + '</div>' : '') +
+          '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
       }
+      var note = thStatusText();
+      if (!note && pend) note = '…';
+      if (!note && !thTask.length) {
+        note = (thBuf.length || thHeadDropped) ? '(尚未译完)' : '(未取得全文)';
+      }
+      if (note) parts.push('<div class="zp-th-pending">' + note + '</div>');
+      h += parts.join('');
       zhEl.innerHTML = h;
     }
     thExpandPlace(sub);
@@ -11142,6 +11339,9 @@ var zpBootMain = function () {
       for (var i = 0; i < thQueue.length; i++) back += thQueue[i].src.length;
       if (back > 0 && back <= thQueuedFrom) thQueuedFrom -= back;
       thQueue = [];
+      // Carry the ticker window into the task list on the first expansion of a
+      // segment; later flips already have their own accumulated task.
+      if (!thTask.length) thTask = thLines.slice();
     } else {
       var sub = document.getElementById('zprism-thought-sub');
       thExpanded = false;
@@ -11153,14 +11353,62 @@ var zpBootMain = function () {
     return thTrigger;
   }
 
+  /* The engine IS the channel: its budget, its in-flight round and its armed
+   * wait all belong to the engine that opened them. A switch therefore tears the
+   * round down and drops the mirrored service state, otherwise an MT answer (or
+   * an MT "exhausted") lands on the GLM channel. The text itself stays queued —
+   * it still needs translating, just by somebody else. */
+  function thSetEngine(e) {
+    if (e !== 'mt' && e !== 'glm') return thEngine;
+    if (e === thEngine) return thEngine;
+    thEngine = e;
+    /* Reclaim the round the old channel owns — socket, wait timer and mirrored
+     * budget — but keep every chunk that still needs translating. Clearing the
+     * queue here would silently delete reasoning text. */
+    var lost = thInflight && thInflight.item;
+    thEpoch++;
+    thAbortInflight();
+    if (lost) thQueue.unshift(lost);
+    thBusy = false;
+    thWaitArmed = false;
+    clearTimeout(thRetryTimer);
+    thRetryTimer = 0;
+    thSvcReset();
+    thFails = 0;
+    thSavePrefs();
+    thPump();
+    return thEngine;
+  }
+
+  /* One wording source for both forms, driven only by the service mirror.
+   * "未取得全文" is a capture gap a retry cannot fix; "尚未译完" is the
+   * channel's; the stopped budget points at the recovery action the user has. */
+  function thStatusText() {
+    if (thSvc.state === 'exhausted') return '(通道已停 · 可在设置里重试)';
+    if (thSvc.state === 'waiting' || thSvc.state === 'blocked') return '(等待上游 · 稍后自动继续)';
+    if (thSvc.state === 'unreachable') return '(字幕通道不可用)';
+    return '';
+  }
+
+  /* What the transcript knowingly does not contain. */
+  function thGapNote() {
+    var n = [];
+    if (thHeadDropped > 0) n.push('前 ' + thHeadDropped + ' 字超出窗口');
+    if (thGaps > 0) n.push('中段 ' + thGaps + ' 处未译');
+    if (!n.length) return '';
+    return '<div class="zp-th-gap">' + n.join(' · ') + '</div>';
+  }
+
   function thRender() {
     if (thTrigger === 'expand' && thExpanded) { thRenderFull(); return; }
     var sub = document.getElementById('zprism-thought-sub');
     if (!sub) return;
     sub.classList.remove('zp-th-expanded'); // mutual exclusion with the full-text form
     var zh = thLines.map(function (l) { return l.dst; }).join(' ');
-    if (thBusy || thQueue.length) zh += ' …';
-    if (thFails > 0 && !zh) zh = '(字幕通道不可用)';
+    var note = thStatusText();
+    if (note) zh += (zh ? ' ' : '') + note;
+    else if (thBusy || thQueue.length) zh += ' …';
+    else if (thFails > 0 && !zh) zh = '(字幕通道不可用)';
     var orig = sub.querySelector('.zp-th-orig');
     var zhEl = sub.querySelector('.zp-th-zh');
     var badge = thEngine === 'glm' ? 'GLM' : 'MT';
@@ -11193,9 +11441,17 @@ var zpBootMain = function () {
     thBuf = '';
     thQueuedFrom = 0;
     thLines = [];
+    thTask = [];
     thStopQueue();
     thFails = 0;
-    thGiveUp = false;
+    /* a new segment is a new task: it may ask the channel once more (the
+     * service answers it without spending anything while a budget is closed) */
+    thTaskId = 't' + (++thTaskSeq);
+    thChunkSeq = 0;
+    thHeadDropped = 0;
+    thGaps = 0;
+    thSvcReset();
+    thWaitArmed = false;
     thSkip = false;
     thCurTicker = '';
     thLastGrowAt = 0;
@@ -11297,6 +11553,137 @@ var zpBootMain = function () {
     });
   }
 
+  /* ---- task operations (T3): what this window owns right now ------------- */
+
+  function thTaskState() {
+    var chars = 0;
+    for (var i = 0; i < thQueue.length; i++) chars += thQueue[i].src.length;
+    return {
+      owner: thOwner(), generation: thGeneration(), sessionId: thSession(), taskId: thTaskId,
+      chunks: thChunkSeq, queued: thQueue.length, queuedChars: chars,
+      inflight: thInflight ? {
+        taskId: thInflight.taskId, reqId: thInflight.reqId,
+        chunkId: thInflight.item ? thInflight.item.chunkId : null
+      } : null,
+      service: {
+        state: thSvc.state, cycleId: thSvc.cycleId, roundsLeft: thSvc.roundsLeft,
+        waitMs: thSvc.waitMs, nextAllowedAt: thSvc.nextAllowedAt,
+        errorClass: thSvc.errorClass, at: thSvc.at
+      },
+      headDropped: thHeadDropped, gaps: thGaps,
+      pairs: thTask.length || thLines.length,
+      canRetry: thSvc.state === 'exhausted' && !!thSvc.cycleId && thQueue.length > 0,
+      lastError: thLastError
+    };
+  }
+
+  /* Retires THIS window's task and nothing else: the gateway scopes the abort by
+   * owner/session/task, so another window's round keeps running to its end. */
+  function thCancelTask() {
+    var aborted = thAbortInflight();
+    var live = aborted || thBusy || thQueue.length > 0;
+    thGaps += thQueue.length;
+    thQueue = [];
+    thBusy = false;
+    thWaitArmed = false;
+    clearTimeout(thRetryTimer);
+    thRetryTimer = 0;
+    thSvcReset();
+    var m = omniMeta;
+    /* A page that never started a round has nothing to retire: staying silent
+     * keeps "opt-in means zero outbound" true instead of pinging the gateway on
+     * every session switch. */
+    if (!live || !m || !m.baseUrl || !m.token) return { sent: false, aborted: aborted };
+    var body = { op: 'cancel', engine: thEngine };
+    var ids = thTaskIds(null);
+    for (var k in ids) body[k] = ids[k];
+    fetch(m.baseUrl + '/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': m.token },
+      body: JSON.stringify(body)
+    }).then(function () {}, function () {});
+    return { sent: true, aborted: aborted };
+  }
+
+  /* The only page action that may open a new cycle: it answers the exact cycle
+   * this window was shown, carries a fresh action id, and translates the queued
+   * chunk rather than any test text. */
+  function thRetryNow() {
+    var m = omniMeta;
+    if (!m || !m.baseUrl || !m.token) {
+      return Promise.resolve({ ok: false, status: 'error', errorClass: 'network', error: 'gateway-unreachable' });
+    }
+    if (thSvc.state !== 'exhausted' || !thSvc.cycleId) {
+      return Promise.resolve({ ok: false, status: 'error', errorClass: 'stale', cycleId: thSvc.cycleId });
+    }
+    var item = thQueue[0];
+    if (!item) return Promise.resolve({ ok: false, status: 'error', errorClass: 'input', error: 'nothing queued' });
+    thStats.retries++;
+    var ids = thTaskIds(item);
+    var body = {
+      text: item.src, engine: thEngine, target: 'zh-CN', op: 'retry',
+      expectedCycleId: thSvc.cycleId, actionId: 'a' + (++thActionSeq)
+    };
+    for (var k in ids) body[k] = ids[k];
+    return fetch(m.baseUrl + '/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': m.token },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().then(function (j) { return j; }, function () { return null; });
+    }).then(function (j) {
+      if (zpStale()) return { ok: false, status: 'cancelled' };
+      var st = j ? thSvcFrom(j) : 'error';
+      if (st === 'result') {
+        thQueue.shift();
+        thFails = 0;
+        thSvcReset();
+        if (!j.skipped) {
+          thCachePut(item.key, item.src, j.translated);
+          thPushLine(item.src, j.translated);
+        }
+        if (thVisibleOk()) thRender();
+        thPump();
+      } else if (st === 'waiting' || st === 'blocked') {
+        thStats.waited++;
+        thArmWait();
+      } else if (st === 'exhausted') {
+        thStats.stopped++;
+      }
+      thNotifyDiag();
+      return j || { ok: false, status: 'error', errorClass: 'network' };
+    }, function (e) {
+      thLastError = thSanitizeErr(e, m.token);
+      return { ok: false, status: 'error', errorClass: 'network' };
+    });
+  }
+
+  /* A session switch retires the task outright: the stream that produced this
+   * queue is gone, so its socket, its pending rounds and its service mirror all
+   * go with it, and no late answer may write DOM for the previous session. */
+  function thRetireSession() {
+    thCancelTask();
+    thStopQueue();
+    thBuf = '';
+    thQueuedFrom = 0;
+    thLines = [];
+    thTask = [];
+    thCurTicker = '';
+    thLastGrowAt = 0;
+    thExpanded = false;
+    thActive = false;
+    thFails = 0;
+    thSvcReset();
+    thWaitArmed = false;
+    thTaskId = 't' + (++thTaskSeq);
+    thChunkSeq = 0;
+    thHeadDropped = 0;
+    thGaps = 0;
+    var sub = document.getElementById('zprism-thought-sub');
+    if (sub) sub.classList.remove('zp-th-expanded');
+    thHide();
+  }
+
   function thCycleMode() {
     var order = ['bilingual', 'immersive', 'off'];
     thMode = order[(order.indexOf(thMode) + 1) % order.length];
@@ -11305,9 +11692,7 @@ var zpBootMain = function () {
     return thMode;
   }
   function thCycleEngine() {
-    thEngine = thEngine === 'mt' ? 'glm' : 'mt';
-    thSavePrefs();
-    return thEngine;
+    return thSetEngine(thEngine === 'mt' ? 'glm' : 'mt');
   }
   function thSettingsApiGet() {
     return { mode: thMode, engine: thEngine, trigger: thTrigger };
@@ -13970,17 +14355,20 @@ var zpBootMain = function () {
           mode: thMode, engine: thEngine, trigger: thTrigger, expanded: thExpanded,
           active: thActive, skipped: thSkip,
           buffered: thBuf.length, lines: thLines.length, queued: thQueue.length,
-          busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl)
+          busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl),
+          svc: thSvc.state, cycleId: thSvc.cycleId, headDropped: thHeadDropped, gaps: thGaps
         };
       },
+      /* current task ownership + the recovery action this window may take */
+      task: function () { return thTaskState(); },
+      cancelTask: function () { return thCancelTask(); },
+      retryTask: function () { return thRetryNow(); },
       /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {
           if (patch.mode === 'off' || patch.mode === 'bilingual' || patch.mode === 'immersive') thMode = patch.mode;
         }
-        if (patch && patch.engine != null) {
-          if (patch.engine === 'mt' || patch.engine === 'glm') thEngine = patch.engine;
-        }
+        if (patch && patch.engine != null) thSetEngine(patch.engine);
         if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
         if (thMode === 'off') { thStopQueue(); thHide(); }
@@ -13989,7 +14377,7 @@ var zpBootMain = function () {
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },
       setEngine: function (e) { return this.set({ engine: e }); },
       stats: function () {
-        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines };
+        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines, waited: thStats.waited, stopped: thStats.stopped, cancelled: thStats.cancelled, retries: thStats.retries };
       },
       /* test-only force trigger of the expand-mode on-demand translation
        * (production UI relies on the tick's container presence check) */

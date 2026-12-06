@@ -281,17 +281,20 @@
           mode: thMode, engine: thEngine, trigger: thTrigger, expanded: thExpanded,
           active: thActive, skipped: thSkip,
           buffered: thBuf.length, lines: thLines.length, queued: thQueue.length,
-          busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl)
+          busy: thBusy, ticker: thCurTicker.length, gateway: !!(omniMeta && omniMeta.baseUrl),
+          svc: thSvc.state, cycleId: thSvc.cycleId, headDropped: thHeadDropped, gaps: thGaps
         };
       },
+      /* current task ownership + the recovery action this window may take */
+      task: function () { return thTaskState(); },
+      cancelTask: function () { return thCancelTask(); },
+      retryTask: function () { return thRetryNow(); },
       /* set({mode, engine, trigger}) with validation; cycle() walks the display modes */
       set: function (patch) {
         if (patch && patch.mode != null) {
           if (patch.mode === 'off' || patch.mode === 'bilingual' || patch.mode === 'immersive') thMode = patch.mode;
         }
-        if (patch && patch.engine != null) {
-          if (patch.engine === 'mt' || patch.engine === 'glm') thEngine = patch.engine;
-        }
+        if (patch && patch.engine != null) thSetEngine(patch.engine);
         if (patch && patch.trigger != null) thSetTrigger(patch.trigger);
         thSavePrefs();
         if (thMode === 'off') { thStopQueue(); thHide(); }
@@ -300,7 +303,7 @@
       cycle: function () { thCycleMode(); return thSettingsApiGet(); },
       setEngine: function (e) { return this.set({ engine: e }); },
       stats: function () {
-        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines };
+        return { seg: thStats.segments, req: thStats.requests, cacheHit: thStats.cacheHits, fails: thStats.fails, chars: thStats.charsIn, skipped: thStats.skipped, trigger: thTrigger, buffered: thBuf.length, expanded: thExpanded, lastError: thLastError, lines: thLines, waited: thStats.waited, stopped: thStats.stopped, cancelled: thStats.cancelled, retries: thStats.retries };
       },
       /* test-only force trigger of the expand-mode on-demand translation
        * (production UI relies on the tick's container presence check) */

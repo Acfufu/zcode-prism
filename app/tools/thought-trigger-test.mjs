@@ -167,6 +167,8 @@ const SNAP = `(function(){
     psrcs: sub ? sub.querySelectorAll('.zp-th-psrc').length : 0,
     pdsts: sub ? sub.querySelectorAll('.zp-th-pdst').length : 0,
     pendings: sub ? sub.querySelectorAll('.zp-th-pending').length : 0,
+    gaps: sub ? sub.querySelectorAll('.zp-th-gap').length : 0,
+    gapText: (sub ? (sub.querySelector('.zp-th-gap') || {}).textContent : '') || '',
     listText: sub ? (sub.querySelector('.zp-th-zh') || {}).textContent || '' : ''
   };
 })()`;
@@ -208,7 +210,10 @@ try {
     });
     window.__zprism.setLang('en');
     window.__zprism.omni.setMeta({ baseUrl: base, token: tok });
-    window.__trigMock = { translateCalls: 0, bodies: [], delayMs: 0, urlsWithToken: 0, missingHeader: 0 };
+    window.__trigMock = {
+      translateCalls: 0, bodies: [], delayMs: 0, urlsWithToken: 0, missingHeader: 0,
+      ids: [], sigSeen: [], aborts: 0, script: [], hangs: []
+    };
     window.__origFetch = window.fetch;
     window.fetch = function (url, opts) {
       var u = String(url || '');
@@ -218,16 +223,44 @@ try {
         if (u.indexOf('token=') >= 0) m.urlsWithToken++;
         var h = (opts && opts.headers) || {};
         if ((h['X-ZPrism-Token'] || h['x-zprism-token'] || '') !== tok) m.missingHeader++;
-        try { m.bodies.push(JSON.parse((opts && opts.body) || '{}').text || ''); } catch (e) { m.bodies.push('PARSE-ERR'); }
         var body = {};
         try { body = JSON.parse((opts && opts.body) || '{}'); } catch (e) {}
-        return new Promise(function (resolve) {
-          setTimeout(function () {
+        try { m.bodies.push(body.text || ''); } catch (e) { m.bodies.push('PARSE-ERR'); }
+        m.ids.push({
+          op: body.op || 'submit', ownerId: body.ownerId, generation: body.generation,
+          sessionId: body.sessionId, taskId: body.taskId, chunkId: body.chunkId,
+          requestId: body.requestId, expectedCycleId: body.expectedCycleId, actionId: body.actionId,
+          engine: body.engine || null, text: String(body.text || '').slice(0, 120)
+        });
+        m.sigSeen.push(!!(opts && opts.signal));
+        var script = m.script && m.script.length ? m.script.shift() : null;
+        return new Promise(function (resolve, reject) {
+          var settled = false;
+          var reply = function () {
+            if (settled) return;
+            settled = true;
+            var code = (script && script.status) || 200;
+            var payload = (script && script.body) ||
+              { ok: true, skipped: false, translated: 'ZH:' + String(body.text || '').slice(0, 48) };
             resolve({
-              ok: true, status: 200,
-              json: function () { return Promise.resolve({ ok: true, skipped: false, translated: 'ZH:' + String(body.text || '').slice(0, 48) }); }
+              ok: code >= 200 && code < 300, status: code,
+              json: function () { return Promise.resolve(payload); }
             });
-          }, m.delayMs);
+          };
+          /* the abort listener lands BEFORE the hang branch returns, so a
+           * parked request can be torn down exactly like a live one */
+          if (opts && opts.signal) {
+            opts.signal.addEventListener('abort', function () {
+              if (settled) return;
+              settled = true;
+              m.aborts++;
+              var e = new Error('aborted');
+              e.name = 'AbortError';
+              reject(e);
+            });
+          }
+          if (script && script.hang) { m.hangs.push(reply); return; }
+          setTimeout(reply, m.delayMs);
         });
       }
       return Promise.reject(new Error('unexpected fetch: ' + u));
@@ -392,6 +425,29 @@ try {
     ok(drained, '64KB buffer drains through many cap-bounded chunk posts (~660 chars each)', { posts: (await ev('window.__trigMock.bodies.length')).value });
     ok(!joined.includes('HEADMARK-lost-tail-probe'), 'dropped head (HEADMARK) is never posted to the gateway', 'head absent');
     ok(joined.includes('TAILMARK-kept-tail-probe'), 'kept tail (TAILMARK) is posted', 'tail present');
+
+    /* P0 red baseline (§4.6 / matrix T-G): an expand task is one complete
+     * request, so every chunk it posted must still own a translated row. The
+     * live 8-line overlay cap is a STREAM concern; reusing it here silently
+     * drops the head of the very text the user asked to read. */
+    const s6 = (await ev(SNAP)).value;
+    const posts6 = (await ev('window.__trigMock.bodies.length')).value;
+    ok(s6.subExpandedForm && s6.pairs === posts6 && s6.pdsts === s6.pairs,
+      'expand retains one translated row per posted chunk (no silent truncation)',
+      { pairs: s6.pairs, pdsts: s6.pdsts, posts: posts6 });
+    const headKept = (await ev(`(function () {
+      var first = String(window.__trigMock.bodies[0] || '').slice(0, 48);
+      if (!first) return 'no-posts';
+      var rows = document.querySelectorAll('#zprism-thought-sub .zp-th-pdst');
+      for (var i = 0; i < rows.length; i++) { if (rows[i].textContent.indexOf('ZH:' + first) >= 0) return true; }
+      return false;
+    })()`)).value;
+    ok(headKept === true, 'the FIRST chunk of an expand task is still readable after the drain', headKept);
+    /* the dropped raw head is disclosed in the transcript, never silently lost */
+    const g6h = (await ev('window.__zprism.thought.get()')).value;
+    ok(s6.gaps === 1 && g6h.headDropped > 0 && /超出窗口/.test(s6.gapText),
+      'the head the tail window dropped is disclosed as a gap row (not silently lost)',
+      { gapRows: s6.gaps, headDropped: g6h.headDropped, note: s6.gapText });
     await ev(EXPAND_OFF);
     await ev(TICKER_OFF);
     await ev('window.__zprism.thought.scan()');
@@ -557,6 +613,266 @@ try {
       { urlsWithToken: afterSettle.mock.urlsWithToken, missingHeader: afterSettle.mock.missingHeader },
     );
     await ev('window.__trigMock.delayMs = 0');
+  }
+
+  /* ---- 12. task ownership, service-status obedience, end-to-end cancel ---
+   * The service owns the recovery budget (T2); this section proves the page
+   * obeys that answer instead of keeping a budget of its own, that every
+   * request is attributable enough to be cancelled, and that a retired task
+   * stops both outbound work and DOM backfill. */
+  console.log('12. task ownership, service status obedience and end-to-end cancel:');
+  {
+    const RE_T3 = /^[A-Za-z0-9._:-]{1,64}$/;
+    const st0 = async () => (await ev('window.__zprism.thought.stats()')).value;
+    const get0 = async () => (await ev('window.__zprism.thought.get()')).value;
+    const task0 = async () => (await ev('window.__zprism.thought.task()')).value;
+    const calls0 = async () => (await ev('window.__trigMock.translateCalls')).value;
+    const aborts0 = async () => (await ev('window.__trigMock.aborts')).value;
+    const ids0 = async () => (await ev('window.__trigMock.ids')).value;
+    const hangs0 = async () => (await ev('window.__trigMock.hangs.length')).value;
+    const unhang = () => ev('window.__trigMock.hangs.forEach(function (r) { r(); }); window.__trigMock.hangs = [];');
+    const setScript = (arr) => ev('window.__trigMock.script = ' + JSON.stringify(arr) +
+      '; window.__trigMock.hangs = []; window.__trigMock.aborts = 0; window.__trigMock.delayMs = 0;');
+    const settled = () => waitFor(async () => (await ev('window.__trigMock.script.length')).value === 0, 4000, 25);
+    /* A clean segment: mode off tears the queue down, the scan over a mounted
+     * but empty row ends it, so the next text starts a new task with a cleared
+     * buffer, chunk counter and service mirror. */
+    const newSegment = async () => {
+      await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+      await ev(TICKER_OFF);
+      await ev('window.__zprism.thought.scan()');
+      await ev(TICKER_ON);
+      await ev('window.__zprism.thought.scan()');
+      await ev(`window.__zprism.thought.set({ mode: 'bilingual' })`);
+      await setScript([]);
+    };
+    await ev(TICKER_ON);
+
+    // 12a — attributable + signal-bearing, and a service wait obeyed as a wait
+    await newSegment();
+    const nextAt = Date.now() + 1200;
+    await setScript([{ status: 202, body: { ok: false, status: 'waiting', cycleId: 'cyc-t3-1', attempt: 1, roundsLeft: 3, waitMs: 1200, nextAllowedAt: nextAt, errorClass: 'server' } }]);
+    const sA0 = await st0();
+    await scanTicker(ev, para(400, 404, 'W'));
+    await settled();
+    await sleep(200);
+    const idsA = await ids0();
+    const i1 = idsA[idsA.length - 1] || {};
+    ok(i1.op === 'submit' && ['ownerId', 'generation', 'sessionId', 'taskId', 'chunkId', 'requestId']
+      .every((k) => RE_T3.test(String(i1[k] || ''))),
+      'a submit carries gateway-legal owner/generation/session/task/chunk/request ids', i1);
+    ok((await ev('window.__trigMock.sigSeen[window.__trigMock.sigSeen.length - 1]')).value === true,
+      'the translate request is posted with an AbortSignal, so cancel can reach upstream', 'signal missing');
+    const sA1 = await st0();
+    const gA = await get0();
+    const snapA = (await ev(SNAP)).value;
+    ok(sA1.fails === sA0.fails && sA1.waited >= sA0.waited + 1 && gA.svc === 'waiting' && gA.queued === 1,
+      'a service wait is obeyed as a wait: no payload failure tally, the chunk stays queued',
+      { fails: sA1.fails - sA0.fails, waited: sA1.waited - sA0.waited, svc: gA.svc, queued: gA.queued });
+    ok(/等待上游/.test(snapA.listText), 'the overlay words a wait as a wait, not as a dead channel', snapA.listText.slice(-40));
+    const cA = await calls0();
+    await sleep(400);
+    ok((await calls0()) === cA, 'a parked wait holds no slot and never polls upstream on its own', { at: cA, mid: await calls0() });
+    const woke = await waitFor(async () => (await calls0()) === cA + 1, 4000, 50);
+    const idsA2 = await ids0();
+    const i2 = idsA2[idsA2.length - 1] || {};
+    ok(woke && i2.chunkId === i1.chunkId && i2.taskId === i1.taskId && i2.requestId !== i1.requestId,
+      'the queue wakes once at the service deadline and re-posts the SAME chunk as a new attempt',
+      { woke, chunk: [i1.chunkId, i2.chunkId], task: [i1.taskId, i2.taskId], req: [i1.requestId, i2.requestId] });
+    const gB = await get0();
+    ok(gB.svc === 'ready' && gB.queued === 0 && gB.lines >= 1, 'a success clears the mirrored service state and renders the pair', { svc: gB.svc, queued: gB.queued, lines: gB.lines });
+
+    // 12b — an exhausted budget stops THIS page; only the user continues it
+    await newSegment();
+    await setScript([{ status: 503, body: { ok: false, status: 'exhausted', cycleId: 'cyc-t3-2', attempt: 4, roundsLeft: 0, errorClass: 'server' } }]);
+    await scanTicker(ev, para(500, 504, 'X'));
+    await settled();
+    await sleep(150);
+    const gX = await get0();
+    const snapX = (await ev(SNAP)).value;
+    const tX = await task0();
+    const iX = (await ids0()).slice(-1)[0] || {};
+    const cX = await calls0();
+    ok(gX.svc === 'exhausted' && gX.cycleId === 'cyc-t3-2' && gX.queued === 1,
+      'exhausted is mirrored from the service with its cycle id, and the chunk is kept',
+      { svc: gX.svc, cycleId: gX.cycleId, queued: gX.queued });
+    ok(/通道已停/.test(snapX.listText), 'a stopped budget points at the action the user actually has', snapX.listText.slice(-40));
+    ok(tX.canRetry === true && tX.service.roundsLeft === 0, 'the task reports exactly one legal recovery action', { canRetry: tX.canRetry, roundsLeft: tX.service.roundsLeft });
+    /* Fresh reasoning text is the real pressure on a closed budget: a chunk
+     * must pile up in the queue instead of spending another round upstream. */
+    await scanTicker(ev, para(504, 509, 'X'));
+    await sleep(250);
+    ok((await calls0()) === cX && (await get0()).queued === 2,
+      'a stopped budget is not re-asked even by newly sampled text; the chunk waits for the user',
+      { at: cX, now: await calls0(), queued: (await get0()).queued });
+
+    // 12c — the retry answers THAT cycle and translates THAT chunk
+    await setScript([{ status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-retry-answered' } }]);
+    const nBefore = (await ev('window.__trigMock.ids.length')).value;
+    await ev('window.__t3retry = null; window.__zprism.thought.retryTask().then(function (j) { window.__t3retry = j; });');
+    const retried = await waitFor(async () => (await ev('!!window.__t3retry')).value === true, 3000, 30);
+    const rIds = ((await ids0()).slice(nBefore)[0]) || {};    const rBody = String(rIds.text || '');
+    ok(retried && rIds.op === 'retry' && rIds.expectedCycleId === 'cyc-t3-2' && RE_T3.test(String(rIds.actionId || '')) &&
+      rIds.taskId === tX.taskId && rIds.chunkId === iX.chunkId,
+      'the retry names the cycle it answers, carries a legal action id, and stays on the same task', { ids: rIds, taskId: tX.taskId });
+    ok(rBody.indexOf('Sentence 500 of the reasoning') === 0 && !/probe|SENTINEL|test string/i.test(rBody),
+      'the retry sends the queued reasoning text upstream, never a test string', rBody.slice(0, 46));
+    const resumedC = await waitFor(async () => {
+      const g = await get0();
+      return g.svc === 'ready' && g.queued === 0;
+    }, 5000, 50);
+    const gC = await get0();
+    const snapC = (await ev(SNAP)).value;
+    ok(resumedC && gC.svc === 'ready' && gC.queued === 0 && snapC.listText.indexOf('ZH-retry-answered') >= 0,
+      'a granted retry resumes the queue and finally renders the text the user waited for', { svc: gC.svc, queued: gC.queued, text: snapC.listText.slice(0, 40) });
+
+    // 12d — cancel owns its own socket: no late DOM write, no extra outbound
+    await newSegment();
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-late-after-cancel' } }]);
+    await scanTicker(ev, para(600, 604, 'C'));
+    const hung = await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    await sleep(60);
+    const pairsD = (await st0()).lines.length;
+    const cD = await calls0();
+    await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+    await sleep(120);
+    ok(hung && (await aborts0()) === 1, 'turning subtitles off aborts the in-flight round instead of dropping the promise', { hung, aborts: await aborts0() });
+    await unhang();
+    await sleep(250);
+    ok((await calls0()) === cD && (await st0()).lines.length === pairsD,
+      'a cancelled round produces neither a second outbound nor a late subtitle write', { at: cD, now: await calls0() });
+
+    // 12e — a session switch retires the task; the old stream cannot write into it
+    await newSegment();
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-old-session' } }]);
+    await scanTicker(ev, para(700, 704, 'S'));
+    await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    await sleep(60);
+    const tE0 = await task0();
+    await ev(`(function(){
+      var t = document.querySelector('#fixture-thought-row [data-reasoning-streaming-text]');
+      if (t) t.textContent = '';   // a real session switch swaps the transcript out too
+      var el = document.querySelector('[data-session-id]');
+      el.setAttribute('data-session-id', 'sess_t3next01');
+      return el.getAttribute('data-session-id');
+    })()`);
+    const switched = await waitFor(async () => (await ev('window.__zprism.thought.task().sessionId')).value === 'sess_t3next01', 4000, 40);
+    const tE1 = await task0();
+    ok(switched && tE1.taskId !== tE0.taskId && tE1.inflight === null && tE1.queued === 0 && tE1.service.state === 'ready',
+      'the session flip retires the task: new ids, no in-flight owner, queue and service mirror cleared',
+      { was: tE0.taskId, next: tE1.taskId, inflight: tE1.inflight, queued: tE1.queued, svc: tE1.service.state });
+    ok((await aborts0()) >= 1, 'retiring a session tears its socket down instead of leaving it orphaned', await aborts0());
+    await unhang();
+    await sleep(250);
+    const snapE = (await ev(SNAP)).value;
+    const tE2 = await task0();
+    ok(tE2.pairs === 0 && snapE.listText.indexOf('ZH-old-session') === -1,
+      'the retired session’s late answer never backfills the new session’s transcript', { pairs: tE2.pairs, text: snapE.listText.slice(-60) });
+
+    // 12f — more than the live window: the owned task keeps every pair, discloses no gap
+    await newSegment();
+    await ev(`window.__zprism.thought.set({ trigger: 'expand' })`);
+    await ev(EXPAND_ON);
+    const bodiesF0 = (await ev('window.__trigMock.bodies.length')).value;
+    await scanTicker(ev, para(800, 862, 'M'));
+    const fanned = await waitFor(async () => {
+      const t = await task0();
+      return t.queued === 0 && !(await get0()).busy && t.pairs > 8;
+    }, 15_000, 60);
+    const tF = await task0();
+    const snapF = (await ev(SNAP)).value;
+    const gF = await get0();
+    const postsF = (await ev('window.__trigMock.bodies.length')).value - bodiesF0;
+    ok(fanned && tF.pairs === postsF && snapF.pairs === tF.pairs,
+      'an expand task keeps one row per posted chunk well past the 8-line live cap', { pairs: tF.pairs, rows: snapF.pairs, posts: postsF });
+    ok(gF.lines <= 8 && tF.pairs > gF.lines, 'the rolling 8-line overlay cap never leaks into the owned task list', { lines: gF.lines, pairs: tF.pairs });
+    ok(snapF.gaps === 0 && gF.headDropped === 0, 'a task that lost nothing discloses no gap row (the note is not decoration)', { gaps: snapF.gaps, headDropped: gF.headDropped });
+    await ev(EXPAND_OFF);
+    await ev(`window.__zprism.thought.set({ trigger: 'stream' })`);
+
+    // 12h — the engine IS the channel: a switch reclaims its round, not the text
+    await newSegment();
+    await setScript([{ status: 503, body: { ok: false, status: 'exhausted', cycleId: 'cyc-mt-budget', attempt: 4, roundsLeft: 0, errorClass: 'server' } }]);
+    await scanTicker(ev, para(1000, 1004, 'E'));
+    await settled();
+    await sleep(150);
+    const tH0 = await task0();
+    ok(tH0.service.state === 'exhausted' && tH0.service.cycleId === 'cyc-mt-budget' && tH0.queued === 1,
+      'the closed budget belongs to the MT channel, and its chunk waits on it', { svc: tH0.service.state, cycleId: tH0.service.cycleId, queued: tH0.queued });
+    await ev(`window.__zprism.thought.set({ engine: 'glm' })`);
+    const glmOut = await waitFor(async () => {
+      const ids = await ids0();
+      const last = ids[ids.length - 1] || {};
+      return last.engine === 'glm';
+    }, 4000, 40);
+    const gH = await get0();
+    const idsH = ((await ids0()).slice(-1)[0]) || {};
+    const snapH = (await ev(SNAP)).value;
+    ok(glmOut && gH.svc === 'ready' && idsH.engine === 'glm' && idsH.taskId === tH0.taskId && idsH.chunkId,
+      'switching engines does not let the previous channel’s closed budget silence the new one', { svc: gH.svc, ids: idsH });
+    ok(snapH.listText.indexOf('ZH:Sentence 1000') >= 0,
+      'the text queued under the old engine is still translated under the new one (a switch loses no content)', snapH.listText.slice(0, 44));
+
+    await newSegment();
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-old-engine' } }]);
+    await scanTicker(ev, para(1100, 1104, 'H'));
+    await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    await sleep(60);
+    await ev(`window.__zprism.thought.set({ engine: 'mt' })`);
+    ok((await aborts0()) === 1, 'an engine switch tears down the in-flight round of the engine being left', await aborts0());
+    await unhang();
+    await sleep(250);
+    const snapH2 = (await ev(SNAP)).value;
+    ok(snapH2.listText.indexOf('ZH-old-engine') === -1 && snapH2.listText.indexOf('ZH:Sentence 1100') >= 0,
+      'the abandoned engine answer never lands on the overlay and the chunk is re-asked', snapH2.listText.slice(0, 44));
+
+    // 12i — an idle page stays silent; a round that was live announces its retirement
+    await newSegment();
+    await ev(`window.__zprism.thought.set({ mode: 'off' })`);
+    await sleep(120);
+    const cI0 = await calls0();
+    await ev(`(function(){ document.querySelector('[data-session-id]').setAttribute('data-session-id', 'sess_t3idle02'); return 'ok'; })()`);
+    await waitFor(async () => (await task0()).sessionId === 'sess_t3idle02', 4000, 40);
+    ok((await calls0()) === cI0,
+      'subtitles off with nothing in flight means a session switch sends ZERO requests (opt-in stays silent)', { at: cI0, now: await calls0() });
+    await ev(`window.__zprism.thought.set({ mode: 'bilingual' })`);
+    await newSegment();
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-live-round' } }]);
+    await scanTicker(ev, para(1200, 1204, 'I'));
+    await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    const cI1 = (await ids0()).length;
+    await ev(`(function(){
+      var t = document.querySelector('#fixture-thought-row [data-reasoning-streaming-text]');
+      if (t) t.textContent = '';
+      document.querySelector('[data-session-id]').setAttribute('data-session-id', 'sess_t3live03');
+      return 'ok';
+    })()`);
+    await waitFor(async () => (await task0()).sessionId === 'sess_t3live03', 4000, 40);
+    const opsI = (await ids0()).slice(cI1).map((x) => x && x.op);
+    ok(opsI.indexOf('cancel') >= 0,
+      'a retired round that was actually live asks the gateway to stop it, so the slot is freed not leaked', opsI);
+    await unhang();
+    await sleep(200);
+
+    // 12g — a new generation: zero further outbound, socket torn down, no DOM write
+    await newSegment();
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-old-generation' } }]);
+    await scanTicker(ev, para(900, 904, 'G'));
+    await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    await sleep(60);
+    const cG = await calls0();
+    const lG = (await st0()).lines.length;
+    await ev('window.__zpGen = (window.__zpGen || 0) + 1;');
+    await ev('window.__zprism.thought.scan(); window.__zprism.thought.scan();');
+    await sleep(200);
+    ok((await calls0()) === cG, 'a superseded generation sends nothing further upstream', { at: cG, now: await calls0() });
+    await ev('window.__zpCleanup();');
+    await sleep(120);
+    ok((await aborts0()) >= 1, 'the generation disposer aborts the in-flight round instead of orphaning it', await aborts0());
+    await unhang();
+    await sleep(250);
+    ok((await st0()).lines.length === lG, 'a late answer from a retired generation cannot write the subtitle DOM', { was: lG, now: (await st0()).lines.length });
+    await ev('window.__zpGen = (window.__zpGen || 1) - 1;');
   }
 
   c.close();

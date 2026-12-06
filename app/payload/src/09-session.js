@@ -236,6 +236,10 @@
       return;
     }
     zpSessionId = sid;
+    // The subtitle task belongs to the stream that produced it: retire it on
+    // the switch so no old-session chunk is ever posted or backfilled under the
+    // new session's ids (and the gateway can attribute the cancel).
+    if (typeof thRetireSession === 'function') thRetireSession();
     zpSessionPull(); // fast path; daemon per-target push is the fallback
     // the workbench outline re-scopes on the same signal: its own observer
     // watches childList only, so an attribute-only switch (rows swapped in
