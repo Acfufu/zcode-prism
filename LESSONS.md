@@ -52,7 +52,9 @@
 8. **Break/Red check 收尾须还原源码并立即重链 `boot.js`，不得只看 `git status`**
    - 本轮 7 组反向变异（改 `pdClassSrc`、删 watchdog、跳过 `removeEventListener`、去 19d 边沿钩子、删 generation disposer）逐组 `cp` 还原源码后忘记重建，最后一组变异留在 `boot.js` 里，直到 `check.mjs` 的 `payload-build` 新鲜度门禁报 STALE 才暴露。
    - 规则：临时改坏源码验证时，还原步骤固定为「源码 sha 复核 → `node app/payload/build.mjs` → `build.mjs --check`」；未跟踪的新模块 git 看不见内容漂移，不能当校验手段。
-   - Seen 1× (2026-12-06).
+   - 12-07 复发（更狠的两种形态）：① 变异编排脚本自身在「写入变异 → 跑套件」之间抛异常（ESM 里误用 `require`），teardown 从未执行，最后一组变异不仅留在源码里，还被 `build.mjs` 重链进 `boot.js`——于是 `--check` 报「payload fresh」，新鲜度门禁对「带着变异重建」完全失明；② zsh `noclobber` 拒绝了 `>` 重定向，脚本压根没跑，我却把上一轮的旧日志当本轮结果读。
+   - 规则（追加）：变异循环整体包 `try { … } finally { restore(); rebuild(); }`（备份在脚本启动时重拍，不复用上一轮 `.bak`）；日志用 `>|` 或先 `rm`，读结果前核对 mtime/哨兵行；tally 解析成 `?` 一律判 INCONCLUSIVE 重跑，绝不当绿灯。删「未使用变量」后必须先跑一遍该套件——`js-syntax` 只解析语法，抓不到 `ReferenceError`。
+   - Seen 2× (2026-12-06, 2026-12-07).
 
 9. **依赖真实性能 API 的 UI，离线夹具必须能造出该 API 的真实条目，否则渲染分支与空态文案零覆盖**
    - Phase 2 的 103 条离线断言全绿，却从未产生过一条真实 LoAF 条目（`top` 恒空），归因表 DOM 一次也没渲染出真实行；空态文案只断言了「无长帧」那条，「有长帧但零脚本条目」分支零覆盖。用户 12-06 人工实测截图当场暴露：正是这条分支下界面写着「本次窗口内 PRISM 无长帧」——一句没有证据的归因结论。
@@ -95,3 +97,14 @@
    - 规则：同一 z-index 层级的浮层互相叠挂时，每个 open 入口必须 `zpFloatRaise(el)`（appendChild 活节点即移动到 `<html>` 末尾）实现 last-opened-wins；断言叠序不能只看 classList，必须 `document.elementFromPoint` 命中测试重叠区落进谁。
    - Done right: `01-core zpFloatRaise` + 六处 open 面接线（08i/08j/08d/08g/08k/08m），`compact-stack-test.mjs` 双向叠序 + 命中测试锁死。
    - Seen 1× (2026-12-07).
+
+16. **ESM `Identifier 'x' has already been declared` 的报错文件不是肇事文件——先跑全量语法门禁**
+    - 2026-12-07 一次任务连撞三次同作用域重名：测试套件在共享顶层 `try` 里追加新节（`mcpBody`、`resetCalls`），以及 `omni.mjs` 的 `_quotaRefresh` 方法体内已有 `let body` 又补 `const body`。最后一次 `node --check` 只查了被测套件（通过），真实肇事模块 `app/omni.mjs` 的冲突以「无文件名、无行号的 loader 堆栈」冒出来，据此去 grep 测试文件必然找不到。
+    - 规则：①在同一作用域追加标识符前先 grep 拟用名（测试套件的顶层 `try` 块是**一个**作用域，跨节复用短名必炸）；②跨文件改动后报 SyntaxError 时第一步跑 `node app/tools/check.mjs --fast`（js-syntax 覆盖全部源文件），不要从消费者套件的堆栈反推肇事文件。
+    - Seen 1× (2026-12-07).
+
+17. **退休/清理路径本身不得成为外呼源：无在途无积压就必须静默**
+    - T3 把 `thRetireSession → thCancelTask` 接上后，全量回归的 `session-follow` 当场打红：`op:'cancel'` 是无条件下发的，于是「字幕关闭 / 空闲」的页面在每次切会话时仍打网关——正好违反同一切片要证的「opt-in 之外零出站」。
+    - 规则：新增任何清理、切换、热升级交接类的 HTTP 通知，先问「此刻真有东西要取消吗」，用 `live = aborted || busy || queue.length` 一类真实状态短路；同类横扫所有出站点（提交 / 取消 / 重试 / 探测），并各配一条「空闲态零请求」断言。
+    - Done right: `12-thought.js thCancelTask` live 门 + `thought-trigger-test` §12i（关闭态切会话零出站；真有在途才要求网关释放槽位），`session-follow-test` 草稿会话零 `/session` 请求。
+    - Seen 1× (2026-12-07).

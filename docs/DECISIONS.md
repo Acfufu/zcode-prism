@@ -11,21 +11,33 @@
 - **翻译引擎不静默降级到付费通道**：免费 `mt`（GTX）通道失败时**绝不**静默回退到消耗套餐额度的 `glm` 引擎；严禁硬编码第三方 API Key（[absorption-plan-agy-powertools.md](./absorption-plan-agy-powertools.md)）。
 - **严守空闲 `0 rAF / 0 GPU` 稳态预算**：性能体检严格按需突发，不引入常驻 60fps 采样循环、常驻 JSONL 落盘守护，不吸收 `loadAllOlder` 拦截或默认 `subscribe` 宿主猴补丁（[absorption-plan-zcode-lagfix.md](./absorption-plan-zcode-lagfix.md)）。
 - **ZCode 4.0 原生扩展壳（Phase 4）延后备忘**：不并行双轨维护扩展壳，仅在官方释放封堵 `--remote-debugging-port=0` 信号或出现零 CDP 只读刚需时再立项（[absorption-plan-zcode-statusbar.md](./absorption-plan-zcode-statusbar.md)）。
+- **纵深吸收范围（2026-12-07 已拍板，待实现）**：首批只做配额可信度、免费字幕恢复、兼容性诊断和披露口径；内容级会话导出不进入本轮，诊断摘要与网关资源授权收窄独立设计，不并行扩展壳（[确认方案](./research/github-zcode-landscape-2026-12-06.html#accepted-plan)）。
 
 ## HUD 与 TPS 泳道 / 仪表盘
 
 - **隐藏语义拆分**：HUD 顶部切换钮收起为珠子（pebble）；仅设置中心总开关才彻底隐藏 HUD（`bcc3119`）。
 - **泳道头空闲常驻 + chips 兼任池 tab**：HUD 泳道头在空闲态依然常驻，作为 TPS 仪表盘固定入口；TPS 仪表盘的筛选 chips 直接兼任泳道池 tab（`24h` / `generating` / `active-10min`）（`8f3c489`）。
 - **常驻件与召唤件层级分离**：`html[data-zp-layer="normal"]` 时常驻件（HUD/珠子/试管/大纲入口）降档为 `42/41/40`，召唤类面板/菜单/弹窗保持顶格（[app/payload/AGENTS.md](../app/payload/AGENTS.md)）。
+- **可信度信息预算（2026-12-07 已拍板，待实现）**：本轮不增 HUD 常驻项，来源/时效/故障解释优先进入现有详情或提示；动态治理先限配额，TPS/TTFT 仅澄清已完成请求口径，不改公式、不把历史事实按时间判为失效（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
+  - **展示形状（2026-12-07 维护者选定）**：常驻层只用极轻标记（沿用既有 token 的小点，不加文字后缀、不新增裸色值）；`freshness` / `validity` 的完整解释与「本次未更新」进试管详情既有区块，窄栏按 min-width:0 防爆。
 
 ## 光学试管、`/compact` 与子代理遥测
 
 - **子代理遥测采用 C 案**：悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字（[design-subagent-telemetry.md](./design-subagent-telemetry.md) / `26f5532`）。
 - **`/compact` 叠挂共存 + C 案提交流程**：确认卡与压缩面板在试管卡内叠挂共存、不做互斥切换，走 C 案 confirm-to-submit（card + panel CTA + fiber channel）（`d2b5d1c` / `b4c6cf5`）。
 - **配额手动刷新采用收窄 A 案**：↻ 转圈 → ✓ 闪 1s → 恢复，失败轻提示无弹窗，进度条复用既有 500ms transition 且**零新增裸色值**（不碰 `boot.js` 色值基线）（[design-quota-manual-refresh.md](./design-quota-manual-refresh.md) / `3fd995d`）。
+- **配额旧值与成功语义（2026-12-07 已拍板，待实现）**：失败保留同账号/来源/窗口上次成功值并标注，超过两个正常采集周期标陈旧，跨账号或重置点失效；失败/陈旧停止预测判断，缓存重推不续鲜，刷新受理与采集成功分开反馈且不改变既定轻提示风格（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
 
 ## 设置中心、底光与按需体检
 
 - **设置中心寄生卡 + C 混合排版 + 预设匹配规则**：以「外观页尾部寄生卡」挂载并采用 C 混合控件排版；预设仅在所含全部键均精确相等时高亮，且预设不碰主题配色与语言（[absorption-plan-obsidian-prism-settings.md](./absorption-plan-obsidian-prism-settings.md)）。
 - **输入框常驻底光采用 C 案同源分层预算**：静态基线 ×0.42、流光 ×0.66，共用一份 alpha 预算随光效强度整体乘，0 档全灭（`50eda15`）。
 - **渲染性能 UI 体检（按需排期）采用 A 案**：挂在设置中心折叠子卡内，采用「点按武装 → 切回对话采 10 秒 → 回看结果」，不增常驻浮件、不碰对话输入区（[absorption-plan-zcode-lagfix.md](./absorption-plan-zcode-lagfix.md)）。
+- **兼容性局部降级（2026-12-07 已拍板，待实现）**：局部挂载失败只停受影响模块，关键安全/实例/会话归属不可信则停相关链路；区分不适用、等待、失败，详情放“配置与关于”折叠诊断区，功能受阻轻提示一次，沿用既有检查时机、不增常驻巡检（[确认方案](./research/github-zcode-landscape-2026-12-06.html#compat-contract)）。
+
+## 思考字幕恢复（2026-12-07 已拍板，待实现）
+
+- **共享有界恢复**：免费 MT 的连续通道故障跨窗口/会话共享递增重试预算，新切片与切会话不得重置或绕过等待；次数和总耗时双上限，成功清零、耗尽后主动重试，单段输入问题不连带停用通道，不扩展付费 GLM 的自动重试范围（[参数与验收](./research/github-zcode-landscape-2026-12-06.html#translation-contract)）。
+- **取消与积压语义**：关闭字幕、切会话或热升级取消旧任务及后续出站；实时字幕恢复后优先当前内容并提示未译片段，展开即译保留任务完整性，不静默丢段，原文不删除（[确认方案](./research/github-zcode-landscape-2026-12-06.html#translation-contract)）。
+- **失败与主动重试入口**：首次失败轻提示、过程中更新状态、耗尽提示可主动重试；字幕故障提示与现有设置诊断卡共用恢复操作，不增常驻按钮、不发测试文本、不复活失效任务，本地健康探测不代表上游恢复（[确认方案](./research/github-zcode-landscape-2026-12-06.html#translation-contract)）。
+  - **入口形状（2026-12-07 维护者选定）**：耗尽态的字幕提示文本本身即可点 / 可聚焦入口，与设置诊断卡按钮调用同一个重试动作（同一 `cycleId`、双击幂等）；卡内按钮复用既有 `zp-sc-pillbtn` 样式，不新增常驻控件、不碰 `boot.js` 色值基线。
