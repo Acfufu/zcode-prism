@@ -13,7 +13,17 @@ import { join } from 'node:path';
 import { rmRf } from './find-chrome.mjs';
 
 const keep = process.argv.includes('--keep');
-const root = mkdtempSync(join(tmpdir(), 'zprism-omni-test-'));
+// GH Windows runners point %TEMP% at the 8.3 short-name profile directory
+// (…\RUNNER~1\…): that '~' segment never survives the gateway's promises
+// realpath (libuv expands it to the real long name), so every spelling
+// compared against spawn args must be planted where input == expansion.
+// Windows fixtures therefore live under USERPROFILE; other hosts keep
+// tmpdir() (macOS's /var → /private/var symlink is expanded identically by
+// both realpath implementations, so no divergence there).
+const root = mkdtempSync(join(
+  process.platform === 'win32' ? (process.env.USERPROFILE || tmpdir()) : tmpdir(),
+  'zprism-omni-test-',
+));
 
 let pass = 0;
 let fail = 0;
@@ -513,6 +523,10 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   // realpathSync spelling diverge (two user-name segments in one tree). The
   // gateway vetts/launches via realpath, so every fixture path handed to it
   // must use the same canonical spelling or string comparisons mismatch.
+  // On Windows the whole fixture tree is planted under USERPROFILE (see the
+  // root const), so native realpath and vetFile's promises realpath agree by
+  // construction; realpathSync.native is still the right derivation because
+  // it is the same libuv binding vetFile exercises.
   const rootReal = realpathSync.native(root);
   const fakeApps = join(rootReal, 'Applications');
   // Windows has no POSIX exec bit: statSync().mode & 0o111 is always 0 there,
@@ -585,8 +599,9 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   const oBase = openInfo.baseUrl;
   const oTok = openInfo.token;
   const oHdr = { 'X-ZPrism-Token': oTok, 'Content-Type': 'application/json' };
-  const realRoot = realpathSync(root);  const realPlain = realpathSync(join(root, 'plain.txt'));
-  const realDirD = realpathSync(join(root, 'dir.d'));
+  const realRoot = rootReal;
+  const realPlain = join(rootReal, 'plain.txt');
+  const realDirD = join(rootReal, 'dir.d');
   symlinkSync(join(root, '.ssh', 'id_rsa'), join(root, 'ssh-file-link.txt'));
   symlinkSync(join(root, '.ssh'), join(root, 'ssh-dir-link'));
   writeFileSync(join(root, '.env'), 'SECRET=1\n');
