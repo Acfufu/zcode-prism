@@ -6,13 +6,15 @@
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
 import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile, stripPathDecorations } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { rmRf } from './find-chrome.mjs';
 
 const keep = process.argv.includes('--keep');
+const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 // GH Windows runners point %TEMP% at the 8.3 short-name profile directory
 // (…\RUNNER~1\…): that '~' segment never survives the gateway's promises
 // realpath (libuv expands it to the real long name), so every spelling
@@ -514,6 +516,66 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   } finally {
     await gwThrow.stop();
   }
+
+  /* Relay semantics (Q2): 200/ok answers the protocol, never the acquisition.
+   * disposition + refreshId + per-source records must survive the gateway so a
+   * page can tie its own click to the round that answered it. */
+  const qd = { slowCalls: 0, slowOn: false, legacyOn: false };
+  const gwQd = new OmniGateway({
+    quotaRefresh: async () => {
+      if (qd.slowOn) {
+        qd.slowCalls++;
+        await new Promise((r) => setTimeout(r, 400));
+        return { ok: true, refreshed: false, disposition: 'inflight', refreshId: 'q7' };
+      }
+      if (qd.legacyOn) return { ok: true, refreshed: true };
+      return {
+        ok: true,
+        refreshed: false,
+        reason: 'partial',
+        disposition: 'partial',
+        refreshId: 'q42',
+        sources: {
+          monitor: { attemptResult: 'failed', errorClass: 'network', acquiredAt: null, pools: { fiveHour: false, weekly: false } },
+          mcp: { attemptResult: 'ok', errorClass: null, acquiredAt: 1234, pools: { mcp: true } },
+        },
+      };
+    },
+  });
+  const qdInfo = await gwQd.start();
+  const qdUrl = `${qdInfo.baseUrl}/quota-refresh?token=${qdInfo.token}`;
+  try {
+    const qdPartial = await (await qPost(qdUrl, { mode: 'force' })).json();
+    ok(qdPartial.ok === true && qdPartial.refreshed === false && qdPartial.disposition === 'partial' && qdPartial.refreshId === 'q42',
+      'a partial round answers 200 without claiming a successful acquisition', qdPartial);
+    ok(qdPartial.sources?.monitor?.errorClass === 'network' && qdPartial.sources.mcp.pools.mcp === true,
+      'per-source attempt records ride the response', qdPartial.sources);
+
+    qd.legacyOn = true;
+    const qdLegacy = await (await qPost(qdUrl, { mode: 'force' })).json();
+    qd.legacyOn = false;
+    ok(qdLegacy.refreshed === true && qdLegacy.disposition === 'completed',
+      'a provider without disposition keeps working (refreshed implies completed)', qdLegacy);
+
+    // the client hangs up while the daemon round is still running
+    qd.slowOn = true;
+    const qdCtrl = new AbortController();
+    const qdAbandoned = fetch(qdUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'force' }),
+      signal: qdCtrl.signal,
+    }).then(() => 'resolved', (e) => 'rejected:' + (e && e.name));
+    setTimeout(() => qdCtrl.abort(), 80);
+    const qdGone = await qdAbandoned;
+    await new Promise((r) => setTimeout(r, 500)); // the provider finishes after the client left
+    const qdHealth = await (await fetch(`${qdInfo.baseUrl}/health?token=${qdInfo.token}`)).json();
+    ok(qdGone.startsWith('rejected:') && qdHealth.ok === true && qd.slowCalls === 1,
+      'a client disconnect during refresh neither kills the listener nor double-runs the round',
+      { qdGone, qdHealth, slowCalls: qd.slowCalls });
+  } finally {
+    await gwQd.stop();
+  }
 }
 
 /* ---- /open-with/apps & POST /open-with (v0.14.1) ------------------------ */
@@ -790,6 +852,33 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   let dead = false;
   try { await fetch(base + '/health'); } catch { dead = true; }
   ok(dead, 'socket closed after stop()');
+}
+
+/* ---- daemon side of the refresh contract (static wiring) -------------- */
+{
+  console.log('daemon refresh wiring:');
+  const daemon = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+  ok(/import\s*{[^}]*foldQuotaRound[^}]*classifyQuotaRound/s.test(daemon),
+    'daemon folds rounds and classifies them through the data plane');
+  ok((daemon.match(/await fetchQuota\(\)/g) || []).length === 1,
+    'exactly one fetchQuota call site, so every path shares one round record');
+  ok(/refreshRemoteQuota\(true, \{ waitMs:/.test(daemon),
+    'a manual refresh joins the in-flight round under one bounded wait');
+  ok(/disposition: d,\s*pending:/.test(daemon),
+    'the provider reports the round disposition instead of an unconditional success');
+  ok(/quotaRound = \{ \.\.\.classifyQuotaRound/.test(daemon),
+    'the round record is classified from the merged snapshot, not the raw fetch');
+  ok(/sessions, quota: quotaCredSig\(\)/.test(daemon),
+    'the local push signature carries the credibility buckets');
+  ok(/\|\| credFlip/.test(daemon),
+    'a freshness or validity flip wakes the data push without a new timer');
+  ok(/function quotaNow\(\)[\s\S]{0,160}if \(t > quotaSerTs\) quotaSerTs = t;/.test(daemon),
+    'quota serialization runs on a monotonic clock floor, so a step back cannot revive a snapshot');
+  ok(!/quota:\s*withQuotaForecast\(lastQuota\)/.test(daemon),
+    'the quota payload is serialized through the dated helper, never the bare cache');
+  const payloadFn = daemon.slice(daemon.indexOf('function dataPayloadFor'), daemon.indexOf('function dataPayloadFor') + 1400);
+  ok(payloadFn && !/fingerprint|apiKey|jwt/.test(payloadFn),
+    'the page payload builder never touches credential material');
 }
 
 console.log(`\n${pass} pass, ${fail} fail (fixtures ${keep ? 'kept at ' + root : ''})`);

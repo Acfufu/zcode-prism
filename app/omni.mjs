@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { translateText, MAX_INFLIGHT } from './translate.mjs';
+import { translateText, MAX_INFLIGHT, mtAdmit, mtRunRound, mtRetry, mtRelease, mtRecoveryState } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const OMNI_GATEWAY_VERSION = '0.10.0';
@@ -18,6 +18,19 @@ export const OMNI_GATEWAY_VERSION = '0.10.0';
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
 const BINARY_PROBE_BYTES = 4096;
+
+/* ---- free-MT task registry (recovery contract §4.1) --------------------
+ * Ownership ids come from the page and only bind a result to a task — the
+ * gateway token/Host/Origin gate is what protects the endpoint, so these are
+ * attribution markers, never credentials. The registry is bounded, stores no
+ * text, and a retired key outlives its entry so a late submit cannot
+ * resurrect a task the user already dropped. */
+const THOUGHT_TASK_MAX = 64;
+const THOUGHT_TASK_TTL_MS = 15 * 60_000;
+const THOUGHT_RETIRE_MS = 60_000;
+const THOUGHT_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const THOUGHT_ID_FIELDS = ['ownerId', 'generation', 'sessionId', 'taskId', 'chunkId',
+  'requestId', 'expectedCycleId', 'actionId'];
 
 /* ---- kinds & mimes (v1 surface) ---------------------------------------- */
 /* Kinds drive the workbench page layout; anything not listed lands in the
@@ -522,7 +535,13 @@ export class OmniGateway {
      * { appsDirs?, platform?, spawnImpl?, noCache? } test seams in tests. */
     this.openWith = openWith === false ? false : (openWith && typeof openWith === 'object' ? openWith : {});
     this.thoughtInflight = 0;
-    this.thoughtStats = { served: 0, errors: 0, busy: 0 };
+    this.thoughtStats = {
+      served: 0, errors: 0, busy: 0, cancelled: 0,
+      waiting: 0, blocked: 0, exhausted: 0, rounds: 0, outbound: 0, retired: 0,
+    };
+    this.thoughtTasks = new Map();   // owner/session/task key → live task handle
+    this.thoughtRetired = new Map(); // owner/session/task key → retiredAt (TTL)
+    this.thoughtActions = new Map(); // retry actionId → { reply, at } (idempotency)
     this.sandboxes = new Map(); // id → { id, tok, root, at } — live HTML preview jails
     this.hits = 0; // total requests served since start (diagnostics/tests)
     this._wbPromise = null;
@@ -744,6 +763,95 @@ export class OmniGateway {
     });
   }
 
+  /* Validates every attribution field the page may send. Returns null when a
+   * supplied value is malformed (the request is rejected before any outbound
+   * work), or an object whose absent keys stay undefined — a caller cannot
+   * claim another window's task by guessing a key it never sent. */
+  _thoughtIds(body) {
+    const out = {};
+    for (const field of THOUGHT_ID_FIELDS) {
+      const raw = body[field];
+      if (raw === undefined || raw === null || raw === '') continue;
+      if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+      const s = String(raw);
+      if (!THOUGHT_ID_RE.test(s)) return null;
+      out[field] = s;
+    }
+    return out;
+  }
+
+  _thoughtKey(ids) {
+    if (!ids.taskId) return null;
+    return (ids.ownerId || '-') + ' ' + (ids.sessionId || '-') + ' ' + ids.taskId;
+  }
+
+  _thoughtBound(map, key, value) {
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > THOUGHT_TASK_MAX) map.delete(map.keys().next().value);
+  }
+
+  _thoughtPrune(now) {
+    for (const [k, t] of this.thoughtTasks) {
+      if (now - t.at > THOUGHT_TASK_TTL_MS || (t.ctrl && t.ctrl.signal.aborted && t.state === 'retired')) this.thoughtTasks.delete(k);
+    }
+    for (const [k, at] of this.thoughtRetired) if (now - at > THOUGHT_RETIRE_MS) this.thoughtRetired.delete(k);
+    for (const [k, v] of this.thoughtActions) if (now - v.at > THOUGHT_RETIRE_MS) this.thoughtActions.delete(k);
+  }
+
+  _thoughtTask(key, ids) {
+    const t = this.thoughtTasks.get(key) || {
+      key, ownerId: ids.ownerId || null, generation: ids.generation || null,
+      sessionId: ids.sessionId || null, taskId: ids.taskId, chunkId: ids.chunkId || null,
+      state: 'pending', ctrl: null, cycleId: null, rounds: 0, at: Date.now(),
+    };
+    t.chunkId = ids.chunkId || t.chunkId;
+    t.requestId = ids.requestId || null;
+    t.at = Date.now();
+    this._thoughtBound(this.thoughtTasks, key, t);
+    return t;
+  }
+
+  /* Maps a recovery status onto an HTTP answer the page can act on. A wait is
+   * never dressed up as an upstream fault: `waiting`/`blocked` are 202, local
+   * admission is 429, and only a spent budget answers 503. */
+  _thoughtBody(out) {
+    const st = out.status;
+    const body = { ok: st === 'result', status: st };
+    if (st === 'result') {
+      body.translated = out.translated;
+      body.engine = out.engine;
+      body.cached = out.cached === true;
+      body.skipped = out.skipped === true;
+      if (out.transport) body.transport = out.transport;
+    } else {
+      if (out.errorClass) body.errorClass = out.errorClass;
+      if (out.error) body.error = out.error;
+      if (out.retryAfterMs != null) body.retryAfterMs = out.retryAfterMs;
+    }
+    if (out.cycleId) body.cycleId = out.cycleId;
+    if (out.attempt != null) body.attempt = out.attempt;
+    if (out.roundsLeft != null) body.roundsLeft = out.roundsLeft;
+    if (out.waitMs != null) body.waitMs = out.waitMs;
+    if (out.nextAllowedAt != null) body.nextAllowedAt = out.nextAllowedAt;
+    if (out.deadlineAt != null) body.deadlineAt = out.deadlineAt;
+    return body;
+  }
+
+  _thoughtCode(out) {
+    const st = out.status;
+    if (st === 'result') return 200;
+    if (st === 'waiting' || st === 'blocked') return 202;
+    if (st === 'busy') return 429;
+    if (st === 'exhausted') return 503;
+    if (st === 'cancelled') return 499;
+    return out.statusCode === 504 ? 504 : (out.statusCode || 502);
+  }
+
+  _thoughtReply(res, out) {
+    return this._json(res, this._thoughtCode(out), this._thoughtBody(out));
+  }
+
   async _apiTranslate(req, res) {
     if (!this.translate) return this._json(res, 403, { ok: false, error: 'Translate disabled' });
     let body;
@@ -752,29 +860,199 @@ export class OmniGateway {
     } catch (err) {
       return this._json(res, err.statusCode || 400, { ok: false, error: 'Bad JSON body' });
     }
-    if (this.thoughtInflight >= MAX_INFLIGHT) {
+    const ids = this._thoughtIds(body);
+    if (!ids) return this._json(res, 400, { ok: false, status: 'error', errorClass: 'input', error: 'Bad task field' });
+    const op = body.op === 'cancel' || body.op === 'retry' ? body.op : 'submit';
+    this._thoughtPrune(Date.now());
+    if (op === 'cancel') return this._thoughtCancel(res, ids);
+    if (op === 'retry') return this._thoughtRetry(req, res, body, ids);
+
+    const key = this._thoughtKey(ids);
+    if (key && this.thoughtRetired.has(key)) {
+      // retired by the page: no outbound, no resurrection of the old task
+      return this._json(res, 409, { ok: false, status: 'error', errorClass: 'retired', error: 'Task retired' });
+    }
+    if (key && this.thoughtTasks.get(key)?.state === 'running') {
+      // one round per task at a time; this is local admission, not a fault
       this.thoughtStats.busy++;
-      return this._json(res, 429, { ok: false, error: 'Busy' });
+      return this._json(res, 429, { ok: false, status: 'busy', errorClass: 'busy', error: 'Task round in flight' });
+    }
+    const opts = {
+      text: body.text,
+      target: body.target,
+      engine: body.engine,
+      contextPrev: body.contextPrev,
+      allowMock: this.translate.allowMock === true,
+      glmApiKey: this.translate.glmApiKey,
+      glmModel: this.translate.glmModel,
+      fetchImpl: this.translate.fetchImpl,
+    };
+    /* Admission runs before an upstream slot is taken, so a shared wait costs
+     * the fleet nothing: waiting requests never hold one of the two slots that
+     * healthy concurrent translation needs. */
+    const dec = mtAdmit(opts);
+    if (dec.budget && !dec.proceed) {
+      if (this.thoughtStats[dec.status] !== undefined) this.thoughtStats[dec.status]++;
+      return this._thoughtReply(res, dec);
+    }
+    if (this.thoughtInflight >= MAX_INFLIGHT) {
+      // a lease was claimed for a round that will not run: hand it straight back
+      if (dec.budget && dec.ticket) mtRelease(dec.ticket);
+      this.thoughtStats.busy++;
+      // local admission, not an upstream fault: the page must not count it as
+      // a channel failure when it decides whether to back off
+      return this._json(res, 429, { ok: false, status: 'busy', error: 'Busy', errorClass: 'busy' });
     }
     this.thoughtInflight++;
+    /* The page owns the task. When it goes away — subtitle off, session switch,
+     * hot upgrade, navigation — nobody will read the answer, so the upstream
+     * request is torn down rather than run to completion. */
+    const ctrl = new AbortController();
+    opts.signal = ctrl.signal;
+    const onPageGone = () => { if (!res.writableEnded) ctrl.abort(); };
+    res.once('close', onPageGone);
+    let task = null;
+    if (key) {
+      task = this._thoughtTask(key, ids);
+      task.ctrl = ctrl;
+      task.state = 'running';
+      task.cycleId = dec.ticket ? dec.ticket.cycleId : task.cycleId;
+    }
     try {
-      const out = await translateText({
-        text: body.text,
-        target: body.target,
-        engine: body.engine,
-        allowMock: this.translate.allowMock === true,
-        glmApiKey: this.translate.glmApiKey,
-        glmModel: this.translate.glmModel,
-        fetchImpl: this.translate.fetchImpl,
-      });
-      this.thoughtStats.served++;
-      return this._json(res, 200, { ok: true, ...out });
-    } catch (err) {
-      this.thoughtStats.errors++;
-      const code = err && err.statusCode ? err.statusCode : 502;
-      return this._json(res, code, { ok: false, error: (err && err.message) || 'Translate failed' });
+      let out;
+      if (dec.budget) {
+        this.thoughtStats.rounds++;
+        out = await mtRunRound(dec.ticket, opts);
+        this.thoughtStats.outbound += (out.calls ? out.calls.length : 0);
+      } else {
+        out = await this._thoughtRaw(opts);
+      }
+      if (task) {
+        task.ctrl = null;
+        task.state = out.status === 'result' ? 'done' : 'pending';
+        if (out.status === 'result') this.thoughtTasks.delete(key);
+      }
+      if (out.status === 'cancelled') {
+        // the page owns the task and is gone: no reader left, so drop the
+        // socket instead of replying to nobody
+        this.thoughtStats.cancelled++;
+        if (!res.writableEnded) res.destroy();
+        return undefined;
+      }
+      if (out.status === 'result') { this.thoughtStats.served++; return this._thoughtReply(res, out); }
+      if (out.status === 'error') this.thoughtStats.errors++;
+      return this._thoughtReply(res, out);
     } finally {
+      res.removeListener('close', onPageGone);
       this.thoughtInflight--;
+      if (task && task.state === 'running') { task.state = 'pending'; task.ctrl = null; }
+    }
+  }
+
+  /* The raw engine layer, for cache/skip/mock/GLM answers that are not channel
+   * evidence. Errors are classified here instead of travelling as prose. */
+  async _thoughtRaw(opts) {
+    try {
+      const out = await translateText(opts);
+      return { budget: false, status: 'result', ...out };
+    } catch (err) {
+      const cls = (err && err.errorClass) || 'network';
+      return {
+        budget: false,
+        status: cls === 'cancelled' ? 'cancelled' : 'error',
+        errorClass: cls,
+        statusCode: err && err.statusCode ? err.statusCode : (cls === 'timeout' ? 504 : 502),
+        retryAfterMs: err && err.retryAfterMs != null ? err.retryAfterMs : null,
+        error: (err && err.message) || 'Translate failed',
+      };
+    }
+  }
+
+  /* Cancels exactly one task: the owner/session/task key scopes it, so closing
+   * window A never retires the round window B is waiting on. */
+  _thoughtCancel(res, ids) {
+    const key = this._thoughtKey(ids);
+    if (!key) return this._json(res, 400, { ok: false, status: 'error', errorClass: 'input', error: 'cancel needs a taskId' });
+    const t = this.thoughtTasks.get(key);
+    if (t) {
+      t.state = 'retired';
+      t.at = Date.now();
+      if (t.ctrl) { try { t.ctrl.abort(); } catch { /* already settled */ } }
+      else this.thoughtTasks.delete(key);
+    }
+    this._thoughtBound(this.thoughtRetired, key, Date.now());
+    this.thoughtStats.retired++;
+    return this._json(res, 200, { ok: true, status: 'cancelled', taskId: ids.taskId });
+  }
+
+  /* The single shared recovery action (subtitle hint and settings diagnostics
+   * both land here). It answers a specific cycle, is idempotent per action id,
+   * and refuses to run without a live task — so it never sends test text and
+   * never revives a retired task. */
+  async _thoughtRetry(req, res, body, ids) {
+    const key = this._thoughtKey(ids);
+    if (!key) return this._json(res, 400, { ok: false, status: 'error', errorClass: 'input', error: 'retry needs a taskId' });
+    /* A replayed action id is the same click arriving twice, so it is answered
+     * from the ledger before any liveness gate: the task it retired is exactly
+     * why the page may be re-sending it. */
+    if (ids.actionId) {
+      const seen = this.thoughtActions.get(ids.actionId);
+      if (seen) { seen.at = Date.now(); return this._json(res, seen.code, seen.reply); }
+    }
+    if (this.thoughtRetired.has(key) || !this.thoughtTasks.has(key)) {
+      return this._json(res, 409, { ok: false, status: 'error', errorClass: 'retired', error: 'No live task to retry' });
+    }
+    if (!ids.expectedCycleId) {
+      return this._json(res, 400, { ok: false, status: 'error', errorClass: 'input', error: 'retry needs expectedCycleId' });
+    }
+    const opts = {
+      text: body.text,
+      target: body.target,
+      engine: body.engine || 'mt',
+      contextPrev: body.contextPrev,
+      fetchImpl: this.translate.fetchImpl,
+      glmApiKey: this.translate.glmApiKey,
+      glmModel: this.translate.glmModel,
+      allowMock: this.translate.allowMock === true,
+    };
+    const dec = mtRetry(opts, ids.expectedCycleId);
+    if (this.thoughtStats[dec.status] !== undefined && !dec.proceed) this.thoughtStats[dec.status]++;
+    if (!dec.proceed) return this._thoughtReply(res, dec);
+    if (this.thoughtInflight >= MAX_INFLIGHT) {
+      mtRelease(dec.ticket);
+      this.thoughtStats.busy++;
+      return this._json(res, 429, { ok: false, status: 'busy', errorClass: 'busy', error: 'Busy' });
+    }
+    this.thoughtInflight++;
+    const ctrl = new AbortController();
+    const onPageGone = () => { if (!res.writableEnded) ctrl.abort(); };
+    res.once('close', onPageGone);
+    const task = this._thoughtTask(key, ids);
+    task.ctrl = ctrl;
+    task.state = 'running';
+    try {
+      this.thoughtStats.rounds++;
+      const out = await mtRunRound(dec.ticket, opts);
+      this.thoughtStats.outbound += (out.calls ? out.calls.length : 0);
+      task.ctrl = null;
+      task.state = out.status === 'result' ? 'done' : 'pending';
+      if (out.status === 'result') this.thoughtTasks.delete(key);
+      if (out.status === 'cancelled') {
+        this.thoughtStats.cancelled++;
+        if (!res.writableEnded) res.destroy();
+        return undefined;
+      }
+      if (out.status === 'result') this.thoughtStats.served++;
+      else if (out.status === 'error') this.thoughtStats.errors++;
+      else if (this.thoughtStats[out.status] !== undefined) this.thoughtStats[out.status]++;
+      const code = this._thoughtCode(out);
+      const reply = this._thoughtBody(out);
+      if (ids.actionId) this._thoughtBound(this.thoughtActions, ids.actionId, { reply, code, at: Date.now() });
+      return this._json(res, code, reply);
+    } finally {
+      res.removeListener('close', onPageGone);
+      this.thoughtInflight--;
+      if (task.state === 'running') { task.state = 'pending'; task.ctrl = null; }
     }
   }
 
@@ -803,11 +1081,21 @@ export class OmniGateway {
       return this._json(res, 500, { ok: false, error: 'Quota refresh failed' });
     }
     const reason = out && typeof out.reason === 'string' ? out.reason : null;
-    return this._json(res, 200, {
+    /* `ok` means the protocol ran, `refreshed` means every applied source
+     * landed, and `disposition` is what the button should actually say. The
+     * refreshId ties the answer to the round that produced it, so a background
+     * cycle cannot be mistaken for the user's own click. */
+    const disposition = typeof (out && out.disposition) === 'string' ? out.disposition : (out && out.refreshed ? 'completed' : null);
+    const relay = {
       ok: true,
       refreshed: Boolean(out && out.refreshed === true),
       reason,
-    });
+      disposition,
+      refreshId: out && typeof out.refreshId === 'string' ? out.refreshId : null,
+      pending: Boolean(out && out.pending === true),
+    };
+    if (out && out.sources && typeof out.sources === 'object') relay.sources = out.sources;
+    return this._json(res, 200, relay);
   }
 
   _discoverOpenWithEntries() {
