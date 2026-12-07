@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 治理 — 防遗忘与容量收口（2026-12-08 拍板，零 payload / 零宿主代码改动）
+- **跨 Agent 上下文与复盘触发**：[AGENTS.md](AGENTS.md) 顶部将 `LESSONS.md` / `docs/DECISIONS.md` 读取升级为「改代码/验收前必须 `read_file`」硬动作并新增 7 条按域触发速查索引；收尾纪律明确连续 `fix` 返工或批量改 `app/` 后主动跑 `node app/tools/retro-digest.mjs`。[CLAUDE.md](CLAUDE.md) 维持 `@AGENTS.md` + `@LESSONS.md` 不增绑 `DECISIONS.md`；本地继续不加拦截性 commit hook。
+- **行预算预警与 `#22` 收口**：[app/tools/static-ratchet-test.mjs](app/tools/static-ratchet-test.mjs) §7 新增 `LESSONS.md ≥ 135 / 150` 行非阻塞预警 `HINT`（提醒余量与运行 `retro-digest`）；`#22` 剩余三条现场经验（`captureBeyondViewport` 旧位图 / 忠实性 no-op 门禁 / 无头几何自报口径）合并升格进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §2.7 并移出 `LESSONS.md`（清掉常驻急性提示）；其余条目在不改历史编号与 rules/正例的前提下压缩至 **95 / 150 行**（22 条活跃条目，慢性 0 · 急性 0 · `/ 2d` 观察 5）。
+- **L3 门禁升格（#20）**：`static-ratchet-test.mjs` 新增 §10 披露守卫——解析 `boot.js` + `sandbox.js` 全部 `localStorage` 键（共 32 个），锁死在「3 个需显式披露的正文/令牌键（`SECURITY.md` / `README.md` / `README.en.md` 均须点名）+ 已审 3 个 IPC 键 + 26 个偏好键」并附注释过滤自测。
+- **验证**：`Ran:` `node app/tools/check.mjs --suite static-ratchet`（136/136）· `node app/tools/check.mjs --fast`（10/10）· `node app/tools/retro-digest.mjs` · 三组 Break check（`LESSONS.md` 扩至 135 行打印预警 `HINT` 且仍 pass / `boot.js` 注入未登记 LS 键精准 FAIL / `SECURITY.md` 移去 `__zprism-omni-meta` 精准 FAIL，全部 `sha256` 逐字节还原）。**`Not run:`** 全量离线 `check.mjs`、`--ci-*` 平台任务与活体 `uitest-v*`（`app/payload/src/**`、`app/daemon.mjs` 与宿主驱动代码零改动）。
+
 ### 变更 — LESSONS `Seen` 双轴计数口径（2026-12-07 拍板 C，零 payload / 零宿主代码改动）
 - **口径本体**：`Seen N× / Dd (YYYY-MM-DD, ...)` —— **N = 累计命中次数**、**D = 括号内不同日期数**（同日多次命中只加 N、不加 D）。此前一个数字兼任两件事：L1/L2 文本说「不同日期」，`static-ratchet-test.mjs:889` 与 `retro-digest.mjs:190` 却按 `count >= 3 || dates.length >= 3` 判定，而 :887 的合法性校验只要求 `count>=1 && dates>=1`，**从不校验 N 与自己的日期列表一致**；`retro-digest.mjs:180` 甚至留着一条全仓零引用的死代码 `effectiveCount = max(count, dates.length)`——矛盾被绕开过，但没被决定过。
 - **L2 拆两条独立线**：**慢性线** `D ≥ 3` 强制升格；**急性线** `N ≥ 3` 且 `D < 3`（一天内多条独立证据坐实）只出提醒、由维护者判。#22 正是急性线的实例，`Seen 4× / 1d` 现在把「四次命中、只跨一天」写在脸上，不再需要正文里的免责说明来圆场。

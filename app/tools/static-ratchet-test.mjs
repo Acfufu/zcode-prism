@@ -24,16 +24,21 @@
 //      GPL-3.0-only consistency across NOTICE/CITATION/README/CONTRIBUTING,
 //      community health files, and pull_request_target safety invariants.
 //   7. Engineering governance ratchet: enforces LESSONS.md <= 150 lines hard
-//      cap, parses the dual-axis "Seen N× / Dd (dates)" metadata (every active
-//      entry must carry one; N>=D and D must match the date list), and emits
-//      non-blocking promotion HINTs on two independent lines — chronic (D>=3)
-//      and acute (N>=3 but D<3). Also verifies CLAUDE.md/AGENTS.md/DECISIONS.md
-//      wiring, PR Not-run disclosure & ci.yml <-> release.yml CI gate alignment.
+//      cap (with non-blocking early HINT at >= 135 lines), parses the dual-axis
+//      "Seen N× / Dd (dates)" metadata (every active entry must carry one;
+//      N>=D and D must match the date list), and emits non-blocking promotion
+//      HINTs on two independent lines — chronic (D>=3) and acute (N>=3 but D<3).
+//      Also verifies CLAUDE.md/AGENTS.md/DECISIONS.md wiring, PR Not-run
+//      disclosure & ci.yml <-> release.yml CI gate alignment.
 //   8. Module capability table (C1): ZP_CAPS ids unique, needs[] edges declared +
 //      acyclic, every roots[] node swept by both unmount closures and owned by one
 //      module, every seam mounted through zpBootModule() in needs order, no bare
 //      builder left inside zpStart(), and the daemon probe wired to a capability
 //      surface the page actually exports (a renamed method is a dead signal).
+//   10. Disclosure / localStorage ratchet (L3 from LESSONS #20): extracts all
+//      localStorage keys from boot.js + sandbox.js and locks them against the
+//      disclosed content/token keys (verified in SECURITY.md, README.md, README.en.md)
+//      plus reviewed IPC and preference allowlists.
 //
 // Usage:
 //   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
@@ -829,6 +834,12 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
 console.log('7. engineering governance ratchet (LESSONS.md cap, dual-axis Seen lines, DECISIONS & CI gate):');
 {
   const LESSONS_MAX_LINES = 150;
+  const LESSONS_WARN_LINES = 135;
+
+  function lessonsHeadroomHint(lineCount) {
+    if (lineCount > LESSONS_MAX_LINES || lineCount < LESSONS_WARN_LINES) return null;
+    return `HINT LESSONS.md line budget nearing cap (${lineCount}/${LESSONS_MAX_LINES}, ${LESSONS_MAX_LINES - lineCount} left) -> run \`node app/tools/retro-digest.mjs\` and promote/compact entries before hitting ${LESSONS_MAX_LINES}`;
+  }
 
   // Dual-axis Seen metadata: `Seen N× / Dd (YYYY-MM-DD, ...)`.
   //   N = cumulative hits (same-day recurrences DO increment it)
@@ -935,6 +946,13 @@ console.log('7. engineering governance ratchet (LESSONS.md cap, dual-axis Seen l
     'Seen validator accepts days<=count with a matching date list and rejects the three drift shapes',
     validatorCases.map(([e, want]) => `${e.count}×/${e.days}d→${validSeenEntry(e)}(want ${want})`),
   );
+  ok(
+    lessonsHeadroomHint(134) === null &&
+      typeof lessonsHeadroomHint(135) === 'string' &&
+      typeof lessonsHeadroomHint(150) === 'string' &&
+      lessonsHeadroomHint(151) === null,
+    'LESSONS.md headroom HINT fires at [135, 150] and stays silent below 135 or above 150',
+  );
 
   // 7b. LESSONS.md existence, hard <= 150-line cap & non-blocking dual-line HINTs
   const lessonsPath = join(REPO_ROOT, 'LESSONS.md');
@@ -947,6 +965,8 @@ console.log('7. engineering governance ratchet (LESSONS.md cap, dual-axis Seen l
       `LESSONS.md line budget: ${lineCount} <= ${LESSONS_MAX_LINES}`,
       lineCount > LESSONS_MAX_LINES ? `exceeded by +${lineCount - LESSONS_MAX_LINES} lines; promote or archive entries` : undefined,
     );
+    const headroomHint = lessonsHeadroomHint(lineCount);
+    if (headroomHint) console.log(`  ${headroomHint}`);
     const parsed = parseActiveLessons(lessonsMd);
     ok(parsed.hasSection, 'LESSONS.md contains "## Active Lessons" section');
     ok(
@@ -982,8 +1002,8 @@ console.log('7. engineering governance ratchet (LESSONS.md cap, dual-axis Seen l
   );
   const agentsMd = readFileSync(join(REPO_ROOT, 'AGENTS.md'), 'utf8');
   ok(
-    agentsMd.includes('LESSONS.md') && agentsMd.includes('docs/DECISIONS.md'),
-    'AGENTS.md routes to both LESSONS.md and docs/DECISIONS.md',
+    agentsMd.includes('LESSONS.md') && agentsMd.includes('docs/DECISIONS.md') && agentsMd.includes('retro-digest.mjs'),
+    'AGENTS.md routes to LESSONS.md, docs/DECISIONS.md, and retro-digest.mjs',
   );
 
   // 7d. Explicit Not-run verification disclosure in PR template & pr-triage.yml
@@ -1201,6 +1221,121 @@ console.log('9. capability check sub-card (19g): no self-owned work, honest evid
     const txt = readFileSync(join(REPO_ROOT, name), 'utf8');
     const m = re.exec(txt);
     ok(m && Number(m[1]) === nMods, `${name} module count (${m ? m[1] : 'missing'}) matches build.mjs (${nMods})`);
+  }
+}
+
+/* ==== 10. disclosure / localStorage key ratchet (L3 from LESSONS #20) ===== */
+console.log('10. localStorage key disclosure ratchet (payload <-> SECURITY.md & READMEs):');
+{
+  function extractPayloadLocalStorageKeys(src) {
+    const clean = stripBlockComments(src).split('\n').map(stripLineComments).join('\n');
+    const varValues = new Map();
+    for (const m of clean.matchAll(/\b(?:var|let|const)\s+([A-Za-z0-9_$]+)\s*=\s*['"]([^'"]+)['"]/g)) {
+      varValues.set(m[1], m[2]);
+    }
+    const keys = new Set();
+    // 1. Direct or identifier-backed localStorage.{get,set,remove}Item calls
+    for (const m of clean.matchAll(/localStorage\.(?:getItem|setItem|removeItem)\(\s*([^,)]+)/g)) {
+      const arg = m[1].trim();
+      const lit = arg.match(/^['"]([^'"]+)['"]$/);
+      if (lit) {
+        keys.add(lit[1]);
+        continue;
+      }
+      for (const id of arg.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\b/g)) {
+        if (varValues.has(id[1])) keys.add(varValues.get(id[1]));
+      }
+    }
+    // 2. Any __zprism-* key literal declared/referenced in code (catches unused/indirect keys too)
+    for (const m of clean.matchAll(/['"](__zprism-[a-z0-9-]+)['"]/g)) {
+      keys.add(m[1]);
+    }
+    return keys;
+  }
+
+  // 10a. Self-test extractor catches new direct literal, indirect var, and __zprism-* key while ignoring comments
+  const synPayload = [
+    '// __zprism-comment-only',
+    '/* localStorage.setItem("comment-only", "1") */',
+    'var LS_A = "__zprism-alpha";',
+    'var INDIRECT = "plain-ls-ident";',
+    'localStorage.getItem(INDIRECT);',
+    'localStorage.setItem("direct-literal-key", "1");',
+    'if (k && k.indexOf("__zprism-omni-open:") === 0) {}',
+  ].join('\n');
+  const synKeys = extractPayloadLocalStorageKeys(synPayload);
+  ok(
+    synKeys.has('__zprism-alpha') &&
+      synKeys.has('plain-ls-ident') &&
+      synKeys.has('direct-literal-key') &&
+      !synKeys.has('__zprism-comment-only') &&
+      !synKeys.has('comment-only') &&
+      !synKeys.has('__zprism-omni-open:'),
+    'localStorage key extractor catches literal, indirect-var, and __zprism-* keys while ignoring comments',
+    [...synKeys],
+  );
+
+  const DISCLOSED_CONTENT_OR_TOKEN_KEYS = [
+    '__zprism-pending-drafts',
+    '__zprism-thought-cache',
+    '__zprism-omni-meta',
+  ];
+  const REVIEWED_IPC_KEYS = [
+    '__zprism-cfg-outbox',
+    '__zprism-cfg-ack',
+    '__zprism-omni-open',
+  ];
+  const REVIEWED_PREF_KEYS = [
+    '__zprism-ambient',
+    '__zprism-aura',
+    '__zprism-beam',
+    '__zprism-font-body',
+    '__zprism-font-code',
+    '__zprism-hud-gone',
+    '__zprism-hud-hidden',
+    '__zprism-hud-pos',
+    '__zprism-lang',
+    '__zprism-layer',
+    '__zprism-motion',
+    '__zprism-omni-linktarget',
+    '__zprism-omni-panel',
+    '__zprism-quota-mode',
+    '__zprism-rim',
+    '__zprism-settings-open',
+    '__zprism-settings-tab',
+    '__zprism-theme',
+    '__zprism-theme-scopes',
+    '__zprism-thought-engine',
+    '__zprism-thought-mode',
+    '__zprism-thought-trigger',
+    '__zprism-vial-mode',
+    '__zprism-wb-foldmemo',
+    '__zprism-wb-foldmin',
+    'zprism.cmpWarn.v1',
+  ];
+
+  const foundKeys = extractPayloadLocalStorageKeys(`${BOOT_SRC}\n${SANDBOX_SRC}`);
+  const expectedKeys = new Set([
+    ...DISCLOSED_CONTENT_OR_TOKEN_KEYS,
+    ...REVIEWED_IPC_KEYS,
+    ...REVIEWED_PREF_KEYS,
+  ]);
+  const undisclosed = [...foundKeys].filter((k) => !expectedKeys.has(k)).sort();
+  const stale = [...expectedKeys].filter((k) => !foundKeys.has(k)).sort();
+  ok(
+    undisclosed.length === 0 && stale.length === 0,
+    `all ${foundKeys.size} payload localStorage keys match disclosed + reviewed IPC/pref allowlists`,
+    { undisclosed, stale },
+  );
+
+  for (const docName of ['SECURITY.md', 'README.md', 'README.en.md']) {
+    const docTxt = readFileSync(join(REPO_ROOT, docName), 'utf8');
+    const missingDisclosed = DISCLOSED_CONTENT_OR_TOKEN_KEYS.filter((k) => !docTxt.includes(k));
+    ok(
+      missingDisclosed.length === 0,
+      `${docName} explicitly discloses all ${DISCLOSED_CONTENT_OR_TOKEN_KEYS.length} content/token localStorage keys`,
+      missingDisclosed,
+    );
   }
 }
 
