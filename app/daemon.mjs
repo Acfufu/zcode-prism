@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, windowsLaunchSpec, windowsTaskkillSpec, windowsQuitScript, parseWindowsQuitResult, windowsProcessListCommand, parseWindowsProcessList, windowsProcessIsMain, parseUserDataDir, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, foldQuotaRound, classifyQuotaRound, providerCatalogSnapshot } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, foldQuotaRound, classifyQuotaRound, providerCatalogSnapshot, quotaRoundKeepsResetCard } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -1545,6 +1545,11 @@ async function runQuotaRound(force, refreshId) {
   // only a real observation refreshes a pool; a failed source keeps its last
   // good numbers with the time they were actually acquired
   if (quota) lastQuota = foldQuotaRound(lastQuota, quota, { refreshId });
+  /* The reset card is account-scoped: a round that could not pin its owner
+   * down, or whose owner differs from the previous round's, must not keep
+   * showing the previous account's card — a failed reset fetch on its own
+   * would otherwise preserve it across an account switch (吸收计划 §3.1). */
+  if (quota && !quotaRoundKeepsResetCard(quota.obs)) lastReset = null;
   if (reset) lastReset = reset;
   lastQuotaFetchAt = Date.now();
   quotaRound = { ...classifyQuotaRound(lastQuota), refreshId, startedAt, finishedAt: Date.now() };

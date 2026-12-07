@@ -108,6 +108,10 @@ const _stats = {
   subagentDetailErrors: 0, // a host SQLite that rejects the detail window loses only the list
 };
 let _lastDbError = null; // { op, code, message, at } when the latest SQLite open/query failed
+/* Owner fingerprint of the previous quota round, kept ONLY inside this module:
+ * the fold and the reset-card rule need "did the account change between two
+ * rounds", and a boolean answer travels outward — never the fingerprint itself. */
+let _lastRoundOwnerFp = null;
 
 function setDbError(op, err) {
   const dbPath = usageDbPath();
@@ -144,6 +148,7 @@ export function getDataPlaneStats() {
 export function resetDataPlaneForTest() {
   closeUsageDb();
   _credsCache = { path: null, mtimeMs: -1, size: -1, region: null, value: null };
+  _lastRoundOwnerFp = null;
   _providerCatalogCache = { path: null, mtimeMs: -1, size: -1, map: null };
   _authFrozen.clear();
   _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
@@ -400,8 +405,14 @@ export async function fetchQuota() {
     ownerKnown,
     ownerStable: ownerKnown && ownerBefore === ownerAfter,
     ownerChangedDuringRound: ownerKnown && ownerBefore !== ownerAfter,
+    /* continuity across ROUNDS, not just inside one: an account swap between
+     * two healthy rounds must fail the fold's retain check exactly like a
+     * swap mid-round (吸收计划 §3.1 — the previous account's balance must
+     * never survive under the new account's name). */
+    ownerChangedSinceLastRound: ownerKnown && _lastRoundOwnerFp != null && ownerBefore !== _lastRoundOwnerFp,
     sources: { monitor: recMonitor, mcp: recMcp },
   };
+  _lastRoundOwnerFp = ownerAfter;
   if (Object.keys(errors).length) out.errors = errors;
   return out;
 }
@@ -501,8 +512,9 @@ export function foldQuotaRound(prev, fresh, meta = null) {
   const roundAt = typeof obs.roundAt === 'number' ? obs.roundAt : nowMs();
   /* A round that cannot prove it stayed inside one credential context must not
    * carry the previous context's numbers forward: keeping them would show the
-   * old account's balance under the new account's name. */
-  const retain = obs.ownerChangedDuringRound !== true;
+   * old account's balance under the new account's name. The proof covers the
+   * round itself (before/after) AND the seam to the previous round. */
+  const retain = obs.ownerChangedDuringRound !== true && obs.ownerChangedSinceLastRound !== true;
   for (const kind of POOL_KINDS) {
     const rec = sources[POOL_FORECAST[kind].source];
     const observed = Boolean(rec && rec.pools && rec.pools[kind] === true);
@@ -572,6 +584,18 @@ export function withQuotaCredibility(quota, tsMs = nowMs(), staleAfterMs = QUOTA
     out[kind] = { ...pool, freshness, validity, invalidReason };
   }
   return { ...quota, ...out };
+}
+
+/* The reset card (fetchResetStatus) is account-scoped: an owner this round
+ * could not pin down, or one that differs from the previous round's, must
+ * never keep the previous account's card on screen (吸收计划 §3.1 — 账号未知
+ * 或变更时不复用旧卡). The daemon calls this with the round's obs record. */
+export function quotaRoundKeepsResetCard(obs) {
+  if (!obs || typeof obs !== 'object') return false;
+  if (obs.ownerKnown === false) return false;
+  if (obs.ownerChangedDuringRound === true) return false;
+  if (obs.ownerChangedSinceLastRound === true) return false;
+  return true;
 }
 
 export function withQuotaForecast(quota, tsMs = nowMs(), staleAfterMs = QUOTA_STALE_AFTER_MS) {

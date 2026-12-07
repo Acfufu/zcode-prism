@@ -2154,6 +2154,85 @@ try {
   ok(clsAside.disposition === 'partial' && clsAside.sources.mcp.errorClass === 'config',
     'a not-applicable source is neither success nor failure', clsAside);
 
+  /* ---- 14. Cross-round account rotation (S5, 吸收计划 §3.1) ---------------
+   * The continuity proof must span ROUNDS, not just one round's before/after:
+   * an account swap between two healthy rounds fails the fold's retain check
+   * and drops the reset card, and the obs record never carries the
+   * fingerprint itself — only booleans travel. */
+  console.log('14. Cross-round account rotation (owner continuity across rounds):');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW;
+  writeCreds('key-s1', 'jwt-s1', 80);
+  let monS = 0;
+  let statusS = 200;
+  setFetchImpl(async (url) => {
+    if (String(url).includes('open.bigmodel.cn')) {
+      monS++;
+      if (statusS !== 200) return { ok: false, status: statusS };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { limits: [{ unit: 3, number: 5, currentValue: 10, usage: 100, nextResetTime: BASE_NOW + 3600_000 }] } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { total_usage: { used: 3, limit: 50 }, next_refresh_at: Math.floor(BASE_NOW / 1000) + 3600 } }),
+    };
+  });
+
+  const qA = await fetchQuota();
+  ok(qA.obs.ownerKnown === true && qA.obs.ownerStable === true && qA.obs.ownerChangedSinceLastRound === false,
+    'round A: the first observation has no previous owner to differ from', qA.obs);
+  const obsJsonA = JSON.stringify(qA.obs);
+  ok(!obsJsonA.includes('key-s1') && !obsJsonA.includes('jwt-s1') && !/fingerprint/i.test(obsJsonA),
+    'the obs record carries booleans only — no credential material or fingerprint travels', obsJsonA.slice(0, 140));
+  const qB = await fetchQuota();
+  ok(qB.obs.ownerChangedSinceLastRound === false,
+    'round B: same owner, continuity holds', qB.obs);
+
+  // control: same owner + monitor miss RETAINS the last good pool
+  statusS = 401;
+  const qC = await fetchQuota();
+  ok(qC.obs.ownerChangedSinceLastRound === false && qC.errors && !qC.fiveHour,
+    'round C: monitor miss under the SAME owner still reads as a continuity round', { obs: qC.obs, errors: qC.errors });
+  const foldOwn = foldQuotaRound(foldQuotaRound(null, qB), qC);
+  ok(foldOwn.fiveHour?.used === 10 && foldOwn.fiveHour?.acquiredAt === qB.obs.roundAt,
+    'same owner + monitor miss retains the last good pool with its old acquisition time', foldOwn.fiveHour);
+
+  // the S5 case: account swap between healthy rounds
+  writeCreds('key-s2', 'jwt-s2', 82);
+  statusS = 200;
+  const qD = await fetchQuota();
+  ok(qD.obs.ownerKnown === true && qD.obs.ownerStable === true && qD.obs.ownerChangedSinceLastRound === true,
+    'round D: healthy round after an account swap flags the CROSS-ROUND change', qD.obs);
+  ok(data.quotaRoundKeepsResetCard(qD.obs) === false,
+    'a cross-round swap round drops the reset card (the card is account-scoped)', qD.obs);
+  ok(data.quotaRoundKeepsResetCard(qB.obs) === true && data.quotaRoundKeepsResetCard(qC.obs) === true,
+    'same-owner rounds keep the reset card', { b: qB.obs.ownerChangedSinceLastRound, c: qC.obs.ownerChangedSinceLastRound });
+
+  // the poison fold: swap + monitor miss must NOT retain the old account's pool
+  writeCreds('key-s3', 'jwt-s3', 84);
+  statusS = 401;
+  const qE = await fetchQuota();
+  ok(qE.obs.ownerChangedSinceLastRound === true && !qE.fiveHour && qE.mcp?.used === 3,
+    'round E: swap + monitor miss flags the change while mcp observes the new owner', { obs: qE.obs, mcp: qE.mcp });
+  const foldSwap = foldQuotaRound(foldOwn, qE);
+  ok(!foldSwap.fiveHour && !foldSwap.weekly,
+    'cross-round owner change + monitor miss drops the previous account\'s pools instead of retaining them', Object.keys(foldSwap));
+  ok(foldSwap.mcp?.used === 3,
+    'the pool the new owner actually observed stays', foldSwap.mcp);
+  ok(data.quotaRoundKeepsResetCard(qE.obs) === false,
+    'swap + miss drops the reset card too', qE.obs);
+
+  // fail-closed edges of the predicate
+  ok(data.quotaRoundKeepsResetCard(null) === false && data.quotaRoundKeepsResetCard({ ownerKnown: false }) === false &&
+     data.quotaRoundKeepsResetCard({ ownerKnown: true, ownerChangedDuringRound: true }) === false,
+    'the reset-card predicate fails closed on null obs, unknown owner, and mid-round swap', null);
+  ok(data.quotaRoundKeepsResetCard({}) === true,
+    'an obs with no owner fields at all (legacy payload) keeps the old behaviour', null);
+
   resetDataPlaneForTest();
   setFetchImpl(null);
   setNowFn(null);
