@@ -354,6 +354,68 @@ try {
     ok(painted.grew === true && painted.len > 20, 'the unparked chain renders the new push for real', painted);
   }
 
+  /* ---- 7b. the C2 fold across the same route edges ------------------------ */
+  console.log('7b. capability fold across route edges:');
+  {
+    /* Park the writer on the chat route, then walk into Settings: the sub-card
+     * must explain a fault it did not witness, reading the seam table at the
+     * moment it paints — no probe, no poll, no cached snapshot of its own. */
+    const repark = (await ev(`(function(){
+      var gi = Document.prototype.getElementById;
+      Document.prototype.getElementById = function (id) { if (id === 'zp-body') throw new Error('injected'); return gi.apply(this, arguments); };
+      window.__zprism.setData({ quota: { total: 100, used: 40, pct: 40 } });
+      window.__zprism.setData({ quota: { total: 100, used: 41, pct: 41 } });
+      var d = window.__zprism.modulesDigest();
+      Document.prototype.getElementById = gi;
+      return d.bad;
+    })()`)).value;
+    ok(repark.indexOf('hud:failed:threw') !== -1, 'writer parked again on the chat route', repark);
+
+    await ev(SETTINGS_FIXTURE(true));
+    await ev(`window.__zprism.view.sync()`);
+    const cardUp = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value, 3000, 80);
+    await ev(`window.__zprism.settings.tab('config')`);
+    await ev(`window.__zprism.settings.modDiag.open(true)`);
+    const shown = (await ev(`(function(){
+      var row = document.querySelector('#zprism-settings-card [data-mdiag-row]');
+      var badge = document.querySelector('#zprism-settings-card [data-mdiag="badge"]');
+      return { card: Boolean(document.getElementById('zprism-settings-card')),
+        row: row ? row.getAttribute('data-mdiag-row') + ':' + row.getAttribute('data-state') : null,
+        badge: badge ? badge.getAttribute('data-state') : null,
+        faultCells: document.querySelector('#zprism-settings-card [data-mdiag-stat="failed"]').textContent,
+        rows: document.querySelectorAll('#zprism-settings-card [data-mdiag-row]').length };
+    })()`)).value;
+    ok(cardUp && shown.row === 'hud:failed' && shown.badge === 'fault' && shown.rows >= 20,
+      'the fold lists a fault recorded on another route as its first row (read at paint time)', shown);
+    ok(shown.faultCells === '1', 'the count grid agrees with the table it just built', shown);
+
+    /* Leaving Settings is the recovery edge (covered -> chat): re-entering must
+     * show a healed table, because nothing in the sub-card survives the visit. */
+    await ev(SETTINGS_FIXTURE_OFF);
+    await ev(`window.__zprism.view.sync()`);
+    const unparked = await until(async () => (await ev(`(function(){
+      var h = window.__zprism.modules().mods.filter(function (x) { return x.id === 'hud'; })[0];
+      return h && h.status === 'ready' && h.park === false;
+    })()`)).value, 3000, 80);
+    await ev(SETTINGS_FIXTURE(true));
+    await ev(`window.__zprism.view.sync()`);
+    const cardBack = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value, 3000, 80);
+    await ev(`window.__zprism.settings.tab('config')`);
+    await ev(`window.__zprism.settings.modDiag.open(true)`);
+    const healed = (await ev(`(function(){
+      var rows = document.querySelectorAll('#zprism-settings-card [data-mdiag-row]');
+      var bad = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var s = rows[i].getAttribute('data-state');
+        if (s === 'failed' || s === 'degraded') bad++;
+      }
+      var badge = document.querySelector('#zprism-settings-card [data-mdiag="badge"]');
+      return { bad: bad, n: rows.length, badge: badge ? badge.getAttribute('data-state') : null };
+    })()`)).value;
+    ok(unparked && cardBack && healed.bad === 0 && healed.n >= 20 && healed.badge !== 'fault',
+      're-entering Settings after the recovery edge paints a healed table (no stale fault is cached)', { unparked, cardBack, ...healed });
+  }
+
   /* ---- 8. UNMOUNT_SNIPPET live symmetry ----------------------------------- */
   console.log('8. unmount closure:');
   {

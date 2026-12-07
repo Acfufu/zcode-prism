@@ -506,8 +506,12 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh } = {}) {
+  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh, build } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
+    /* what the host process claims it is (C2 version evidence for the settings
+     * capability check): { prism, boot, sandbox }. Injected daemon-side; null on
+     * a standalone gateway, which then reports unknown instead of a guess. */
+    this.build = build && typeof build === 'object' ? build : null;
     this.srv = null;
     this.port = 0;
     this.baseUrl = '';
@@ -701,7 +705,10 @@ export class OmniGateway {
       }
 
       if (route === '/health') {
-        return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION });
+        /* `build` is the daemon's own claim, never a running-version measurement:
+         * the settings capability check keeps it in a separate row from the
+         * version the live document proves about itself. */
+        return this._json(res, 200, { ok: true, version: OMNI_GATEWAY_VERSION, build: this.build });
       }
 
       if (route === '/open-with/apps') {

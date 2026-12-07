@@ -1046,5 +1046,85 @@ console.log('8. module capability table & boot seams:');
   );
 }
 
+/* ==== 9. capability check sub-card (C2) =================================== */
+console.log('9. capability check sub-card (19g): no self-owned work, honest evidence, doc drift:');
+{
+  const MD_FULL = readFileSync(join(APP_DIR, 'payload', 'src', '19g-module-diag.js'), 'utf8');
+  const SP = readFileSync(join(APP_DIR, 'payload', 'src', '19b-settings-page.js'), 'utf8');
+  const TH = readFileSync(join(APP_DIR, 'payload', 'src', '12-thought.js'), 'utf8');
+  const AP = readFileSync(join(APP_DIR, 'payload', 'src', '19-api.js'), 'utf8');
+  const OMNI = readFileSync(join(APP_DIR, 'omni.mjs'), 'utf8');
+  const BUILD = readFileSync(join(APP_DIR, 'payload', 'build.mjs'), 'utf8');
+  // comments describe what the module must never do; the guard reads the code
+  const MD = MD_FULL.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  ok(BUILD.includes("'19g-module-diag.js'") && BOOT_SRC.includes('module capability diagnostics sub-card'),
+    '19g is registered in build.mjs MODULES and shipped inside boot.js');
+
+  // A diagnostic surface that inspects on a schedule becomes the load it reports
+  // (plan C2 完成门), so the sub-card may own no timer, listener, observer,
+  // storage or request of its own — it paints on ticks the host page already has.
+  const SELF_WORK = ['setInterval(', 'setTimeout(', 'requestAnimationFrame(', 'new MutationObserver',
+    'new ResizeObserver', 'new PerformanceObserver', 'addEventListener(', '.observe(', 'fetch(',
+    'localStorage', 'sessionStorage', 'XMLHttpRequest', 'WebSocket'];
+  const owned = SELF_WORK.filter((pat) => MD.includes(pat));
+  ok(owned.length === 0, '19g owns no timer, listener, observer, storage or request', owned);
+  ok(!/\bid\s*=(?!=)/.test(MD) && !/id=['"]/.test(MD) && !/setAttribute\(\s*['"]id['"]/.test(MD),
+    '19g creates no element id (so no zpSweepStale / UNMOUNT_SNIPPET mirroring is owed)');
+  ok(!MD.includes('data-zp-') && !MD.includes('--zprism-sync') && !MD.includes('data-zprism-owned'),
+    '19g adds no host-visible attribute or sync token');
+  const colors = MD.match(COLOR_LITERAL_RE) || [];
+  ok(colors.length === 0, '19g ships no new colour literal (reuses .zp-sc-diag* only)', colors);
+
+  // wiring: the settings page drives it through the same four seams 19f uses, the
+  // probe callback repaints it, and the debug API can assert against it
+  ok(['mdHtml()', 'mdSync(card)', 'mdOnClick(', 'mdReset()'].every((h) => SP.includes(h)),
+    '19b wires mdHtml / mdSync / mdOnClick / mdReset',
+    ['mdHtml()', 'mdSync(card)', 'mdOnClick(', 'mdReset()'].filter((h) => !SP.includes(h)));
+  ok(TH.includes('mdSyncDom()'),
+    'the existing /health callback also repaints the capability fold (no second poll path)');
+  ok(AP.includes('modDiag:'), '__zprism.settings.modDiag is exposed for offline + live assertion');
+
+  // honesty: unknown stays unknown. No browser string, no on-disk constant and no
+  // filesystem path may stand in for a running version, and every token that can
+  // reach the DOM goes through the bounded sanitizer charset.
+  ok(!/userAgent|appVersion|navigator\.platform/.test(MD),
+    '19g never substitutes a browser/UA string for a version');
+  const sanitizer = /function mdSafeReason\(r\)\s*\{[\s\S]*?\n {2}\}/.exec(MD);
+  ok(Boolean(sanitizer) && sanitizer[0].includes('/^[A-Za-z0-9:_+.-]{1,40}$/'),
+    'mdSafeReason whitelists a bounded token charset (no "/" or "\\" → no path can render)',
+    sanitizer ? sanitizer[0].trim() : 'missing');
+  const safeReads = (MD.match(/mdSafeReason\(/g) || []).length;
+  ok(safeReads >= 15, `version/reason tokens are read through the sanitizer (${safeReads} call sites)`, safeReads);
+  ok(!/\/Users\/|\/home\/|process\.env|__dirname/.test(MD), '19g never touches a host path constant');
+
+  // evidence chain: daemon → gateway /health body → page, all on requests that already exist
+  ok(/build: \{[^}]*prism: BOOT_VERSION/.test(DAEMON_SRC) && DAEMON_SRC.includes('sandboxBoot: SANDBOX_HASH'),
+    'daemon hands its next-to-inject build (boot + sandbox hashes) to the gateway');
+  ok(/route === '\/health'[\s\S]{0,400}build: this\.build/.test(OMNI) && /this\.build = /.test(OMNI),
+    'gateway /health serializes the daemon claim and defaults to null when standalone');
+  ok(TH.includes('j.build') && /build: b \?/.test(TH),
+    'the page reads the build off the same /health round instead of opening a new route');
+
+  // the module owns its copy and merges it into UI_I18N at bundle eval: en/zh key
+  // sets must be identical, or a language silently falls back to the raw key
+  const langs = [...MD_FULL.matchAll(/^ {4}(en|zh): \{([\s\S]*?)^ {4}\},?$/gm)];
+  const keySets = langs.map((m) => (m[2].match(/^ {6}(\w+):/gm) || []).map((k) => k.trim().replace(':', '')).sort());
+  ok(langs.length === 2 && keySets[0].length > 25 && JSON.stringify(keySets[0]) === JSON.stringify(keySets[1]),
+    `MD_I18N keeps en/zh key sets identical (${keySets[0] ? keySets[0].length : 0} keys each)`,
+    keySets.length === 2 ? keySets[0].filter((k) => !keySets[1].includes(k)).concat(keySets[1].filter((k) => !keySets[0].includes(k))) : langs.length);
+  ok(/function mdMergeI18n\(\)|mdMergeI18n\(\);/.test(MD_FULL),
+    'MD_I18N is merged into the shared UI_I18N table (no second dictionary)');
+
+  // docs repeat the module count, so keep them from drifting away from the bundle
+  const nMods = (BUILD.match(/^\s{2}'[\w.-]+\.js',/gm) || []).length;
+  ok(nMods >= 45, `build.mjs declares ${nMods} ordered payload modules`, nMods);
+  for (const [name, re] of [['AGENTS.md', /（(\d+) 个有序模块拼接/], ['README.md', /# (\d+) 个有序模块/], ['README.en.md', /# (\d+) ordered modules/]]) {
+    const txt = readFileSync(join(REPO_ROOT, name), 'utf8');
+    const m = re.exec(txt);
+    ok(m && Number(m[1]) === nMods, `${name} module count (${m ? m[1] : 'missing'}) matches build.mjs (${nMods})`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

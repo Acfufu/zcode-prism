@@ -718,6 +718,55 @@ if (!chromePath) {
     ok(i4.rows.settings === 'ready:-' && i4.gen === 3 && i4.iv === i1.iv && i4.li === i1.li && i4.mo === i1.mo,
       'I7: healed generation is resource-identical to the healthy one — the failed mount leaked nothing', { i1, i4 });
     cI.close();
+
+    // -- scenario J: the C2 capability fold adds zero resident work when opened
+    // and leaves zero residue when the card goes away (plan C2 完成门: a
+    // diagnostic surface must never become the load it reports)
+    const SNAP_MD = `(function () {
+      var S = window.__zpRes, card = document.getElementById('zprism-settings-card');
+      var q = function (sel) { return document.querySelectorAll(sel).length; };
+      return {
+        gen: window.__zpGen, iv: S.intervals.size, li: S.listeners, mo: S.mutObs,
+        card: Boolean(card), root: q('[data-mdiag]'), rows: q('[data-mdiag-row]'),
+        ev: q('[data-mdiag-ev]'), top: q('body > [data-mdiag]'), styles: q('style'),
+        style: Boolean(document.getElementById('zprism-settings-style')),
+        ls: Object.keys(localStorage).length, lsMd: Object.keys(localStorage).filter(function (k) { return /mdiag|module|cap/i.test(k); }),
+      };
+    })()`;
+    const openedJ = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidJ = openedJ?.result?.targetId;
+    const pageJ = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidJ), { label: 'page J target' });
+    const cJ = new CdpClient(pageJ.webSocketDebuggerUrl);
+    await cJ.connect();
+    await until(async () => (await cJ.evalJson(`document.readyState !== 'loading' && Boolean(document.body)`)).value, { label: 'page J DOM ready' });
+    await cJ.evalJson(RES_TRACK);
+    await cJ.evalJson(SETTINGS_ROUTE);
+    await cJ.evalJson(BOOT_SRC);
+    await until(async () => (await cJ.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page J' });
+    await new Promise((r) => setTimeout(r, 1_300)); // settle past a mount tick
+    const j1 = (await cJ.evalJson(SNAP_MD)).value;
+    ok(j1.card && j1.root > 0 && j1.rows === 0 && j1.ev === 0 && j1.top === 0,
+      'J1: folded standby costs a header + badge only — no rows, no evidence lines, nothing outside the card', j1);
+    await cJ.evalJson(`window.__zprism.settings.modDiag.open(true)`);
+    await new Promise((r) => setTimeout(r, 300));
+    const j2 = (await cJ.evalJson(SNAP_MD)).value;
+    ok(j2.rows >= 20 && j2.ev === 5, 'J2: opening builds the live table inside the card', { rows: j2.rows, ev: j2.ev });
+    ok(j2.iv === j1.iv && j2.li === j1.li && j2.mo === j1.mo && j2.top === 0,
+      'J3: the open fold registers no interval, no document listener, no observer', { j1, j2 });
+    ok(j2.ls === j1.ls && j2.lsMd.length === 0, 'J4: the fold persists nothing (no localStorage key of its own)', j2);
+    // leave the settings route: the card and every sub-card node must go with it
+    await cJ.evalJson(`(function(){ var pg = document.getElementById('fixture-settings-page'); if (pg) pg.remove(); return Boolean(pg); })()`);
+    await new Promise((r) => setTimeout(r, 1_600));
+    const j3 = (await cJ.evalJson(SNAP_MD)).value;
+    ok(j3.card === false && j3.root === 0 && j3.rows === 0 && j3.top === 0,
+      'J5: leaving the route removes the card and every sub-card node (no orphan in the document)', j3);
+    /* the fold owns no bucket of its own: the tape, the stylesheet count and the
+     * localStorage keys all stay exactly where the mounted baseline put them */
+    ok(j3.iv === j1.iv && j3.li === j1.li && j3.mo === j1.mo && j3.styles === j1.styles,
+      'J6: an open → unmount round trip leaves no timer, listener, observer or style residue', { j1, j3 });
+    ok((await cJ.evalJson(`window.__zprism.settings.modDiag.state().open`)).value === false,
+      'J7: the fold does not carry an open state across a page visit', j3);
+    cJ.close();
   } finally {
     try { chrome.kill('SIGKILL'); } catch {}
     await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);

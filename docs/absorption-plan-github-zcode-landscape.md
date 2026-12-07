@@ -410,12 +410,22 @@
 
 ### C2 — 兼容性折叠诊断与版本证据
 
-- [ ] 在设置“配置与关于”增加折叠内容，显示来源清楚的版本/能力/模块状态与受控原因。
-- [ ] daemon/CDP 仅复用已有请求和生命周期；没有可靠运行版本则显示未知，不拿磁盘/Chromium 版本代替。
-- [ ] 通知按模块/原因/代去重；不适用与等待不报警，不新增 HUD 常驻项。
-- [ ] `settings-center`、`view-gate`、平台运行时及会话套件覆盖隐藏、重开、禁用、无设置页与三平台证据差异。
+- [x] 在设置“配置与关于”增加折叠内容，显示来源清楚的版本/能力/模块状态与受控原因。
+- [x] daemon/CDP 仅复用已有请求和生命周期；没有可靠运行版本则显示未知，不拿磁盘/Chromium 版本代替。
+- [x] 通知按模块/原因/代去重；不适用与等待不报警，不新增 HUD 常驻项。
+- [x] `settings-center`、`view-gate`、平台运行时及会话套件覆盖隐藏、重开、禁用、无设置页与三平台证据差异。
 
 完成门：诊断面不会自身制造巡检、常驻绘制或重启；设置卡失败不影响其他独立模块。
+
+> C2 证据（2026-12-07）：第 45 个模块 `19g-module-diag.js`（541 行）在 `config` 分组内、`.zp-sc-about` 之前落一张默认折叠的子卡，沿用 `19f` 的既有 `.zp-sc-diag*` 类名——**零新增顶层 ID、零 `data-zp-*`、零 CSS Highlights、零新色值、零 localStorage 键**，故 `zpSweepStale()` 与 `UNMOUNT_SNIPPET` 无需对称补齐（节点随设置卡整体移除，由 `persist-orphan` 场景 J 实证）。
+> 折叠态只有 header + badge（实测 `[data-mdiag]` 4 节点、0 行、0 证据行、0 按钮）；首次展开才构建计数栅格、5 行版本证据与 23 行模块表。`mdSync` 在折叠时提前返回，展开后按 `gen|version|hash|badge` 签名跳绘——状态未变即一个节点都不动，**不新增 interval / observer / document 监听 / fetch**（`static-ratchet` §9 机械锁死，`persist-orphan` J3/J6 用资源磁带实证 0 残留）。
+> 版本诚实性是这张卡的核心：三处「版本」含义不同，各占一行并标注来源——运行载荷自证（`PRISM_VERSION` + daemon 盖的 `PRISM_HASH`，未盖章即写 unknown 而不猜）、daemon 下次将注入的构建（`GET /health` 新增 `build:{prism,boot,sandbox,sandboxBoot}`，与运行态不等即写「热升级尚未落地」）、网关协议版本（`OMNI_GATEWAY_VERSION`，明示非载荷版本）。沙盒构建来自另一 scheme（`zcode-sandbox://plugin-*`），本文档永远无法自证，故该行 `data-state="claim"` 且不加 alarm 类。**未知就写未知**：不拿 Chromium/UA 串、不拿磁盘常量代填。
+> 复用而非新建通道：探测走 `12-thought.js` 既有的 `thProbe()`（一次设置挂载最多一次 `/health`），并挂在它已有的完成回调 `thNotifyDiag()` 上重绘——删掉该钩子，「零 page interval 仍能落地」的 J 路径断言立刻打红。排序故障优先，`not-applicable` 与 `waiting` 只是状态不是告警；`reason` 只接受 `^[A-Za-z0-9:_+.-]{1,40}$`（不含 `/` `\` 空格），异常文本不过页面，可复制摘要为纯 JSON（无 token、无路径）。
+> 套件增量：`settings-center` 43→**74 / 0**（§11 折叠待机 / 点击与 API 同路 / 一次探测只走一轮 `/health` 且令牌不外泄 / skew 与 claim 标注 / 不可达与老网关只留 unknown / park 后首行 / 摘要脱敏 / 卸载复位 / 新代际回到折叠待机）；`static-ratchet` 106→**127 / 0**（§9 二十一条：自持工作为零、无 ID/属性/色值、四处接线、en↔zh 43 键对称、证据链 daemon→网关→页面、文档模块数不再漂移）；`view-gate` 32→**36 / 0**（§7b 跨路由：在 chat 停用的写入者进 Settings 即为首行且计数一致，恢复边后重建的表已自愈——缓存不留旧故障）；`persist-orphan` 65→**72 / 0**（场景 J 折叠待机→展开→离开路由的磁带与 style 数全程回到基线）；`omni-gateway` 151→**155 / 0**（standalone 网关 `build:null`、声明原样序列化、非对象声明被丢弃——该项在 linux/windows CI 同跑，即三平台证据差异的机械覆盖）。
+> Red check：`git worktree` 还原 C1 快照的 `boot.js` 后跑新 §11，第一条即 `TypeError`（`settings.modDiag` 不存在），整节无法转绿。
+> Break check 十三组各自转红后还原：放行任意 reason（摘要/受控原因红）· 摘要带原始异常文本（键锁红）· 折叠时仍建 body（J1 与 md0 红）· 去签名跳绘（同节点仍重建，md3 红）· 卸载不复位探测额度（红）· 沙盒 claim 当已验证（红）· 去 `thNotifyDiag` 的 `mdSyncDom`（零 interval 重绘红）· 网关无版本仍写「实测」行（unknown 行红）· `mdApiSetOpen` 里加一个 interval + document 监听（J3/J6 红）· `mdOrder` 恒定（view-gate 首行与 parked 首行双双红）· 19b 去掉 `mdOnClick` 接线（点击两断言红）· 19g 里塞 `setInterval`（§9 红）· README 模块数改一位（§9 红）。
+> 夹具打出的是两个真实缺陷，不是改期望：`thProbe()` 从未读过 `j.build`，daemon 声明会永远显示 unknown（skew 断言暴露）；折叠态仍在生成 body，且计数格先写死 `0` 再等第二次 sync 才更正——「折叠 = 只剩标题」当时是假话，故改为首次展开建表并按当前计数落格。
+> 已知边界：活体宿主的 `modules()` 读数与三主题/双语/窄屏眼验仍未做（离线套件覆盖机制，不覆盖观感）；直接求值挂载的夹具天然无 `PRISM_HASH`，该行走 `warn` + 「未被打上内容哈希」；沙盒行的来源永远只能是 daemon 声明（跨 scheme），卡片如实标注；通知路径未新增，仍复用 C1 的 daemon 去重，HUD 无新增常驻项。
 
 ### D1 — 披露与文档收口
 

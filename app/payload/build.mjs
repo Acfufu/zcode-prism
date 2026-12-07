@@ -77,6 +77,7 @@ export const MODULES = [
   '19d-view-gate.js', // host view gate: hide overlays on full-page settings/automations routes
   '19e-fonts.js', // font override axes (--font-sans/--font-mono, sanitize + #zprism-font-style)
   '19f-perf-diag.js', // on-demand render-perf checkup sub-card (arm → cover→chat 10s burst → self-park)
+  '19g-module-diag.js', // module capability check sub-card: live C1 table + version evidence, folded = nothing
   '20-boot.js', // zpStart mount + DOMContentLoaded deferral epilogue
 ];
 

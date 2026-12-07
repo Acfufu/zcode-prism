@@ -768,6 +768,324 @@ try {
     ok(goneOnTick, 'programmatic section change without nav click is also cleaned up by spMountAttempt()', { goneOnTick });
   }
 
+  /* ---- 11. capability check sub-card (C2) -------------------------------- */
+  console.log('11. module capability check: fold, version evidence, probe discipline, privacy:');
+  {
+    await ev('window.__zprism.setLang("en")');
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    await ev('window.__zprism.settings.tab("config")');
+
+    /* folded = header + badge only: the 23-row table is not built, nothing is
+     * probed, and the 27-control inventory of the card stays untouched */
+    const md0 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var grp = card.querySelector('[data-group="config"]');
+      var root = card.querySelector('[data-mdiag="root"]');
+      var about = card.querySelector('.zp-sc-about');
+      var body = root && root.querySelector('[data-mdiag="body"]');
+      var badge = root && root.querySelector('[data-mdiag="badge"]');
+      var st = window.__zprism.settings.modDiag.state();
+      return {
+        inConfig: Boolean(root && grp && grp.contains(root)),
+        folded: Boolean(body && body.hidden),
+        rowsBuilt: card.querySelectorAll('[data-mdiag-row]').length,
+        evBuilt: card.querySelectorAll('[data-mdiag-ev]').length,
+        statBuilt: card.querySelectorAll('[data-mdiag-stat]').length,
+        btnBuilt: card.querySelectorAll('[data-mdiag="reprobe"], [data-mdiag="copy"]').length,
+        controls: card.querySelectorAll('.zp-sc-row').length,
+        beforeAbout: Boolean(root && about && about.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_PRECEDING),
+        badge: badge ? badge.textContent : '',
+        badgeState: badge ? badge.getAttribute('data-state') : '',
+        apiBadge: st.badge, open: st.open, probed: st.probed,
+        gateway: st.gatewayVersion, daemon: st.daemonBuild,
+        caps: window.__zprism.modules().mods.length,
+      };
+    })()`)).value;
+    ok(md0.inConfig && md0.folded && md0.rowsBuilt === 0 && md0.evBuilt === 0 &&
+      md0.statBuilt === 0 && md0.btnBuilt === 0 && md0.controls === 27 && md0.beforeAbout,
+      '19g sub-card arrives folded as a header + badge only: no body nodes built, 27-row inventory untouched', md0);
+    ok(md0.badge === md0.apiBadge && md0.badge.length > 0 && ['ok', 'wait', 'fault'].indexOf(md0.badgeState) !== -1,
+      'badge text is the same string the API reads and carries a state', md0);
+    ok(md0.open === false && md0.probed === false && md0.gateway === null && md0.daemon === null,
+      'mounting the card probes nothing: gateway and daemon evidence start empty', md0);
+    ok(md0.caps === 23, 'the live capability table has 23 declared rows', md0.caps);
+
+    /* opening paints the table, and every row is the live seam state (real DOM
+     * and the capability report must agree — a table that contradicts the DOM is
+     * worse than no table) */
+    /* the product path is a real click on the sub-card header: 19b's existing
+     * delegation must route it, and aria-expanded + [hidden] stay in step */
+    const clicked = (await ev(`(function(){
+      var b = document.querySelector('#zprism-settings-card [data-mdiag="toggle"]');
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      var root = document.querySelector('#zprism-settings-card [data-mdiag="root"]');
+      return { open: window.__zprism.settings.modDiag.state().open, expanded: b.getAttribute('aria-expanded'),
+        hidden: root.querySelector('[data-mdiag="body"]').hidden, cls: root.classList.contains('zp-sc-diag-open') };
+    })()`)).value;
+    ok(clicked.open === true && clicked.expanded === 'true' && clicked.hidden === false && clicked.cls,
+      'a click on the header opens the fold through the card delegation (state, aria and hidden agree)', clicked);
+    await ev('window.__zprism.settings.modDiag.open(false)');
+    const reclosed = (await ev(`(function(){
+      var b = document.querySelector('#zprism-settings-card [data-mdiag="toggle"]');
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      var root = document.querySelector('#zprism-settings-card [data-mdiag="root"]');
+      return { open: window.__zprism.settings.modDiag.state().open, rows: document.querySelectorAll('#zprism-settings-card [data-mdiag-row]').length };
+    })()`)).value;
+    ok(reclosed.open === true && reclosed.rows === 23,
+      'the API and the click drive the same fold (close then click re-opens the table)', reclosed);
+    const md1 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var rows = Array.prototype.map.call(card.querySelectorAll('[data-mdiag-row]'), function (el) {
+        return el.getAttribute('data-mdiag-row') + ':' + el.getAttribute('data-state');
+      });
+      var rep = window.__zprism.modules();
+      var fromApi = rep.mods.map(function (m) { return m.id + ':' + m.status; });
+      return {
+        open: window.__zprism.settings.modDiag.state().open,
+        bodyHidden: card.querySelector('[data-mdiag="body"]').hidden,
+        rows: rows, rowsFromApi: fromApi,
+        counts: card.querySelector('[data-mdiag-stat="total"]').textContent,
+        evRows: card.querySelectorAll('[data-mdiag-ev]').length,
+        fetches: (window.__mdFetches || []).length,
+      };
+    })()`)).value;
+    const sameTable = md1.rows.slice().sort().join('|') === md1.rowsFromApi.slice().sort().join('|');
+    ok(md1.open === true && md1.bodyHidden === false && md1.rows.length === 23 && sameTable,
+      'the opened fold lists every live row exactly once with the state the report reads',
+      { n: md1.rows.length, missing: md1.rowsFromApi.filter((r) => md1.rows.indexOf(r) === -1) });
+    ok(md1.counts === '23' && md1.evRows === 5,
+      'count grid declares the table size and five evidence rows are listed', md1);
+
+    /* version evidence: the fixture mounts by direct eval, so PRISM_HASH is
+     * unstamped — the row says unknown for the hash instead of inventing one */
+    const mdEv0 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var l = card.querySelectorAll('[data-mdiag-ev]');
+      var t = function (i) { return l[i].textContent; };
+      return { payload: t(0), gen: t(1), daemon: t(2), sandbox: t(3), gateway: t(4),
+        all: card.querySelector('[data-mdiag="root"]').textContent };
+    })()`)).value;
+    ok(mdEv0.payload.indexOf('PRISM v0.21.0') !== -1 && mdEv0.payload.indexOf('unknown') !== -1 &&
+      /not stamped by the daemon|direct eval/i.test(mdEv0.payload),
+      'payload row names the running version and admits an unstamped hash rather than guessing', mdEv0.payload);
+    ok(/unknown/.test(mdEv0.daemon) && /unknown/.test(mdEv0.gateway) &&
+      /gateway is off/.test(mdEv0.daemon) && /disabled/.test(mdEv0.gateway),
+      'a gateway that was never probed stays unknown and names the controlled cause', { daemon: mdEv0.daemon, gateway: mdEv0.gateway });
+
+    /* the probe is the subtitle card's own request path, once per settings
+     * mount, and it is the only thing that can fill the daemon/gateway rows */
+    await ev(`window.__zprism.omni.setMeta({ baseUrl: 'http://127.0.0.1:1', token: '0123456789abcdef0123456789abcdef' })`);
+    await ev(`window.mdReal = window.fetch;
+      window.__mdFetches = [];
+      window.fetch = function (u, o) {
+        var url = String(u);
+        if (url.indexOf('/health') === -1) return window.mdReal.apply(this, arguments);
+        window.__mdFetches.push({ url: url, tok: (o && o.headers && (o.headers['X-ZPrism-Token'] || o.headers['x-zprism-token'])) || null });
+        if (window.__mdFail) return Promise.reject(new Error('ENOENT /Users/tester/secret/db.sqlite could not be read'));
+        return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(window.__mdHealth); } });
+      };
+      window.__mdHealth = { ok: true, version: '0.10.0', build: { prism: '0.99.0', boot: 'ffffffffffffffff', sandbox: '0.99.1', sandboxBoot: 'eeeeeeeeeeeeeeee' } };
+      'fetch-stubbed'`);
+    await ev(`window.__mdT0 = Date.now();`);
+    const probeRoute = (await ev(`window.__zprism.settings.modDiag.probe()`)).value;
+    const probed = await waitFor(async () => {
+      const s = (await ev(`(function(){ var p = window.__zprism.thought.probeState(); return { pending: p.pending, ok: !!(p.result && p.result.ok) }; })()`)).value;
+      return s.ok === true && s.pending === false;
+    }, 4000, 60);
+    const md2 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var l = card.querySelectorAll('[data-mdiag-ev]');
+      var t = function (i) { return l[i].textContent; };
+      var st = window.__zprism.settings.modDiag.state();
+      return {
+        fetches: window.__mdFetches, route: st.probed, daemonSame: st.daemonSame,
+        daemonBuild: st.daemonBuild, gatewayVersion: st.gatewayVersion,
+        daemon: t(2), sandbox: t(3), gateway: t(4), sandboxState: l[3].getAttribute('data-state'),
+      };
+    })()`)).value;
+    ok(probed && probeRoute === 'started' && md2.fetches.length === 1 && /\/health/.test(md2.fetches[0].url),
+      'one probe = one /health round on the existing request path', { probeRoute, n: md2.fetches.length });
+    ok(md2.fetches[0].tok === '0123456789abcdef0123456789abcdef',
+      'the probe carries the gateway token header (and never renders it)', md2.fetches[0].tok && md2.fetches[0].tok.slice(0, 6));
+    ok(/0\.99\.0/.test(md2.daemon) && /differs from the running payload/.test(md2.daemon) && md2.daemonSame === false,
+      'a newer daemon build is shown as pending, not silently treated as the running version', md2.daemon);
+    ok(md2.gatewayVersion === '0.10.0' && /GW v0\.10\.0/.test(md2.gateway) && /protocol version, not the payload version/.test(md2.gateway),
+      'gateway row is labelled as a protocol measurement, not a payload version', md2.gateway);
+    ok(md2.sandboxState === 'claim' && /another origin/.test(md2.sandbox) && /0\.99\.1/.test(md2.sandbox),
+      'the sandbox build is marked as a daemon claim this document cannot verify', md2.sandbox);
+
+    /* the probe callback repaints the fold without a second request, and the 1 s
+     * settings tick must not poll or rebuild an unchanged table */
+    const listNode = (await ev(`(function(){
+      var list = document.querySelector('#zprism-settings-card [data-mdiag="list"]');
+      window.__mdList = list;
+      window.__mdRow0 = list.firstElementChild;
+      return list.children.length;
+    })()`)).value;
+    await sleep(1500); // longer than the settings tick interval
+    const md3 = (await ev(`(function(){
+      var list = document.querySelector('#zprism-settings-card [data-mdiag="list"]');
+      return {
+        fetches: window.__mdFetches.length, sameNode: list === window.__mdList,
+        sameRow0: list.firstElementChild === window.__mdRow0,
+        sameChildren: list.children.length, pending: window.__zprism.settings.modDiag.state().pending,
+      };
+    })()`)).value;
+    ok(md3.fetches === 1 && md3.sameNode === true && md3.sameRow0 === true &&
+      md3.sameChildren === listNode && md3.pending === false,
+      'idle ticks neither re-probe nor rebuild an unchanged table (signature skip; no self-made polling)', md3);
+
+    /* the probe callback must land on the fold by itself: kill every page-side
+     * interval, then require the new gateway version to appear. With the notify
+     * hook removed this hop can only come from a tick — and there are none. */
+    const timersKilled = (await ev(`(function(){
+      var id = setInterval(function () {}, 1e6);
+      clearInterval(id);
+      for (var i = 1; i < id; i++) clearInterval(i);
+      return id;
+    })()`)).value;
+    await ev(`window.__mdFetches = [];
+      window.__mdHealth = { ok: true, version: '0.20.0', build: { prism: '0.21.0', boot: 'ffffffffffffffff', sandbox: '0.20.1', sandboxBoot: 'eeeeeeeeeeeeeeee' } };
+      window.__zprism.settings.modDiag.probe();`);
+    const hop = await waitFor(async () => (await ev(`(function(){
+      var l = document.querySelectorAll('#zprism-settings-card [data-mdiag-ev]');
+      return l[4] && /GW v0\.20\.0/.test(l[4].textContent) ? true : false;
+    })()`)).value === true, 700, 40);
+    const mdHop = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var l = card.querySelectorAll('[data-mdiag-ev]');
+      var st = window.__zprism.settings.modDiag.state();
+      return { daemon: l[2].textContent, fetches: window.__mdFetches.length, same: st.daemonSame,
+        ticks: (function(){ var id = setInterval(function () {}, 1e6); clearInterval(id); return id; })() };
+    })()`)).value;
+    ok(timersKilled > 0 && hop === true && mdHop.fetches === 1,
+      'the /health callback repaints the fold with zero page intervals (reuses the existing round)', mdHop);
+    ok(mdHop.same === true && /matches what is running/.test(mdHop.daemon),
+      'a daemon build equal to the running payload is reported as current, not as pending', mdHop.daemon);
+
+    /* unreachable gateway: unknown stays unknown, and the rejection text (which
+     * carries an absolute path here) must never reach the panel */
+    await ev(`window.__mdFail = true; window.__mdFetches = [];`);
+    await ev(`window.__zprism.thought.probe(); `);
+    const failed = await waitFor(async () => {
+      const r = (await ev(`(function(){ var p = window.__zprism.thought.probeState(); return p.result && p.result.ok === false ? p.result.state : null; })()`)).value;
+      return r === 'unreachable';
+    }, 4000, 60);
+    const md4 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var l = card.querySelectorAll('[data-mdiag-ev]');
+      return { daemon: l[2].textContent, gateway: l[4].textContent, fetches: window.__mdFetches.length,
+        cardText: card.textContent };
+    })()`)).value;
+    ok(failed === true && /probe failed \(unreachable\)/.test(md4.daemon) && /unknown/.test(md4.daemon),
+      'a failed probe keeps the daemon row unknown and names only the controlled state', md4.daemon);
+    ok(md4.cardText.indexOf('/Users/tester') === -1 && md4.cardText.indexOf('db.sqlite') === -1,
+      'no exception text crosses into the settings card', md4.cardText.slice(0, 80));
+
+    /* an older gateway that answers without version/build must not be filled in */
+    await ev(`window.__mdFail = false; window.__mdHealth = { ok: true };`);
+    await ev(`window.__zprism.thought.probe();`);
+    const legacy = await waitFor(async () => (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var l = card.querySelectorAll('[data-mdiag-ev]');
+      return /without a version field/.test(l[4].textContent) ? true : false;
+    })()`)).value === true, 4000, 60);
+    const md5 = (await ev(`(function(){
+      var l = document.querySelectorAll('#zprism-settings-card [data-mdiag-ev]');
+      return { daemon: l[2].textContent, gateway: l[4].textContent };
+    })()`)).value;
+    ok(legacy === true && /reports no build/.test(md5.daemon) && /unknown/.test(md5.daemon) && /unknown/.test(md5.gateway),
+      'a gateway without build/version fields yields unknown rows instead of a substituted number', md5);
+
+    /* faults render first and are the only thing the badge counts */
+    const parked = (await ev(`(function(){
+      var gi = Document.prototype.getElementById;
+      Document.prototype.getElementById = function (id) { if (id === 'zp-body') throw new Error('injected'); return gi.apply(this, arguments); };
+      window.__zprism.setData({ quota: { total: 100, used: 60, pct: 60 } });
+      window.__zprism.setData({ quota: { total: 100, used: 61, pct: 61 } });
+      var d = window.__zprism.modulesDigest();
+      Document.prototype.getElementById = gi;
+      window.__zprism.settings.refresh();
+      var card = document.getElementById('zprism-settings-card');
+      var first = card.querySelector('[data-mdiag-row]');
+      var st = window.__zprism.settings.modDiag.state();
+      return { bad: d.bad, firstRow: first ? first.getAttribute('data-mdiag-row') + ':' + first.getAttribute('data-state') : null,
+        firstText: first ? first.textContent : '', faults: st.faults, badge: st.badge,
+        countsFailed: st.counts.failed,
+        badgeState: card.querySelector('[data-mdiag="badge"]').getAttribute('data-state'),
+        badgeErr: card.querySelector('[data-mdiag="badge"]').classList.contains('zp-sc-diag-err'),
+        failedCells: card.querySelector('[data-mdiag-stat="failed"]').textContent };
+    })()`)).value;
+    ok(parked.bad.indexOf('hud:failed:threw') !== -1 && parked.firstRow === 'hud:failed',
+      'a parked writer surfaces first in the list and reads failed in the DOM', parked);
+    ok(/threw/.test(parked.firstText) && /resources it registered were released/.test(parked.firstText),
+      'the controlled reason becomes a sentence about the released resources', parked.firstText);
+    ok(parked.badgeState === 'fault' && parked.badgeErr === true &&
+      parked.failedCells === String(parked.countsFailed) && parked.faults >= parked.countsFailed &&
+      parked.badge === (parked.faults + ' stopped'),
+      'the folded badge counts faults and switches to the alarm state', parked);
+
+    /* the copyable summary is desensitised by construction */
+    const sum = (await ev(`(function(){
+      var s = window.__zprism.settings.modDiag.summary();
+      var j = null; try { j = JSON.parse(s); } catch (e) {}
+      return { text: s, parsed: Boolean(j), mods: j && j.modules ? j.modules.length : -1,
+        keys: j ? Object.keys(j).join(',') : '', hasToken: s.indexOf('0123456789abcdef') !== -1,
+        hasPath: /\\/Users\\/|db\\.sqlite/.test(s) };
+    })()`)).value;
+    ok(sum.parsed && sum.mods === 23 && sum.hasToken === false && sum.hasPath === false,
+      'summary is valid JSON with 23 rows, no token and no path', { mods: sum.mods, keys: sum.keys });
+    ok(/prism,hash,gen,daemonBuild,gateway,gatewayProbe,counts,modules/.test(sum.keys),
+      'summary keys are exactly the version-evidence + table fields', sum.keys);
+    const san = (await ev(`({
+      leaky: window.__zprism.settings.modDiag.reason('/Users/x/secret/db.sqlite: could not open'),
+      blocked: window.__zprism.settings.modDiag.reason('blocked:session'),
+      threw: window.__zprism.settings.modDiag.reason('threw'),
+    })`)).value;
+    ok(san.leaky.indexOf('/Users') === -1 && san.leaky.length > 0,
+      'a path-shaped reason is dropped, never echoed', san.leaky);
+    ok(/session/.test(san.blocked) && san.threw.indexOf('threw') !== -1,
+      'known categories render their own sentences', san);
+
+    /* leaving Settings closes the fold and the sub-card leaves with the card; a
+     * new generation starts folded with no probe allowance */
+    await ev(SETTINGS_FIXTURE_OFF);
+    await ev('window.__zprism.settings.mount()');
+    const mdGone = (await ev(`(function(){
+      var st = window.__zprism.settings.modDiag.state();
+      return {
+        card: Boolean(document.getElementById('zprism-settings-card')),
+        nodes: document.querySelectorAll('[data-mdiag]').length,
+        open: st.open, probed: st.probed,
+      };
+    })()`)).value;
+    ok(mdGone.card === false && mdGone.nodes === 0 && mdGone.open === false && mdGone.probed === false,
+      'unmount drops every sub-card node and resets fold + probe allowance', mdGone);
+
+    const HEAL_BOOT = BOOT_SRC.replace(/var PRISM_VERSION = '[^']+';/, "var PRISM_VERSION = '0.98.0-c2gen';");
+    const beforeHeal = (await ev('window.__mdFetches.length')).value;
+    await ev(HEAL_BOOT);
+    await ev(SETTINGS_FIXTURE);
+    await ev('window.__zprism.settings.mount()');
+    await ev('window.__zprism.settings.tab("config")');
+    const md6 = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var st = window.__zprism.settings.modDiag.state();
+      var hud = window.__zprism.modules().mods.filter(function (m) { return m.id === 'hud'; })[0];
+      return { open: st.open, probed: st.probed, rowsBuilt: card.querySelectorAll('[data-mdiag-row]').length,
+        faults: st.faults, hud: hud ? hud.status : 'absent', version: st.version,
+        fetches: window.__mdFetches.length };
+    })()`)).value;
+    ok(md6.open === false && md6.probed === false && md6.rowsBuilt === 0 && md6.version === '0.98.0-c2gen',
+      'a new generation resets the sub-card to folded standby (nothing is persisted)', md6);
+    ok(md6.hud === 'ready' && md6.faults === 0 && md6.fetches === beforeHeal,
+      'the new generation heals the parked chain and still sends no request of its own', { beforeHeal, ...md6 });
+
+    await ev(`window.fetch = window.mdReal;`);
+    await ev(SETTINGS_FIXTURE_OFF);
+  }
+
   await ev(SETTINGS_FIXTURE_OFF);
   await ev(`window.__zprism.settings.tab('appearance')`);
 

@@ -1059,6 +1059,9 @@
     if (typeof spSyncThoughtDiag === 'function') {
       var card = document.getElementById('zprism-settings-card');
       if (card && card.isConnected) spSyncThoughtDiag(card);
+      /* one /health round serves every surface that reads it: the capability
+       * check (19g) repaints from the same answer instead of probing again */
+      if (typeof mdSyncDom === 'function') mdSyncDom();
     }
   }
 
@@ -1111,9 +1114,18 @@
         }
         return r.json().then(function (j) {
           if (j && j.ok) {
+            /* the daemon's next-to-inject build, carried on the SAME /health round:
+             * it is a claim about a different build, never the running version */
+            var b = (j.build && typeof j.build === 'object') ? j.build : null;
             return finish({
               ok: true, state: 'ok',
               version: j.version != null ? String(j.version) : '',
+              build: b ? {
+                prism: b.prism != null ? String(b.prism) : '',
+                boot: b.boot != null ? String(b.boot) : '',
+                sandbox: b.sandbox != null ? String(b.sandbox) : '',
+                sandboxBoot: b.sandboxBoot != null ? String(b.sandboxBoot) : '',
+              } : null,
               rtt: rtt, status: r.status, error: '', at: Date.now()
             });
           }

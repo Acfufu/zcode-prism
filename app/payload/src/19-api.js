@@ -518,6 +518,29 @@
         summary: function () {
           return typeof pdSummaryText === 'function' ? pdSummaryText() : '';
         },
+      },
+      /* modDiag: the capability check sub-card (19g, C2). state() = fold flag,
+       * counts and the version evidence as the badge reads it; open(v) mirrors
+       * the click route for scripted expansion (assertions still have to read
+       * the real DOM); probe() reuses the one /health path the subtitle card
+       * already owns; summary() is the desensitized copy payload; reason(r)
+       * publishes the category→sentence map so nothing re-implements it. */
+      modDiag: {
+        state: function () {
+          return typeof mdDiagnostics === 'function' ? mdDiagnostics() : { unavailable: true };
+        },
+        open: function (v) {
+          if (typeof mdApiSetOpen !== 'function') return 'missing';
+          return v == null ? mdToggleOpen() : mdApiSetOpen(v);
+        },
+        probe: function () { return typeof mdRunProbe === 'function' ? mdRunProbe() : 'missing'; },
+        reset: function () {
+          if (typeof mdReset === 'function') mdReset();
+          if (typeof mdSyncDom === 'function') mdSyncDom();
+          return typeof mdDiagnostics === 'function' ? mdDiagnostics() : { unavailable: true };
+        },
+        summary: function () { return typeof mdSummaryText === 'function' ? mdSummaryText() : ''; },
+        reason: function (r) { return typeof mdReasonTxt === 'function' ? mdReasonTxt(r) : ''; },
       }
     }
   };

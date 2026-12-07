@@ -209,6 +209,9 @@
       '#zprism-settings-card .zp-sc-diag-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px}' +
       '#zprism-settings-card .zp-sc-diag-lcnt{font:11px/1.3 ui-monospace,Menlo,monospace;color:var(--color-foreground-subtle,#a1a1aa)}' +
       '#zprism-settings-card .zp-sc-diag-llist{display:grid;gap:4px;max-height:160px;overflow-y:auto}' +
+      /* the capability list is 23 rows long, so it gets a taller scroll box than
+       * the 8-line log list; geometry only — no new colour (guard 4) */
+      '#zprism-settings-card .zp-mdiag-list{max-height:320px}' +
       '#zprism-settings-card .zp-sc-diag-empty{font-size:11px;color:var(--color-foreground-subtle,#a1a1aa);padding:4px 0}' +
       '#zprism-settings-card .zp-sc-diag-line{padding:6px 8px;border-radius:7px;border:1px solid var(--color-border,#27272a);' +
       'background:color-mix(in srgb,var(--color-input,#1f1f23) 35%,transparent);display:grid;gap:2px;font-size:11px;line-height:1.45}' +
@@ -370,6 +373,7 @@
       if (g === 'config') {
         out += spCfgHtml();
         if (typeof pdHtml === 'function') out += pdHtml(); // on-demand render checkup (19f)
+        if (typeof mdHtml === 'function') out += mdHtml(); // capability check (C2)
         out += spAboutHtml();
       } else {
         for (var i = 0; i < SP_ROWS.length; i++) {
@@ -717,6 +721,7 @@
     if (typeof spSyncCfg === 'function') spSyncCfg(card); // bridge receipts (saving/saved/failed)
     spSyncThoughtDiag(card);
     if (typeof pdSync === 'function') pdSync(card); // perf checkup badge (19f)
+    if (typeof mdSync === 'function') mdSync(card); // capability check (C2)
     var sum = document.getElementById('zp-sc-sum');
     if (sum) {
       var txt = spSummaryText();
@@ -806,6 +811,7 @@
       return;
     }
     if (typeof pdOnClick === 'function' && pdOnClick(t)) return; // perf checkup (19f)
+    if (typeof mdOnClick === 'function' && mdOnClick(t)) return; // capability check (C2)
     var link = t.closest('.zp-sc-link');
     if (link) spOpenLink(link.getAttribute('data-link'));
   }
@@ -941,6 +947,9 @@
     if (card) card.remove();
     spDiagOpen = false;
     spDiagProbed = false;
+    /* 19g's fold has nothing worth carrying across a page visit, and no sampler
+     * depends on it: leaving Settings closes it and drops its probe allowance. */
+    if (typeof mdReset === 'function') mdReset();
     /* 19f's fold/arm/run state is deliberately NOT reset here: the arm has to
      * survive this unmount, because leaving Settings (which unmounts the card)
      * is exactly the edge that starts the burst. */

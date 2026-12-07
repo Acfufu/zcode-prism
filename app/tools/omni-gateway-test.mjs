@@ -117,6 +117,43 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(r.res.status === 404, 'unknown route → 404', r.res.status);
 }
 
+/* ---- daemon build claim on /health (C2 evidence chain) -------------------- */
+{
+  console.log('health build claim:');
+  /* the settings capability check reads these fields, and it must be able to tell
+   * "the daemon told me" from "the daemon told me nothing" — an absent claim stays
+   * null rather than being filled with a version the gateway cannot know */
+  const plain = JSON.parse((await hit('/health?token=' + tok)).body);
+  ok(plain.ok === true && 'build' in plain && plain.build === null,
+    'a gateway without a daemon build reports build:null instead of inventing one', plain);
+  const gwBuild = new OmniGateway({
+    build: { prism: '0.21.0', boot: 'a'.repeat(16), sandbox: '0.21.0', sandboxBoot: 'b'.repeat(16) },
+  });
+  const bi = await gwBuild.start();
+  try {
+    const rb = await fetch(`${bi.baseUrl}/health?token=${bi.token}`);
+    const jb = await rb.json();
+    ok(rb.status === 200 && jb.build && jb.build.boot === 'a'.repeat(16) &&
+      jb.build.sandboxBoot === 'b'.repeat(16) && jb.build.prism === '0.21.0',
+      '/health serializes the daemon build claim verbatim (boot + sandbox hashes)', jb.build);
+    ok(/^\d+\.\d+\.\d+$/.test(String(jb.version)) && jb.version !== jb.build.prism,
+      'gateway protocol version stays separate from the payload build it carries', jb);
+  } finally {
+    await gwBuild.stop();
+  }
+  /* a malformed option must not leak a path or an object reference to the page */
+  const gwBad = new OmniGateway({ build: '/Users/tester/Codehub/zcode-prism/app/daemon.mjs' });
+  const bdi = await gwBad.start();
+  try {
+    const rbad = await fetch(`${bdi.baseUrl}/health?token=${bdi.token}`);
+    const jbad = await rbad.json();
+    ok(jbad.ok === true && jbad.build === null && JSON.stringify(jbad).indexOf('/Users') === -1,
+      'a non-object build option is dropped (no host path crosses the wire)', jbad);
+  } finally {
+    await gwBad.stop();
+  }
+}
+
 /* ---- path vetting ---------------------------------------------------------- */
 {
   console.log('path vetting:');

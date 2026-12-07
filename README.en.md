@@ -268,7 +268,7 @@ zcode-prism/
 │   ├── config-bridge.mjs           # Settings <-> config.json 7-key typed validator
 │   ├── config.default.json         # Default configuration template
 │   ├── payload/
-│   │   ├── src/                    # 44 ordered modules (themes, HUD, Vial, Cache/Compact, outline, subtitles, optics, settings)
+│   │   ├── src/                    # 45 ordered modules (themes, HUD, Vial, Cache/Compact, outline, subtitles, optics, settings)
 │   │   ├── build.mjs               # Zero-dep bundle builder -> boot.js
 │   │   ├── boot.js                 # Generated payload artifact (do not edit directly)
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe sync script

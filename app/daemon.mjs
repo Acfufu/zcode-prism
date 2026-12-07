@@ -422,7 +422,11 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider });
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider,
+  // C2: what this process would inject next. The settings capability check
+  // shows it beside the version the live document proves about itself, so a
+  // hot upgrade that never landed is visible instead of guessed.
+  build: { prism: BOOT_VERSION, boot: BOOT_HASH, sandbox: SANDBOX_VERSION, sandboxBoot: SANDBOX_HASH } });
 
 /* start/stop the gateway to match config.omniModule; also re-wires the
  * translate opts (thoughtModel hot change — omni.mjs reads this.translate
