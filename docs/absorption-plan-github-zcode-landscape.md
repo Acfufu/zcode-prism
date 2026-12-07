@@ -283,10 +283,10 @@
 
 依赖顺序：`P0 → Q1 → Q2 → Q3 → T1 → T2 → T3 → T4 → C1 → C2 → D1 → V1`。配额交付门过后再合入字幕，字幕稳定后再合入兼容性；测试夹具和披露盘点可独立准备。不要并行写同一 daemon、gateway 或 payload 共享模块。
 
-> **执行进度（2026-12-07）**：P0（夹具接缝，浏览器侧可控时钟除外）、Q1、Q2、Q3、T1、T2、T3、T4 已落地并通过离线回归；
+> **执行进度（2026-12-07）**：P0（含浏览器侧可控时钟，见 §P0 证据）、Q1、Q2、Q3、T1、T2、T3、T4、C1、C2、D1 已落地并通过离线回归；
 > 完成门以 `node app/tools/check.mjs` **41/41 全绿**（2026-12-07，209.28s）为准，另 `thought-gateway-test` 181 pass、`thought-trigger-test` 81 pass、`thought-diagnostics-test` 75 pass。
 > T2 的四条守卫（准入周期门 / 任务退休门 / `expectedCycleId` 匹配 / `mtRelease` 回滚）与 T3 的七条守卫逐一 Break 后观察为红再还原转绿。
-> Q3 的展示口径与维护者拍板形状（极轻标记 + 详情解释）已落进 UI，逐点 Break 见 §Q3 证据；T4 的恢复入口形状（字幕提示文本本身即入口 + 卡内 pill 共用同一动作）与维护者选定一致，见 §T4 证据；剩余切片：C1、C2、D1、V1 与 P0 的浏览器侧可控时钟。
+> Q3 的展示口径与维护者拍板形状（极轻标记 + 详情解释）已落进 UI，逐点 Break 见 §Q3 证据；T4 的恢复入口形状（字幕提示文本本身即入口 + 卡内 pill 共用同一动作）与维护者选定一致，见 §T4 证据；剩余切片：V1（P0 夹具含浏览器侧可控时钟、Q1–Q3、T1–T4、C1–C2、D1 均已落地）。
 
 下列是建议的提交边界，不是现在执行 git commit 的授权。每一切片都要保持可运行，不把已合入功能依赖的 UI/取消/清理留为永久半成品。
 
@@ -294,11 +294,14 @@
 
 - [x] 重新读取规范、决策和工作树；记录 HEAD 与已有修改，确认不覆盖会话累计行/曲线/叠层修复。
 - [x] 阅读 [app/tools/AGENTS.md](../app/tools/AGENTS.md) 与 [app/payload/AGENTS.md](../app/payload/AGENTS.md)；运行现有 baseline，已有失败单列而非吞掉。
-- [ ] 扩展现有测试注入点：可控时钟、来源部分成功、凭据切换、迟到结果、挂起响应体、可观察 abort 的 fetch、真实本地 HTTP 断连。
+- [x] 扩展现有测试注入点：可控时钟、来源部分成功、凭据切换、迟到结果、挂起响应体、可观察 abort 的 fetch、真实本地 HTTP 断连。
 - [x] 夹具与测试使用合成文本/账号材料，不发送真实内容到外网；Node 标准库完成，不添加依赖。
 - [x] 记录每个失败用例的预期断言；新套件只有确有必要才创建，并登记 `check.mjs`，不新增孤儿测试。
 
 完成门：能在旧代码上重现至少一个配额假成功、body 超时/取消缺口和展开丢段行为；测试失败必须落到行为断言，不是解析/导入错误。
+
+> P0 证据补记（2026-12-07，V1 期间收口浏览器侧可控时钟）：`app/tools/hud-i18n-quota-test.mjs` 与 `app/tools/third-party-provider-test.mjs` 原来各自内联 `window.__zpRealNow` / `__zpOff` 改写 `Date.now`，V1 把该注入点提为共享夹具模块 [`app/tools/virtual-clock.mjs`](../app/tools/virtual-clock.mjs)（`virtualClock` / `virtualClockAdvance` / `virtualClockRestore` / `virtualClockClean`，纯 Node 标准库、零依赖、只偏移 `Date.now`，不碰 `performance.now` 与 rAF）。两处调用点改为共享源码，并各加**两条新断言**：注入后 `delta === 30000/40000`（证明「变量写了」不等于「`Date.now` 真的被包住」），`finally` 还原后 `injected === false && delta === 0`（证明不留代际给同文档的后续小节）。
+> 两组 Break check 精准变红后还原并 `cmp` 确认夹具文件字节一致：① 去掉 `Date.now` 包装（只留变量）→ 两套件各出一条 `delta: 0` 红；② 把还原改成空操作 → `hud-i18n-quota` 81 pass/1 fail（`{"injected":true,"offset":72000,"delta":72000}`）、`third-party-provider` 41 pass/1 fail（`delta: 100000`）。断言计数因此从 80 → **82** 与 40 → **42**。
 
 ### Q1 — 来源观测与归属模型
 
@@ -440,12 +443,19 @@
 
 ### V1 — 集成、反证与可交付状态
 
-- [ ] 完成下节矩阵、Red/Break 与同类横扫；重新构建并执行本机完整离线回归。
-- [ ] 在分别可用的平台执行对应 CI 命令；未执行的平台明确 Not run。
+- [x] 完成下节矩阵、Red/Break 与同类横扫；重新构建并执行本机完整离线回归。
+- [x] 在分别可用的平台执行对应 CI 命令；未执行的平台明确 Not run。（本机仅 `--ci-macos` 可用 → 5/5；`--ci-linux` / `--ci-windows` 需各自 runner，见下方 V1 证据的 `Not run`）
 - [ ] 经另行授权执行活体零宿主重启热升级与真实 DOM 验收，保留隐私安全的结果摘要。
-- [ ] 验证源文件、机械产物、hash/代际、运行状态一致；无未恢复夹具、开关、存储或定时器。
+- [x] 验证源文件、机械产物、hash/代际、运行状态一致；无未恢复夹具、开关、存储或定时器。（离线部分完成；**活体 hash/代际读数属上一条**，未授权前不写成已验）
 
 完成门：允许按切片交付，但只有全部首批目标及对应证据齐备才称“完整首批已完成”。
+
+> V1 证据（2026-12-07）：**§8.3 命令入口与 §8.1 矩阵逐套件复跑全绿**——`thought-trigger` 81、`thought-diagnostics` 75、`hud-i18n-quota` **82**（时钟收口后）、`third-party-provider` **42**、`settings-center` 74、`session-catalog` 73、`window-filter` 42、`session-follow` 26、`hud-layer` 17、`motion-axis` 22、`view-gate` 36、`compact-stack` 17、`ctx-audit` 23、`ctx-ledger` 43、`subagent-telemetry` 50；`data-plane` / `omni-gateway` / `thought-gateway` / `persist-orphan` 不打印自计总行，按 `grep -cE "^  (PASS|ok)"` 口径为 218 / 156 / 182 / 73。**本机全量 `check.mjs` 41/41（247.25s）** 与 `--fast` 10/10、`build.mjs --check`（45 模块逐字节一致，18,604 行 `#5b18862c86e782c4`）在时钟收口与全部文档改动落地后的最终状态下复跑。
+> **反证留存**：P0–C2 各切片的 `Ran:` / `Red` / `Break` 记录逐条在 7 条切片提交正文内（`git log d33e542..56d19d5`），Red check 在 `a093c89` 的独立 worktree 上精准变红；V1 另加 P0 的两组夹具 Break（见 §P0 证据）。
+> **一致性核对**：`boot.js == concat(45 modules)`；`PRISM_VERSION` 仍为 `0.21.0`（按计划不发版）；三条主线**未新增任何 config 桥接键 / feature flag**（`git diff d33e542~1..42734c2 -- app/config-bridge.mjs app/config.json` 无 `+ key:` 命中）；payload 无 `TODO` / `FIXME` / 调试开关，仅 19f/19g 两卡在剪贴板不可用时打印**已脱敏的摘要 JSON**（既有同款设计）；`/health` 实测只回 `{ok, version, build}`；D1 的披露改动只动文档与注释（`ci.yml` / `check.mjs` 均为注释行）。
+> **仓库自洽**：tracked 文档引用的 `docs/research/github-zcode-landscape-2026-12-06.html` 已入库，`git grep` 确认 tracked 文件不引用任何仍为 untracked 的 `docs/research/zcode-plugins*`、`poc/*`、`zcodebox-research.html`，克隆后无断链。
+> **`Not run`（不得由离线绿灯补位）**：`--ci-linux` / `--ci-windows`（本机无 systemd、无 `powershell`/`pwsh`，`--fast` 在该项打印 SKIP）；活体零重启热升级与 `modules()` / 版本证据真实读数（需维护者授权与本机宿主）；浅色 × 深色 × EN/中文 × 360px 眼验；真实上游（`zcode.z.ai` / `open.bigmodel.cn` / `api.z.ai`）连通性与 `zai` 账号家族；rpm / AppImage 包形态。
+> **顺带记下一条本机观察**（只读取证，未动任何进程）：状态目录里 `daemon.pid = 96078` 与唯一监听 `127.0.0.1:63221` 一致，日志每分钟一条 `pushData … targets=1`（无双注入）；但另有一个 12-06 23:03 起、无监听、16h 仅 0:39 CPU 的 `daemon.mjs` 遗留进程 41747，早于 `mainGate` 单实例门的存在时点。它不影响本轮交付证据，**是否清理由维护者决定**（不擅自 `kill`）。
 
 <a id="verification"></a>
 ## 8. 验收矩阵与反证
@@ -485,7 +495,7 @@
 - headless 等真实挂载事件/DOM 条件；跨 reload 要证明已进入新文档，不能赌固定 sleep。
 - 模拟 fetch 必须响应 AbortSignal，另用本地 HTTP 证明连接关闭确实到达取消链；否则“无旧回写”不代表“无旧出站”。
 
-### 8.3 命令入口（实施时运行，本轮未运行）
+### 8.3 命令入口（V1 已于 2026-12-07 在本机逐条执行，结果见 §V1 证据；Linux / Windows 平台任务仍为 Not run）
 
 以 [check.mjs:34](../app/tools/check.mjs#L34) 为套件真源，不在多个文档硬编码总套件数。
 

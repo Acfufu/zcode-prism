@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf, devToolsPortMatch } from './find-chrome.mjs';
+import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -642,8 +643,7 @@ try {
     })())`));
     try {
       await ev(`(function(){
-        window.__zpRealNow = Date.now; window.__zpOff = 40000;
-        Date.now = function () { return window.__zpRealNow() + window.__zpOff; };
+        ${virtualClock(40000)}
         window.__zpQResp = { ok: true, disposition: 'partial', refreshId: 'r1' };
         window.__zpQCalls = [];
         window.__zpRealFetch = window.fetch;
@@ -660,6 +660,9 @@ try {
         var trig = document.getElementById('zp-bgq-trigger');
         if (trig) trig.click();
       })()`);
+      const pin = await ev(virtualClockClean());
+      ok(pin.injected && pin.delta === 40000,
+        'the pinned clock really runs 40s ahead — a leftover variable is not a wrapped Date.now', pin);
       await sleep(150);
 
       /* Opening a surface pulls `access`; a partial round has to become visible on
@@ -686,7 +689,7 @@ try {
 
       /* a completed round clears the tint on both, and the card really forces */
       await ev(`window.__zpQResp = { ok: true, disposition: 'completed', refreshed: true, refreshId: 'r2' };
-        window.__zpOff += 30000;
+        ${virtualClockAdvance(30000)}
         document.getElementById('zp-bgq-refresh').click();`);
       const done = await waitFor(async () => {
         const st = await read();
@@ -701,7 +704,7 @@ try {
 
       /* and the reverse door: a click on the popover ↻ repaints the card */
       await ev(`window.__zpQResp = { ok: true, disposition: 'partial', refreshId: 'r3' };
-        window.__zpOff += 30000;
+        ${virtualClockAdvance(30000)}
         document.getElementById('zp-vc-refresh').click();`);
       const rev = await waitFor(async () => {
         const st = await read();
@@ -714,7 +717,7 @@ try {
         'the automatic access pull and the manual click both flow through the disposition path', rState.calls);
     } finally {
       await ev(`(function(){
-        if (window.__zpRealNow) { Date.now = window.__zpRealNow; delete window.__zpRealNow; delete window.__zpOff; }
+        ${virtualClockRestore()}
         if (window.__zpRealFetch) { window.fetch = window.__zpRealFetch; delete window.__zpRealFetch; }
         delete window.__zpQResp; delete window.__zpQCalls;
         window.__zprism.omni.setMeta(null);
@@ -724,6 +727,9 @@ try {
       })()`);
       await sleep(60);
     }
+    const after = await ev(virtualClockClean());
+    ok(!after.injected && after.delta === 0,
+      'the disposition section leaves no injected clock behind', after);
   }
 
   /* ---- 8. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */

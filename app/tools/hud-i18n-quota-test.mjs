@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
 import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -1297,7 +1298,7 @@ try {
     const drive = async (v) => {
       verdict = v;
       dispHits.length = 0;
-      await ev('window.__zpOff += 6000');
+      await ev(virtualClockAdvance(6000));
       await ev('document.getElementById("zp-vc-refresh").click()');
       const hit = await waitFor(async () => dispHits.length === 1, 3000, 30);
       if (!hit) return { noRequest: true, hits: dispHits.slice() };
@@ -1306,8 +1307,10 @@ try {
       return dispState();
     };
     try {
-      await ev(`window.__zpRealNow = Date.now; window.__zpOff = 30000;
-        Date.now = function () { return window.__zpRealNow() + window.__zpOff; };`);
+      await ev(virtualClock(30000));
+      const pin = (await ev(virtualClockClean())).value;
+      ok(pin && pin.injected && pin.delta === 30000,
+        'the pinned clock really runs 30s ahead — a leftover variable is not a wrapped Date.now', pin);
       await ev(`window.__zprism.setLang('en')`);
       await ev(`window.__zprism.omni.setMeta(${JSON.stringify({ baseUrl: dispInfo.baseUrl, token: dispInfo.token })})`);
       await ev('window.__zprism.vial.close()');
@@ -1346,16 +1349,19 @@ try {
         'a partial round shows the amber ↻ + its own tooltip instead of ✓', part);
 
       dispHits.length = 0;
-      await ev('window.__zpOff += 6000');
+      await ev(virtualClockAdvance(6000));
       await ev('document.getElementById("zp-vc-refresh").click()');
       await sleep(300);
       ok(dispHits.length === 0,
         'a partial round keeps the 15s cooldown, so a broken source is not hammered', dispHits);
     } finally {
-      await ev('if (window.__zpRealNow) { Date.now = window.__zpRealNow; delete window.__zpRealNow; delete window.__zpOff; }');
+      await ev(virtualClockRestore());
       await ev('window.__zprism.omni.setMeta(null)');
       await gwDisp.stop();
     }
+    const after = (await ev(virtualClockClean())).value;
+    ok(after && !after.injected && after.delta === 0,
+      'the virtual clock is withdrawn once the disposition block ends, so later sections read real time', after);
   }
 
   // 13. Q3 credibility marks in the persistent HUD layer: one dot, no new row,

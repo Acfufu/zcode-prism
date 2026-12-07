@@ -9,9 +9,10 @@
    - **新增任何离线测试 `*-test.mjs` 时，必须同步登记到 `check.mjs` 的 `SUITES` 清单中**，否则 `--fast` 与 CI 会直接报错拦截。
 2. **离线测试套件（`*-test.mjs`，以 `check.mjs --list` 为唯一清单）**：零真机 ZCode 依赖，纯 Node 或自起 Headless Chrome / mock CDP。
    - 凡需浏览器者，必须通过 `find-chrome.mjs` 探测 Chrome/Chromium 与安全启动参数，并用其导出的 `rmRf()` 清理临时 profile（避免 SIGKILL 后 `ENOTEMPTY` 竞态）。
+   - 凡断言依赖 `Date.now()` 派生时序（配额陈旧、刷新冷却、字幕退避/租约），必须复用 `virtual-clock.mjs` 的浏览器侧可控时钟而非 `sleep` 赌时间：注入后断言 `virtualClockClean().delta` 等于设定偏移，`finally` 还原后再断言 `injected === false && delta === 0`（`performance.now` / rAF 不受影响，帧成本类断言不得借用）。
    - 在 `CI=true` 环境下**禁止静默 SKIP**（缺浏览器直接 fail）。
    - 凡经 `evalJson` 注入 `boot.js` 到刚打开的 Headless Chrome 页面，须先等待导航离开 `about:blank` 且夹具 DOM 就绪再 `ev(BOOT_SRC)`（避免注入落进 `about:blank` 后被随即提交的真实页面冲毁），随后等待 `window.__zprism` 挂载完成（`DOMContentLoaded` defer 契约）。
-3. **活体 UI 回归（`uitest-v*.mjs`，12 套）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
+3. **活体 UI 回归（`uitest-v*.mjs`，逐个文件独立入口，不登记进 `check.mjs` 的离线 `SUITES`）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
 4. **只读/维护探针（`probe*.mjs`，15 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
 
 5. **反假绿验收纪律（Red check / Break check / `Not run`）**：
@@ -41,7 +42,8 @@
 ### 编排器与公共设施
 - `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / `--ci-linux` / `--ci-macos` / 默认全量 / `--list` / `--suite`）
 - `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中满 `Seen 3×` 的待升格条目）
-- `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf`
+- `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf` + 夹具 `makeMockZCodeApp` / `writeNodeFixture`
+- `virtual-clock.mjs` — 浏览器侧可控时钟注入源码（`virtualClock` / `virtualClockAdvance` / `virtualClockRestore` / `virtualClockClean`）：凡断言依赖 `Date.now()` 派生状态（配额陈旧、刷新退避、字幕恢复等待）一律用它推进，不用 `sleep` 猜时间；`finally` 必还原并以 `virtualClockClean()` 的 `delta === 0` 证明已摘除
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
 
 ### 离线测试套件（均登记于 `check.mjs`，执行 `node app/tools/check.mjs --list` 查看全量最新清单）
