@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // window-filter-test.mjs — isolated regression for excluding ZCode's auxiliary
 // windows (e.g. ?windowKind=update-status) from CDP attachment & boot.js mount.
+// §4 also owns the C1 capability-report contract: a seam that really fails must
+// stop its own chain, name the cause, leave unrelated modules alone, and keep the
+// version+hash identity the daemon compares (no re-injection storm).
 // Zero touch on production ZCode. Usage: node tools/window-filter-test.mjs
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -9,6 +12,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
 import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, rmRf, waitForPageTarget } from './find-chrome.mjs';
 
@@ -325,6 +329,167 @@ console.log('3. headless Chrome boot.js windowKind guard:');
     srv.close();
     await rmRf(profile);
   }
+}
+
+/* ---- 4. C1 capability report under a real seam failure ------------------ */
+const BROKEN_VER = '9.9.9-cap';
+const BROKEN_BOOT = BOOT_SRC.replace(/var PRISM_VERSION = '[^']+';/, `var PRISM_VERSION = '${BROKEN_VER}';`);
+console.log('4. headless Chrome capability report when a seam really fails:');
+{
+  ok(BROKEN_BOOT !== BOOT_SRC, 'test can stamp a distinct PRISM_VERSION into the bundle');
+  const profile = mkdtempSync(join(tmpdir(), 'zprism-cap-chrome-'));
+  let portHttp = 0;
+  const srv = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html class="dark"><body>
+      <div data-testid="v4-session-pane-workspace-main" data-session-id="sess_cap1-1111-2222-3333-444444444444">
+        <div data-testid="v4-composer"><div class="chat-composer-input-surface">
+          <form><div id="form-card"><div data-testid="v4-composer-input" contenteditable="true" role="textbox"></div></div></form>
+        </div></div>
+      </div></body></html>`);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', () => { portHttp = srv.address().port; r(); }));
+  const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [
+    `http://127.0.0.1:${portHttp}/index.html`,
+  ]), { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  chrome.stderr.on('data', (c) => { stderr += c; });
+  const REPORT = `(function(){
+     var api = window.__zprism;
+     if (!api || typeof api.modules !== 'function' || typeof api.modulesDigest !== 'function') return { missing: true };
+     var m = api.modules(), rows = {};
+     m.mods.forEach(function (x) { rows[x.id] = x.status + ':' + (x.reason || '-'); });
+     return { gen: m.gen, version: m.version, hash: m.hash, attr: document.documentElement.getAttribute('data-zprism'),
+       digest: window.__zprism.modulesDigest(), rows: rows,
+       hud: !!document.getElementById('zprism-hud'), style: !!document.getElementById('zprism-view-style'),
+       thoughtStyle: !!document.getElementById('zprism-thought-style'),
+       nodes: document.querySelectorAll('[id^="zprism-"]').length };
+   })()`;
+  const row = (h, id) => ((h && h.rows && h.rows[id]) || 'absent');
+  try {
+    let cdpPort = 0;
+    await waitFor(() => {
+      const mm = devToolsPortMatch(profile, stderr);
+      if (mm) { cdpPort = Number(mm[1]); return true; }
+      return false;
+    }, 25_000, 100);
+    const t = await waitForPageTarget(listTargets, cdpPort);
+    const c = new CdpClient(t.webSocketDebuggerUrl);
+    await c.connect();
+    await c.send('Page.enable');
+    await c.evalJson(BOOT_SRC);
+    await waitFor(async () => Boolean((await c.evalJson('Boolean(window.__zprism && window.__zprism.modulesDigest)')).value), 8_000, 60);
+    const h = (await c.evalJson(REPORT)).value;
+
+    /* ---- healthy mount: nothing blocked, consumers honestly "waiting" ------ */
+    ok(h && h.attr === 'on' && h.digest && h.digest.bad.length === 0 && h.digest.ready > 15,
+      'healthy mount: report is clean and most capabilities are ready', h && h.digest);
+    ok(row(h, 'session') === 'ready:-' && row(h, 'theme') === 'ready:-' && row(h, 'hud') === 'ready:-' && row(h, 'view') === 'ready:-' && row(h, 'thought') === 'ready:-',
+      'session/theme/hud/view/thought seams all report ready', h.rows);
+    ok(row(h, 'settings') === 'not-applicable:-',
+      'settings reads not-applicable off the Appearance route (applicability is never a fault)', row(h, 'settings'));
+    ok(row(h, 'vial') === 'waiting:-' && row(h, 'lanes') === 'waiting:-' && row(h, 'compact') === 'waiting:-',
+      'data-plane consumers read waiting before the first push, not failed', h.rows);
+
+    /* ---- the real failure: the session attribute observer cannot attach ---- */
+    const patched = (await c.evalJson(`(function(){
+       var o = MutationObserver.prototype.observe;
+       window.__obsOrig = o;
+       Object.defineProperty(MutationObserver.prototype, 'observe', {
+         configurable: true, writable: true,
+         value: function (tgt, opt) {
+           if (opt && Array.isArray(opt.attributeFilter) && opt.attributeFilter.indexOf('data-session-id') !== -1) throw new Error('injected');
+           return o.apply(this, arguments);
+         },
+       });
+       return typeof MutationObserver.prototype.observe === 'function';
+     })()`)).value;
+    ok(patched === true, 'session-observer patch applied to the live document', patched);
+    await c.evalJson(BROKEN_BOOT); // same document, new generation — no reload
+    await waitFor(async () => (await c.evalJson('window.__zpGen')).value === 2, 4_000, 60);
+    const b = (await c.evalJson(REPORT)).value;
+
+    ok(row(b, 'session') === 'failed:threw', 'the failing seam records its own outcome (session:failed:threw)', row(b, 'session'));
+    ok(row(b, 'thought') === 'failed:blocked:session' && row(b, 'vial') === 'failed:blocked:session' && row(b, 'compact') === 'failed:blocked:session',
+      'chains that need the session seam stop and name the cause', [row(b, 'thought'), row(b, 'vial'), row(b, 'compact')]);
+    ok(row(b, 'lanes') === 'waiting:-' && row(b, 'theme') === 'ready:-' && row(b, 'hud') === 'ready:-' && row(b, 'view') === 'ready:-',
+      'unrelated capabilities keep their own state (no blanket failed)', [row(b, 'lanes'), row(b, 'theme'), row(b, 'hud'), row(b, 'view')]);
+
+    /* double-track: the table must match what the DOM actually holds */
+    ok(b.hud === true && b.style === true && b.attr === 'on' && b.thoughtStyle === false,
+      'DOM agrees with the table: HUD + gate survive, the blocked subtitle chain never mounted',
+      { hud: b.hud, style: b.style, attr: b.attr, thoughtStyle: b.thoughtStyle });
+    ok(b.digest && b.digest.bad.length === 4 && b.digest.total === (h.digest || {}).total,
+      'daemon digest carries exactly the four stopped chains, same total row count', b.digest);
+
+    /* a partial failure must not look like a stale payload (re-injection storm) */
+    ok(b.version === BROKEN_VER && b.hash === h.hash,
+      'the broken mount still reports the same version+hash the daemon compares', { got: b.version, hash: b.hash, want: h.hash });
+    const n0 = b.nodes;
+    await c.evalJson(BROKEN_BOOT); // same bytes: must land on the touch() early return
+    await sleep(150);
+    const again = (await c.evalJson(REPORT)).value;
+    ok(again.gen === b.gen && again.nodes === n0,
+      're-eval of the same version+hash allocates nothing new (no remount storm)', { gen: again.gen, want: b.gen, nodes: again.nodes, wantNodes: n0 });
+
+    /* ---- the failure was injectable only: restore the native method -------- */
+    const restored = (await c.evalJson(`(function(){
+       Object.defineProperty(MutationObserver.prototype, 'observe', { configurable: true, writable: true, value: window.__obsOrig });
+       return true;
+     })()`)).value;
+    await c.evalJson(BOOT_SRC.replace(/var PRISM_VERSION = '[^']+';/, "var PRISM_VERSION = '9.9.9-heal';"));
+    await sleep(120);
+    const r2 = (await c.evalJson(REPORT)).value;
+    ok(restored === true && row(r2, 'session') === 'ready:-' && row(r2, 'thought') === 'ready:-' && r2.digest && r2.digest.bad.length === 0,
+      'a new generation with the seam intact heals every blocked chain', row(r2, 'session') + '/' + row(r2, 'thought'));
+    c.close();
+  } finally {
+    try { process.kill(chrome.pid, 'SIGKILL'); } catch {}
+    srv.close();
+    await rmRf(profile);
+  }
+}
+
+/* ---- 5. daemon notice dedupe (function extracted from daemon.mjs) -------- */
+console.log('5. daemon module-notice dedupe:');
+{
+  const src = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+  const start = src.indexOf('function noteModuleStates(');
+  ok(start >= 0, 'daemon.mjs defines noteModuleStates()');
+  const open = start >= 0 ? src.indexOf('{', start) : -1;
+  let depth = 0;
+  let end = -1;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  const lines = [];
+  const ctx = { moduleNotices: new Map(), log: (...a) => lines.push(a.join(' ')) };
+  let run = null;
+  try {
+    run = vm.runInNewContext(`(${src.slice(start, end)})`, ctx);
+  } catch (e) {
+    ok(false, 'noteModuleStates() extracts as a callable function', e.message);
+  }
+  ok(Boolean(run), 'extracted noteModuleStates is callable');
+  const digest = (gen, bad) => ({ gen, total: 23, ready: 23 - bad.length, bad });
+  run('main-1', digest(7, ['vial:failed:threw']));
+  run('main-1', digest(7, ['vial:failed:threw']));
+  run('main-1', digest(7, ['vial:failed:threw', 'compact:failed:blocked:session']));
+  ok(lines.length === 2, 'the same blocked chain logs once across ticks, a new entry logs on its own', lines);
+  run('main-1', digest(7, ['vial:failed:threw', 'compact:failed:blocked:session']));
+  ok(lines.length === 2, 'a repeat of the identical set in the same generation adds nothing', lines);
+  run('main-1', digest(8, ['vial:failed:threw', 'compact:failed:blocked:session']));
+  ok(lines.length === 4 && lines.filter((l) => l.includes('(gen 8)')).length === 2,
+    'a new generation re-announces: that is a fresh mount attempt', lines);
+  run('main-1', digest(8, []));
+  ok(lines.length === 4, 'recovery stays silent (the surface reads the live table)', lines);
+  run('other-2', digest(8, ['vial:failed:threw']));
+  ok(lines.length === 5 && lines[4].includes('other-2'),
+    'notices are per target — one degraded page cannot mute another', lines);
+  run('main-1', null);
+  run('main-1', { gen: 9 });
+  ok(lines.length === 5, 'a page without the capability surface is ignored, not errored', lines);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

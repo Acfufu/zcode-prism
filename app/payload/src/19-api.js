@@ -21,31 +21,46 @@
       if (d && d.quota && 'limitType' in d.quota && typeof peakSetLimitType === 'function') {
         peakSetLimitType(d.quota.limitType);
       }
+      /* Each writer below is a step, not a statement: one throwing consumer used
+       * to abort the whole push, so a single bad card could blank the HUD and
+       * every later card on every cycle, invisibly (the daemon only sees that
+       * setData returned). Ownership decisions stay unguarded above — dropping a
+       * misattributed push is a correctness call, not a failure to route around. */
+      var view = d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d;
       // the guard must hold on the render path too: renderBody paints
       // d.speed directly, so a stale push would still repaint the previous
       // session's SPEED row even with the module var protected
-      renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      zpStep('hud', function () { renderBody(view); });
       // catalog lanes (v0.22): global (not session-scoped) — repaint after
       // renderBody wiped #zp-body; open dash follows when visible
       if (d && 'catalog' in d) {
-        renderLanes(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
-        lanesWire();
-        if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
-        var tpd = document.getElementById('zprism-tps-dash');
-        if (tpd && tpd.classList.contains('open')) tpdRender();
+        zpStep('lanes', function () {
+          renderLanes(view);
+          lanesWire();
+          if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
+          var tpd = document.getElementById('zprism-tps-dash');
+          if (tpd && tpd.classList.contains('open')) tpdRender();
+        });
       }
-      if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
-      if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
-      if (d && 'compact' in d) {
-        compactData = (d.compact && zpSessionFresh(d.compact)) ? d.compact : null;
-        if (typeof cmpOnDataPush === 'function') cmpOnDataPush(); else vialRefreshOpenPop();
-      }
-      vialRefreshOpenPop();
-      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      zpStep('compact', function () {
+        if (typeof cmpOnDataPush === 'function') cmpOnDataPush();
+      });
+      zpStep('vial', function () {
+        if (d && d.ctx && zpSessionFresh(d.ctx)) __zpApi.setContext(d.ctx);
+        if (d && 'ctxBreak' in d) __zpApi.setContextBreakdown(d.ctxBreak || null);
+        vialRefreshOpenPop();
+      });
+      zpStep('beam', function () { if (typeof zpBeamRefresh === 'function') zpBeamRefresh(); });
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
     setTheme: function (name) { return applyTheme(name); },
+    /* capability report (C1): the daemon probe and the settings diagnostics
+     * surface read this instead of inferring "mounted" from the API object's
+     * existence — identity says which payload is running, not what landed */
+    modules: function () { return zpCapReport(); },
+    /* compact form for the daemon's per-tick probe (only what is wrong) */
+    modulesDigest: function () { return zpCapDigest(); },
     getTheme: function () { return activeScopeName(); },
     getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },

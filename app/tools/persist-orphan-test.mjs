@@ -621,6 +621,103 @@ if (!chromePath) {
     ok(hWake && hWake.thought.active === true && hWake.omni.urls >= 1,
       'H2: visibilitychange to visible triggers immediate catch-up scans', hWake);
     cH.close();
+
+    // -- scenario I: a module that throws mid-mount releases its own bucket only
+    // (C1 half-mount contract: resources reclaimable, siblings intact, identity
+    // unchanged so the daemon never sees a stale payload, no leak after the heal)
+    const RES_TRACK = `(function () {
+      var S = window.__zpRes = { intervals: new Map(), listeners: 0, mutObs: 0 };
+      var origSI = window.setInterval.bind(window), origCI = window.clearInterval.bind(window);
+      window.setInterval = function (fn, ms) { var id = origSI.apply(null, arguments); S.intervals.set(id, ms); return id; };
+      window.clearInterval = function (id) { S.intervals.delete(id); return origCI.apply(null, arguments); };
+      var origAdd = Document.prototype.addEventListener, origRem = Document.prototype.removeEventListener;
+      Document.prototype.addEventListener = function (t, f, o) { if (this === document && t !== 'DOMContentLoaded') S.listeners++; return origAdd.apply(this, arguments); };
+      Document.prototype.removeEventListener = function (t, f, o) { if (this === document && t !== 'DOMContentLoaded') S.listeners--; return origRem.apply(this, arguments); };
+      var OrigMO = window.MutationObserver;
+      window.MutationObserver = function (cb) {
+        var inst = new OrigMO(cb), on = false;
+        var oo = inst.observe.bind(inst), od = inst.disconnect.bind(inst);
+        inst.observe = function () { if (!on) { on = true; S.mutObs++; } return oo.apply(null, arguments); };
+        inst.disconnect = function () { if (on) { on = false; S.mutObs--; } return od.apply(null, arguments); };
+        return inst;
+      };
+      return 'tracking';
+    })()`;
+    const SETTINGS_ROUTE = `(function () {
+      if (document.getElementById('fixture-settings-page')) return 'already';
+      var pg = document.createElement('div');
+      pg.id = 'fixture-settings-page';
+      pg.setAttribute('data-testid', 'settings-page');
+      pg.innerHTML = '<aside><nav>' +
+        '<button data-testid="settings-section-nav-general">General</button>' +
+        '<button data-testid="settings-section-nav-appearance" aria-current="page">Appearance</button>' +
+        '</nav></aside><button data-testid="settings-back-button">Back</button>' +
+        '<section><main><div class="mx-auto"><div data-slot="card">host card</div></div></main></section>';
+      document.body.appendChild(pg);
+      return 'mounted';
+    })()`;
+    const SNAP_RES = `(function () {
+      var S = window.__zpRes, rows = {};
+      window.__zprism.modules().mods.forEach(function (x) { rows[x.id] = x.status + ':' + (x.reason || '-'); });
+      return {
+        gen: window.__zpGen, iv: S.intervals.size, li: S.listeners, mo: S.mutObs,
+        style: !!document.getElementById('zprism-settings-style'),
+        card: !!document.getElementById('zprism-settings-card'),
+        hud: !!document.getElementById('zprism-hud'),
+        version: window.__zprism.version, hash: window.__zprism.hash, rows: rows,
+      };
+    })()`;
+    const HALF_BOOT = BOOT_SRC.replace(`var PRISM_VERSION = '${BOOT_VER}'`, "var PRISM_VERSION = '0.97.0-half'");
+    const HEAL_BOOT = BOOT_SRC.replace(`var PRISM_VERSION = '${BOOT_VER}'`, "var PRISM_VERSION = '0.96.0-heal'");
+    const openedI = await browserClient.send('Target.createTarget', { url: fixtureUrl });
+    const tidI = openedI?.result?.targetId;
+    const pageI = await until(async () => (await pageTargets(`127.0.0.1:${httpPort}`)).find((x) => x.id === tidI), { label: 'page I target' });
+    const cI = new CdpClient(pageI.webSocketDebuggerUrl);
+    await cI.connect();
+    await until(async () => (await cI.evalJson(`document.readyState !== 'loading' && Boolean(document.body)`)).value, { label: 'page I DOM ready' });
+    await cI.evalJson(RES_TRACK);
+    await cI.evalJson(SETTINGS_ROUTE);
+    await cI.evalJson(BOOT_SRC);
+    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page I' });
+    const i1 = (await cI.evalJson(SNAP_RES)).value;
+    ok(i1.rows.settings === 'ready:-' && i1.style && i1.card,
+      'I1: healthy mount on the Appearance route — settings seam ready with style + card', i1.rows.settings);
+    // break only the card append: style is already mounted, listeners + interval are
+    // already registered, so the seam fails with a real half-finished bucket
+    await cI.evalJson(`(function () {
+      var orig = Element.prototype.appendChild;
+      window.__appendChildOrig = orig;
+      Object.defineProperty(Element.prototype, 'appendChild', {
+        configurable: true, writable: true,
+        value: function (n) { if (n && n.id === 'zprism-settings-card') throw new Error('injected'); return orig.apply(this, arguments); },
+      });
+      return true;
+    })()`);
+    await cI.evalJson(HALF_BOOT);
+    await until(async () => (await cI.evalJson('window.__zpGen')).value === 2, { label: 'half-mount generation' });
+    await new Promise((r) => setTimeout(r, 1_300)); // > SET_TICK_MS: no retry may re-add resources
+    const i2 = (await cI.evalJson(SNAP_RES)).value;
+    ok(i2.rows.settings === 'failed:threw' && !i2.style && !i2.card,
+      'I2: the throwing seam is recorded and its own root nodes are gone', i2.rows.settings);
+    ok(i2.iv === i1.iv - 1 && i2.li === i1.li - 3 && i2.mo <= i1.mo,
+      'I3: exactly the settings bucket released (mount-tick interval + click/keydown/visibilitychange listeners), nothing else grows', { i1, i2 });
+    ok(i2.hud && i2.rows.theme === 'ready:-' && i2.rows.hud === 'ready:-' && i2.rows.view === 'ready:-' && i2.rows.workbench === 'ready:-',
+      'I4: sibling capabilities keep mounting — a half-mount never aborts the boot', i2.rows);
+    ok(i2.version === '0.97.0-half' && i2.hash === i1.hash && i2.rows.vial !== 'failed:threw',
+      'I5: a partial failure keeps the identity the daemon compares (same hash, no re-injection trigger)', { ver: i2.version, hash: i2.hash });
+    await cI.evalJson(HALF_BOOT); // same version + hash bytes again
+    await new Promise((r) => setTimeout(r, 200));
+    const i3 = (await cI.evalJson(SNAP_RES)).value;
+    ok(i3.gen === 2 && i3.iv === i2.iv && i3.li === i2.li,
+      'I6: re-eval of identical bytes short-circuits on the failed mount too (no per-tick remount storm)', { g2: i2.gen, g3: i3.gen, iv: i3.iv, li: i3.li });
+    // heal: remove the injection, new generation, same page — must land clean
+    await cI.evalJson(`Object.defineProperty(Element.prototype, 'appendChild', { configurable: true, writable: true, value: window.__appendChildOrig });`);
+    await cI.evalJson(HEAL_BOOT);
+    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card remounted after the heal' });
+    const i4 = (await cI.evalJson(SNAP_RES)).value;
+    ok(i4.rows.settings === 'ready:-' && i4.gen === 3 && i4.iv === i1.iv && i4.li === i1.li && i4.mo === i1.mo,
+      'I7: healed generation is resource-identical to the healthy one — the failed mount leaked nothing', { i1, i4 });
+    cI.close();
   } finally {
     try { chrome.kill('SIGKILL'); } catch {}
     await Promise.race([chromeExited, new Promise((r) => setTimeout(r, 2000))]);

@@ -946,6 +946,16 @@
      * is exactly the edge that starts the burst. */
   }
 
+  /* Capability applicability seam (C1): the parasitic card only has a host to
+   * live in while the user is on Settings → Appearance. Anywhere else the module
+   * reports not-applicable — the absence of the card is the page's shape, never
+   * a fault, and the existing mount tick keeps looking without a new poll. */
+  function spOnAppearancePage() {
+    var pg = document.querySelector(setCardPageSel);
+    if (!pg) return false;
+    return Boolean(pg.querySelector(setCardNavSel + '[aria-current="page"]'));
+  }
+
   /* tick body: mount when the host shows Settings → Appearance, sync when
    * already mounted, and actively unmount whenever the user switches to any
    * other settings section or leaves Settings. React may reuse main > div.mx-auto

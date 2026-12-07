@@ -85,6 +85,10 @@
       hideResetTip();
       if (typeof pdOnCoverView === 'function') pdOnCoverView(); // discard an interrupted burst (19f)
     } else if (!covered && was) {
+      /* C1: returning to the chat is a real page-shape change, so it is the seam
+       * a parked consumer gets its next attempt at — no timer of its own, and a
+       * module that is still broken just parks again. */
+      zpCapUnpark();
       beamSync(true);
       rimSync(true);
       vialDockSync(); // re-anchor the pill into the composer toolbar

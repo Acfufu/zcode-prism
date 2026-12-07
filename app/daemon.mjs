@@ -224,6 +224,12 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 /* ---- state ----------------------------------------------------------- */
 
 const injected = new Map(); // targetId -> { attachedAt }
+/* targetId -> { gen, keys:Set<module:status:reason> } — the payload keeps
+ * reporting the same degraded list on every probe, so each (module, reason) is
+ * logged once per generation instead of every 3 s (DECISIONS.md: 功能受阻轻提示
+ * 一次). A module returning to ready is silent: that is the normal recovery and
+ * the diagnostics surface reads the live list anyway. */
+const moduleNotices = new Map();
 const sandboxInjected = new Map(); // targetId -> { attachedAt, identifier, lastSig }
 let attachedPort = null;
 let lastMainPageWsUrl = null;
@@ -1091,6 +1097,7 @@ async function withPage(targetUrl, fn) {
 function resetAttachedState() {
   injected.clear();
   sandboxInjected.clear();
+  moduleNotices.clear();
   attachedPort = null;
   lastMainPageWsUrl = null;
   lastThemeSnapshot = null;
@@ -1335,7 +1342,7 @@ async function attachToPages(pages, port) {
           try { p.ltSet = localStorage.getItem('__zprism-omni-linktarget') != null; } catch (e) { p.ltSet = false; }
           var w = window.__zprism;
           if (!w) return { bare: true, box: p.box, ltSet: p.ltSet };
-          return { version: w.version, hash: w.hash || null, sid: (typeof w.getSessionId === 'function' ? w.getSessionId() : null), hasOmniMeta: !!(w.omni && w.omni.meta && w.omni.meta()), customCssRev: (typeof w.getCustomCss === 'function' ? w.getCustomCss().revision : null), theme: w.sandboxTheme ? w.sandboxTheme() : null, box: p.box, ltSet: p.ltSet };
+          return { version: w.version, hash: w.hash || null, sid: (typeof w.getSessionId === 'function' ? w.getSessionId() : null), hasOmniMeta: !!(w.omni && w.omni.meta && w.omni.meta()), customCssRev: (typeof w.getCustomCss === 'function' ? w.getCustomCss().revision : null), theme: w.sandboxTheme ? w.sandboxTheme() : null, mods: (typeof w.modulesDigest === 'function' ? w.modulesDigest() : null), box: p.box, ltSet: p.ltSet };
         })()`,
       );
       if (probe.value?.lease) return { leased: true };
@@ -1399,11 +1406,12 @@ async function attachToPages(pages, port) {
         const th = await c.evalJson('window.__zprism&&window.__zprism.sandboxTheme?window.__zprism.sandboxTheme():null');
         if (th?.value) theme = th.value;
       }
-      return { mounted, identifier, theme, sid: probe.value?.sid, box: probe.value?.box, ltSet: probe.value?.ltSet };
+      return { mounted, identifier, theme, sid: probe.value?.sid, mods: probe.value?.mods, box: probe.value?.box, ltSet: probe.value?.ltSet };
     });
     if (res && !res.error) {
       if (res.leased) continue;
       const prev = injected.get(tid);
+      noteModuleStates(tid, res.mods);
       // sticky sid: probe null (home screen / pre-mount pane) keeps the last
       // known session instead of falling back to the global pick — the pane
       // keeps showing the session the user left, and the payload-side guard
@@ -1420,7 +1428,26 @@ async function attachToPages(pages, port) {
   // forget dead targets
   const live = new Set(pages.map((p) => p.id));
   for (const tid of [...injected.keys()]) if (!live.has(tid)) injected.delete(tid);
+  for (const tid of [...moduleNotices.keys()]) if (!live.has(tid)) moduleNotices.delete(tid);
   return { touched, sidChanged, cfgOutbox };
+}
+
+/* C1: a module seam that threw stops its own chain and reports itself, but the
+ * page cannot tell the operator — so the daemon logs it. This rides the probe
+ * that already runs every tick (no new poller) and dedupes on the (module,
+ * status, reason) entry per generation, because the same report repeats every
+ * 3 s. Recovery stays silent; the diagnostics surface reads the live table. */
+function noteModuleStates(tid, mods) {
+  if (!mods || !Array.isArray(mods.bad)) return;
+  const prev = moduleNotices.get(tid);
+  // a new generation is a new mount attempt — failures there deserve a line
+  const seen = prev && prev.gen === mods.gen ? prev.keys : new Set();
+  for (const entry of mods.bad) {
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    log(`module blocked on ${tid} (gen ${mods.gen}): ${entry}`);
+  }
+  moduleNotices.set(tid, { gen: mods.gen, keys: seen });
 }
 
 /* The serialized quota view: forecasts and credibility are re-derived at push

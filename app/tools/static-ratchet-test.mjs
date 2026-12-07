@@ -27,6 +27,11 @@
 //      cap, parses active Seen N× counts (emitting non-blocking promotion HINT
 //      at Seen 3×), verifies CLAUDE.md/AGENTS.md/DECISIONS.md wiring, checks
 //      PR Not-run disclosure & ci.yml <-> release.yml CI gate alignment.
+//   8. Module capability table (C1): ZP_CAPS ids unique, needs[] edges declared +
+//      acyclic, every roots[] node swept by both unmount closures and owned by one
+//      module, every seam mounted through zpBootModule() in needs order, no bare
+//      builder left inside zpStart(), and the daemon probe wired to a capability
+//      surface the page actually exports (a renamed method is a dead signal).
 //
 // Usage:
 //   node app/tools/static-ratchet-test.mjs [--verbose] [--update-baseline]
@@ -928,6 +933,116 @@ console.log('7. engineering governance ratchet (LESSONS.md cap, Seen 3x hint, DE
     missingInRelease.length === 0,
     'release.yml CI gate checks every named job in ci.yml',
     missingInRelease,
+  );
+}
+
+/* ==== 8. module capability table (C1) ===================================== */
+console.log('8. module capability table & boot seams:');
+{
+  const tableRe = /var ZP_CAPS = (\[[\s\S]*?\n {2}\];)/;
+  const tableTxt = (tableRe.exec(BOOT_SRC) || [])[1];
+  ok(Boolean(tableTxt), 'boot.js declares the ZP_CAPS capability table');
+  let caps = [];
+  try {
+    caps = vm.runInNewContext(tableTxt || '[]');
+  } catch (e) {
+    ok(false, 'ZP_CAPS parses as a data table', e.message);
+  }
+  const ids = caps.map((c) => c.id);
+  ok(ids.length >= 20, `capability table declares ${ids.length} modules`, ids.length);
+  ok(new Set(ids).size === ids.length, 'capability ids are unique', ids.filter((x, i) => ids.indexOf(x) !== i));
+  ok(caps[0] && caps[0].id === 'runtime' && caps[0].required === true, 'runtime is the first capability and the only required mount class');
+
+  // dependency edges must point at declared, non-self, acyclic ids
+  const unknownNeed = [];
+  const selfNeed = [];
+  for (const c of caps) {
+    for (const n of c.needs || []) {
+      if (!ids.includes(n)) unknownNeed.push(`${c.id}->${n}`);
+      if (n === c.id) selfNeed.push(c.id);
+    }
+  }
+  ok(unknownNeed.length === 0, 'every needs[] edge names a declared capability', unknownNeed);
+  ok(selfNeed.length === 0, 'no capability declares itself in needs[]', selfNeed);
+  const needMap = {};
+  for (const c of caps) needMap[c.id] = c.needs || [];
+  const mark = {};
+  let cycle = null;
+  const visit = (id, path) => {
+    if (cycle) return;
+    if (mark[id] === 'done') return;
+    if (mark[id] === 'visiting') { cycle = [...path, id].join(' -> '); return; }
+    mark[id] = 'visiting';
+    for (const n of needMap[id] || []) visit(n, [...path, id]);
+    mark[id] = 'done';
+  };
+  ids.forEach((id) => visit(id, []));
+  ok(cycle === null, 'capability needs graph is acyclic', cycle);
+
+  // every declared root node is swept by BOTH closures, and owned once
+  const sweepBlock = extractFunctionBody(BOOT_SRC, 'zpSweepStale');
+  const sweepIds = extractCleanedIds(sweepBlock ? sweepBlock.body : '');
+  const umIds = extractCleanedIds(unmountSnippetStr);
+  const rootOwner = {};
+  const unowned = [];
+  const doubleOwned = [];
+  for (const c of caps) {
+    for (const r of c.roots || []) {
+      if (!sweepIds.has(r) || !umIds.has(r)) unowned.push(`${c.id}:${r}`);
+      if (rootOwner[r]) doubleOwned.push(`${r} (${rootOwner[r]} & ${c.id})`);
+      rootOwner[r] = c.id;
+    }
+  }
+  ok(unowned.length === 0, `every capability roots[] node is removed by zpSweepStale + UNMOUNT_SNIPPET (${Object.keys(rootOwner).length} nodes)`, unowned);
+  ok(doubleOwned.length === 0, 'no DOM node is claimed by two capabilities', doubleOwned);
+
+  // boot seams: booted ids are declared, declared ids are booted or runtime consumers
+  const zpStartBlock = extractFunctionBody(BOOT_SRC, 'zpStart');
+  ok(Boolean(zpStartBlock), 'boot.js defines zpStart()');
+  const startBody = zpStartBlock ? zpStartBlock.body : '';
+  const bootOrder = [...startBody.matchAll(/zpBootModule\(\s*'([a-z-]+)'/g)].map((m) => m[1]);
+  ok(bootOrder.length >= 18, `zpStart() mounts ${bootOrder.length} seams through zpBootModule()`, bootOrder.length);
+  ok(bootOrder.every((id) => ids.includes(id)), 'every mounted seam is declared in ZP_CAPS', bootOrder.filter((id) => !ids.includes(id)));
+  const stepIds = [...BOOT_SRC.matchAll(/zpStep\(\s*'([a-z-]+)'/g)].map((m) => m[1]);
+  ok(stepIds.every((id) => ids.includes(id)), 'every runtime zpStep() module is declared in ZP_CAPS', stepIds.filter((id) => !ids.includes(id)));
+  // runtime has no builder: zpStart() settles it with zpCapSet() straight after the
+  // generation seam, which is the same "declared ⇒ accounted" contract
+  const directIds = [...startBody.matchAll(/zpCapSet\(\s*'([a-z-]+)'/g)].map((m) => m[1]);
+  const unaccounted = ids.filter((id) => !bootOrder.includes(id) && !stepIds.includes(id) && !directIds.includes(id));
+  ok(unaccounted.length === 0, 'every declared capability has a mount seam or a runtime step', unaccounted);
+
+  // a prerequisite must be mounted before the seam that declares it needs it:
+  // zpBootModule() reads the dependency status to decide whether to build, so a
+  // later prerequisite lets the dependent mount and then report it failed — a
+  // table that contradicts the DOM is worse than no table.
+  const orderBreaks = [];
+  bootOrder.forEach((id, i) => {
+    for (const n of needMap[id] || []) {
+      const j = bootOrder.indexOf(n);
+      if (j >= i) orderBreaks.push(`${id}@${i} needs ${n}@${j}`);
+    }
+  });
+  ok(orderBreaks.length === 0, 'zpStart() mount order follows the declared needs graph', orderBreaks);
+
+  // no builder may be called bare inside zpStart(): an unguarded throw aborts the
+  // whole boot and leaves the modules after it unmounted (the C1 bug class)
+  const bare = [...startBody.matchAll(/^\s*((?:\w+Build|buildHud|apply\w+|startThemeObserver|omniBuild|thoughtBuild))\(\);\s*$/gm)].map((m) => m[1]);
+  ok(bare.length === 0, 'no bare builder call survives inside zpStart()', bare);
+
+  // daemon <-> page wiring: the probe must call a surface the payload actually
+  // exports (a silently undefined digest means the whole C1 signal is dead)
+  ok(
+    /modules:\s*function \(\) \{ return zpCapReport\(\); \}/.test(BOOT_SRC) &&
+      /modulesDigest:\s*function \(\) \{ return zpCapDigest\(\); \}/.test(BOOT_SRC),
+    'page exposes modules() and modulesDigest() on __zprism',
+  );
+  ok(
+    DAEMON_SRC.includes('w.modulesDigest') && /noteModuleStates\(/.test(DAEMON_SRC),
+    'daemon probe reads modulesDigest() and dedupes the blocked-module notice',
+  );
+  ok(
+    /const moduleNotices = new Map\(\);/.test(DAEMON_SRC) && DAEMON_SRC.includes('moduleNotices.delete(') && DAEMON_SRC.includes('moduleNotices.clear()'),
+    'moduleNotice state is per-target and released with the attach state it mirrors',
   );
 }
 

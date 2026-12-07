@@ -392,12 +392,21 @@
 
 ### C1 — 模块能力状态与局部清理
 
-- [ ] 修改 `01-core-runtime.js`、`20-boot.js` 的必要生命周期接缝，建立最小模块资源归属和错误隔离。
-- [ ] 梳理模块依赖及 `19-api.js`/路由等运行期调用：局部失败不阻断不相关模块，关键安全失败不继续链路。
-- [ ] 复用 `19d-view-gate.js`、设置挂载和 daemon probe 时机；不新增扫描间隔或全局捕获来吞所有异常。
-- [ ] `window-filter`、`view-gate`、`persist-orphan`、`static-ratchet` 夹具分别制造临时缺失、真失败、可选缺失和关键归属失败。
+- [x] 修改 `01-core-runtime.js`、`20-boot.js` 的必要生命周期接缝，建立最小模块资源归属和错误隔离。
+- [x] 梳理模块依赖及 `19-api.js`/路由等运行期调用：局部失败不阻断不相关模块，关键安全失败不继续链路。
+- [x] 复用 `19d-view-gate.js`、设置挂载和 daemon probe 时机；不新增扫描间隔或全局捕获来吞所有异常。
+- [x] `window-filter`、`view-gate`、`persist-orphan`、`static-ratchet` 夹具分别制造临时缺失、真失败、可选缺失和关键归属失败。
 
 完成门：半挂载资源可回收，连续热升级无残留；同 hash 局部失败不导致全量重注风暴；真实 DOM 与清单双轨断言。
+
+> C1 证据（2026-12-07）：能力表 `ZP_CAPS`（23 行）落在 `01-core-runtime.js`，`zpBootModule()` 使每个挂载接缝独立成桶——`zpAddDisposer` 把同一条目按引用同时登记进代际总表与模块桶，先跑的一方置 `done`，另一方跳过，故半挂载只回收自己那一桶，代际清理不会二次释放。
+> 状态只在**读取时**由 `na()` / `ev()` / `needs` 重算：不新增 interval，不加全局捕获。`not-applicable` 与 `waiting` 不是告警；断链读作 `failed:blocked:<seam>` 且排在适用性之前——故障优先于耸肩。`reason` 永远是受控类别，异常文本（可能含绝对路径）不出页面。
+> 运行期调用按接缝分组：`setData` 的所有权判断（会话/时效）保持裸判，五个渲染器各自成为 `zpStep` 单元——一个写入者抛错不再清空整个 HUD；连续两次抛错才 park，恢复只挂在既有边上（`19d-view-gate.js` 的 cover→chat 调 `zpCapUnpark()`）。daemon 沿用每 tick 已有的 probe 读 `modulesDigest()`，`noteModuleStates()` 按 (target, gen, module:status:reason) 去重、恢复静默。
+> 套件增量：`static-ratchet` 87→**106 / 0**（§8 机械对账：id 唯一、`needs` 指向已声明且无环、`roots` 35 节点全部由两套卸载闭包回收且只属一个模块、19 条挂载接缝按 needs 顺序、`zpStart` 无裸 builder、daemon 与页面接缝同名）；`window-filter` 20→**42 / 0**（§4 真失败 14 条 + §5 去重 8 条）；`view-gate` 26→**32 / 0**（§7 适用性与 park→unpark）；`persist-orphan` 58→**65 / 0**（场景 I 半挂载）。
+> Red check：还原 C1 之前的 `boot.js` / `daemon.mjs` 后 §8 打红 8 条（「无裸 builder」点名 `startThemeObserver…rimBuild` 十条调用）、§4 打红 11 条。
+> Break check 五组各自转红后还原：去 `zpReleaseModule`（I2/I3 红）/ 去 cover→chat 的 `zpCapUnpark`（park 永不解除，下一轮推送仍不重绘）/ 去 `zpStep` 的 park 门（每次推送重复抛）/ 去 `zpCapStatus` 的 needs 走查（断链只报 `waiting`）/ 去 `noteModuleStates` 的去重（每 tick 刷同一行）。
+> 夹具打出的是两个真实缺陷，不是改期望：`zpAddDisposer` 原先只写代际总表，模块桶恒空，「局部回收」是静默 no-op（I3 的资源计数暴露）；`session` 接缝原先排在 `thought` 之后，`needs` 门读不到结果，thought 已建好表面却报 `blocked:session`——清单与 DOM 相反比没有清单更坏，故挂载顺序改为跟随依赖图，并由 §8 机械锁死（Break 证明重新调序会被打红）。
+> 已知边界：`waiting` 的第三条前进路径（模块自身既有 interval，如 `spMountAttempt`）无法在本单元夹具内单独观测；「关键归属失败」按行为放在 `window-filter`（静态套件无法制造），`static-ratchet` 只锁机械不变量。活体宿主的 `modules()` 读数留待 C2 与 `uitest-*` 一并验。
 
 ### C2 — 兼容性折叠诊断与版本证据
 

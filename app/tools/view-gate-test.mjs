@@ -13,7 +13,10 @@
 //      frozen, PRISM settings card still mounts visible inside the page
 //   5. Disengage restores: attr back to chat, HUD visible, rim redraws
 //   6. Poll-driven transition works without manual sync (1 s interval)
-//   7. UNMOUNT_SNIPPET removes #zprism-view-style + data-zp-view live
+//   7. Capability states ride the same edges: settings is not-applicable off the
+//      Appearance route, a consumer parked by two throwing pushes is unparked by
+//      the cover -> chat edge (no timer of its own) and renders again
+//   8. UNMOUNT_SNIPPET removes #zprism-view-style + data-zp-view live
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -296,8 +299,63 @@ try {
     await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
   }
 
-  /* ---- 7. UNMOUNT_SNIPPET live symmetry ----------------------------------- */
-  console.log('7. unmount closure:');
+  /* ---- 7. capability states across the route edges (C1) ------------------- */
+  console.log('7. capability applicability + parked-chain recovery:');
+  {
+    const capRow = (id) => `(function(){
+      var m = window.__zprism.modules().mods.filter(function (x) { return x.id === '${id}'; })[0];
+      return m ? { status: m.status, reason: m.reason, park: m.park } : { status: 'absent' };
+    })()`;
+    const st = (await ev(capRow('settings'))).value;
+    ok(st.status === 'not-applicable', 'settings chain reads not-applicable on the chat (applicability, never a fault)', st);
+
+    /* Park a runtime consumer: the HUD writer throws on two consecutive pushes.
+     * Patched, pushed twice and restored inside ONE eval so no interval of another
+     * module can be caught in the injected window. */
+    const park = (await ev(`(function(){
+      var gi = Document.prototype.getElementById;
+      Document.prototype.getElementById = function (id) { if (id === 'zp-body') throw new Error('injected'); return gi.apply(this, arguments); };
+      window.__zprism.setData({ quota: { total: 100, used: 60, pct: 60 } });
+      window.__zprism.setData({ quota: { total: 100, used: 61, pct: 61 } });
+      var d = window.__zprism.modulesDigest();
+      var h = window.__zprism.modules().mods.filter(function (x) { return x.id === 'hud'; })[0];
+      Document.prototype.getElementById = gi;
+      return { bad: d.bad, hud: { status: h.status, reason: h.reason, park: h.park },
+               lanes: window.__zprism.modules().mods.filter(function (x) { return x.id === 'lanes'; })[0].status };
+    })()`)).value;
+    ok(park.hud.status === 'failed' && park.hud.park === true && park.bad.indexOf('hud:failed:threw') !== -1,
+      'a consumer that throws twice is parked and reaches the daemon digest once', park);
+    ok(park.lanes === 'waiting', 'parking one writer leaves its push siblings untouched (no whole-push abort)', park.lanes);
+
+    /* Parked must mean inert: the daemon pushes every few seconds, so a parked
+     * writer may not be re-run (and re-throw) on every one of those pushes. */
+    const skip = (await ev(`(function(){
+      var b = document.getElementById('zp-body');
+      var before = b ? b.innerHTML : null;
+      window.__zprism.setData({ quota: { total: 100, used: 88, pct: 88 } });
+      return (b ? b.innerHTML : null) === before;
+    })()`)).value;
+    ok(skip === true, 'a parked chain is skipped on later pushes instead of throwing every tick', skip);
+
+    /* The recovery seam is a route edge the page already has: covered -> chat. */
+    await ev(SETTINGS_FIXTURE(true));
+    await ev(`window.__zprism.view.sync()`);
+    await ev(SETTINGS_FIXTURE_OFF);
+    const cov = (await ev(`window.__zprism.view.sync()`)).value;
+    const hud = (await ev(capRow('hud'))).value;
+    ok(cov === false && hud.status === 'ready' && hud.park === false,
+      'returning to the chat unparks the parked chain (no timer of its own)', hud);
+    const painted = (await ev(`(function(){
+      var b = document.getElementById('zp-body');
+      var before = b ? b.innerHTML : '';
+      window.__zprism.setData({ quota: { total: 100, used: 70, pct: 70 } });
+      return { grew: (b ? b.innerHTML : '') !== before, len: b ? b.innerHTML.length : 0 };
+    })()`)).value;
+    ok(painted.grew === true && painted.len > 20, 'the unparked chain renders the new push for real', painted);
+  }
+
+  /* ---- 8. UNMOUNT_SNIPPET live symmetry ----------------------------------- */
+  console.log('8. unmount closure:');
   {
     const fxp2 = (await ev(SETTINGS_FIXTURE(true))).value;
     ok(fxp2 === 'fixture-route', 'unmount fixture mounted', fxp2);

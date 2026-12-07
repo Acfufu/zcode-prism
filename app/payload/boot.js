@@ -45,6 +45,9 @@ var zpBootMain = function () {
   function zpStale() {
     return window.__zpGen !== ZP_GEN;
   }
+  /* Names the module whose resources are being registered right now ('' = the
+   * generation itself); see the capability seam below. */
+  var zpModScope = '';
   /* Generation-scoped resource registry (v0.13.1): every interval, observer,
    * document/window listener and pending frame registered by this generation
    * registers a disposer here. zpSweepStale() and daemon UNMOUNT_SNIPPET call
@@ -53,23 +56,71 @@ var zpBootMain = function () {
    * callbacks across upgrades. Callbacks still keep zpStale() as defense in
    * depth. */
   var zpDisposers = [];
+  /* Resources registered while zpModScope names a module land in that module's
+   * bucket too, so zpReleaseModule() can undo a half-finished mount. Entries are
+   * shared object references, never copies: a resource released early is marked
+   * done and the generation sweep skips it instead of disposing twice. */
+  var zpModDisp = {};
   function zpAddDisposer(fn) {
-    if (typeof fn === 'function') zpDisposers.push(fn);
+    if (typeof fn !== 'function') return;
+    var entry = { fn: fn, mod: zpModScope, done: false };
+    zpDisposers.push(entry);
+    /* The same object reference goes into the module bucket too (not a copy): the
+     * first runner marks it done and the other path skips it, so a resource
+     * released by a partial cleanup can never be disposed twice on the sweep. */
+    if (zpModScope) {
+      if (!zpModDisp[zpModScope]) zpModDisp[zpModScope] = [];
+      zpModDisp[zpModScope].push(entry);
+    }
   }
   function zpCleanupSelf() {
     var list = zpDisposers.splice(0, zpDisposers.length);
     for (var i = 0; i < list.length; i++) {
-      try { list[i](); } catch (e) {}
+      if (list[i].done) continue; // already released by a partial cleanup
+      list[i].done = true;
+      try { list[i].fn(); } catch (e) {}
     }
+    zpModDisp = {};
+  }
+  function zpReleaseModule(mod) {
+    var list = zpModDisp[mod];
+    var n = 0;
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        var e = list[i];
+        if (e.done) continue;
+        e.done = true; n++;
+        try { e.fn(); } catch (err) {}
+      }
+      zpModDisp[mod] = [];
+    }
+    var cap = zpCapDef(mod);
+    if (cap) {
+      for (var r = 0; r < cap.roots.length; r++) {
+        var el = document.getElementById(cap.roots[r]);
+        if (el) el.remove();
+      }
+    }
+    return n;
+  }
+  /* Ownership is inherited by callbacks, not just by the synchronous build: a
+   * listener or interval wired inside a module's scope runs its own body in that
+   * scope, so a surface mounted later (the settings card on a route change, the
+   * vial on the first data push) still belongs to the module that wired it. */
+  function zpInScope(mod, fn, args) {
+    var prev = zpModScope;
+    zpModScope = mod;
+    try { return fn.apply(null, args || []); } finally { zpModScope = prev; }
   }
   function zpAddInterval(fn, ms, opts) {
+    var own = zpModScope;
     var pauseHidden = Boolean(opts && opts.pauseWhenHidden);
     var id = setInterval(function () {
       if (zpStale()) { clearInterval(id); return; }
       if (pauseHidden && document.hidden) return;
-      fn();
+      zpInScope(own, fn);
     }, ms);
-    zpDisposers.push(function () { clearInterval(id); });
+    zpAddDisposer(function () { clearInterval(id); });
     if (pauseHidden) {
       var wasHidden = Boolean(document.hidden);
       zpAddListener(document, 'visibilitychange', function () {
@@ -83,24 +134,223 @@ var zpBootMain = function () {
   }
   function zpAddListener(target, type, fn, opts) {
     if (!target || typeof target.addEventListener !== 'function') return null;
+    var own = zpModScope;
     var wrapped = function (e) {
       if (zpStale()) return;
-      fn(e);
+      zpInScope(own, fn, [e]);
     };
     target.addEventListener(type, wrapped, opts);
-    zpDisposers.push(function () {
+    zpAddDisposer(function () {
       try { target.removeEventListener(type, wrapped, opts); } catch (e) {}
     });
     return wrapped;
   }
   function zpAddObserver(obs) {
     if (obs && typeof obs.disconnect === 'function') {
-      zpDisposers.push(function () {
+      zpAddDisposer(function () {
         try { obs.disconnect(); } catch (e) {}
       });
     }
     return obs;
   }
+  /* ---- module capability states (C1) ------------------------------------
+   * Before this seam zpStart() ran every builder in one unguarded sequence, so a
+   * single throwing module aborted the boot: the modules after it never mounted,
+   * the root marker stayed off, and yet the daemon read a version string back and
+   * counted that document as mounted. Each mount seam now owns a resource bucket
+   * and reports one of five states, and a runtime consumer can fail without
+   * taking its siblings down.
+   *
+   * The states are deliberately distinct (docs/DECISIONS.md 兼容性局部降级):
+   *   not-applicable  the context the module serves isn't here (no composer, a
+   *                   host route covers the chat) — an observation, never an alarm
+   *   waiting         applicable, but the host seam hasn't landed yet; advances on
+   *                   the mount/route/probe opportunities the module already has
+   *   ready           mounted and its own evidence is present
+   *   degraded        up, but an optional capability is missing (still usable)
+   *   failed          the build or consumer threw; its resources were released
+   *
+   * Nothing here polls: `ready`/`waiting`/`not-applicable` are re-derived from the
+   * module's own evidence when the state is READ (the daemon's per-target probe,
+   * the settings card), so a capability heals without a new interval. Only
+   * `failed`/`degraded` are sticky, and they clear on the next mount seam — a
+   * partial failure must never look like a version change to the daemon or it
+   * would drive a re-injection storm.
+   *
+   * `reason` stays a controlled category, never error text: an exception message
+   * can carry an absolute path, and the diagnostics surface must not (§6). */
+  var zpCaps = {};
+  /* roots = the persistent DOM this module owns (each is also in the sweep list,
+   * enforced by static-ratchet); needs = the seams whose failure stops this
+   * chain; ev = cheap proof the capability is live; na = applicability absent;
+   * required = a failure here is the class the C2 surface may still announce,
+   * everything else degrades in silence. */
+  var ZP_CAPS = [
+    { id: 'runtime', required: true, roots: [], needs: [] },
+    { id: 'theme', roots: ['zprism-theme-style'], needs: ['runtime'], ev: function () {
+      /* stock theme picked on both scopes is a legitimate end state (clearTheme
+       * owns no style node), not a mount that never landed */
+      return Boolean(document.getElementById('zprism-theme-style')) ||
+        (scopes.dark === 'none' && scopes.light === 'none');
+    } },
+    { id: 'session', required: true, roots: [], needs: ['runtime'], ev: function () { return zpSessionObsOk; } },
+    { id: 'view', roots: ['zprism-view-style'], needs: ['runtime'], ev: function () { return Boolean(document.getElementById('zprism-view-style')); } },
+    { id: 'hud', roots: ['zprism-hud-style', 'zprism-hud'], needs: ['runtime'], ev: function () { return Boolean(document.getElementById('zprism-hud')); } },
+    { id: 'workbench', roots: ['zprism-wb-style', 'zprism-wb-trigger'], needs: ['runtime'], ev: function () { return Boolean(document.getElementById('zprism-wb-style')); } },
+    { id: 'omni', roots: ['zprism-omni-style'], needs: ['runtime'], ev: function () { return Boolean(document.getElementById('zprism-omni-style')); } },
+    { id: 'thought', roots: ['zprism-thought-style'], needs: ['runtime', 'session'], ev: function () { return Boolean(document.getElementById('zprism-thought-style')); } },
+    { id: 'peak', roots: ['zprism-peak-style'], needs: ['runtime'] },
+    { id: 'unread', roots: [], needs: ['runtime'] },
+    { id: 'draft', roots: [], needs: ['runtime'] },
+    { id: 'work', roots: [], needs: ['runtime'] },
+    { id: 'beam', roots: ['zprism-beam-style', 'zprism-beam'], needs: ['runtime', 'theme'] },
+    { id: 'rim', roots: ['zprism-rim-style', 'zprism-rim'], needs: ['runtime', 'theme'] },
+    { id: 'aura', roots: ['zprism-aura-style', 'zprism-aura'], needs: ['runtime', 'theme'] },
+    { id: 'settings', roots: ['zprism-settings-style', 'zprism-settings-card'], needs: ['runtime'],
+      /* anywhere but Settings → Appearance the card has no host to live in: that
+       * is not-applicable, never a fault (the mount tick keeps looking). */
+      na: function () { return !spOnAppearancePage(); },
+      ev: function () { return Boolean(document.getElementById('zprism-settings-card')); } },
+    { id: 'fonts', roots: ['zprism-font-style'], needs: ['runtime', 'theme'] },
+    { id: 'perf', roots: [], needs: ['runtime'] },
+    { id: 'layer', roots: [], needs: ['runtime'] },
+    { id: 'motion', roots: ['zprism-motion-style'], needs: ['runtime'] },
+    /* data-plane consumers: not mount seams (they build on first push), but they
+     * fan out inside setData(), so one throwing writer used to block every later
+     * consumer on every push. */
+    { id: 'vial', roots: ['zprism-vial-style', 'zprism-vial', 'zprism-vial-pop', 'zprism-vial-dock',
+      'zprism-subagent-style', 'zprism-subagent-card', 'zprism-bgquota-style', 'zprism-bgquota-card',
+      'zprism-ctx-audit-style', 'zprism-ctx-audit-card'], needs: ['runtime', 'session'] },
+    { id: 'lanes', roots: ['zprism-tpd-style', 'zprism-tps-dash'], needs: ['runtime'] },
+    { id: 'compact', roots: ['zprism-compact-style', 'zprism-compact-card', 'zprism-compact-submit-style', 'zprism-compact-submit'], needs: ['runtime', 'session'] },
+  ];
+  var zpCapById = {};
+  for (var zpi = 0; zpi < ZP_CAPS.length; zpi++) zpCapById[ZP_CAPS[zpi].id] = ZP_CAPS[zpi];
+  function zpCapDef(mod) { return zpCapById[mod] || null; }
+  /* Stored status is only the seam outcome (ready / failed + why); applicability
+   * and liveness are re-derived here, at READ time, from the module's own
+   * evidence — so a capability that lands later (the settings card once the user
+   * opens Appearance) reports itself current without a single new timer. */
+  function zpCapStatus(mod) {
+    var c = zpCaps[mod];
+    if (c && (c.status === 'failed' || c.status === 'degraded')) return c.status;
+    var def = zpCapDef(mod);
+    if (!def) return c ? c.status : 'waiting';
+    /* A chain that depends on a seam which threw is out as well, and reads
+     * `failed` (reason `blocked:<seam>`) even when its own seam never ran: a
+     * `waiting` row would claim a mount still in flight, and the next push
+     * would look like a healed module instead of a stopped chain. The fault
+     * outranks the shrug, so this is checked before applicability. */
+    var needs = def.needs || [];
+    for (var ni = 0; ni < needs.length; ni++) {
+      if (zpCapStatus(needs[ni]) === 'failed') return 'failed';
+    }
+    if (!c) return 'waiting'; // this generation never reached the seam
+    if (def.na) {
+      try { if (def.na()) return 'not-applicable'; } catch (e) {}
+    }
+    if (def.ev) {
+      try { return def.ev() ? 'ready' : 'waiting'; } catch (e) { return 'waiting'; }
+    }
+    return 'ready';
+  }
+  function zpCapSet(mod, status, reason) {
+    var prev = zpCaps[mod];
+    zpCaps[mod] = {
+      status: status, reason: reason || null, at: Date.now(), gen: ZP_GEN,
+      park: Boolean(prev && prev.park), fails: (prev && prev.fails) || 0,
+    };
+    return zpCaps[mod];
+  }
+  /* Why a chain is out: its own seam threw, or a seam it declares in `needs`
+   * did. Kept in one place so the report and the daemon digest cannot disagree. */
+  function zpCapWhy(mod) {
+    var c = zpCaps[mod];
+    var def = zpCapDef(mod);
+    /* own outcome first: a seam that threw says so, even when its dependency is
+     * out too — the blocked row would hide which failure came first. */
+    if (c && (c.status === 'failed' || c.status === 'degraded')) return c.reason || null;
+    if (def && zpCapStatus(mod) === 'failed') {
+      var needs = def.needs || [];
+      for (var i = 0; i < needs.length; i++) {
+        if (zpCapStatus(needs[i]) === 'failed') return 'blocked:' + needs[i];
+      }
+    }
+    return (c && c.reason) || null;
+  }
+  /* Read by the daemon probe and the settings diagnostics surface: id, state,
+   * controlled reason, and whether this chain stopped on its own or on a seam it
+   * needs — which is what keeps a failure legible as local. */
+  function zpCapReport() {
+    var out = [];
+    for (var i = 0; i < ZP_CAPS.length; i++) {
+      var def = ZP_CAPS[i], c = zpCaps[def.id];
+      out.push({
+        id: def.id,
+        status: zpCapStatus(def.id),
+        reason: zpCapWhy(def.id),
+        required: Boolean(def.required),
+        park: Boolean(c && c.park),
+      });
+    }
+    return { gen: ZP_GEN, version: PRISM_VERSION, hash: PRISM_HASH || null, at: Date.now(), mods: out };
+  }
+  /* The per-tick probe only needs what is wrong, not the whole table: 23 rows
+   * crossing CDP every 3 s is steady-state work this project does not budget. */
+  function zpCapDigest() {
+    var bad = [], ready = 0;
+    for (var i = 0; i < ZP_CAPS.length; i++) {
+      var st = zpCapStatus(ZP_CAPS[i].id);
+      if (st === 'ready') ready++;
+      else if (st === 'failed' || st === 'degraded') bad.push(ZP_CAPS[i].id + ':' + st + ':' + (zpCapWhy(ZP_CAPS[i].id) || '-'));
+    }
+    return { gen: ZP_GEN, total: ZP_CAPS.length, ready: ready, bad: bad };
+  }
+  /* The only recovery seams this uses are ones the page already has: a route
+   * edge back to the chat re-opens parked consumers, a new generation re-opens
+   * everything (zpCaps resets in zpStart). Nothing polls for a second chance. */
+  function zpCapUnpark() {
+    var n = 0;
+    for (var id in zpCaps) {
+      var c = zpCaps[id];
+      if (c && c.park) {
+        c.park = false;
+        c.fails = 0;
+        if (c.status === 'failed') { c.status = 'ready'; c.reason = null; }
+        n++;
+      }
+    }
+    return n;
+  }
+  /* Runtime consumer isolation: a throwing writer is recorded, its siblings on
+   * the same push still run, and after two consecutive throws it is parked for
+   * the generation instead of throwing on every daemon push. */
+  function zpStep(mod, fn) {
+    var c = zpCaps[mod];
+    if (c && (c.park || c.status === 'failed')) return false;
+    var def = zpCapDef(mod);
+    if (def) {
+      for (var i = 0; i < (def.needs || []).length; i++) {
+        if (zpCapStatus(def.needs[i]) === 'failed') return false;
+      }
+    }
+    try {
+      zpInScope(mod, fn, Array.prototype.slice.call(arguments, 2));
+      if (c) c.fails = 0;
+      return true;
+    } catch (e) {
+      var rec = c || zpCapSet(mod, 'degraded', 'threw');
+      rec.fails = (rec.fails || 0) + 1;
+      rec.at = Date.now();
+      if (rec.fails >= 2) { rec.park = true; rec.status = 'failed'; rec.reason = 'threw'; }
+      return false;
+    }
+  }
+  /* `session` ownership seam, set once by the mount: the attribute observer is
+   * what makes an incoming push attributable, so its absence is the failure the
+   * vial/subtitle chains must respect. An unreadable sid stays fail-open by
+   * design (daemon.mjs sticky-sid note, v0.11) — that is not this seam. */
+  var zpSessionObsOk = false;
   /* Summon-floater paint order (v0.21.3): every interactive floater mounts
    * as a direct <html> child at the SAME max z-index, so DOM sibling order
    * alone decides which one paints on top ("last opened wins"). appendChild
@@ -14463,31 +14713,46 @@ var zpBootMain = function () {
       if (d && d.quota && 'limitType' in d.quota && typeof peakSetLimitType === 'function') {
         peakSetLimitType(d.quota.limitType);
       }
+      /* Each writer below is a step, not a statement: one throwing consumer used
+       * to abort the whole push, so a single bad card could blank the HUD and
+       * every later card on every cycle, invisibly (the daemon only sees that
+       * setData returned). Ownership decisions stay unguarded above — dropping a
+       * misattributed push is a correctness call, not a failure to route around. */
+      var view = d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d;
       // the guard must hold on the render path too: renderBody paints
       // d.speed directly, so a stale push would still repaint the previous
       // session's SPEED row even with the module var protected
-      renderBody(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
+      zpStep('hud', function () { renderBody(view); });
       // catalog lanes (v0.22): global (not session-scoped) — repaint after
       // renderBody wiped #zp-body; open dash follows when visible
       if (d && 'catalog' in d) {
-        renderLanes(d && 'speed' in d && !spFresh ? Object.assign({}, d, { speed: speedData }) : d);
-        lanesWire();
-        if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
-        var tpd = document.getElementById('zprism-tps-dash');
-        if (tpd && tpd.classList.contains('open')) tpdRender();
+        zpStep('lanes', function () {
+          renderLanes(view);
+          lanesWire();
+          if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
+          var tpd = document.getElementById('zprism-tps-dash');
+          if (tpd && tpd.classList.contains('open')) tpdRender();
+        });
       }
-      if (d && d.ctx && zpSessionFresh(d.ctx)) this.setContext(d.ctx);
-      if (d && 'ctxBreak' in d) this.setContextBreakdown(d.ctxBreak || null);
-      if (d && 'compact' in d) {
-        compactData = (d.compact && zpSessionFresh(d.compact)) ? d.compact : null;
-        if (typeof cmpOnDataPush === 'function') cmpOnDataPush(); else vialRefreshOpenPop();
-      }
-      vialRefreshOpenPop();
-      if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
+      zpStep('compact', function () {
+        if (typeof cmpOnDataPush === 'function') cmpOnDataPush();
+      });
+      zpStep('vial', function () {
+        if (d && d.ctx && zpSessionFresh(d.ctx)) __zpApi.setContext(d.ctx);
+        if (d && 'ctxBreak' in d) __zpApi.setContextBreakdown(d.ctxBreak || null);
+        vialRefreshOpenPop();
+      });
+      zpStep('beam', function () { if (typeof zpBeamRefresh === 'function') zpBeamRefresh(); });
       var dot = document.getElementById('zp-dot');
       if (dot) dot.classList.add('on');
     },
     setTheme: function (name) { return applyTheme(name); },
+    /* capability report (C1): the daemon probe and the settings diagnostics
+     * surface read this instead of inferring "mounted" from the API object's
+     * existence — identity says which payload is running, not what landed */
+    modules: function () { return zpCapReport(); },
+    /* compact form for the daemon's per-tick probe (only what is wrong) */
+    modulesDigest: function () { return zpCapDigest(); },
     getTheme: function () { return activeScopeName(); },
     getScopes: function () { return { dark: scopes.dark, light: scopes.light }; },
     setScopeTheme: function (scope, name) { return setScopeTheme(scope, name); },
@@ -15896,6 +16161,16 @@ var zpBootMain = function () {
      * is exactly the edge that starts the burst. */
   }
 
+  /* Capability applicability seam (C1): the parasitic card only has a host to
+   * live in while the user is on Settings → Appearance. Anywhere else the module
+   * reports not-applicable — the absence of the card is the page's shape, never
+   * a fault, and the existing mount tick keeps looking without a new poll. */
+  function spOnAppearancePage() {
+    var pg = document.querySelector(setCardPageSel);
+    if (!pg) return false;
+    return Boolean(pg.querySelector(setCardNavSel + '[aria-current="page"]'));
+  }
+
   /* tick body: mount when the host shows Settings → Appearance, sync when
    * already mounted, and actively unmount whenever the user switches to any
    * other settings section or leaves Settings. React may reuse main > div.mx-auto
@@ -16691,6 +16966,10 @@ var zpBootMain = function () {
       hideResetTip();
       if (typeof pdOnCoverView === 'function') pdOnCoverView(); // discard an interrupted burst (19f)
     } else if (!covered && was) {
+      /* C1: returning to the chat is a real page-shape change, so it is the seam
+       * a parked consumer gets its next attempt at — no timer of its own, and a
+       * module that is still broken just parks again. */
+      zpCapUnpark();
       beamSync(true);
       rimSync(true);
       vialDockSync(); // re-anchor the pill into the composer toolbar
@@ -17616,6 +17895,30 @@ var zpBootMain = function () {
    * document and mount immediately. Same-document scripts keep registration
    * order inside DOMContentLoaded, so a newer generation's zpStart still
    * sweeps an older generation's fresh mount before booting over it. */
+  /* Mount one module through the isolation seam: its resources land in its own
+   * bucket, a throw releases exactly that bucket and stops only the chains that
+   * declare this module in `needs`, and the identity the daemon reads back
+   * (version + hash + window.__zprism) is untouched — a partial failure must not
+   * look like a stale payload or every tick would re-inject the whole page. */
+  function zpBootModule(mod, build) {
+    var def = zpCapDef(mod);
+    var needs = (def && def.needs) || [];
+    for (var i = 0; i < needs.length; i++) {
+      if (zpCapStatus(needs[i]) === 'failed') {
+        zpCapSet(mod, 'failed', 'blocked:' + needs[i]);
+        return; // local: this module is out, the rest of the boot continues
+      }
+    }
+    try {
+      zpInScope(mod, build);
+      zpCapSet(mod, 'ready', null);
+    } catch (e) {
+      /* Error text is deliberately dropped: it can carry an absolute path, and
+       * the capability report is a surface that leaves the page. */
+      zpReleaseModule(mod);
+      zpCapSet(mod, 'failed', 'threw');
+    }
+  }
   function zpStart() {
     if (window.__zprism) {
       var curHash = window.__zprism.hash || '';
@@ -17626,34 +17929,42 @@ var zpBootMain = function () {
       try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
     }
     zpSweepStale();
-    ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
-    window.__zpGen = ZP_GEN;
-    window.__zpCleanup = zpCleanupSelf;
-    window.__zprism = __zpApi;
-    startThemeObserver();
-    buildHud();
-    buildWorkbench();
-    omniBuild();
-    thoughtBuild();
-    peakBuild();
-    unreadBuild();
-    draftBuild();
-    workBuild();
-    beamBuild();
-    rimBuild();
-    auraBuild(); // persistent static composer under-glow (C-case alpha budget)
-    settingsCardBuild(); // native settings page card (upstream-aligned)
-    fontsBuild(); // font override axes: restore #zprism-font-style (19e)
-    perfDiagBuild(); // on-demand render checkup: folded, 0 rAF / 0 observer (19f)
-    applyLayerMode(); // ambient layer switch (v0.12.5): root attr drives the demote rules
-    applyMotionAxes(); // P2 motion/intensity axes: root attrs + --zp-ambient scale
-    viewGateBuild(); // hide every overlay while a full-page host route covers the chat
-    // session following (v0.11): seed the focused session, then watch the
-    // pane's data-session-id. Attribute-filtered subtree observer — only
-    // writes to that attribute wake it; the debounce folds render bursts.
-    zpSessionId = zpReadSessionId();
-    if (zpSessionId) zpSessionPull();
+    /* The generation seam is the one failure that stops everything: with an
+     * unreadable __zpGen every zpStale() guard in every long-lived callback is a
+     * lie, so the old callbacks would keep drawing over the new mount instead of
+     * going inert. Mount nothing and leave no identity in that case. */
+    var genOk = false;
     try {
+      ZP_GEN = (parseInt(window.__zpGen || '0', 10) || 0) + 1;
+      window.__zpGen = ZP_GEN;
+      window.__zpCleanup = zpCleanupSelf;
+      /* Read the globals back: a frozen window, a throwing accessor, or a hostile
+       * host that swaps the facility makes every later guard lie, so the mount
+       * must find out here rather than discover it as a stuck overlay. */
+      genOk = window.__zpGen === ZP_GEN && window.__zpCleanup === zpCleanupSelf;
+    } catch (e) {}
+    zpCaps = {};
+    if (!genOk) {
+      zpCapSet('runtime', 'failed', 'threw');
+      zpCleanupSelf();
+      try { delete window.__zprism; } catch (e) { window.__zprism = undefined; }
+      return;
+    }
+    zpCapSet('runtime', 'ready', null);
+    window.__zprism = __zpApi;
+    /* Mount order must follow the declared `needs` graph: zpBootModule() reads the
+     * seam status of a dependency to decide whether to build at all, so a
+     * prerequisite that mounts later would let its dependents build and then read
+     * `failed` in the report — a table that contradicts the DOM is worse than no
+     * table (static-ratchet-test asserts this ordering mechanically).
+     * session following (v0.11): seed the focused session, then watch the pane's
+     * data-session-id. Attribute-filtered subtree observer — only writes to that
+     * attribute wake it; the debounce folds render bursts. The seam itself is the
+     * capability: vial/subtitle/compact chains stop when it cannot attach, because
+     * nothing they render is then attributable. */
+    zpBootModule('session', function () {
+      zpSessionId = zpReadSessionId();
+      if (zpSessionId) zpSessionPull();
       var sessObs = new MutationObserver(zpOnSessionAttr);
       sessObs.observe(document.body, {
         attributes: true,
@@ -17664,10 +17975,34 @@ var zpBootMain = function () {
       });
       zpAddObserver(sessObs);
       zpAddDisposer(function () { clearTimeout(zpSessionTimer); zpSessionTimer = 0; });
-    } catch (e) {}
-    loadScopes();
-    if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
-    else applyTheme(null, { noSave: true });
+      zpSessionObsOk = true;
+    });
+    zpBootModule('theme', startThemeObserver);
+    zpBootModule('hud', buildHud);
+    zpBootModule('workbench', buildWorkbench);
+    zpBootModule('omni', omniBuild);
+    zpBootModule('thought', thoughtBuild);
+    zpBootModule('peak', peakBuild);
+    zpBootModule('unread', unreadBuild);
+    zpBootModule('draft', draftBuild);
+    zpBootModule('work', workBuild);
+    zpBootModule('beam', beamBuild);
+    zpBootModule('rim', rimBuild);
+    zpBootModule('aura', auraBuild); // persistent static composer under-glow (C-case alpha budget)
+    zpBootModule('settings', settingsCardBuild); // native settings page card (upstream-aligned)
+    zpBootModule('fonts', fontsBuild); // font override axes: restore #zprism-font-style (19e)
+    zpBootModule('perf', perfDiagBuild); // on-demand render checkup: folded, 0 rAF / 0 observer (19f)
+    zpBootModule('layer', applyLayerMode); // ambient layer switch (v0.12.5): root attr drives the demote rules
+    zpBootModule('motion', applyMotionAxes); // P2 motion/intensity axes: root attrs + --zp-ambient scale
+    zpBootModule('view', viewGateBuild); // hide every overlay while a full-page host route covers the chat
+    // the theme surface is a second seam on the same capability (it needs the
+    // scopes loaded, which every module above may read), so it is isolated
+    // without reordering the mount
+    zpStep('theme', function () {
+      loadScopes();
+      if (scopes.dark === 'none' && scopes.light === 'none') clearTheme(); // stock picked; keep across boots
+      else applyTheme(null, { noSave: true });
+    });
     document.documentElement.setAttribute('data-zprism', 'on');
   }
   zpStart();
