@@ -728,6 +728,29 @@ function ok(cond, label, extra) {
     ok(!stuck.proceed && stuck.status === 'exhausted' && stuck.parkWaitMs > 0,
       'a legal wait beyond the cycle remainder stops the cycle instead of jumping the gun', { status: stuck.status, parkWaitMs: stuck.parkWaitMs });
     ok(long.log.length === 2, 'the stopped cycle never dispatches the impossible round', long.log.length);
+
+    // R7 — a 503 that answers Retry-After parks its candidate too: the server's
+    // "come back in 30s" must not be raced by the 2s backoff beat
+    rbReset();
+    {
+      const st = rbStub({ status: 503, retryAfter: 30 });
+      const r = await rbRound(st);
+      ok(r.status === 'waiting' && st.log.length === 2,
+        'a 503 round that fails on both candidates opens the cycle with two outbound calls', { status: r.status, calls: st.log.length });
+      const snap = mtRecoveryState();
+      ok(snap.parked.length === 2 && snap.parked.every((p) => p.reason === 'server') &&
+         rbNear(snap.parked[0].waitMs, 30_000) && rbNear(snap.parked[1].waitMs, 30_000),
+        'the 503s Retry-After parks BOTH candidates for the mandated 30s, classified as server', snap.parked);
+      rbStep(MT_BACKOFF_MS[0]);
+      const blocked = await rbRound(st);
+      ok(blocked.dispatched === false && blocked.status === 'blocked' && rbNear(blocked.waitMs, 28_000),
+        'at the 2s backoff beat the admission is blocked by the service wait, not squeezed in', { status: blocked.status, waitMs: blocked.waitMs });
+      ok(st.log.length === 2, 'the blocked beat makes zero outbound calls', st.log.length);
+      rbStep(29_000);
+      const served = await rbRound(st);
+      ok(served.dispatched === true && st.log.length === 4,
+        'past the 30s mandate the round dispatches again — the park really expired', { calls: st.log.length });
+    }
   }
 
   // 5 — cancels: before the outbound spends nothing, after it stays spent

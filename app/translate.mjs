@@ -581,7 +581,11 @@ function httpError(what, status, res) {
     : status === 401 || status === 403 ? 'auth'
     : status >= 500 ? 'server'
     : 'incompatible';
-  e.retryAfterMs = e.errorClass === 'rate-limit' ? retryAfterMs(res && res.headers) : null;
+  /* Retry-After is read for every class that carries it: a 503 answering
+   * "come back in 30s" loses its service-mandated wait if only the 429 branch
+   * parses the header (吸收计划 §4.2 — wait the later of the local backoff and
+   * the service requirement). */
+  e.retryAfterMs = retryAfterMs(res && res.headers);
   return e;
 }
 
@@ -929,6 +933,11 @@ function parkCandidateFromError(transport, e) {
   // a deterministic fault would be hit again by the next round: park the
   // candidate, not the channel, so the other one keeps serving
   if (cls === 'auth' || cls === 'incompatible') return parkCandidate(transport, asked || MT_SHIELD_MS, cls);
+  /* a service-mandated wait rides Retry-After on any class: a 503 that says
+   * "come back in 30s" parks its candidate for exactly that wait, so the next
+   * admission is blocked until the later of the local backoff and the service
+   * requirement (吸收计划 §4.2) instead of racing it with the 2s beat */
+  if (asked > 0) return parkCandidate(transport, asked, cls);
   return false;
 }
 
