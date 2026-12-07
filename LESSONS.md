@@ -121,3 +121,9 @@
     - 规则：①合成键盘测试的 `keyDown` 必须带真实字符（`'\r'`/`'\t'`），并把 `keydown`/`click` 记录器钉在目标节点上随失败一起 dump，区分「没送达」与「送达没处理」。②凡是「时序才会暴露」的缺陷（重绘吞焦点、防抖、退避），断言窗口必须跨过 ≥2 个真实节拍（`sleep` 到 2× 间隔）并钉**节点身份**（挂标记比 `===` 引用）；写完先做 Break check，把断言逐条打红再恢复，红不了的就是假绿。③凡断言动作的副作用（或无副作用），快照必须在动作之后取，动作前快照只用来钉前置状态。
     - Done right: `thought-diagnostics-test` §5g（`sameNode` + `stillFocused` 跨 800ms，再发 `'\r'`）、§5f healthy 支 `hPost` 动作后快照；四组 Break（去在途合并 / 去镜像同步 / 去无条件重绘 / 去语言重绘）逐条打红。
     - Seen 1× (2026-12-07).
+
+20. **披露类文档断言必须由本人 `grep` 到 `file:line`，委托审计的结论只能当候选清单**
+    - D1 收口时并行派出的代码/文档审计里出现了多条臆造结论：声称存在 `__zprism-config` 把账号密钥写进 localStorage（`grep -rhoE "localStorage\.setItem\(\s*[A-Za-z0-9_$'.\"\`-]+" app/payload/src/*.js | sort -u` 实测 30 个键常量，无此键）、声称 `/open-with/apps` 会动态枚举全部 `.app`（实为 `app/omni.mjs:211` 的 `OPEN_WITH_APPS` 硬编码 22 项白名单，只对指定 bundle 路径 `statSync`）、声称 `/health` 没有 `build` 字段（`omni.mjs` 已带）、声称 `state.json` 未设 `0600`（`atomicWriteFile(..., mode = 0o600)`）。若照抄，等于往公开安全文档里写进不存在的缺陷与不存在的结论。
+    - 规则：安全/隐私/披露口径的每条断言，落笔前自己指到 `file:line`；`file:line` 编号与引文同样不可信，以 `grep` 命中为准。同时警惕**反向**过窄表述——本次真实缺陷是两处「写得比代码保守/绝对」：README 写「`/api/translate` 不夹带用户凭据」（GLM 支实际携带 `Authorization: Bearer`）、SECURITY 写「零凭据暴露于渲染层」（`__zprism-omni-meta` 按设计缓存回环网关 `{baseUrl, token, wsRoot}`），这类才是 D1 该修的对象。
+    - Done right: 只把可指认的事实写进双语 README/SECURITY（`REGION_FAMILIES` / `MCP_USAGE_URL` / `RESET_STATUS_URL` / `GTX_URL` / `EDGE_URL` / `GLM_URL` / `LS_DRAFT_KEY` + `DRAFT_TTL_MS` / `LS_THOUGHT_CACHE_KEY` 300 上限），并在计划 D1 证据段落记下弃用的臆造项与弃用原因；后续可考虑把「LS 键集合 ↔ SECURITY 披露清单」升格为 `static-ratchet` 门禁（L3），避免新增键静默漏披露。
+    - Seen 1× (2026-12-07).

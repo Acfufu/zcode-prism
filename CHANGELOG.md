@@ -44,8 +44,19 @@
 - **顺带修掉两个实机暴露缺陷**：① `uninstall-win.ps1` 用了 `Test-Path -PathType Link`——那是 PowerShell 7+ 的枚举值，5.1 直接抛 `ParameterBindingException`，**状态清理整段是死代码**，每次卸载都静默保留 `state.json`/`cooldown`；改 `ReparsePoint` 属性位检查（5.1 安全等价）。② watchdog 起 node 必须显式 `-RedirectStandardOutput daemon.log`，否则 daemon 的 console.log 流入被丢弃的控制台句柄——实机踩中「daemon 活着但日志停在 20 分钟前」的假死排查陷阱。
 - **验证**：`windows-runtime` 168 → **195 断言**（watchdog 永续循环/零退出不重启/非零重启/令牌协议/三脚本同源 `-File`/`mainGate` 单实例门/`-PathType Link` 禁用 + ReparsePoint 检查等源码守卫，Red×3 在回退代码上精准变红）；`--ci-windows` 36/36。**VM 实机**：强杀 daemon → 3.5s 自愈 → 自动接管 flagged 实例并注入；退出 → 开始菜单重开（无 flag）→ 会话结束 → 带 flag 拉起 → 注入，**重开到恢复 28 秒**；卸载后 daemon 不复活、`state.json`/`daemon.pid` 清空。
 
+### 新增 — 数据时效归属、字幕有界恢复与模块兼容诊断（`github-zcode-landscape` 吸收计划 P0–D1）
+- **P0 / Q1–Q3 数据面来源与时效**：来源观测（`observedAt` / 新鲜度）贯通到上下文、速率与配额展示，读数按「何时取的、是否已过期」归属而非一律当现值；配额可信度只做极轻标记 + 详情解释（不做红绿恐吓），历史指标口径与窗口边界在卡内自述。**未重跑性能测量**，故本条不含任何新数字。
+- **T1–T4 字幕共享有界恢复与恢复入口**：一次上游断连不再吃掉后续整段流——共享预算（同轮次退避重试）+ 网关准入 + 真实断连证据分级；耗尽态的**提示文本本身即可点 / 可聚焦**，与「思考字幕」诊断卡内按钮调用同一个重试动作（同一轮次标识、重复点击幂等），不新增常驻控件。
+- **C1 模块能力状态与局部清理**：注入层 23 个模块的运行态改为**读取时再判定**（`not-applicable / waiting / ready / degraded / failed`），故障优先于「本宿主不适用」；每模块自带 disposer，某模块抛错只隔离它自己（连续 2 次抛错才 park，靠既有 `19d` cover→chat 边沿解冻），daemon 在其已在跑的探针上顺带读 `modulesDigest()` 并按 `(target, gen, status, reason)` 去重上报。
+- **C2 兼容性折叠诊断与版本证据**：新模块 [`app/payload/src/19g-module-diag.js`](app/payload/src/19g-module-diag.js) 在 `config` 分组内挂默认折叠的「模块能力检查」子卡——折叠态只渲染标题 + 徽标（实测 4 个节点，表体首次展开才构建，展开期间 0 定时器 / 0 观察者）；三行版本证据分别来自活页自证（`PRISM_VERSION` + daemon 打的 `PRISM_HASH`，直接 eval 无哈希时如实写 `unknown`）、daemon 声称的下一次注入构建（经既有 `GET /health` 新增的 `build` 字段，与运行态不等时标注「热升级尚未落地」）、网关协议版本（明确「不是载荷版本」），沙盒构建因不同 scheme 只算 daemon 声称（`data-state="claim"`）。探测复用字幕卡已有的单次 `/health`，重绘走已有的完成回调，不新增轮询器、路由、顶层 ID 或色值。可复制摘要为纯 JSON（23 模块 + 构建指纹），异常文本经 `^[A-Za-z0-9:_+.-]{1,40}$` 白名单过滤，路径与令牌在结构上无法渲染。
+- **D1 披露口径收口（文档，不含行为变更）**：`SECURITY.md` 与双语 `README.md` / `README.en.md` 的出网面改为**逐主机全清单**（配额/重置卡 `zcode.z.ai` 与区域家族 `open.bigmodel.cn` / `z.ai`，字幕 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai`，并明确本项目无自有服务端）；修正两处过窄表述——「`/api/translate` 不夹带凭据」对 GLM 引擎不成立，「零凭据暴露于渲染层」需区分账号 Key/JWT（确实不下发）与 `__zprism-omni-meta` 按设计缓存的回环网关令牌与工作区路径；新增**本地驻留内容与生命周期**（`__zprism-pending-drafts` 15 分钟 TTL、`__zprism-thought-cache` FIFO 300 对且当前无代码路径主动清除、卸载脚本不碰宿主浏览器数据）与**诊断输出的脱敏边界**两节。`docs/LINUX.md`、`docs/WINDOWS.md`、`app/tools/AGENTS.md`、`app/tools/check.mjs` 与 `.github/workflows/ci.yml` 里会腐烂的套件总数改为指向 `check.mjs --list` 真源（历史实测项数保留并标注测量时点），`docs/resource-usage-audit.md` 头部补时效声明，`docs/DECISIONS.md` 两条「待实现」收敛为「已落地」并附 commit 与边界。
+- **修复（Red check 顺带揪出的两处真缺陷）**：① `12-thought.js` 的 `thProbe()` 从不读 `j.build`，导致版本证据链永远拿不到 daemon 的声称；② C2 首版折叠态实际构建了整个表体且统计格写死 `0`，与「折叠零构建」的承诺相反——两条都由新断言先红后绿锁定。
+- **验证**：`Ran:` `build.mjs --check`（boot.js 与 45 模块逐字节一致，18,604 行 `#5b18862c86e782c4`）· `check.mjs --fast` 10/10 · `check.mjs` 全量本机 **41/41** · `settings-center` 74/0 · `static-ratchet` 127/0 · `view-gate` 36/0 · `persist-orphan` 72/0 · `omni-gateway` 155/0 · Red check 在 `a093c89` 的独立 worktree 上精准变红 · 13 组 Break check（含折叠残留、点击路径、`j.build` 读取、摘要脱敏）恢复后复验全绿。**`Not run:`** 活体 `uitest-v*` 与活体 `modules()` / 版本证据读数（需维护者本机）· `--ci-linux` / `--ci-windows` / `--ci-macos` 三条平台任务 · 浅色 × 深色 × EN/中文 × 360px 窄窗眼验 · 真实上游（`zcode.z.ai` / `open.bigmodel.cn` / `api.z.ai`）连通性与 `zai` 账号家族。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- 吸收计划 `github-zcode-landscape` 收尾：**V1 集成与反证**（§8.1 验证矩阵逐行复跑、平台 CI 三条、活体零重启热升级 + 真实 DOM 验收需另行授权）；P0 遗留的浏览器侧可控时钟。
+- 活体宿主眼验（三主题 × 双语 × 窄窗）与 C2 子卡的真实 `modules()` 读数——离线 mock 全绿不等于真机一致性已验。
 
 ## [0.21.0] - 2026-12-06
 

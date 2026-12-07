@@ -9,7 +9,7 @@
 | :--- | :--- | :--- |
 | **产品运行时**（daemon + 注入 + HUD/试管/字幕等全部前端能力） | ✅ 已验证 | systemd user unit 与 XDG autostart 两种守护模式均通过 VM 实机验证 |
 | **控制脚本**（`install-linux.sh` / `prismctl-linux` / `uninstall-linux.sh`） | ✅ 已验证 | 安装 / 激活 / 暂停 / 挂起 / 日志 / 卸载全链路 |
-| **离线开发与 CI**（`node app/tools/check.mjs --ci-linux`） | ✅ 已验证 | 与 macOS / Windows 共用 32 套跨平台离线套件（连同前置门禁汇总 35 项）；平台专属套件按 OS 分流 |
+| **离线开发与 CI**（`node app/tools/check.mjs --ci-linux`） | ✅ 已验证 | 与 macOS / Windows 共用全部 `platform: 'all'` 跨平台离线套件（清单以 `check.mjs --list` 为唯一真源，另含语法与孤儿检测前置门禁）；平台专属套件按 OS 分流 |
 | **ZCode Linux Beta 包形态** | ⚠️ deb 实测 | rpm 同路径（`/opt/ZCode/zcode`）；AppImage 需显式设 `ZPRISM_APP_PATH` |
 
 ## 2. 前置要求
@@ -107,7 +107,7 @@ systemd 模式下也可直接用 `systemctl --user restart|status zcode-prism.se
 ```bash
 node app/payload/build.mjs        # 改 payload/src 后重建 boot.js
 node app/tools/check.mjs --fast   # 语法 + 构建新鲜度 + 静态棘轮 + 版本一致性
-node app/tools/check.mjs --ci-linux   # Linux CI 任务：JS 语法 + 孤儿检测 + 32 套跨平台套件（汇总 35 项）
+node app/tools/check.mjs --ci-linux   # Linux CI 任务：JS 语法 + 孤儿检测 + 全部 platform:'all' 套件（清单以 --list 为真源）
 node app/tools/check.mjs          # 本机全量（自动按 OS 选择支持套件）
 ```
 

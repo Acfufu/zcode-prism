@@ -11,7 +11,7 @@
 - **翻译引擎不静默降级到付费通道**：免费 `mt`（GTX）通道失败时**绝不**静默回退到消耗套餐额度的 `glm` 引擎；严禁硬编码第三方 API Key（[absorption-plan-agy-powertools.md](./absorption-plan-agy-powertools.md)）。
 - **严守空闲 `0 rAF / 0 GPU` 稳态预算**：性能体检严格按需突发，不引入常驻 60fps 采样循环、常驻 JSONL 落盘守护，不吸收 `loadAllOlder` 拦截或默认 `subscribe` 宿主猴补丁（[absorption-plan-zcode-lagfix.md](./absorption-plan-zcode-lagfix.md)）。
 - **ZCode 4.0 原生扩展壳（Phase 4）延后备忘**：不并行双轨维护扩展壳，仅在官方释放封堵 `--remote-debugging-port=0` 信号或出现零 CDP 只读刚需时再立项（[absorption-plan-zcode-statusbar.md](./absorption-plan-zcode-statusbar.md)）。
-- **纵深吸收范围（2026-12-07 已拍板，待实现）**：首批只做配额可信度、免费字幕恢复、兼容性诊断和披露口径；内容级会话导出不进入本轮，诊断摘要与网关资源授权收窄独立设计，不并行扩展壳（[确认方案](./research/github-zcode-landscape-2026-12-06.html#accepted-plan)）。
+- **纵深吸收范围（2026-12-07 已拍板，首批四条已落地）**：首批只做配额可信度（Q1–Q3）、免费字幕恢复（T1–T4）、兼容性诊断（C1–C2）和披露口径（D1，本次收口）；内容级会话导出不进入本轮，诊断摘要与网关资源授权收窄独立设计，不并行扩展壳。范围外的 V1 集成与反证仍属待做（[确认方案](./research/github-zcode-landscape-2026-12-06.html#accepted-plan)）。
 
 ## HUD 与 TPS 泳道 / 仪表盘
 
@@ -34,7 +34,7 @@
 - **设置中心寄生卡 + C 混合排版 + 预设匹配规则**：以「外观页尾部寄生卡」挂载并采用 C 混合控件排版；预设仅在所含全部键均精确相等时高亮，且预设不碰主题配色与语言（[absorption-plan-obsidian-prism-settings.md](./absorption-plan-obsidian-prism-settings.md)）。
 - **输入框常驻底光采用 C 案同源分层预算**：静态基线 ×0.42、流光 ×0.66，共用一份 alpha 预算随光效强度整体乘，0 档全灭（`50eda15`）。
 - **渲染性能 UI 体检（按需排期）采用 A 案**：挂在设置中心折叠子卡内，采用「点按武装 → 切回对话采 10 秒 → 回看结果」，不增常驻浮件、不碰对话输入区（[absorption-plan-zcode-lagfix.md](./absorption-plan-zcode-lagfix.md)）。
-- **兼容性局部降级（2026-12-07 已拍板，待实现）**：局部挂载失败只停受影响模块，关键安全/实例/会话归属不可信则停相关链路；区分不适用、等待、失败，详情放“配置与关于”折叠诊断区，功能受阻轻提示一次，沿用既有检查时机、不增常驻巡检（[确认方案](./research/github-zcode-landscape-2026-12-06.html#compat-contract)）。
+- **兼容性局部降级（2026-12-07 已拍板，C1/C2 已落地）**：局部挂载失败只停受影响模块，关键安全/实例/会话归属不可信则停相关链路；区分不适用、等待、失败，详情放“配置与关于”折叠诊断区，功能受阻轻提示一次，沿用既有检查时机、不增常驻巡检（落地：`a093c89` 模块态读取时判定 + 每模块 disposer + 连续 2 次抛错才 park；`56d19d5` 折叠诊断子卡复用既有 `/health` 单次探测与既有 `.zp-sc-diag*` 类，零新顶层 ID / 零新色值；均未新增常驻巡检）（[确认方案](./research/github-zcode-landscape-2026-12-06.html#compat-contract)）。
 
 ## 思考字幕恢复（2026-12-07 已拍板，T1–T4 已落地）
 

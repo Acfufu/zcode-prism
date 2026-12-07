@@ -32,7 +32,7 @@ jobs:
           command -v lsof >/dev/null || (sudo apt-get update && sudo apt-get install -y lsof)
 
       # Single source of truth for JS syntax, orphan suite detection, and all
-      # 26 cross-platform offline suites (emits ::group:: per suite in Actions).
+      # every platform:'all' suite in app/tools/check.mjs SUITES (emits ::group:: per suite in Actions).
       # NOT in Linux CI: omni-viewer-test (needs proprietary MediaRecorder codecs;
       # runs locally on macOS) and uitest-v*/probe-* (live ZCode instance required).
       - name: Run offline verification suites (Linux CI)

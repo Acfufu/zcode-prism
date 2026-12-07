@@ -64,6 +64,7 @@
 - **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
 - **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
 - **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.21.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
+- **模块级兼容性与版本证据**：同一 `config` 分组内另挂**默认折叠的「模块能力检查」子卡**——读取注入层自身的 23 个模块运行态（就绪 / 等待 / 降级 / 失败 / 不适用），某个模块抛错只隔离该模块并给出可复制的脱敏摘要，其余功能继续运行；卡内三行版本证据分别来自「活页自证」`PRISM_VERSION + #BOOT_HASH`、daemon 声称的下一次注入构建、以及网关协议版本，三者不一致时如实标注而不是择一冒充。折叠态零构建、零定时器、零观察者。
 - **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
 ### 2. Coding Plan 配额、缓存命中率与 `/compact` 自动压缩遥测
@@ -80,6 +81,7 @@
 
 ### 3. 思考过程双语字幕、Omni 文件检视台与工作区增强
 - **思考字幕翻译引擎**：四遍 Markdown 掩码保护代码块与行内路径，`MT`（GTX POST）与可选 `GLM` 双引擎，支持 **流式实时字幕** 与 **展开即译全量面板**（含 `64 KB` 尾部缓冲与热切换无损回卷）两种触发模式，内置只读 `/health` 连通性探测与脱敏诊断面板。
+- **字幕断流的有界恢复**：上游一次断连不会吃掉后续流——共享有界恢复预算（退避重试 + 同一轮次归属）与网关准入，耗尽态的**提示文本本身即为可点 / 可聚焦的重试入口**，与「思考字幕」页签诊断卡内的按钮共用同一个重试动作（同一轮次标识，重复点击幂等），不会新增常驻控件。
 - **CSS Highlights 零 DOM 篡改文件超链**：基于浏览器原生 `CSS.highlights` 识别对话气泡与工作流中的 `file:line:col` 路径和 URL（不插 `<a>` / `<span>` 标签，零干扰 React Diff 与选中复制），右键即开 **Omni 原生菜单**：悬浮检视台、复制绝对路径、转为 `@引用`、访达定位或精准跳行直达 **VS Code / Cursor / Zed / Antigravity / iTerm**。
 - **Omni 沙盒检视台**：支持 CSV/TSV/JSONL 冻结表头可排序表格、PDF 双页对照、音频波形预览、视频逐帧步进、字体瀑布流与沙盒隔离 HTML 预览。
 - **长对话导航与虚拟滚动突围**：自动提取用户提问生成可检索 **会话大纲浮层**；利用持久化会话锚点突破虚拟列表滚动限制，一键跳回已卸载的历史轮次；`<diffs-container>` Open Shadow DOM 代码块支持吸顶工具条与一键折叠。
@@ -209,7 +211,9 @@ Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPR
 | **本地最小通信面** | CDP 与 Omni 网关严格绑定 `127.0.0.1` 随机空闲端口，拒绝非环回地址访问 | [`app/cdp.mjs`](./app/cdp.mjs) · [`app/omni.mjs`](./app/omni.mjs) |
 | **防 DNS Rebinding & 鉴权** | 网关校验 `32-byte` 随机会话令牌（`X-ZPrism-Token`）、钉死 `Host` 并通过 `Origin` 门禁（拒绝对外站及 `*` 通配）；文件读取经 `vetFile()` + `O_NOFOLLOW` + `dev:ino` 复检并硬拦截 `.ssh` / `.env*` / `.zcode` / 历史记录；HTML 预览 `/sandbox/` 落入 root-jail | [`app/omni.mjs`](./app/omni.mjs) |
 | **实例归属 TOCTOU 防护** | 温和重启前通过 `lsof` 校验打开文件是否落在当前用户宿主辖区，发信号前二次校验 PID 与命令路径，25s 优雅等待绝不 `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
-| **只读数据面与字幕开关** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考字幕出厂默认 `off`（零外联），`/api/translate` 与 `/health` 均不夹带用户凭据或 URL token | [`app/data.mjs`](./app/data.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
+| **只读数据面与字幕开关** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考字幕出厂默认 `off`（此路径零第三方外联），`/api/translate` 与 `/health` 均不走 URL query token、不下发账号凭据至渲染层（GLM 引擎例外：仅在你显式切到 GLM 时，宿主 API Key 由 daemon 进程内组装为 `Authorization: Bearer` 发往 `api.z.ai`） | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
+| **出网面全清单** | 本项目**没有自己的服务端**。主动外联只有两类：配额/重置卡读取宿主账号自身的 `zcode.z.ai` 与 `open.bigmodel.cn` / `z.ai`（按区域家族，目标取自本地 `config.json` 的 `quotaUrl[]`），以及开启字幕后的 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
+| **本地驻留内容与生命周期** | 与正文有关的渲染层缓存只有两件：输入框草稿 `__zprism-pending-drafts`（15 分钟 TTL，用于温和重启续写）与思考原文+译文 FIFO 缓存 `__zprism-thought-cache`（上限 300 对）；两者都不出网、不进 daemon 状态文件，卸载脚本不碰宿主浏览器数据。另需声明一处固有例外：`__zprism-omni-meta` 缓存回环网关的 `{ baseUrl, token, wsRoot }`（注入层调用本网关的前提），它在元数据清空时删除；账号 API Key / JWT 不在此列 | [`app/payload/src/15-drafts.js`](./app/payload/src/15-drafts.js) · [`app/payload/src/11-omni.js`](./app/payload/src/11-omni.js) |
 | **防死循环退避** | 连续重启失败按 `2min / 5min` 退避，3 连败自动 `suspend` 挂起并推送 macOS 通知 | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **防符号链接逃逸** | 读取用户 `custom.css` 使用 POSIX `O_NOFOLLOW` + 打开前后 `dev:ino` 一致性复检及 `256 KB` 上限 | [`app/custom-css.mjs`](./app/custom-css.mjs) |
 

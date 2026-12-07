@@ -7,7 +7,7 @@
 //   node app/tools/check.mjs                  # full local offline check for current OS
 //   node app/tools/check.mjs --fast           # sub-second gate: syntax + orphan check + build + ratchet
 //   node app/tools/check.mjs --ci             # auto CI mode (--ci-windows/--ci-linux/--ci-macos by OS)
-//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + 32 cross-platform suites)
+//   node app/tools/check.mjs --ci-linux       # Linux Fast Path CI (JS syntax + every platform:'all' suite in SUITES)
 //   node app/tools/check.mjs --ci-windows     # Windows Fast Path CI (same cross-platform suites)
 //   node app/tools/check.mjs --ci-macos       # macOS Guard CI (zsh -n + 2 macOS native suites)
 //   node app/tools/check.mjs --suite a,b      # run specific suite(s) by id or filename

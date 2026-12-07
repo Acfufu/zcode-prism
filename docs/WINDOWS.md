@@ -10,7 +10,7 @@
 | **CDP 注入通道** | ✅ 已验证 | `--remote-debugging-port=0` 被 Windows 版尊重；随机端口经 `DevToolsActivePort` 发现（`/json/version` 实测返回 `Chrome/152.0.7977.130`） |
 | **产品运行时**（daemon + 注入 + HUD/试管/字幕等全部前端能力） | ✅ 注入链已验证 | 与 macOS/Linux 共用同一 `boot.js` / `sandbox.js` 载荷；平台胶水层独立。实机验证到 `install → resume → daemon 接管 → 注入 → 数据推送 → HUD 出现在真实 DOM`（见 §10）；依赖真实会话的试管卡等界面需有会话时才挂载 |
 | **控制脚本**（`install-win.ps1` / `prismctl-win.ps1` / `uninstall-win.ps1`） | ✅ 已实现 | 安装 / 状态 / 暂停 / 激活 / 挂起 / 日志 / 关闭 / 卸载 |
-| **离线开发与 CI**（`node app/tools/check.mjs --ci-windows`） | ✅ 已验证 | 与 macOS/Linux 共用 32 套跨平台离线套件 + PowerShell 解析门禁；Windows 11 arm64 实机 **36/36 全绿** |
+| **离线开发与 CI**（`node app/tools/check.mjs --ci-windows`） | ✅ 已验证 | 与 macOS/Linux 共用全部 `platform: 'all'` 跨平台离线套件（清单以 `check.mjs --list` 为唯一真源）+ PowerShell 解析门禁；Windows 11 arm64 实机 **36/36 全绿**（2026-12-06 测量时点的项数） |
 | **温和重启（关掉再拉起）** | ✅ 已验证 | 走 `WM_QUERYENDSESSION + WM_ENDSESSION`（`taskkill`/WM_CLOSE 在托盘模式下无效），实测 1 秒干净退出；daemon 仍绝不自动强杀，见 §6.1 |
 
 ## 2. 前置要求

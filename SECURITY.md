@@ -4,6 +4,9 @@
 > - Only the **latest `0.x` minor (`0.21.x`)** receives best-effort security fixes from a single maintainer; please upgrade if you run an older release.
 > - **Do not disclose exploitable details in public Issues.** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/Acfufu/zcode-prism/security/advisories/new) (best-effort acknowledgment & fix turnaround, usually ~48h / 1–2 weeks when capacity allows).
 > - Trust boundary: loopback-only random-port CDP, `127.0.0.1` Omni gateway with 32-byte constant-time token + `Host` pinning + loopback `Origin` gate (no `*` ACAO) + `O_NOFOLLOW`/`dev:ino`/`realpath` vetting, opt-in `off` default for Thought Subtitles, read-only local telemetry, and zero credentials exposed to the renderer or logs.
+> - No server of ours exists: zcode-prism has no backend and never receives data. Outbound requests go only to the account hosts the quota panel reads (`zcode.z.ai`, `open.bigmodel.cn` / `z.ai`) and, when you turn Thought Subtitles on, to the translation host in use (`translate.googleapis.com`, `edge.microsoft.com`, or `api.z.ai` for GLM).
+> - Content at rest stays in the host's own renderer storage: composer drafts (`__zprism-pending-drafts`, 15-minute TTL) and translated thinking fragments (`__zprism-thought-cache`, FIFO cap 300 pairs). Neither is uploaded; both are removed with the host's site data, which the uninstaller deliberately does not touch.
+> - Credential nuance: the account API key / JWT never reaches the renderer or the logs (the GLM key is assembled inside the daemon). The loopback gateway token and the workspace root *are* cached renderer-side in `__zprism-omni-meta`, because that is how the injected layer is able to call its own `127.0.0.1` gateway; the key is deleted when the gateway metadata is cleared.
 
 zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode 桌面版，并运行一个本地 HTTP 网关。我们认真对待这条信任边界。
 
@@ -36,8 +39,11 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
   - 命令行参数完全由服务端构造，以 `spawn(command, args, { detached: true, stdio: 'ignore', shell: false })` 派生且不经 shell 解释。
 - relaunch 仅温和 TERM「打开文件落在管辖目录」的实例，TERM 前 pid 复检，永不 force-kill；
 - **凭据隔离与网络边界**：
-  - **只读数据面**：遥测读取的 API Key / JWT 仅存在于宿主自有配置文件（`~/.zcode/v2/config.json`），本项目不存储、不转发、不上报任何凭据至前端渲染层或日志；配额监控与重置状态查询仅发往 ZCode / BigModel / Z.ai 官方接口；
-  - **思考字幕翻译外联（出厂默认 `off`）**：出厂及首次安装默认关闭字幕（零第三方外联）。仅当用户在设置中主动开启（`bilingual` / `zh`）且遇到非中文思考文本时，才会经由带 `X-ZPrism-Token` 请求头的 `/api/translate`（无 URL query token）将已掩码的思考切片发往 `translate.googleapis.com`（MT 主路）、`edge.microsoft.com`（Edge 回退）或用户显式切换的 `api.z.ai`（仅 GLM 引擎读取 `~/.zcode/v2/config.json` 密钥）。Google/Edge 翻译请求绝不携带用户 API Key；调回 `off` 会立即清空待译队列并中止尾部冲刷。
+  - **只读数据面**：遥测指标全部本地计算，本项目不存储、不转发、不上报任何凭据至前端渲染层或日志；配额监控与重置状态查询仅发往宿主账号自身的官方主机——`https://zcode.z.ai`（MCP 用量与重置卡）、`https://open.bigmodel.cn` 或 `https://z.ai`（按 `REGION_FAMILIES` 区域家族的 `/api/monitor`），目标主机来自本机 `~/.zcode/v2/config.json` 的 `quotaUrl[]`，本项目自有服务端不存在；
+  - **思考字幕翻译外联（出厂默认 `off`）**：出厂及首次安装默认关闭字幕（此路径零第三方外联）。仅当用户在设置中主动开启（`bilingual` / `zh`）且遇到非中文思考文本时，才会经由带 `X-ZPrism-Token` 请求头的 `/api/translate`（无 URL query token）将已掩码的思考切片发往 `translate.googleapis.com`（MT 主路）、`edge.microsoft.com`（Edge 回退）或用户显式切换的 `api.z.ai`（仅 GLM 引擎读取 `~/.zcode/v2/config.json` 密钥，并以 `Authorization: Bearer` 携带于该次请求）。Google/Edge 翻译请求绝不携带用户 API Key；调回 `off` 会立即清空待译队列并中止尾部冲刷。
+- **本地驻留内容与生命周期**：注入层只在宿主渲染进程自己的 `localStorage` 落与正文有关的两件东西——`__zprism-pending-drafts`（温和重启前后的输入框草稿，读取时按 15 分钟 TTL 剪枝，清空即自删键）与 `__zprism-thought-cache`（思考原文与其译文的 FIFO 缓存，上限 300 对，键为引擎名 + 内容哈希）。二者都不出网、不进 daemon 的状态文件；`uninstall` 只停注入与清自有状态，**不碰宿主浏览器数据**，故残留随宿主站点数据的清除而消失（用户主权，见 §已知取舍）。
+- **`__zprism-omni-meta` 的例外要讲清楚**：它缓存网关 `{ baseUrl, token, wsRoot }`，也就是**回环令牌与工作区绝对路径**会存在于渲染层——这是注入层要能调本网关的固有前提（网关仅 `127.0.0.1` + 随机端口 + `Origin` 门禁），不等于账号凭据外泄：宿主的 **API Key / JWT 从不下发渲染层、从不写日志**（`/api/translate` 的 GLM 密钥只在 daemon 进程内组装进上游请求）。该键在元数据清空（`omniSetMeta(null)`）时随之删除。其余 `__zprism-*` 键只存偏好（主题/动效/字体/层级/页签/语言/面板几何一类）。
+- **诊断输出的脱敏边界**：网关 `/health` 只回协议版本与 daemon 转交的载荷构建指纹（版本号 + 16 位内容哈希），不含路径与令牌；设置页「模块能力检查」子卡的复制摘要为纯 JSON（模块状态计数 + 同样的构建指纹），异常原文经字符集白名单（`^[A-Za-z0-9:_+.-]{1,40}$`，不含 `/` `\` 与空格）过滤后才渲染，故宿主绝对路径与令牌在结构上无法出现在卡片或剪贴板里。
 
 ## 已知取舍与风险边界
 

@@ -72,7 +72,7 @@
 | [omni.mjs:747](../app/omni.mjs#L747) | 翻译请求占用全局并发槽；未传递取消 | 完整取消链；等待不占上游执行槽；免费恢复不影响 GLM 范围 |
 | [12-thought.js:184](../app/payload/src/12-thought.js#L184) | 清队列主要屏蔽旧结果；局部固定延迟会被入队绕过 | 任务生命周期与通道故障预算分离；新段不重置共享预算 |
 | [12-thought.js:161](../app/payload/src/12-thought.js#L161)、[12-thought.js:203](../app/payload/src/12-thought.js#L203)、[12-thought.js:364](../app/payload/src/12-thought.js#L364) | 展开采样缓冲会丢头，两处译文只留最近 8 段，展开消费现有缓冲 | 完整任务与采样缺失分开；展开任务不能复用实时字幕的静默裁剪 |
-| [09-session.js:228](../app/payload/src/09-session.js#L228) | 已有会话变化钩子，尚未在此取消字幕任务 | 接入明确的会话取消，不能仅靠 ticker 消失推断切会话 |
+| [09-session.js:238](../app/payload/src/09-session.js#L238) | 会话切换已接入字幕任务退休（T3 `232b1b9`：`thRetireSession()` 在 `sid` 变化时调用，旧会话不再外呼与回写，网关可归因取消） | 仍不得仅靠 ticker 消失推断切会话；新增消费者须复用同一显式取消 |
 | [20-boot.js:12](../app/payload/src/20-boot.js#L12)、[01-core-runtime.js:11](../app/payload/src/01-core-runtime.js#L11) | 模块顺序挂载；API 先发布；清理登记主要按整代管理 | 模块健康不等于 API 存在；局部资源可清理，公共基础设施失败则停止相关链路 |
 | [daemon.mjs:1294](../app/daemon.mjs#L1294)、[cdp.mjs:143](../app/cdp.mjs#L143) | 已有目标补挂载/hash 重注；`/json/version` 当前用于 CDP 可达性及 WS | 复用现有机会收集诊断；不能把 Chromium 或磁盘版本冒充运行宿主版本 |
 | [19b-settings-page.js:354](../app/payload/src/19b-settings-page.js#L354)、[19d-view-gate.js:98](../app/payload/src/19d-view-gate.js#L98) | 配置与关于已有组装点，路由覆盖检测已有生命周期 | 兼容性详情折叠放入该组；复用既有检查机会，不增加巡检循环 |
@@ -429,12 +429,14 @@
 
 ### D1 — 披露与文档收口
 
-- [ ] 核对实际文件读取、网络出站、缓存与数据生命周期，双语 README/SECURITY 同步。
-- [ ] 将本计划、决策账本中的“待实现”按实际通过范围更新；未完成部分保持待实施。
-- [ ] HANDOFF/CHANGELOG 只记录已完成行为、已跑验证和明确未跑项；不重写原调研日期或历史验证记录。
-- [ ] 无新性能测量则不填新数字；仍未核验的平台、账号家族和真实上游列明限制。
+- [x] 核对实际文件读取、网络出站、缓存与数据生命周期，双语 README/SECURITY 同步。
+- [x] 将本计划、决策账本中的“待实现”按实际通过范围更新；未完成部分保持待实施。
+- [x] HANDOFF/CHANGELOG 只记录已完成行为、已跑验证和明确未跑项；不重写原调研日期或历史验证记录。
+- [x] 无新性能测量则不填新数字；仍未核验的平台、账号家族和真实上游列明限制。
 
 完成门：文档不早于实现，也不把离线 mock 通过描述为真实上游可靠性验证。
+
+> D1 证据（2026-12-07）：**出站面按代码逐条核对后写进文档**——配额/重置卡只打宿主账号自身的 `zcode.z.ai`（`MCP_USAGE_URL` / `RESET_STATUS_URL`）与区域家族 `open.bigmodel.cn` / `z.ai` 的 `/api/monitor`（`REGION_FAMILIES`），字幕只打 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai`；本项目无服务端。**修正两处过窄表述**：README 原写「`/api/translate` 不夹带用户凭据」，对 GLM 引擎不成立（`translate.mjs` 以 `Authorization: Bearer` 携带宿主 Key），改为“默认零外联 + GLM 显式例外”双语同步；原写「零凭据暴露于渲染层」补上必要区分——账号 Key/JWT 确实不下发（`/api/translate` 的 `glmApiKey` 只在 daemon 进程内组装），但 `__zprism-omni-meta` 按设计缓存回环网关 `{baseUrl, token, wsRoot}`。**新增本地驻留数据生命周期披露**（双语同文）：`__zprism-pending-drafts`（草稿正文，15 分钟 TTL，读时剪枝、空即自删）与 `__zprism-thought-cache`（思考原文+译文，FIFO 300 对，**当前无任何代码路径清它**，只随宿主站点数据消失），并写明 `uninstall*` 三平台均不碰宿主浏览器数据。**账本收口**：`DECISIONS.md` 首批范围与兼容性降级两条由「待实现」改「已落地」并附 commit 与实现边界（决策文字未改写，不做反转）；`HANDOFF.md` 核心运行指标改为**不再硬编码总数**：套件清单指向 `check.mjs --list`、模块数指向 `build.mjs` 的 `MODULES`（`static-ratchet-test.mjs:1121` 只守 `≥45` 下界，故文档口径与代码下界分述），并给 ~0.55% 个核标出 `v0.13.1` 测量出处（`resource-usage-audit.md` §9.2）；`CHANGELOG.md` 只在 `[Unreleased]` 记已完成行为与 `Ran:` / `Not run:`，历史版本段与原调研日期一字未动。**未填新数字**：P0–C2 期间没有重跑任何性能测量，`resource-usage-audit` 与 HANDOFF 均引用旧实测并注明口径；未核验平台（rpm / AppImage）、`zai` 账号家族与真实上游限制继续挂在 README 免责声明、§8.1 与 V1。**核对方法备忘**：本轮两份委托审计报告均含臆造细节（不存在的 `__zprism-config` 键、把 `/open-with/apps` 说成动态枚举、`/health` 无 `build` 字段、`state.json` 无 0600），全部按代码复核后弃用——文档只收进能指到 `file:line` 的事实。
 
 ### V1 — 集成、反证与可交付状态
 

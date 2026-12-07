@@ -50,6 +50,7 @@
   - `static-ratchet-test.mjs` — UNMOUNT 对称、`document-start` 纯声明、脚本边界、色值棘轮、文档版本一致性
   - `config-bridge-test.mjs` — 原生设置中心 ↔ `config.json` 桥接白名单与 outbox 校验（纯 Node）
   - `linux-runtime-test.mjs` — Linux 平台胶水（路径解析、`lsof`/`/proc` 边界安全归属、主进程匹配、启动/通知规格、会话环境恢复、脚本语法与静态守卫，82 断言；Linux 实机 85）
+  - `windows-runtime-test.mjs` — Windows 平台胶水（路径解析、`Win32_Process` 边界安全归属、`--user-data-dir=` 提取、托盘关窗与 `WM_ENDSESSION` 退出规格、脚本语法与静态守卫）
 - **纯 Node 离线单测（Linux CI）**：
   - `data-plane-test.mjs` — `data.mjs` SQLite/WAL/速率/重置卡/峰谷/缓存异常/`/compact`/会话跟随/区域家族
   - `omni-gateway-test.mjs` — `omni.mjs` 鉴权/Host/Range/路径 vetting/sandbox jail/`/session`/`/quota-refresh`/`/open-with`
@@ -66,7 +67,12 @@
   - `phase-c-ui-test.mjs` — 重启草稿守护、光学工作流光、后台未读标题 `(N)`
   - `cursor-rim-test.mjs` — 输入框光标跟随棱镜边框辉光
   - `view-gate-test.mjs` — 宿主设置/自动化全页路由浮层隐身门控
-  - `settings-center-test.mjs` — 原生设置中心页签/预设/置灰/导入导出/重置
+  - `settings-center-test.mjs` — 原生设置中心页签/预设/置灰/导入导出/重置，含模块能力检查子卡（折叠零构建 / 版本三源证据 / 单次探测 / 摘要脱敏）
+  - `session-catalog-test.mjs` — 会话目录泳道、swarm 3/5 归组与 TPS 面板
+  - `perf-diag-test.mjs` — 渲染性能体检子卡（待机零成本 / 武装 10s 采样 / 归因 / 零残留）
+  - `ctx-audit-test.mjs` — P1 上下文审计拆解与工具浪费/注入堆叠卡
+  - `ctx-ledger-test.mjs` — P2 Omni `/context` 检视台、账本引擎与差异浏览器
+  - `compact-stack-test.mjs` — 压缩浮层绘制次序（面板/确认卡叠层抬升）
   - `fonts-test.mjs` — 正文与代码字体覆写两轴（sanitize / `html:root` / KaTeX 边界）
   - `thought-diagnostics-test.mjs` — 思考字幕通道诊断子卡（四态探测 / stats / token 零泄漏）
   - `thought-trigger-test.mjs` — 思考字幕触发时机双档（stream / expand、64KB 尾窗、热切）
