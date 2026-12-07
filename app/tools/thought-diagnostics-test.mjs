@@ -141,6 +141,7 @@ const DIAG_SNAP = `(function(){
     btnDisabled: btn ? !!btn.disabled : null,
     stats: stats,
     lastError: err ? err.textContent : null,
+    lastErrorHidden: err ? !!err.hidden : null,
     hasErrClass: err ? err.classList.contains('zp-sc-diag-haserr') : false,
     linesCount: lcnt ? lcnt.textContent : null,
     linesText: llist ? llist.textContent : null,
@@ -417,8 +418,9 @@ try {
       { stats: d.stats, expected: { seg: st.seg, req: st.req, cacheHit: st.cacheHit, fails: st.fails, chars: st.chars, skipped: st.skipped } },
     );
     ok(
-      d.hasErrClass === true && d.lastError === st.lastError && d.lastError.includes('upstream timeout') && d.lastError.includes('[redacted]'),
-      'lastError renders with error highlight and token redaction',
+      d.hasErrClass === true && d.lastError === st.lastError && d.lastError.includes('upstream timeout') && d.lastError.includes('[redacted]') &&
+      d.lastErrorHidden === false,
+      'lastError renders with error highlight and token redaction, and stays visible (the shared .zp-sc-diag-errtxt class must never be hidden by another card)',
       { lastError: d.lastError, hasErrClass: d.hasErrClass },
     );
     ok(

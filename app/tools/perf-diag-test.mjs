@@ -290,6 +290,7 @@ const SNAP = `(function(){
     armLabel: arm ? { t: arm.textContent, dis: !!arm.disabled } : null,
     stats: { p95: cell('p95'), max: cell('max'), laf: cell('laf'), style: cell('style'), prism: cell('prism'), jump: cell('jump') },
     leg: (function () { var e = root && root.querySelector('[data-pdiag="leg"]'); return e ? e.textContent : null; })(),
+    legHidden: (function () { var e = root && root.querySelector('[data-pdiag="leg"]'); return e ? !!e.hidden : null; })(),
     statCells: root ? root.querySelectorAll('[data-pdiag-stat]').length : -1,
     topCount: (function () { var e = root && root.querySelector('[data-pdiag="topCount"]'); return e ? e.textContent : null; })(),
     topList: (function () { var e = root && root.querySelector('[data-pdiag="topList"]'); return e ? e.textContent : null; })(),
@@ -475,7 +476,8 @@ try {
       'the max cell takes the >100ms tally only when it is non-zero', s.stats.max);
     ok(Object.keys(s.stats).every((k) => s.stats[k] && s.stats[k] !== '—'), 'all six metric cells are filled', s.stats);
     ok(/ms/.test(s.stats.p95) && /ms/.test(s.stats.style) && /%/.test(s.stats.prism), 'cells carry units', s.stats);
-    ok(/ms/.test(s.leg || '') && !/[{}]/.test(s.leg || ''), 'attribution legend is resolved text, not a raw template', s.leg);
+    ok(/ms/.test(s.leg || '') && !/[{}]/.test(s.leg || '') && s.legHidden === false,
+      'attribution legend is resolved text, not a raw template, and stays visible (shared .zp-sc-diag-errtxt class)', s.leg);
 
     const sum = (await ev('window.__zprism.settings.perf.summary()')).value;
     let parsed = null;

@@ -447,7 +447,7 @@
 - [x] 在分别可用的平台执行对应 CI 命令；未执行的平台明确 Not run。（本机仅 `--ci-macos` 可用 → 5/5；`--ci-linux` / `--ci-windows` 需各自 runner，见下方 V1 证据的 `Not run`）
 - [x] 经维护者授权执行活体零宿主重启热升级，保留隐私安全的真实读数摘要。（2026-12-07 只读半已验：代际落地 + `modules()` + 三源版本自证，见下方「V1 活体证据」）
 - [x] 活体设置路由下的 `[data-mdiag]` 卡真实 DOM 断言与折叠/展开眼验。（2026-12-07 维护者自行打开原生设置页后补齐：真实 DOM 断言 53/53、折叠零构建真机直证、`summary()` 隐私面、浅色 / 360px / EN 三态眼验，见下方「V1 活体证据（卡体）」。全程未代宿主导航、未派发事件）
-- [ ] 卡体两处文案口径待维护者拍板（本轮只眼验发现，未擅改）：①23/23 行第二行恒印「未记录原因」（`mdiReasonNone` 对 `reason === null` 的兜底，就绪行也照打）；②卡底 `.zp-sc-diag-errtxt` 无条件输出与顶部 `status` 同一句 `v.hint`，读起来像重复。二者均为纯展示问题，改法涉及卡片文案与行高，属维护者主权。
+- [x] 卡体两处文案口径**已拍板并落地（2026-12-07，B + C）**：①原因列空态取 **B 案**——`mdReasonTxt()` 无已记录原因时返回空串，删 `mdiReasonNone` 中英词条（23 行里 20 行原本同一句话，把有信息的行埋掉），残留的「未记录 vs 无需记录」口径缺口作为已接受的信息损失记录在 [DECISIONS.md](DECISIONS.md)；②卡底重复提示取 **C 案**——仅存在 `failed`/`degraded` 时可见，节点常驻 DOM 用 `hidden` 控制并由 `mdSync` 每 tick 维护（新增 `data-mdiag="hint"` 钩子，避免与 19b `data-diag="lastError"` / 19f `data-pdiag="leg"` 同类名节点误伤，二者经横扫确认各自唯一、保持可见）。对照预览：`poc/module-diag-copy-preview/index.html`（4 方案 × 深浅两色 × 正常/异常/中英，28 项无头门禁）；离线 6 条真 DOM 断言 + Red check 见 [CHANGELOG.md](../CHANGELOG.md) `[Unreleased]`。
 - [x] 验证源文件、机械产物、hash/代际、运行状态一致；无未恢复夹具、开关、存储或定时器。（离线 + 活体两侧均已核对：磁盘 `build.mjs --check` == daemon `/health` 声明 == 运行载荷自证 == 代际日志，见「V1 证据」与「V1 活体证据」）
 
 完成门：允许按切片交付，但只有全部首批目标及对应证据齐备才称“完整首批已完成”。
@@ -477,7 +477,7 @@
 > **360px 与 375px 窄窗**：`innerW 360 / scrollW 360`（无横向溢出）、23 行全可见、5 证据行、0 clipped 文本，浅色同测通过；EN 态徽标 `3 waiting`、标签 `declared`、五行注记全英文、0 clipped。
 > **静态色值审计**：`/tmp/color-audit.mjs` 扫 `app/payload/src/19*.js` 的 58 条颜色声明，**0 条**脱离宿主 token 硬编码（字面量只允许出现在 `var()` 兜底位）→ 正面印证 `docs/DECISIONS.md:37` 的「零新色值」边界，浅色跟随宿主属构造性成立而非猜测。
 > **复位与残留**：折叠回原态、`getLang() = zh`、`theme/motion/ambient` 未动、卡片 `style` 属性回到 `null`、探针属性 `data-zprobe-*` / `data-zprism-light` 全部移除、滚动位置逐容器还原、`zprism-*` 顶层 ID 集合与前置**完全一致（+0 / −0）**、`[data-zprism-owned]` 仍恰为 1 个节点。全程未派发任何输入事件、未 `Page.reload`、未代宿主导航；卡片重挂只走 `settings.mount()` 这一既有入口。
-> **眼验发现两条待拍板的文案口径**（未擅改，已挂上方清单）：23/23 行第二行恒印「未记录原因」；卡底 `.zp-sc-diag-errtxt` 恒重复顶部 `status` 的同一句 `v.hint`。
+> **眼验发现的两条文案口径已拍板落地（2026-12-07，B + C）**：原因列空态留空（不再逐行「未记录原因」），卡底重复提示仅在异常态出现；实现与断言见上方清单项与 [CHANGELOG.md](../CHANGELOG.md) `[Unreleased]`。
 > **本轮之后复跑**：`node app/tools/check.mjs --fast` 10/10、`build.mjs --check` 逐字节新鲜（卡体一轮零产品代码变更，只动文档与 `LESSONS.md`）。
 
 <a id="verification"></a>

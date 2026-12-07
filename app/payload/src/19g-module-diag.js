@@ -12,7 +12,9 @@
    * exactly the state this card exists to reveal. Unknown stays unknown: no
    * Chromium/UA string and no on-disk constant is ever substituted for a running
    * version, and a module `reason` is only ever shown as a controlled category
-   * (never exception text, which can carry an absolute path).
+   * (never exception text, which can carry an absolute path). Quiet rows therefore
+   * leave the reason column empty instead of filling it with a sentence, and the
+   * hint is repeated under the table only while a fault exists.
    * Like 19f, every node here is innerHTML-built under `data-mdiag*` names —
    * never a `.id =`, never a `data-zp-*` attribute, no new colour and no
    * localStorage key — so zpSweepStale() and the daemon UNMOUNT_SNIPPET stay
@@ -40,7 +42,6 @@
       mdiStUnknown: 'unknown',
       mdiRequired: 'core',
       mdiParked: 'parked after repeated throws',
-      mdiReasonNone: 'no reason recorded',
       mdiReasonBlocked: 'stopped: the {s} seam it depends on failed',
       mdiReasonThrew: 'this module threw; the resources it registered were released',
       mdiReasonRaw: 'reason: {r}',
@@ -85,7 +86,6 @@
       mdiStUnknown: '未知',
       mdiRequired: '关键',
       mdiParked: '连续抛错后已停用',
-      mdiReasonNone: '未记录原因',
       mdiReasonBlocked: '已停摆：它依赖的 {s} 接缝失败',
       mdiReasonThrew: '该模块自身抛错，它登记的资源已释放',
       mdiReasonRaw: '原因：{r}',
@@ -138,7 +138,10 @@
   }
   function mdReasonTxt(r) {
     var s = mdSafeReason(r);
-    if (!s) return uiT('mdiReasonNone');
+    /* A quiet row prints nothing here on purpose (DECISIONS.md 模块能力体检卡): the
+     * 20-odd waiting/ready rows all share this state, so a sentence would be 20
+     * copies of the same words and would hide the rows that do carry information. */
+    if (!s) return '';
     var m = /^blocked:([a-z0-9-]{1,24})$/.exec(s);
     if (m) return uiT('mdiReasonBlocked').replace('{s}', m[1]);
     if (s === 'threw') return uiT('mdiReasonThrew');
@@ -356,11 +359,12 @@
     var h = '';
     for (var i = 0; i < mods.length; i++) {
       var m = mods[i];
+      var note = mdReasonTxt(m.reason);
+      if (m.park) note = note ? note + ' · ' + uiT('mdiParked') : uiT('mdiParked');
       h += '<div class="zp-sc-diag-line" data-mdiag-row="' + wbEsc(m.id) + '" data-state="' + wbEsc(m.status) + '">' +
         '<div class="zp-sc-diag-src">' + wbEsc(m.id) + ' · ' + wbEsc(mdStatusTxt(m.status)) +
         (m.required ? ' · ' + wbEsc(uiT('mdiRequired')) : '') + '</div>' +
-        '<div class="zp-sc-diag-dst">' + wbEsc(mdReasonTxt(m.reason) + (m.park ? ' · ' + uiT('mdiParked') : '')) +
-        '</div></div>';
+        '<div class="zp-sc-diag-dst">' + wbEsc(note) + '</div></div>';
     }
     return h;
   }
@@ -379,7 +383,13 @@
       /* only ever called with the fold open: the table is built on first open,
        * never while folded (mdSync returns before reaching here) */
       '<div class="zp-sc-diag-llist zp-mdiag-list" data-mdiag="list">' + mdRowsHtml(rep) + '</div>' +
-      '<div class="zp-sc-diag-errtxt">' + wbEsc(v.hint) + '</div>';
+      /* The hint is already the line above the buttons. It is repeated down here
+       * only when a fault exists, because that is the one case where a long table
+       * scrolls the explanation out of view (DECISIONS.md 模块能力体检卡). The node
+       * stays in the DOM and is hidden instead: mdSync then flips one property
+       * rather than inserting and removing a child every time faults appear. */
+      '<div class="zp-sc-diag-errtxt" data-mdiag="hint"' + (v.faults ? '' : ' hidden') + '>' +
+      wbEsc(v.hint) + '</div>';
   }
 
   function mdHtml() {
@@ -460,6 +470,15 @@
       if (status.getAttribute('data-state') !== v.state) status.setAttribute('data-state', v.state);
       status.classList.toggle('zp-sc-diag-ok', v.cls === 'zp-sc-diag-ok');
       status.classList.toggle('zp-sc-diag-err', v.cls === 'zp-sc-diag-err');
+    }
+    /* The bottom repeat follows faults on its own: it must not stay behind as a
+     * frozen alarm line once the table recovers, and it must not need a table
+     * rebuild (which the signature skip below can legitimately suppress). */
+    var hint = root.querySelector('[data-mdiag="hint"]');
+    if (hint) {
+      if (hint.textContent !== v.hint) hint.textContent = v.hint;
+      var wantHidden = !v.faults;
+      if (hint.hidden !== wantHidden) hint.hidden = wantHidden;
     }
     var rp = root.querySelector('[data-mdiag="reprobe"]');
     if (rp) rp.disabled = mdProbeState().pending;

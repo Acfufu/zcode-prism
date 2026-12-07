@@ -946,6 +946,35 @@ try {
     ok(md1.counts === '23' && md1.evRows === 5,
       'count grid declares the table size and five evidence rows are listed', md1);
 
+    /* Two copy rules the maintainer pinned (docs/DECISIONS.md 模块能力体检卡): a row
+     * with nothing to say leaves the reason column EMPTY rather than printing the
+     * same sentence 23 times, and the hint is not repeated under the table while
+     * there is no fault to explain. Both are asserted on the real DOM. */
+    const mdCopy = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var rows = card.querySelectorAll('[data-mdiag-row]');
+      var quiet = 0, spoken = [], dangling = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var d = rows[i].querySelector('.zp-sc-diag-dst');
+        var t = d ? d.textContent : null;
+        if (t === '') quiet++; else { spoken.push(rows[i].getAttribute('data-mdiag-row') + '=' + t); }
+        if (t && /^ · /.test(t)) dangling++;
+      }
+      var foot = card.querySelector('[data-mdiag="hint"]');
+      window.__mdHintRef = foot;
+      var top = card.querySelector('[data-mdiag="status"]');
+      return { quiet: quiet, spoken: spoken, dangling: dangling,
+        footExists: Boolean(foot), footHidden: foot ? foot.hidden : null,
+        footText: foot ? foot.textContent : null, topText: top ? top.textContent : null,
+        faults: window.__zprism.settings.modDiag.state().faults };
+    })()`)).value;
+    ok(mdCopy.quiet === 23 && mdCopy.spoken.length === 0 && mdCopy.dangling === 0,
+      'a fault-free table leaves all 23 reason columns empty instead of repeating one sentence',
+      { quiet: mdCopy.quiet, spoken: mdCopy.spoken });
+    ok(mdCopy.footExists && mdCopy.faults === 0 && mdCopy.footHidden === true &&
+      mdCopy.footText === mdCopy.topText,
+      'with no fault the bottom repeat is hidden (kept in the DOM so revealing it costs one property)', mdCopy);
+
     /* version evidence: the fixture mounts by direct eval, so PRISM_HASH is
      * unstamped — the row says unknown for the hash instead of inventing one */
     const mdEv0 = (await ev(`(function(){
@@ -1115,6 +1144,38 @@ try {
       parked.badge === (parked.faults + ' stopped'),
       'the folded badge counts faults and switches to the alarm state', parked);
 
+    /* The fault appeared under an ALREADY OPEN fold, so the bottom repeat has to
+     * reveal itself through the cheap tick path (mdSync), not through a table
+     * rebuild — and only the rows that carry a controlled reason may print text. */
+    const mdFault = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var foot = card.querySelector('[data-mdiag="hint"]');
+      var top = card.querySelector('[data-mdiag="status"]');
+      var rows = card.querySelectorAll('[data-mdiag-row]');
+      var badQuiet = [], goodSpoken = [], dangling = 0, spokenIds = [];
+      for (var i = 0; i < rows.length; i++) {
+        var id = rows[i].getAttribute('data-mdiag-row');
+        var st = rows[i].getAttribute('data-state');
+        var d = rows[i].querySelector('.zp-sc-diag-dst');
+        var t = d ? d.textContent : '';
+        if (/^ · /.test(t)) dangling++;
+        if (!t) { if (st === 'failed' || st === 'degraded') badQuiet.push(id); }
+        else { spokenIds.push(id + ':' + st); if (st !== 'failed' && st !== 'degraded') goodSpoken.push(id); }
+      }
+      return { sameNode: foot === window.__mdHintRef, hidden: foot ? foot.hidden : null,
+        text: foot ? foot.textContent : null, top: top ? top.textContent : null,
+        badQuiet: badQuiet, goodSpoken: goodSpoken, dangling: dangling, spokenIds: spokenIds,
+        faults: window.__zprism.settings.modDiag.state().faults };
+    })()`)).value;
+    ok(mdFault.faults > 0 && mdFault.sameNode === true && mdFault.hidden === false &&
+      /A fault stops only its own chain/.test(mdFault.text) && mdFault.text === mdFault.top,
+      'a fault appearing under an open fold reveals the bottom repeat on the tick, reusing the built node',
+      { sameNode: mdFault.sameNode, hidden: mdFault.hidden, faults: mdFault.faults });
+    ok(mdFault.badQuiet.length === 0 && mdFault.goodSpoken.length === 0 && mdFault.dangling === 0 &&
+      mdFault.spokenIds.join(',') === 'hud:failed',
+      'exactly the faulty rows print a reason sentence; quiet rows stay empty and no separator dangles',
+      { badQuiet: mdFault.badQuiet, goodSpoken: mdFault.goodSpoken, spoken: mdFault.spokenIds });
+
     /* the copyable summary is desensitised by construction */
     const sum = (await ev(`(function(){
       var s = window.__zprism.settings.modDiag.summary();
@@ -1132,8 +1193,8 @@ try {
       blocked: window.__zprism.settings.modDiag.reason('blocked:session'),
       threw: window.__zprism.settings.modDiag.reason('threw'),
     })`)).value;
-    ok(san.leaky.indexOf('/Users') === -1 && san.leaky.length > 0,
-      'a path-shaped reason is dropped, never echoed', san.leaky);
+    ok(san.leaky.indexOf('/Users') === -1 && san.leaky === '',
+      'a path-shaped reason is dropped to an empty column, never echoed', san.leaky);
     ok(/session/.test(san.blocked) && san.threw.indexOf('threw') !== -1,
       'known categories render their own sentences', san);
 
@@ -1170,6 +1231,25 @@ try {
       'a new generation resets the sub-card to folded standby (nothing is persisted)', md6);
     ok(md6.hud === 'ready' && md6.faults === 0 && md6.fetches === beforeHeal,
       'the new generation heals the parked chain and still sends no request of its own', { beforeHeal, ...md6 });
+
+    /* the healed generation must not carry the alarm repeat over: the fold is
+     * rebuilt from the CURRENT view, so the bottom line starts hidden and every
+     * reason column starts empty again */
+    await ev('window.__zprism.settings.modDiag.open(true)');
+    const mdHeal = (await ev(`(function(){
+      var card = document.getElementById('zprism-settings-card');
+      var foot = card.querySelector('[data-mdiag="hint"]');
+      var rows = card.querySelectorAll('[data-mdiag-row]');
+      var nonEmpty = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var d = rows[i].querySelector('.zp-sc-diag-dst');
+        if (d && d.textContent) nonEmpty++;
+      }
+      return { rows: rows.length, hidden: foot ? foot.hidden : null, text: foot ? foot.textContent : null,
+        nonEmpty: nonEmpty, faults: window.__zprism.settings.modDiag.state().faults };
+    })()`)).value;
+    ok(mdHeal.rows === 23 && mdHeal.faults === 0 && mdHeal.hidden === true && mdHeal.nonEmpty === 0,
+      'a healed generation rebuilds the fold silent: hidden repeat, zero printed reasons', mdHeal);
 
     await ev(`window.fetch = window.mdReal;`);
     await ev(SETTINGS_FIXTURE_OFF);
