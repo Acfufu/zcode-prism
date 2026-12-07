@@ -346,12 +346,13 @@ try {
        * 制造态三件套：先塞进截图 1 形状的宽内容（长会话名 / 长模型名 / 12/11
        * 蜂群 / 大 tok 数），再断言 ① 面板计算宽度是 280px ② 任何后代都不越过
        * 面板右边界 ③ 名字确实被 CSS 省略号裁掉（scrollWidth > clientWidth，
-       * 证明夹具真的宽，不是静默跳过了状态）。 */
+       * 证明夹具真的宽，不是静默跳过了状态）④ 无墨迹溢出——盒几何对
+       * overflow:visible 的画出越界结构性失明，叶元素布局溢出必须被裁切。 */
       const SPILL_EXPR = `(function(){
         var hud = document.getElementById('zprism-hud');
         if (!hud) return { err: 'no-hud' };
         var hr = hud.getBoundingClientRect();
-        var worst = 0, tag = '';
+        var worst = 0, tag = '', ink = [];
         var els = hud.querySelectorAll('*');
         for (var i = 0; i < els.length; i++) {
           var el = els[i];
@@ -359,9 +360,12 @@ try {
           if (!b.width || !b.height) continue;
           var over = b.right - hr.right;
           if (over > worst) { worst = over; tag = (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || el.tagName; }
+          if (!el.children.length && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible') {
+            ink.push({ sel: (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || el.tagName, text: (el.textContent || '').trim().slice(0, 24), d: el.scrollWidth - el.clientWidth });
+          }
         }
         var cs = getComputedStyle(hud);
-        return { spill: Math.round(worst * 10) / 10, tag: tag, w: Math.round(hr.width), cssW: cs.width, box: cs.boxSizing };
+        return { spill: Math.round(worst * 10) / 10, tag: tag, ink: ink, w: Math.round(hr.width), cssW: cs.width, box: cs.boxSizing };
       })()`;
       const WIDE_CATALOG = {
         sessions: [
@@ -388,6 +392,11 @@ try {
         wide.box === 'border-box' && wide.cssW === '280px' && wide.w === 280 && wide.spill <= 0.5,
         'wide fixture: panel stays 280px (border-box) and nothing crosses its right edge',
         wide,
+      );
+      ok(
+        Array.isArray(wide.ink) && wide.ink.length === 0,
+        'wide fixture: every layout overflow is clipped — no leaf paints past its own box',
+        wide.ink,
       );
       const landed = (await c.evalJson(`(function(){
         var n = document.querySelector('#zp-lanes .zp-lane-name');
@@ -430,6 +439,8 @@ try {
       const wMax = (await c.evalJson(SPILL_EXPR)).value;
       ok(wMin.cssW === '240px' && wMin.spill <= 0.5, 'setHudWidth(240) narrows the panel with zero spill', wMin);
       ok(wMax.cssW === '360px' && wMax.spill <= 0.5, 'setHudWidth(360) widens the panel with zero spill', wMax);
+      ok(wMin.ink.length === 0 && wMax.ink.length === 0,
+        'hudWidth endpoints keep every layout overflow clipped (240px and 360px)', { wMinInk: wMin.ink, wMaxInk: wMax.ink });
       await c.evalJson(`window.__zprism.settings.hudWidth(280)`);
 
       // the pebble ignores the width: hidden state shrinks to the gem, not 280px

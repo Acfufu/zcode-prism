@@ -323,11 +323,21 @@ try {
     if (!pop || pop.style.display !== 'block') return { hidden: true };
     const pr = pop.getBoundingClientRect();
     const lr = line ? line.getBoundingClientRect() : null;
+    // paint invariant: a leaf with layout overflow must be clipped — box probes
+    // (over/popOverflow) are structurally blind to overflow:visible ink spill
+    const ink = [];
+    pop.querySelectorAll('*').forEach((el) => {
+      if (el.children.length) return;
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible') {
+        ink.push({ sel: String(el.className || el.tagName), text: (el.textContent || '').trim().slice(0, 24), d: el.scrollWidth - el.clientWidth });
+      }
+    });
     return {
       hidden: false,
       hasLine: Boolean(line),
       over: lr ? Math.round(lr.right - pr.right) : null,
-      popOverflow: pop.scrollWidth - pop.clientWidth
+      popOverflow: pop.scrollWidth - pop.clientWidth,
+      ink
     };
   })()`));
   const withSentences = await narrowProbe();
@@ -339,6 +349,8 @@ try {
   await sleep(80);
   ok(!withSentences.hidden && withSentences.hasLine && withSentences.over <= 1,
     'a long credibility sentence wraps inside the popover at 360px instead of running past its card', withSentences);
+  ok(!withSentences.hidden && Array.isArray(withSentences.ink) && withSentences.ink.length === 0,
+    'narrow popover: every layout overflow is clipped — no leaf paints past its own box', withSentences.ink);
   ok(withSentences.popOverflow === withoutSentences.popOverflow,
     'the sentence never widens the card: identical overflow with and without credibility lines',
     { withSentences, withoutSentences });

@@ -2,6 +2,9 @@
 // uitest-v22.mjs — LIVE regression for the fixed-width HUD panel (v0.22 HUD
 // work): hudWidth config-bridge key, the minmax(0,1fr) + min-width:0 overflow
 // base, two-line swimlanes, atomic model chips, and the light-scheme variant.
+// Overflow is asserted on TWO axes: box geometry (worst.over) and paint (a
+// leaf whose content overflows its own box must be clipped — with
+// overflow:visible the glyphs paint out as ink and worst.over cannot see it).
 //
 // Honours the live iron rules in app/tools/AGENTS.md §2:
 //   0. pins the running payload generation against boot.js before asserting
@@ -70,12 +73,16 @@ await c.connect();
 const ev = (expr) => c.evalJson(expr);
 
 /* one probe, reused for every state: geometry + the widest leaf offset past
- * the panel's inner right edge + the lane layout shape */
+ * the panel's inner right edge + the paint invariant (a leaf with layout
+ * overflow must be clipped: overflow:visible ink spill is invisible to box
+ * geometry, and range rects don't respect clipping so the pair
+ * scrollWidth>clientWidth + overflowX==='visible' is the honest predicate) +
+ * the lane layout shape */
 const MEASURE = `(function(){
   var hud = document.getElementById('zprism-hud');
   if (!hud) return null;
   var cs = getComputedStyle(hud), hb = hud.getBoundingClientRect();
-  var padR = parseFloat(cs.paddingRight), worst = { over: -9999, sel: null }, n = 0;
+  var padR = parseFloat(cs.paddingRight), worst = { over: -9999, sel: null }, n = 0, spill = [];
   hud.querySelectorAll('*').forEach(function (el) {
     if (!el.offsetParent || el.children.length) return;
     var r = el.getBoundingClientRect();
@@ -83,6 +90,9 @@ const MEASURE = `(function(){
     n++;
     var over = r.right - (hb.right - padR);
     if (over > worst.over) worst = { over: Math.round(over * 10) / 10, sel: String(el.className || el.tagName), text: (el.textContent || '').trim().slice(0, 24) };
+    if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible') {
+      spill.push({ sel: String(el.className || el.tagName), text: (el.textContent || '').trim().slice(0, 24), d: el.scrollWidth - el.clientWidth });
+    }
   });
   var lane = document.querySelector('#zp-lanes .zp-lane');
   var l2 = lane && lane.querySelector('.zp-lane-right');
@@ -93,7 +103,7 @@ const MEASURE = `(function(){
   return {
     cssW: cs.width, box: cs.boxSizing, rectW: Math.round(hb.width), rectH: Math.round(hb.height),
     varW: hud.style.getPropertyValue('--zp-hud-w') || '(unset)',
-    cls: hud.className, leaves: n, worst: worst,
+    cls: hud.className, leaves: n, worst: worst, spill: spill,
     lanes: document.querySelectorAll('#zp-lanes .zp-lane').length,
     twoLine: Boolean(l2), laneH: lane ? Math.round(lane.getBoundingClientRect().height) : 0,
     nameClipped: name ? name.scrollWidth > name.clientWidth + 1 : null,
@@ -162,6 +172,8 @@ try {
     !!m0 && m0.box === 'border-box' && m0.cssW === `${snap.hudWidth}px` && m0.rectW === snap.hudWidth, m0);
   check('nothing on the live panel crosses its inner right edge',
     !!m0 && m0.worst.over <= 0.5, m0 && m0.worst);
+  check('no leaf paints past its own box: every layout overflow is clipped',
+    !!m0 && Array.isArray(m0.spill) && m0.spill.length === 0, m0 && m0.spill);
   if (m0 && m0.chips > 0) {
     check('model row renders atomic nowrap chips on live data',
       m0.chipNowrap === 'nowrap' && m0.chips >= 1, m0 && { chips: m0.chips, chipNowrap: m0.chipNowrap });
@@ -206,6 +218,8 @@ try {
       m1.l2VsPill !== null && Math.abs(m1.l2VsPill) <= 1, m1 && { l2VsPill: m1.l2VsPill });
     check('lane line 2 keeps a real sparkline width', m1.sparkW >= 22, m1 && { sparkW: m1.sparkW });
     check('wide live lanes cross no right edge', m1.worst.over <= 0.5, m1 && m1.worst);
+    check('wide live lanes: no leaf paints past its own box (every layout overflow clipped)',
+      Array.isArray(m1.spill) && m1.spill.length === 0, m1 && m1.spill);
   }
   const darkBytes = landed ? await shot('hud-dark.png') : 0;
   if (landed) check('dark bitmap captured', darkBytes > 3000, { darkBytes });
@@ -220,6 +234,8 @@ try {
       mL && { scheme: mL.scheme, hudBg: mL.hudBg.slice(0, 24), darkHudBg: m0.hudBg.slice(0, 24) });
     check('light mode: two-line lanes still inside the panel with zero spill',
       !!mL && mL.lanes === 2 && mL.twoLine === true && mL.worst.over <= 0.5, mL && mL.worst);
+    check('light mode: no leaf paints past its own box either',
+      !!mL && Array.isArray(mL.spill) && mL.spill.length === 0, mL && mL.spill);
     const lightBytes = await shot('hud-light.png');
     check('light bitmap differs from the dark bitmap (not a stale frame)',
       lightBytes > 3000 && lightBytes !== darkBytes, { darkBytes, lightBytes });
