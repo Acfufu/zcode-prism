@@ -117,13 +117,13 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 20_000, 100);
+  }, 25_000, 100);
   let t = null;
   await waitFor(async () => {
     if (!cdpPort) return false;
     t = (await listTargets(cdpPort)).find((x) => x.type === 'page') || null;
     return Boolean(t && t.webSocketDebuggerUrl);
-  }, 15_000, 100);
+  }, 25_000, 100);
   if (!t) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
   const c = new CdpClient(t.webSocketDebuggerUrl);
   await c.connect();

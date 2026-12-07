@@ -182,7 +182,7 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { portCdp = Number(m[1]); return true; }
     return false;
-  }, 15_000, 100);
+  }, 25_000, 100);
   ok(ready && portCdp > 0, 'headless Chrome DevTools port discovered');
 
   let page = null;

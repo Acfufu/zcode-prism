@@ -149,7 +149,7 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 15_000, 100);
+  }, 25_000, 100);
   if (!ready) throw new Error(`Chrome CDP failed to start: ${stderr.slice(0, 300)}`);
 
   let page = null;

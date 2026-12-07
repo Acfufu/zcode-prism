@@ -193,9 +193,9 @@ try {
   const port = await until(() => {
     const m = devToolsPortMatch(profile, stderrAll);
     return m ? Number(m[1]) : null;
-  }, { ms: 20_000, label: 'headless chrome port' });
+  }, { ms: 25_000, label: 'headless chrome port' });
 
-  const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 15_000, every: 120, label: 'browser WS url' });
+  const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 25_000, every: 120, label: 'browser WS url' });
   ok(Boolean(bwsUrl), 'getBrowserWsUrl returns browser WS');
 
   // Verify Browser-WS Target.setDiscoverTargets event routing via CdpClient

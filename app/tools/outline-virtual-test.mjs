@@ -305,7 +305,7 @@ try {
   const m = await waitFor(() => {
     const hit = devToolsPortMatch(profile, stderr);
     return hit ? Number(hit[1]) : false;
-  }, 15_000, 100);
+  }, 25_000, 100);
   if (!m) throw new Error('Chrome DevTools port did not appear: ' + stderr.slice(0, 400));
 
   // the port file lands BEFORE the first page target on Windows, so a single

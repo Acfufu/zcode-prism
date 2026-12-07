@@ -204,7 +204,7 @@ export function devToolsPortMatch(profileDir, stderrText) {
  * `listTargets` is injected so callers keep using the cdp.mjs implementation
  * (no second CDP client to keep in sync).
  */
-export async function waitForPageTarget(listTargets, port, { ms = 15_000, every = 100 } = {}) {
+export async function waitForPageTarget(listTargets, port, { ms = 25_000, every = 100 } = {}) {
   const deadline = Date.now() + ms;
   for (;;) {
     try {

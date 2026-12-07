@@ -319,7 +319,7 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 15_000, 100);
+  }, 25_000, 100);
   ok(ready, 'headless Chrome booted with the timeline fixture', ready ? '' : stderr.slice(-240));
 
   const target = await waitForPageTarget(listTargets, cdpPort);

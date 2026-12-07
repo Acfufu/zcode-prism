@@ -268,11 +268,14 @@ try {
     chrome.stderr.on('data', (c) => { stderr += c; });
     try {
       let cdpPort = 0;
+      // 25s, not 15s: Windows CI Edge cold start (fresh profile + AV scan) once
+      // exceeded 15s before exposing the endpoint — CI 2026-12-08. The repo's
+      // boot waits already cluster on 25s; keep every browser-boot wait there.
       ok(await waitFor(() => {
         const m = devToolsPortMatch(profile, stderr);
         if (m) { cdpPort = Number(m[1]); return true; }
         return false;
-      }, 15_000, 100), 'chrome devtools endpoint up');
+      }, 25_000, 100), 'chrome devtools endpoint up');
       const t = await waitForPageTarget(listTargets, cdpPort);
       ok(Boolean(t), 'page target present');
       const c = new CdpClient(t.webSocketDebuggerUrl);

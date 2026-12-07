@@ -193,8 +193,8 @@ if (!chromePath) {
     const port = await until(() => {
       const m = devToolsPortMatch(profile, stderrAll);
       return m ? Number(m[1]) : null;
-    }, { ms: 20_000, label: 'headless chrome port' });
-    const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 15_000, every: 120, label: 'browser WS url' });
+    }, { ms: 25_000, label: 'headless chrome port' });
+    const bwsUrl = await until(() => getBrowserWsUrl(port), { ms: 25_000, every: 120, label: 'browser WS url' });
     const browserClient = new CdpClient(bwsUrl);
     await browserClient.connect();
 

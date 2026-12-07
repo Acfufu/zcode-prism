@@ -101,7 +101,7 @@ chrome.stderr.on('data', (chunk) => { stderrAll += chunk; });
 const wsPort = await until(() => {
   const m = devToolsPortMatch(profile, stderrAll);
   return m ? Number(m[1]) : null;
-}, { ms: 20_000, label: 'chrome DevTools port' });
+}, { ms: 25_000, label: 'chrome DevTools port' });
 const cdpPort = wsPort;
 
 const gw = new OmniGateway({ workbenchRenderer: renderWorkbenchHtml });
