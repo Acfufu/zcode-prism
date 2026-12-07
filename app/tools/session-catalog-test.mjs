@@ -369,7 +369,16 @@ try {
       })()`;
       const WIDE_CATALOG = {
         sessions: [
-          { sessionId: SID, title: '重构蜂群泳道成两行并修掉右边界溢出这个显示缺陷', directory: '/tmp/very/long/nested/workspace/directory', updated: pageNow - 1000, requests: 9, generating: true, subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567, subagentActive: true, speed: Object.assign({}, laneSpeed, { subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567 }) },
+          // title = 23 CJK + 16 ASCII = 39 chars (< LANE_TITLE_MAX 40: the payload's
+      // DOM-size guard stays off and CSS ellipsis does the trimming). The ASCII
+      // run makes the overflow font-metric-independent — the HUD name row is
+      // monospace (0.6em advance ≈ 6.3px at 10.5px) and on a CI runner without
+      // CJK fonts the CJK glyphs fall back to tofu AT THAT SAME MONO ADVANCE,
+      // so a pure CJK title FITS the ~153px name box and nameClipped reads
+      // false (the Linux CI failure of 2026-12-08). Worst-case floor with the
+      // suffix: 39 × 0.5em ≈ 205px > box under ANY font. Never make this title
+      // purely CJK again.
+      { sessionId: SID, title: '重构蜂群泳道成两行并修掉右边界溢出这个显示缺陷' + 'glm-5.3-flash-cp', directory: '/tmp/very/long/nested/workspace/directory', updated: pageNow - 1000, requests: 9, generating: true, subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567, subagentActive: true, speed: Object.assign({}, laneSpeed, { subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567 }) },
           { sessionId: 'sess_swarm', title: 'glm coding plan peak badge 峰谷倍率与重置卡联动', directory: '/tmp/b', updated: pageNow - 2000, requests: 8, generating: true, subagentCount: 11, subagentRunning: 11, subagentTokens: 987654, subagentActive: true, speed: Object.assign({}, laneSpeed, { sessionId: 'sess_swarm' }) },
         ],
         truncated: false,
@@ -405,6 +414,7 @@ try {
         var chip = row && row.firstElementChild;
         return {
           nameClipped: n ? n.scrollWidth > n.clientWidth : null,
+          nameText: n ? n.textContent : null,
           nameInPanel: n ? (n.getBoundingClientRect().right <= document.getElementById('zprism-hud').getBoundingClientRect().right + 0.5) : null,
           twoLine: Boolean(lane && lane.querySelector('.zp-lane-l2')),
           laneH: lane ? Math.round(lane.getBoundingClientRect().height) : 0,
@@ -422,8 +432,9 @@ try {
         };
       })()`)).value;
       ok(
-        landed.nameClipped === true && landed.nameInPanel === true,
-        'manufactured state landed: the long lane title is ellipsized by CSS, not by JS truncation',
+        landed.nameClipped === true && landed.nameInPanel === true &&
+          landed.nameText === WIDE_CATALOG.sessions[0].title,
+        'manufactured state landed: long lane title overflows and is ellipsized by CSS, not by JS truncation (full text reaches the DOM intact)',
         landed,
       );
       ok(landed.twoLine === true && landed.laneH > 26, 'lane rows render two lines (name+pill / spark+tps+meta)', landed);
