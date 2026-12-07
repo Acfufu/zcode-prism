@@ -273,7 +273,7 @@ zcode-prism/
 │   ├── config-bridge.mjs           # 设置中心 ↔ config.json 7 键类型白名单校验桥接
 │   ├── config.default.json         # 默认配置模板
 │   ├── payload/
-│   │   ├── src/                    # 45 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
+│   │   ├── src/                    # 46 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
 │   │   ├── build.mjs               # 无依赖机械构建器（输出 boot.js）
 │   │   ├── boot.js                 # 构建产物（严禁手动编辑）
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe 主题同步载荷

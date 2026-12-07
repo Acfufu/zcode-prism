@@ -62,6 +62,7 @@ export const MODULES = [
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '11-omni.js', // omni activation layer: highlights, panel, context menu
   '12-thought.js', // thought subtitles (live translated captions)
+  '12a-thought-expand.js', // expand-mode drain/adopt/full-text renderer (1200-line ratchet split)
   '12b-thought-retry.js', // one shared manual recovery action for both entries (1200-line ratchet split)
   '13-peak.js', // peak/off-peak multiplier badges
   '14-custom-css.js', // user custom.css bridge (daemon-pushed revisions)

@@ -865,6 +865,173 @@ try {
     await unhang();
     await sleep(200);
 
+    // 12j — a late MANUAL retry answer belongs to the retired session (S2):
+    // the retry round carries its own abortable ctrl, the session switch tears
+    // it down, and even an answer that slips through must not write the
+    // rebuilt session's queue or transcript.
+    await newSegment();
+    await setScript([{ status: 503, body: { ok: false, status: 'exhausted', cycleId: 'cyc-t3-j', attempt: 4, roundsLeft: 0, errorClass: 'server' } }]);
+    await scanTicker(ev, para(1300, 1304, 'J'));
+    await settled();
+    await sleep(150);
+    const gJ0 = await get0();
+    ok(gJ0.svc === 'exhausted' && gJ0.queued === 1 && (await task0()).canRetry === true,
+      '12j setup: a closed budget with one queued chunk offers the retry action', gJ0);
+    await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-late-retry' } }]);
+    await ev('window.__zprism.thought.retryTask();');
+    const hungJ = await waitFor(async () => (await hangs0()) === 1, 3000, 25);
+    const jIds = ((await ids0()).slice(-1)[0]) || {};
+    ok(hungJ && jIds.op === 'retry' && jIds.expectedCycleId === 'cyc-t3-j',
+      'the recovery round is on the wire and answers its own cycle', { hung: hungJ, ids: jIds });
+    const tJ0 = await task0();
+    await ev(`(function(){
+      var t = document.querySelector('#fixture-thought-row [data-reasoning-streaming-text]');
+      if (t) t.textContent = '';
+      document.querySelector('[data-session-id]').setAttribute('data-session-id', 'sess_t3jnext');
+      return 'ok';
+    })()`);
+    /* wait for the RETIRE itself (the attr observer bumps the task id), not
+     * just the attribute: the teardown must have happened before anything
+     * below resolves the parked round */
+    const retiredJ = await waitFor(async () => (await task0()).taskId !== tJ0.taskId, 4000, 40);
+    ok(retiredJ && (await aborts0()) === 1,
+      'the session switch tears the hanging retry round down too, not just submits', { retired: retiredJ, aborts: await aborts0() });
+    /* set the new chunk's script WITHOUT resetting hangs: the parked retry's
+     * reply must stay reachable for the late-answer probe below */
+    await ev('window.__trigMock.script = [' + JSON.stringify({ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-j-new-chunk' } }) + '];');
+    await scanTicker(ev, para(1310, 1314, 'J2'));
+    await waitFor(async () => (await hangs0()) === 2, 3000, 25);
+    await sleep(60);
+    const gJq = await get0();
+    ok(gJq.busy === true && gJq.queued === 0,
+      'the new session’s chunk is in flight before the old answer lands', { busy: gJq.busy, queued: gJq.queued });
+    await ev('window.__trigMock.hangs.shift()();');   // resolve ONLY the old retry
+    await sleep(300);
+    const gJ1 = await get0();
+    const snapJ = (await ev(SNAP)).value;
+    ok(gJ1.busy === true && gJ1.queued === 0 && snapJ.pairs === 0 && snapJ.listText.indexOf('ZH-late-retry') === -1,
+      'the retired session’s late retry answer consumes no new queue head and writes no transcript row',
+      { busy: gJ1.busy, queued: gJ1.queued, pairs: snapJ.pairs, text: snapJ.listText.slice(-60) });
+    await unhang();   // the new session's own round settles normally
+    await sleep(250);
+    const snapJ2 = (await ev(SNAP)).value;
+    ok(snapJ2.listText.indexOf('ZH-j-new-chunk') >= 0,
+      'the new session’s transcript still renders normally after the aborted retry', snapJ2.listText.slice(0, 44));
+
+    // 12k — GLM is a paid channel with no service budget (DECISIONS): the
+    // transport-failure beat must stop at TH_FAIL_GIVEUP instead of looping
+    // forever; a new segment or an engine switch clears the give-up (S4).
+    await newSegment();
+    await ev(`window.__zprism.thought.set({ engine: 'glm' })`);
+    await setScript([
+      { status: 503, body: { ok: false, status: 'error', error: 'upstream exploded', errorClass: 'server' } },
+      { status: 503, body: { ok: false, status: 'error', error: 'upstream exploded', errorClass: 'server' } },
+      { status: 503, body: { ok: false, status: 'error', error: 'upstream exploded', errorClass: 'server' } },
+      { status: 503, body: { ok: false, status: 'error', error: 'upstream exploded', errorClass: 'server' } },
+    ]);
+    /* baseline BEFORE the scan: the growth tick's POST fires synchronously
+     * inside the scan roundtrip, so a later baseline would swallow attempt 1 */
+    const cK0 = await calls0();
+    await scanTicker(ev, para(1400, 1404, 'K'));
+    const k4 = await waitFor(async () => (await calls0()) === cK0 + 4, 12_000, 50);
+    ok(k4, 'the transport-failure beat re-posts the same chunk on its fixed 2s cadence', { calls: (await calls0()) - cK0 });
+    await sleep(2600);   // longer than one cadence step: a 5th attempt would land here
+    const gK = await get0();
+    const snapK = (await ev(SNAP)).value;
+    ok((await calls0()) === cK0 + 4 && gK.queued === 0 && gK.gaps >= 1,
+      'after the cap the GLM channel gives up: no 5th round, queue emptied, gap disclosed',
+      { calls: (await calls0()) - cK0, queued: gK.queued, gaps: gK.gaps });
+    ok(gK.svc === 'unreachable' && snapK.retryEntry === null && snapK.listText.indexOf('subtitle channel unavailable') >= 0,
+      'the give-up is worded as a lost channel, never as a stopped-budget retry offer',
+      { svc: gK.svc, entry: snapK.retryEntry, text: snapK.listText.slice(0, 60) });
+    /* fresh text must ALSO refuse to spend a GLM round while given up — the
+     * para shares sentence 1404 with the buffer so the suffix-diff appends it */
+    await scanTicker(ev, para(1404, 1409, 'K'));
+    await sleep(250);
+    ok((await calls0()) === cK0 + 4 && (await get0()).queued === 1,
+      'freshly sampled text piles up too: a given-up engine takes no new rounds', { calls: (await calls0()) - cK0, queued: (await get0()).queued });
+    /* the free MT channel has a service budget instead — an engine switch
+     * clears the give-up and the pile-up drains through it (MT is never capped) */
+    await ev(`window.__zprism.thought.set({ engine: 'mt' })`);
+    const kResumed = await waitFor(async () => (await calls0()) === cK0 + 5, 4000, 40);
+    const gK2 = await get0();
+    ok(kResumed && gK2.queued === 0,
+      'an engine switch clears the give-up: the pile-up drains through the new channel', { resumed: kResumed, queued: gK2.queued });
+    await newSegment();   // leave a clean MT state for the next section
+
+    // 12l — on expansion the host's full-text container is the preferred
+    // source (吸收计划 §4.6): containment-checked adoption, cap disclosed
+    // through the head-drop counter, unrelated text rejected (R6).
+    const EXPAND_TEXT = (t) => `(function(){
+      var old = document.getElementById('fixture-expand-body');
+      if (old) old.remove();
+      var el = document.createElement('div');
+      el.id = 'fixture-expand-body';
+      el.setAttribute('data-testid', 'chat-reasoning-content');
+      el.style.cssText = 'position:fixed;left:12px;top:60px;width:400px;height:80px;';
+      el.textContent = ${JSON.stringify(t)};
+      document.body.appendChild(el);
+      return 'expand-on';
+    })()`;
+    await ev(`window.__zprism.thought.set({ trigger: 'expand' })`);
+
+    // 12l-a — the container strictly contains the sampled buffer: adopt it all
+    await newSegment();
+    const bufL1 = para(1500, 1504, 'L1');
+    await scanTicker(ev, bufL1);
+    const extraL = para(1600, 1603, 'L2');
+    await ev(EXPAND_TEXT(bufL1 + extraL));
+    await ev('window.__zprism.thought.flushExpand()');
+    await waitFor(async () => { const g = await get0(); return g.queued === 0 && !g.busy; }, 8000, 40);
+    const gL1 = await get0();
+    const bodiesL1 = (await ev('window.__trigMock.bodies.join("\\u0001")')).value;
+    ok(gL1.buffered === (bufL1 + extraL).length && gL1.headDropped === 0,
+      'adoption replaces the sampled tail with the container’s full text, nothing dropped', { buffered: gL1.buffered, want: (bufL1 + extraL).length, dropped: gL1.headDropped });
+    ok(bodiesL1.indexOf('Sentence 1500') >= 0 && bodiesL1.indexOf('Sentence 1600') >= 0,
+      'the drain covers the sampled part AND the adopted continuation (one pass, no re-post)', { posts: bodiesL1.length, sample: bodiesL1.indexOf('Sentence 1500') >= 0, adopt: bodiesL1.indexOf('Sentence 1600') >= 0 });
+
+    // 12l-b — a container larger than the adopt cap: the head is dropped and
+    // the drop is DISCLOSED through the gap note, the sampled tail survives
+    /* the container must be OFF while sampling: a leftover container would let
+     * the tick's auto-trigger race ahead of flushExpand with the stale text */
+    await ev(EXPAND_OFF);
+    await newSegment();
+    const bufL2 = para(1700, 1701, 'L3');
+    await scanTicker(ev, bufL2);
+    const bigHead = 'x'.repeat(140000);
+    await ev(EXPAND_TEXT(bigHead + bufL2));
+    await ev('window.__zprism.thought.flushExpand()');
+    await waitFor(async () => { const g = await get0(); return g.queued === 0 && !g.busy; }, 8000, 40);
+    const gL2 = await get0();
+    const snapL2 = (await ev(SNAP)).value;
+    const bodiesL2 = (await ev('window.__trigMock.bodies.join("\\u0001")')).value;
+    ok(gL2.headDropped === 140000 + bufL2.length - 131072 && gL2.buffered === 131072,
+      'the adopted text is capped at 2×TH_EXPAND_BUF_MAX and the excess lands in the head-drop counter',
+      { dropped: gL2.headDropped, want: 140000 + bufL2.length - 131072, buffered: gL2.buffered });
+    ok(bodiesL2.indexOf('Sentence 1700') >= 0 && !/[x]{5}/.test(bodiesL2),
+      'the sampled tail survives the cap and is translated; the dropped head never posts', { tail: bodiesL2.indexOf('Sentence 1700') >= 0, headLeaked: /[x]{5}/.test(bodiesL2) });
+    ok(snapL2.gaps >= 1 && /超出窗口/.test(snapL2.gapText),
+      'a capped adoption renders its disclosure row (the note is not decoration)', { gaps: snapL2.gaps, gapText: snapL2.gapText.slice(0, 40) });
+
+    // 12l-c — a container that does NOT contain the buffer is rejected: the
+    // sampled tail drains as the fallback and the unrelated text never posts
+    await ev(EXPAND_OFF);
+    await newSegment();
+    const bufL3 = para(1800, 1801, 'L4');
+    await scanTicker(ev, bufL3);
+    const unrelatedL = para(1900, 1910, 'L5');   // strictly longer than the buffer
+    await ev(EXPAND_TEXT(unrelatedL));
+    await ev('window.__zprism.thought.flushExpand()');
+    await waitFor(async () => { const g = await get0(); return g.queued === 0 && !g.busy; }, 8000, 40);
+    const gL3 = await get0();
+    const bodiesL3 = (await ev('window.__trigMock.bodies.join("\\u0001")')).value;
+    ok(bodiesL3.indexOf('Sentence 1800') >= 0 && bodiesL3.indexOf('Sentence 1900') === -1,
+      'an unrelated container is rejected: the sampled tail drains, the foreign text never posts', { tail: bodiesL3.indexOf('Sentence 1800') >= 0, foreignLeaked: bodiesL3.indexOf('Sentence 1900') >= 0 });
+    ok(gL3.buffered === bufL3.length && gL3.headDropped === 0,
+      'rejection leaves the buffer as sampled (no fabricated text, nothing dropped)', { buffered: gL3.buffered, want: bufL3.length, dropped: gL3.headDropped });
+    await ev(EXPAND_OFF);
+    await ev(`window.__zprism.thought.set({ trigger: 'stream' })`);
+
     // 12g — a new generation: zero further outbound, socket torn down, no DOM write
     await newSegment();
     await setScript([{ hang: true, status: 200, body: { ok: true, status: 'result', skipped: false, translated: 'ZH-old-generation' } }]);
@@ -884,6 +1051,7 @@ try {
     await sleep(250);
     ok((await st0()).lines.length === lG, 'a late answer from a retired generation cannot write the subtitle DOM', { was: lG, now: (await st0()).lines.length });
     await ev('window.__zpGen = (window.__zpGen || 1) - 1;');
+
   }
 
   c.close();

@@ -11261,10 +11261,24 @@ var zpBootMain = function () {
   var TH_BUSY_RETRY_MS = 700;
   var TH_LOST_RETRY_MS = 2000;
   var TH_WAIT_MAX_MS = 150000;   // a service wait is clamped, not trusted blindly
+  /* GLM is a paid channel with no service-side budget of its own: without this
+   * cap a structured GLM service error (or a dead socket) retries on the fixed
+   * 2s beat forever. After TH_FAIL_GIVEUP consecutive transport failures the
+   * engine idles until the next segment / engine switch (DECISIONS:46 — the
+   * paid engine's automatic retry scope never grows). Free MT stays under the
+   * gateway's shared recovery budget and is not capped here. */
+  var TH_FAIL_GIVEUP = 4;
   /* expand-mode raw buffer is a rolling tail window, not the live source:
    * 64KB covers any single reasoning segment's visible tail while keeping
    * the expansion request bounded; the HEAD is dropped when over. */
   var TH_EXPAND_BUF_MAX = 65536;
+  /* On expansion the host's full-text container is the preferred source
+   * (吸收计划 §4.6): the sampled tail buffer is only a fallback. Adoption is
+   * containment-checked — the container must actually contain the tail we
+   * already saw, or it is a different render and adopting it would fabricate
+   * transcript text — and capped, with the cap disclosed through the
+   * head-drop counter. */
+  var TH_EXPAND_ADOPT_MAX = 2 * TH_EXPAND_BUF_MAX;
 
   var thMode = 'off';
   var thEngine = 'mt';
@@ -11289,6 +11303,7 @@ var zpBootMain = function () {
   var thRetryTimer = 0;
   var thEpoch = 0;
   var thFails = 0;
+  var thGaveUp = false;      // GLM transport cap reached: idle until the next segment
   /* ---- task ownership (the gateway cannot cancel or retry what it cannot
    * attribute, and "cancel A must not kill B" is untestable without it) ----
    * one owner per injected generation, one task per reasoning segment, one
@@ -11318,6 +11333,7 @@ var zpBootMain = function () {
   var thActionSeq = 0;
   var thTaskId = 't1';
   var thInflight = null;         // { ctrl, item, reqId, taskId } | null
+  var thRetryCtrl = null;        // the manual retry's own abortable round
   var thWaitArmed = false;       // one wake-up per service window, never a poll loop
   /* Mirror of the last status the service gave this window. It carries no
    * counters of its own: the page obeys `nextAllowedAt`, stops on `exhausted`
@@ -11460,10 +11476,20 @@ var zpBootMain = function () {
 
   function thAbortInflight() {
     var inf = thInflight;
-    if (!inf) return false;
-    thInflight = null;
-    if (inf.ctrl) { try { inf.ctrl.abort(); } catch (e) {} }
-    return true;
+    var hit = false;
+    if (inf) {
+      thInflight = null;
+      if (inf.ctrl) { try { inf.ctrl.abort(); } catch (e) {} }
+      hit = true;
+    }
+    /* the manual retry is a round of the same task: a cancel/retire/switch must
+     * tear its socket down exactly like a queued submit's */
+    if (thRetryCtrl) {
+      try { thRetryCtrl.abort(); } catch (e) {}
+      thRetryCtrl = null;
+      hit = true;
+    }
+    return hit;
   }
 
   function thSvcReset() {
@@ -11563,7 +11589,7 @@ var zpBootMain = function () {
    * page-side transport failure. */
   function thPump() {
     if (zpStale() || thMode === 'off') { thStopQueue(); return; }
-    if (thBusy || !thQueue.length) return;
+    if (thBusy || thGaveUp || !thQueue.length) return;
     if (thSvc.state === 'exhausted') return;
     if (thSvc.state === 'waiting' || thSvc.state === 'blocked') { thArmWait(); return; }
     if (!omniMeta || !omniMeta.baseUrl || !omniMeta.token) return; // gateway not known yet
@@ -11648,7 +11674,10 @@ var zpBootMain = function () {
 
   /* No usable service answer: the page keeps its own single retry beat (the
    * budget is the channel's, but a socket that never spoke carries no
-   * schedule), and the chunk stays queued so the transcript keeps its order. */
+   * schedule), and the chunk stays queued so the transcript keeps its order.
+   * GLM is the exception: a paid engine with no service-side budget must not
+   * loop on a fixed beat forever, so after the cap the queue idles (gaps
+   * disclosed) until the next segment or an engine switch resets it. */
   function thTransportFail(item, e, fallbackMsg) {
     thFails++;
     thStats.fails++;
@@ -11660,6 +11689,16 @@ var zpBootMain = function () {
     thSvc.nextAllowedAt = 0;
     thLastError = thSanitizeErr(e || new Error(fallbackMsg || 'translate failed'), omniMeta && omniMeta.token);
     if (item) thQueue.unshift(item);
+    if (thEngine === 'glm' && thFails >= TH_FAIL_GIVEUP) {
+      thGaps += thQueue.length;
+      thQueue = [];
+      thWaitArmed = false;
+      clearTimeout(thRetryTimer);
+      thRetryTimer = 0;
+      thGaveUp = true;
+      if (thVisibleOk()) thRender();
+      return;
+    }
     thWaitArmed = false;
     clearTimeout(thRetryTimer);
     thRetryTimer = setTimeout(thPump, TH_LOST_RETRY_MS);
@@ -11762,119 +11801,6 @@ var zpBootMain = function () {
     return thActive;
   }
 
-  /* ---- expand trigger: sample-only buffer → on-demand full translation -- */
-
-  /* Drain the whole unconsumed buffer through cap-bounded sentence slicing.
-   * thCut() alone can't be reused for a bulk drain: its scan window only
-   * bounds a terminator-LESS stretch, so sentence-dense text cuts straight
-   * through to the buffer end — fine for the live stream where the 350ms
-   * cadence bounds each chunk naturally, but a one-shot drain would post
-   * the whole 64KB tail as a single giant request. Here every chunk is
-   * TH_CHUNK_CHARS..2×TH_CHUNK_CHARS: cut at the first terminator past the
-   * cap, hard-cap when a terminator-less stretch runs long. Terminator set
-   * mirrors thCut exactly. */
-  function thExpandDrain() {
-    var guard = 0;
-    while (thQueuedFrom < thBuf.length && guard++ < 8192) {
-      var to = thQueuedFrom + TH_CHUNK_CHARS;
-      if (to >= thBuf.length) {
-        to = thBuf.length;
-      } else {
-        var found = 0;
-        var hardEnd = Math.min(thBuf.length, to + TH_CHUNK_CHARS);
-        for (var i = to; i < hardEnd; i++) {
-          var ch = thBuf[i];
-          if (ch === '.' || ch === '!' || ch === '?' || ch === ';' || ch === '\n' ||
-              ch === '。' || ch === '!' || ch === '?' || ch === ';') { found = i + 1; break; }
-        }
-        if (found > 0) to = found;
-      }
-      thEnqueue(thQueuedFrom, to);
-    }
-  }
-
-  /* Fires ONCE per segment: on the full-text container mounting (or via
-   * thought.flushExpand() in tests). Fold + re-expand never re-translates;
-   * thSegmentStart resets the flag for the next segment. */
-  function thExpandTrigger() {
-    if (thMode === 'off' || thExpanded) return;
-    thExpanded = true;
-    thExpandDrain();
-    if (thVisibleOk()) thRender(); // routes to the full-text list
-  }
-
-  /* Full-text scrollable render (expand mode): the owned overlay lists every
-   * translated pair — bilingual = src + dst per pair, immersive = dst only
-   * (same semantics as the ticker form). Content rebuilds only when the
-   * signature drifts; the pending tail mirrors thBusy/thQueue like the '…'
-   * in the ticker form. */
-  function thRenderFull() {
-    var sub = document.getElementById('zprism-thought-sub') || thBuildSub();
-    var orig = sub.querySelector('.zp-th-orig');
-    var zhEl = sub.querySelector('.zp-th-zh');
-    var badge = thEngine === 'glm' ? 'GLM' : 'MT';
-    orig.style.display = 'none';
-    sub.classList.add('zp-th-expanded');
-    var pend = thBusy || thQueue.length > 0;
-    var sig = thMode + '|' + badge + '|' + thTask.length + '|' + (pend ? 'p' : 'i') +
-      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps + '|' + uiLang +
-      /* the entry changes shape without any pair changing: in-flight label and
-       * the outcome sentence are part of the signature */
-      '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
-    for (var i = 0; i < thTask.length; i++) {
-      sig += '|' + thTask[i].dst;
-    }
-    /* one paint slot, form-prefixed: the ticker and the full-text list share the
-     * same .zp-th-zh node, so a form switch must repaint exactly once */
-    sig = 'f|' + sig;
-    if (zhEl._zpPaintSig !== sig) {
-      zhEl._zpPaintSig = sig;
-      var h = '<span class="zp-th-badge">' + badge + '</span>';
-      var parts = [thGapNote()];
-      for (var q = 0; q < thTask.length; q++) {
-        var l = thTask[q];
-        parts.push('<div class="zp-th-pair">' +
-          (thMode === 'bilingual' ? '<div class="zp-th-psrc">' + wbEsc(String(l.src || '')) + '</div>' : '') +
-          '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
-      }
-      var note = thStatusText();
-      var stopHtml = thRetryHtml();
-      if (!note && !stopHtml && pend) note = '…';
-      if (!note && !stopHtml && !thTask.length) {
-        note = (thBuf.length || thHeadDropped) ? '(尚未译完)' : '(未取得全文)';
-      }
-      if (note) parts.push('<div class="zp-th-pending">' + note + '</div>');
-      /* a stopped round gets its own row where the hint text IS the action, so
-       * the transcript never reads "…" over a channel that already gave up */
-      if (stopHtml) parts.push('<div class="zp-th-pending">' + stopHtml + '</div>');
-      h += parts.join('');
-      zhEl.innerHTML = h;
-    }
-    thExpandPlace(sub);
-    sub.style.display = 'block';
-    sub.classList.add('show');
-  }
-
-  /* Anchor: the ticker row while it lives, else the expanded full-text
-   * container, else keep the last fixed position (late expand after the
-   * block unmounted). */
-  function thExpandPlace(sub) {
-    var r = null;
-    var row = thTickerRow();
-    if (row) r = row.rect;
-    else {
-      var el = document.querySelector('[data-testid="chat-reasoning-content"]');
-      if (el && el.isConnected) r = el.getBoundingClientRect();
-    }
-    if (!r || (!r.width && !r.height)) return;
-    var x = Math.max(8, Math.min(r.left, window.innerWidth - (sub.offsetWidth || 320) - 8));
-    var y = r.bottom + 6;
-    var h = Math.min(sub.offsetHeight || 120, Math.round(window.innerHeight * 0.46));
-    if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
-    sub.style.left = Math.round(x) + 'px';
-    sub.style.top = Math.round(y) + 'px';
-  }
-
   /* Trigger-axis hot switch. stream→expand stops the streaming translation
    * tail: queued-but-unposted chunks are dropped AND the consume pointer is
    * rewound by exactly their length, so the expand drain re-includes that
@@ -11925,6 +11851,7 @@ var zpBootMain = function () {
     thRetryTimer = 0;
     thSvcReset();
     thFails = 0;
+    thGaveUp = false;
     thSavePrefs();
     thPump();
     return thEngine;
@@ -12007,6 +11934,7 @@ var zpBootMain = function () {
     thTask = [];
     thStopQueue();
     thFails = 0;
+    thGaveUp = false;
     /* a new segment is a new task: it may ask the channel once more (the
      * service answers it without spending anything while a budget is closed) */
     thTaskId = 't' + (++thTaskSeq);
@@ -12146,6 +12074,9 @@ var zpBootMain = function () {
   /* Retires THIS window's task and nothing else: the gateway scopes the abort by
    * owner/session/task, so another window's round keeps running to its end. */
   function thCancelTask() {
+    /* cancelling retires the task identity: any late answer — a submit round or
+     * a manual retry — must never write back into the rebuilt queue */
+    thEpoch++;
     var aborted = thAbortInflight();
     var live = aborted || thBusy || thQueue.length > 0;
     thGaps += thQueue.length;
@@ -12173,7 +12104,10 @@ var zpBootMain = function () {
 
   /* The only page action that may open a new cycle: it answers the exact cycle
    * this window was shown, carries a fresh action id, and translates the queued
-   * chunk rather than any test text. */
+   * chunk rather than any test text. Like a submit it registers an abortable
+   * round and gates its writeback on generation/mode — a retry answered after a
+   * session switch, an engine switch or a stop belongs to a dead task and must
+   * neither touch the DOM nor consume the new queue head. */
   function thRetryNow() {
     var m = omniMeta;
     if (!m || !m.baseUrl || !m.token) {
@@ -12185,6 +12119,9 @@ var zpBootMain = function () {
     var item = thQueue[0];
     if (!item) return Promise.resolve({ ok: false, status: 'error', errorClass: 'input', error: 'nothing queued' });
     thStats.retries++;
+    var epoch = thEpoch;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    thRetryCtrl = ctrl;
     var ids = thTaskIds(item);
     var body = {
       text: item.src, engine: thEngine, target: 'zh-CN', op: 'retry',
@@ -12194,15 +12131,21 @@ var zpBootMain = function () {
     return fetch(m.baseUrl + '/api/translate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-ZPrism-Token': m.token },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: ctrl ? ctrl.signal : undefined
     }).then(function (r) {
       return r.json().then(function (j) { return j; }, function () { return null; });
     }).then(function (j) {
-      if (zpStale()) return { ok: false, status: 'cancelled' };
+      thRetryCtrl = null;
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return { ok: false, status: 'cancelled' };
       var st = j ? thSvcFrom(j) : 'error';
       if (st === 'result') {
-        thQueue.shift();
+        /* the head must still be the chunk this retry was sent for: a stop or
+         * switch that rebuilt the queue must not lose its first item to a
+         * late answer's shift */
+        if (thQueue[0] === item) thQueue.shift();
         thFails = 0;
+        thGaveUp = false;
         thSvcReset();
         if (!j.skipped) {
           thCachePut(item.key, item.src, j.translated);
@@ -12219,6 +12162,8 @@ var zpBootMain = function () {
       thNotifyDiag();
       return j || { ok: false, status: 'error', errorClass: 'network' };
     }, function (e) {
+      thRetryCtrl = null;
+      if (zpStale() || epoch !== thEpoch || thMode === 'off') return { ok: false, status: 'cancelled' };
       thLastError = thSanitizeErr(e, m.token);
       return { ok: false, status: 'error', errorClass: 'network' };
     });
@@ -12239,6 +12184,7 @@ var zpBootMain = function () {
     thExpanded = false;
     thActive = false;
     thFails = 0;
+    thGaveUp = false;
     thSvcReset();
     thWaitArmed = false;
     thTaskId = 't' + (++thTaskSeq);
@@ -12376,6 +12322,150 @@ var zpBootMain = function () {
     };
   }
 
+
+  /* ---- expand-mode renderer: drain/adopt/full-list ----------------------
+   * Split out of 12-thought.js for the 1200-line module ratchet. Owns the
+   * expand trigger axis: the one-shot drain through the sentence chunker,
+   * the containment-checked full-text adoption (吸收计划 §4.6), the
+   * scrollable full-text overlay render and its anchor placement. All
+   * state (thBuf, thQueuedFrom, thHeadDropped, thExpanded, thTask) and the
+   * constants stay in 12-thought.js — this file is functions only. */
+  /* ---- expand trigger: sample-only buffer → on-demand full translation -- */
+
+  /* Drain the whole unconsumed buffer through cap-bounded sentence slicing.
+   * thCut() alone can't be reused for a bulk drain: its scan window only
+   * bounds a terminator-LESS stretch, so sentence-dense text cuts straight
+   * through to the buffer end — fine for the live stream where the 350ms
+   * cadence bounds each chunk naturally, but a one-shot drain would post
+   * the whole 64KB tail as a single giant request. Here every chunk is
+   * TH_CHUNK_CHARS..2×TH_CHUNK_CHARS: cut at the first terminator past the
+   * cap, hard-cap when a terminator-less stretch runs long. Terminator set
+   * mirrors thCut exactly. */
+  function thExpandDrain() {
+    var guard = 0;
+    while (thQueuedFrom < thBuf.length && guard++ < 8192) {
+      var to = thQueuedFrom + TH_CHUNK_CHARS;
+      if (to >= thBuf.length) {
+        to = thBuf.length;
+      } else {
+        var found = 0;
+        var hardEnd = Math.min(thBuf.length, to + TH_CHUNK_CHARS);
+        for (var i = to; i < hardEnd; i++) {
+          var ch = thBuf[i];
+          if (ch === '.' || ch === '!' || ch === '?' || ch === ';' || ch === '\n' ||
+              ch === '。' || ch === '!' || ch === '?' || ch === ';') { found = i + 1; break; }
+        }
+        if (found > 0) to = found;
+      }
+      thEnqueue(thQueuedFrom, to);
+    }
+  }
+
+  /* Fires ONCE per segment: on the full-text container mounting (or via
+   * thought.flushExpand() in tests). Fold + re-expand never re-translates;
+   * thSegmentStart resets the flag for the next segment. */
+  function thExpandTrigger() {
+    if (thMode === 'off' || thExpanded) return;
+    thExpanded = true;
+    thExpandAdopt();
+    thExpandDrain();
+    if (thVisibleOk()) thRender(); // routes to the full-text list
+  }
+
+  /* 吸收计划 §4.6: on expansion the host's own full-text container is the
+   * preferred source; the sampled tail buffer is only the fallback. Adoption
+   * is containment-checked (the container must actually contain the tail we
+   * saw — a different render would fabricate text), works while the stream
+   * kept growing past the sample, and is capped with the cap disclosed
+   * through the head-drop counter. */
+  function thExpandAdopt() {
+    var el = document.querySelector('[data-testid="chat-reasoning-content"]');
+    var full = el && el.isConnected ? String(el.textContent || '') : '';
+    if (!full || full.length <= thBuf.length) return;
+    var at = thBuf ? full.indexOf(thBuf) : 0;
+    if (thBuf && at < 0) return;
+    if (full.length > TH_EXPAND_ADOPT_MAX) {
+      thHeadDropped += full.length - TH_EXPAND_ADOPT_MAX;
+      full = full.slice(full.length - TH_EXPAND_ADOPT_MAX);
+      at = thBuf ? full.indexOf(thBuf) : 0; // the sampled tail survives the cap by construction
+    }
+    /* the consumed offset rides the buffer: the tail we adopt from carries the
+     * same text at a shifted position, so the drain continues after it */
+    thQueuedFrom = thBuf ? at + thQueuedFrom : 0;
+    thBuf = full;
+  }
+
+  /* Full-text scrollable render (expand mode): the owned overlay lists every
+   * translated pair — bilingual = src + dst per pair, immersive = dst only
+   * (same semantics as the ticker form). Content rebuilds only when the
+   * signature drifts; the pending tail mirrors thBusy/thQueue like the '…'
+   * in the ticker form. */
+  function thRenderFull() {
+    var sub = document.getElementById('zprism-thought-sub') || thBuildSub();
+    var orig = sub.querySelector('.zp-th-orig');
+    var zhEl = sub.querySelector('.zp-th-zh');
+    var badge = thEngine === 'glm' ? 'GLM' : 'MT';
+    orig.style.display = 'none';
+    sub.classList.add('zp-th-expanded');
+    var pend = thBusy || thQueue.length > 0;
+    var sig = thMode + '|' + badge + '|' + thTask.length + '|' + (pend ? 'p' : 'i') +
+      '|' + thSvc.state + '|' + thHeadDropped + '|' + thGaps + '|' + uiLang +
+      /* the entry changes shape without any pair changing: in-flight label and
+       * the outcome sentence are part of the signature */
+      '|' + (thRetryBusy ? 'b' : '') + '|' + thRetryNote;
+    for (var i = 0; i < thTask.length; i++) {
+      sig += '|' + thTask[i].dst;
+    }
+    /* one paint slot, form-prefixed: the ticker and the full-text list share the
+     * same .zp-th-zh node, so a form switch must repaint exactly once */
+    sig = 'f|' + sig;
+    if (zhEl._zpPaintSig !== sig) {
+      zhEl._zpPaintSig = sig;
+      var h = '<span class="zp-th-badge">' + badge + '</span>';
+      var parts = [thGapNote()];
+      for (var q = 0; q < thTask.length; q++) {
+        var l = thTask[q];
+        parts.push('<div class="zp-th-pair">' +
+          (thMode === 'bilingual' ? '<div class="zp-th-psrc">' + wbEsc(String(l.src || '')) + '</div>' : '') +
+          '<div class="zp-th-pdst">' + wbEsc(String(l.dst || '')) + '</div></div>');
+      }
+      var note = thStatusText();
+      var stopHtml = thRetryHtml();
+      if (!note && !stopHtml && pend) note = '…';
+      if (!note && !stopHtml && !thTask.length) {
+        note = (thBuf.length || thHeadDropped) ? '(尚未译完)' : '(未取得全文)';
+      }
+      if (note) parts.push('<div class="zp-th-pending">' + note + '</div>');
+      /* a stopped round gets its own row where the hint text IS the action, so
+       * the transcript never reads "…" over a channel that already gave up */
+      if (stopHtml) parts.push('<div class="zp-th-pending">' + stopHtml + '</div>');
+      h += parts.join('');
+      zhEl.innerHTML = h;
+    }
+    thExpandPlace(sub);
+    sub.style.display = 'block';
+    sub.classList.add('show');
+  }
+
+  /* Anchor: the ticker row while it lives, else the expanded full-text
+   * container, else keep the last fixed position (late expand after the
+   * block unmounted). */
+  function thExpandPlace(sub) {
+    var r = null;
+    var row = thTickerRow();
+    if (row) r = row.rect;
+    else {
+      var el = document.querySelector('[data-testid="chat-reasoning-content"]');
+      if (el && el.isConnected) r = el.getBoundingClientRect();
+    }
+    if (!r || (!r.width && !r.height)) return;
+    var x = Math.max(8, Math.min(r.left, window.innerWidth - (sub.offsetWidth || 320) - 8));
+    var y = r.bottom + 6;
+    var h = Math.min(sub.offsetHeight || 120, Math.round(window.innerHeight * 0.46));
+    if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
+    sub.style.left = Math.round(x) + 'px';
+    sub.style.top = Math.round(y) + 'px';
+  }
 
   /* ---- one recovery action, two entries (T4) ----------------------------
    * The exhausted subtitle hint and the diagnostics-card pill are the same
