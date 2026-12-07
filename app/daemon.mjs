@@ -67,7 +67,7 @@ const CFG = {
 // or corrupt config.json must not bring the daemon up live touching the app;
 // normal installs seed config.json and resume via prismctl
 const CONFIG_FILE = process.env.ZPRISM_CONFIG || join(APP_DIR, 'config.json');
-const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, draftCapacity: 'on' };
+const CONFIG_DEFAULTS = { paused: true, theme: null, omniModule: 'on', mcpIframe: 'on', linkTarget: 'panel', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, hudWidth: 280, draftCapacity: 'on' };
 function loadConfigFile() {
   try {
     return { ...CONFIG_DEFAULTS, ...JSON.parse(readFileSync(CONFIG_FILE, 'utf8')) };

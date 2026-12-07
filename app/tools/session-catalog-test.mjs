@@ -342,6 +342,111 @@ try {
       ok((await c.evalJson('Boolean(document.querySelector("#zp-lanes .zp-lane-swarm"))')).value === true, 'swarm pill renders on the swarm lane');
       ok(String((await c.evalJson('document.querySelector("#zp-lanes .zp-lane-swarm").textContent')).value).includes('3/5'), 'pill uses running/total (3/5) semantics');
 
+      /* ---- 布局：定宽面板 + 两行泳道 + 零溢出 ----------------------------
+       * 制造态三件套：先塞进截图 1 形状的宽内容（长会话名 / 长模型名 / 12/11
+       * 蜂群 / 大 tok 数），再断言 ① 面板计算宽度是 280px ② 任何后代都不越过
+       * 面板右边界 ③ 名字确实被 CSS 省略号裁掉（scrollWidth > clientWidth，
+       * 证明夹具真的宽，不是静默跳过了状态）。 */
+      const SPILL_EXPR = `(function(){
+        var hud = document.getElementById('zprism-hud');
+        if (!hud) return { err: 'no-hud' };
+        var hr = hud.getBoundingClientRect();
+        var worst = 0, tag = '';
+        var els = hud.querySelectorAll('*');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          var b = el.getBoundingClientRect();
+          if (!b.width || !b.height) continue;
+          var over = b.right - hr.right;
+          if (over > worst) { worst = over; tag = (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || el.tagName; }
+        }
+        var cs = getComputedStyle(hud);
+        return { spill: Math.round(worst * 10) / 10, tag: tag, w: Math.round(hr.width), cssW: cs.width, box: cs.boxSizing };
+      })()`;
+      const WIDE_CATALOG = {
+        sessions: [
+          { sessionId: SID, title: '重构蜂群泳道成两行并修掉右边界溢出这个显示缺陷', directory: '/tmp/very/long/nested/workspace/directory', updated: pageNow - 1000, requests: 9, generating: true, subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567, subagentActive: true, speed: Object.assign({}, laneSpeed, { subagentCount: 12, subagentRunning: 11, subagentTokens: 1234567 }) },
+          { sessionId: 'sess_swarm', title: 'glm coding plan peak badge 峰谷倍率与重置卡联动', directory: '/tmp/b', updated: pageNow - 2000, requests: 8, generating: true, subagentCount: 11, subagentRunning: 11, subagentTokens: 987654, subagentActive: true, speed: Object.assign({}, laneSpeed, { sessionId: 'sess_swarm' }) },
+        ],
+        truncated: false,
+        windowMs: 24 * 3600 * 1000,
+      };
+      await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+        quota: null, reset: null, ts: Date.now(),
+        usage: {
+          tokensIn: 12345678, tokensOut: 2345678, cacheRead: 34567890, requests: 132,
+          models: [
+            { model: 'provider/zcode-glm-5.3-flash-codingplan', count: 28 },
+            { model: 'provider/glm-4.6-air-thinking-mode', count: 17 },
+            { model: 'kimi-k2.5-enterprise-long-identifier', count: 3 },
+          ],
+        },
+        speed: laneSpeed, catalog: WIDE_CATALOG,
+      })})`);
+      const wide = (await c.evalJson(SPILL_EXPR)).value;
+      ok(
+        wide.box === 'border-box' && wide.cssW === '280px' && wide.w === 280 && wide.spill <= 0.5,
+        'wide fixture: panel stays 280px (border-box) and nothing crosses its right edge',
+        wide,
+      );
+      const landed = (await c.evalJson(`(function(){
+        var n = document.querySelector('#zp-lanes .zp-lane-name');
+        var row = document.querySelector('#zprism-hud .zp-mrow');
+        var lane = document.querySelector('#zp-lanes .zp-lane');
+        var chip = row && row.firstElementChild;
+        return {
+          nameClipped: n ? n.scrollWidth > n.clientWidth : null,
+          nameInPanel: n ? (n.getBoundingClientRect().right <= document.getElementById('zprism-hud').getBoundingClientRect().right + 0.5) : null,
+          twoLine: Boolean(lane && lane.querySelector('.zp-lane-l2')),
+          laneH: lane ? Math.round(lane.getBoundingClientRect().height) : 0,
+          chips: row ? row.children.length : 0,
+          chipGap: row ? getComputedStyle(row).columnGap : null,
+          chipNowrap: chip ? getComputedStyle(chip).whiteSpace : null,
+          // line 2 numbers must land on the same right edge as line 1's pill,
+          // otherwise the panel reads as two ragged columns
+          l2VsPill: (function () {
+            var l2 = lane && lane.querySelector('.zp-lane-right');
+            var pill = lane && lane.querySelector('.zp-lane-swarm');
+            if (!l2 || !pill) return null;
+            return Math.round((l2.getBoundingClientRect().right - pill.getBoundingClientRect().right) * 10) / 10;
+          })(),
+        };
+      })()`)).value;
+      ok(
+        landed.nameClipped === true && landed.nameInPanel === true,
+        'manufactured state landed: the long lane title is ellipsized by CSS, not by JS truncation',
+        landed,
+      );
+      ok(landed.twoLine === true && landed.laneH > 26, 'lane rows render two lines (name+pill / spark+tps+meta)', landed);
+      ok(landed.l2VsPill !== null && Math.abs(landed.l2VsPill) <= 1,
+        'lane line 2 is flush right with line 1\u2019s swarm pill (margin-left:auto on .zp-lane-right)', landed);
+      ok(landed.chips === 3 && landed.chipNowrap === 'nowrap' && parseFloat(landed.chipGap) > 0,
+        'model row renders atomic chips (3 nowrap spans separated by column-gap)', landed);
+
+      // 域响应：面板宽度可调 240–360，两端都不许溢出
+      await c.evalJson(`window.__zprism.settings.hudWidth(240)`);
+      const wMin = (await c.evalJson(SPILL_EXPR)).value;
+      await c.evalJson(`window.__zprism.settings.hudWidth(360)`);
+      const wMax = (await c.evalJson(SPILL_EXPR)).value;
+      ok(wMin.cssW === '240px' && wMin.spill <= 0.5, 'setHudWidth(240) narrows the panel with zero spill', wMin);
+      ok(wMax.cssW === '360px' && wMax.spill <= 0.5, 'setHudWidth(360) widens the panel with zero spill', wMax);
+      await c.evalJson(`window.__zprism.settings.hudWidth(280)`);
+
+      // the pebble ignores the width: hidden state shrinks to the gem, not 280px
+      const peb = (await c.evalJson(`(function(){
+        var hud = document.getElementById('zprism-hud');
+        hud.classList.add('zp-hidden');
+        var w = Math.round(hud.getBoundingClientRect().width);
+        hud.classList.remove('zp-hidden');
+        return { pebbleW: w, backW: Math.round(hud.getBoundingClientRect().width) };
+      })()`)).value;
+      ok(peb.pebbleW < 100 && peb.backW === 280, 'hidden pebble shrinks to the gem and restores 280px', peb);
+
+      // hand the original catalog back: §dashboard below reads api.data.catalog
+      await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+        quota: null, reset: null, usage: null, speed: laneSpeed, catalog: catalogPayload, ts: Date.now(),
+      })})`);
+
       // idle fallback: with no generating session the header stays as the
       // dashboard entry (user-picked "泳道头常驻") + empty hint, zero lane rows
       await c.evalJson(`(function(){

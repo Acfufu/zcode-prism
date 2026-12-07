@@ -20,6 +20,10 @@
 - **常驻件与召唤件层级分离**：`html[data-zp-layer="normal"]` 时常驻件（HUD/珠子/试管/大纲入口）降档为 `42/41/40`，召唤类面板/菜单/弹窗保持顶格（[app/payload/AGENTS.md](../app/payload/AGENTS.md)）。
 - **可信度信息预算（2026-12-07 已拍板，Q1–Q3 已落地）**：本轮不增 HUD 常驻项，来源/时效/故障解释优先进入现有详情或提示；动态治理先限配额，TPS/TTFT 仅澄清已完成请求口径，不改公式、不把历史事实按时间判为失效（[确认方案](./research/github-zcode-landscape-2026-12-06.html#quota-contract)）。
   - **展示形状（2026-12-07 维护者选定）**：常驻层只用极轻标记（沿用既有 token 的小点，不加文字后缀、不新增裸色值）；`freshness` / `validity` 的完整解释与「本次未更新」进试管详情既有区块，窄栏按 min-width:0 防爆。
+- **HUD 定宽面板（2026-12-07 已拍板）**：面板宽度改为 config bridge 键 `hudWidth`（默认 280、clamp 240–360、步长 10，非数值回落 280），`box-sizing:border-box` + `max-width:calc(100vw - 28px)`，珠子态 `width:auto`。起因是面板随今日模型名变长而变宽（`position:fixed` 无显式宽度 = shrink-to-fit 内容宽度）；不做「内容决定宽度」的自适应（面板形状会随数据抖动，无法眼验）。设置卡用 `steps` 步进控件而非滑动条：视图门控（`html[data-zp-view="cover"]`）在设置页打开时隐藏 HUD，滑块的实时预览优势天然作废，且 payload 内自写 `input[type=range]` 将是首例。
+- **步进不加防抖（2026-12-07 已拍板）**：12 次点击 = 12 条 outbox 条目（环 32，不合并），由 `consumeConfigBridge` 的 `Object.assign` 按序折叠 + 每 tick 一次 `atomicWriteFile` 保证「末值胜出」；不引入定时器与「待提交」状态（LESSONS #16 不做无人要求的二次防御）。
+- **泳道两行布局 B 案（2026-12-07 已拍板）**：第一行 状态点 + 会话名 + 蜂群胶囊，第二行（缩进 11px）迷你曲线 + 末段 t/s + 段数/累计 tok。信息全部保留，不砍 spark 也不砍段数；溢出根因不是会话，而是 `.zp-body` 隐式 `auto` grid 轨道的基线尺寸取泳道 min-content（385–389px）且**永不压缩** → 修复基座为 `grid-template-columns:minmax(0,1fr)` + 自上而下 `min-width:0` 链。会话名截断交 CSS ellipsis，JS 侧 `LANE_TITLE_MAX` 降为 DOM 体积保护（40）。
+- **模型行原子折行（2026-12-07 已拍板）**：`.zp-mrow` 每个模型一个 `nowrap` span、分隔靠 `column-gap`；与纯折行等高（像素级相同），但名字内部绝不拆断。放弃「只留 2 个」（面板高度不变却少一条信息）与「单行省略」（只省 15px 且遮住 2/3 模型）。
 
 ## 光学试管、`/compact` 与子代理遥测
 

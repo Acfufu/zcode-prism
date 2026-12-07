@@ -353,6 +353,8 @@
         }
         for (var k in spCfgLocal) if ((k in s) && !inflight[k]) delete spCfgLocal[k];
         if (typeof spSync === 'function') spSync();
+        // a hand-edit to config.json lands here before the next HUD render
+        if (typeof hudWidthSync === 'function') hudWidthSync();
         return spCfgSnap;
       },
       snapshot: function () { return spCfgSnap; }
@@ -461,6 +463,13 @@
         return spSetTab(t);
       },
       preset: function (n) { return typeof spApplyPreset === 'function' ? spApplyPreset(n) : 'missing'; },
+      /* HUD panel width (hudWidth bridge key): no arg reads the effective px,
+       * otherwise sets it — paints the panel now and enqueues through the
+       * same bridge path the settings-card stepper uses. */
+      hudWidth: function (px) {
+        if (px != null && typeof zpHudSetWidth === 'function') zpHudSetWidth(px);
+        return typeof spCfgGet === 'function' ? spCfgGet('hudWidth') : null;
+      },
       exportPrefs: function () { return typeof spExportSettings === 'function' ? spExportSettings() : null; },
       importPrefs: function (s) {
         return typeof spImportSettings === 'function' ? spImportSettings(s) : { ok: false, error: 'missing' };

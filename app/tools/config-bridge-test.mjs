@@ -9,11 +9,17 @@
 import {
   CFG_BRIDGE_SPECS,
   CFG_OUTBOX_MAX_BATCH,
+  HUD_WIDTH,
   normalizeBridgeValue,
   normalizeBridgePatch,
   parseOutboxBatch,
   pickBridgeSnapshot,
 } from '../config-bridge.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 let pass = 0;
 let fail = 0;
@@ -30,14 +36,14 @@ console.log('1. whitelist shape:');
 {
   ok(
     eq(CFG_BRIDGE_SPECS.map((s) => s.key),
-      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'quotaRefresh', 'genFreshSeconds', 'thoughtModel']),
-    'exactly the eight bridged config keys, in schema order',
+      ['omniModule', 'mcpIframe', 'peakBadge', 'customCss', 'unreadBadge', 'quotaRefresh', 'genFreshSeconds', 'thoughtModel', 'hudWidth']),
+    'exactly the nine bridged config keys, in schema order',
     CFG_BRIDGE_SPECS.map((s) => s.key),
   );
   const defs = Object.fromEntries(CFG_BRIDGE_SPECS.map((s) => [s.key, s.def]));
   ok(
-    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null }),
-    'defaults mirror config.default.json (customCss=off, quotaRefresh=on, genFreshSeconds=90, thoughtModel=null)',
+    eq(defs, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null, hudWidth: 280 }),
+    'defaults mirror config.default.json (customCss=off, quotaRefresh=on, genFreshSeconds=90, thoughtModel=null, hudWidth=280)',
     defs,
   );
   ok(
@@ -60,7 +66,7 @@ console.log('2. on/off keys (legal, illegal, aliases):');
   const illegal = ['ON', 'enabled', 'maybe', '', null, undefined, [], {}, 2, -1];
   let allOk = true;
   const detail = {};
-  for (const spec of CFG_BRIDGE_SPECS.filter((s) => s.def !== null && s.key !== 'genFreshSeconds')) {
+  for (const spec of CFG_BRIDGE_SPECS.filter((s) => typeof s.def === 'string')) {
     for (const v of legal) if (spec.normalize(v) !== v) { allOk = false; detail[spec.key] = v; }
     for (const v of aliasesOn) if (spec.normalize(v) !== 'on') { allOk = false; detail[spec.key] = v; }
     for (const v of aliasesOff) if (spec.normalize(v) !== 'off') { allOk = false; detail[spec.key] = v; }
@@ -89,6 +95,67 @@ console.log('2b. genFreshSeconds (numeric step domain):');
     s.normalize([]) === 90 && s.normalize({}) === 90,
     'illegal shapes fall back to the 90s default',
     ['abc', null, undefined, [], {}].map((v) => s.normalize(v)),
+  );
+}
+
+/* ---- 2c. hudWidth (numeric clamp domain + 12 条目末值胜出) -------------- */
+console.log('2c. hudWidth (numeric clamp domain):');
+{
+  const s = CFG_BRIDGE_SPECS.find((x) => x.key === 'hudWidth');
+  ok(
+    s.normalize(240) === 240 && s.normalize(280) === 280 && s.normalize(360) === 360 &&
+    s.normalize('300') === 300 && s.normalize('250.0') === 250,
+    'canonical widths (and numeric strings) pass through as integers',
+    [240, 280, 360, '300', '250.0'].map((v) => s.normalize(v)),
+  );
+  ok(
+    s.normalize(239) === 240 && s.normalize(361) === 360 && s.normalize(4000) === 360 && s.normalize(0) === 240,
+    'out-of-range numbers clamp into 240–360 instead of escaping the domain',
+    [239, 361, 4000, 0].map((v) => s.normalize(v)),
+  );
+  ok(
+    s.normalize(295) === 295 && s.normalize(286) === 286,
+    'an in-range hand edit stays put (clamp, never snap to a 10px stop)',
+    [295, 286].map((v) => s.normalize(v)),
+  );
+  ok(
+    s.normalize('abc') === 280 && s.normalize('') === 280 && s.normalize('  ') === 280 &&
+    s.normalize(null) === 280 && s.normalize(undefined) === 280 && s.normalize([]) === 280 &&
+    s.normalize({}) === 280 && s.normalize(NaN) === 280 && s.normalize(Infinity) === 280,
+    'illegal shapes fall back to the 280px default',
+    ['abc', '', '  ', null, undefined, [], {}, NaN, Infinity].map((v) => s.normalize(v)),
+  );
+  ok(
+    HUD_WIDTH.min === 240 && HUD_WIDTH.max === 360 && HUD_WIDTH.step === 10 && HUD_WIDTH.def === 280,
+    'the exported domain is 240–360 / step 10 / default 280 (the card row mirrors it)',
+    HUD_WIDTH,
+  );
+
+  /* the stepper has no debouncing: 12 clicks are 12 outbox entries, and the
+   * daemon (app/daemon.mjs consumeConfigBridge) folds the batch with
+   * Object.assign in array order before ONE atomic write → last value wins.
+   * The fold is exercised with the real normalizers here; the ordered-fold /
+   * single-write shape of the daemon loop is pinned statically so that a
+   * rewrite to "first wins" (or a write per entry) turns this red. */
+  const stops = Array.from({ length: 12 }, (_, i) => HUD_WIDTH.min + i * HUD_WIDTH.step);
+  const parsed = parseOutboxBatch(JSON.stringify(stops.map((v, i) => ({ id: `c${i}`, patch: { hudWidth: v }, at: i }))));
+  const merged = {};
+  for (const e of parsed.entries) Object.assign(merged, normalizeBridgePatch(e.patch).values);
+  const daemonSrc = readFileSync(join(APP_DIR, 'daemon.mjs'), 'utf8');
+  const fold = (daemonSrc.match(/async function consumeConfigBridge\([\s\S]*?\n\}/) || [''])[0];
+  ok(
+    parsed.entries.length === 12 && parsed.entries.length <= CFG_OUTBOX_MAX_BATCH &&
+    stops.every((v, i) => parsed.entries[i].id === `c${i}`) &&
+    merged.hudWidth === stops[stops.length - 1],
+    '12 batched hudWidth patches fold to the LAST value (350), none dropped under the batch cap',
+    { count: parsed.entries.length, merged },
+  );
+  ok(
+    fold.includes('for (const e of entries)') &&
+    fold.includes('Object.assign(merged, norm.values)') &&
+    (fold.match(/atomicWriteFile\(/g) || []).length === 1,
+    'daemon folds in entry order and writes config.json exactly once per tick (no per-click write)',
+    fold ? fold.split('\n').filter((l) => /Object\.assign|atomicWriteFile|for \(const e/.test(l)) : 'consumeConfigBridge not found',
   );
 }
 
@@ -206,14 +273,14 @@ console.log('6. snapshot picker (live config → normalized page snapshot):');
     linkTarget: 'panel', _comment: { x: 1 }, contextCapacity: { g: 1 }, draftCapacity: 'off',
   });
   ok(
-    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: 'glm-5.3', paused: true, draftCapacity: 'off' }),
-    'snapshot carries the eight bridge keys + read-only paused/draftCapacity flags, aliases normalized, other non-bridge keys excluded',
+    eq(snap, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'off', customCss: 'off', unreadBadge: 'off', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: 'glm-5.3', hudWidth: 280, paused: true, draftCapacity: 'off' }),
+    'snapshot carries the nine bridge keys + read-only paused/draftCapacity flags, aliases normalized, other non-bridge keys excluded',
     snap,
   );
   const empty = pickBridgeSnapshot({});
   const nul = pickBridgeSnapshot(null);
   ok(
-    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null, paused: false, draftCapacity: 'on' }) && eq(nul, empty),
+    eq(empty, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null, hudWidth: 280, paused: false, draftCapacity: 'on' }) && eq(nul, empty),
     'missing keys / null config fall back to the factory snapshot',
     empty,
   );

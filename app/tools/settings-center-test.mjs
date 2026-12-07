@@ -148,7 +148,7 @@ const SNAP = `(function(){
   ['zp-sc-th-dark', 'zp-sc-th-light', 'zp-sc-lang', 'zp-sc-motion', 'zp-sc-ambient',
    'zp-sc-beam', 'zp-sc-rim',
    'zp-sc-vial', 'zp-sc-layer', 'zp-sc-quota', 'zp-sc-omni', 'zp-sc-mode', 'zp-sc-trigger', 'zp-sc-eng',
-   'zp-sc-tmodel', 'zp-sc-genfresh', 'zp-sc-font-body', 'zp-sc-font-code'].forEach(function (id) {
+   'zp-sc-tmodel', 'zp-sc-genfresh', 'zp-sc-foldmin', 'zp-sc-hudw', 'zp-sc-font-body', 'zp-sc-font-code'].forEach(function (id) {
     var c = document.getElementById(id);
     vals[id] = c ? c.getAttribute('data-value') : null;
   });
@@ -159,13 +159,15 @@ const SNAP = `(function(){
     switches[id] = sw ? sw.checked : null;
   });
   var hide = document.getElementById('zp-sc-hide');
-  var fmin = document.getElementById('zp-sc-fmin-val');
+  var fmin = document.getElementById('zp-sc-foldmin-val');
+  var hudw = document.getElementById('zp-sc-hudw-val');
   return {
     present: true,
     tab: window.__zprism.settings.tab(),
     tabs: tabs, groups: groups, pills: pills, vals: vals, switches: switches,
     hideSw: hide ? hide.checked : null,
     foldMin: fmin ? fmin.textContent : null,
+    hudW: hudw ? hudw.textContent : null,
     summary: document.getElementById('zp-sc-sum') ? document.getElementById('zp-sc-sum').textContent : null,
     engDim: card.querySelector('.zp-sc-row[data-row="zp-sc-eng"]').classList.contains('zp-sc-dim'),
     trigDim: card.querySelector('.zp-sc-row[data-row="zp-sc-trigger"]').classList.contains('zp-sc-dim'),
@@ -275,7 +277,7 @@ try {
       s.switches['zp-sc-peak'] === true && s.switches['zp-sc-unread'] === true &&
       s.switches['zp-sc-sandbox'] === true && s.switches['zp-sc-omnimod'] === true &&
       s.switches['zp-sc-customcss'] === false && s.switches['zp-sc-aura'] === false,
-      'all 26 rows render with factory defaults via data-value (switch/steps included)',
+      'all 28 rows render with factory defaults via data-value (switch/steps included)',
       { vals: s.vals, switches: s.switches, hideSw: s.hideSw, foldMin: s.foldMin },
     );
     ok(
@@ -297,7 +299,7 @@ try {
     ok(
       s2.tab === 'thought' && s2.groups.thought && !s2.groups.appearance &&
       (await ev(`document.getElementById('zp-sc-quota') !== null`)).value === true &&
-      s2.rowsInDom === 27,
+      s2.rowsInDom === 28,
       'tab switch hides groups but keeps every row mounted (quota still in DOM)',
       { tab: s2.tab, groups: s2.groups, rowsInDom: s2.rowsInDom },
     );
@@ -323,8 +325,8 @@ try {
         running: window.__zprism.settings.perf.state().running,
       };
     })()`)).value;
-    ok(pd.inConfig && pd.folded && pd.rows === 27 && pd.rowsInsideSubCard === 0 && pd.beforeAbout && pd.running === false,
-      '19f sub-card is folded inside the config group and leaves the 27-row inventory untouched', pd);
+    ok(pd.inConfig && pd.folded && pd.rows === 28 && pd.rowsInsideSubCard === 0 && pd.beforeAbout && pd.running === false,
+      '19f sub-card is folded inside the config group and leaves the 28-row inventory untouched', pd);
     await ev('window.__zprism.settings.tab("thought")'); // section 2 asserts the persisted thought tab
   }
 
@@ -481,9 +483,9 @@ try {
     })()`)).value;
     ok(
       m.schema === 'zcode-prism-settings-v1' && m.hasExportedAt && typeof m.version === 'string' &&
-      m.keys.length === 26 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
+      m.keys.length === 27 && m.keys.indexOf('__zprism-omni-meta') < 0 &&
       m.keys.indexOf('__zprism-pending-drafts') < 0 && m.keys.indexOf('__zprism-thought-cache') < 0,
-      'export shape {schema, version, exportedAt, settings} with exactly the 26 whitelisted keys (19 prefs + 7 on/off+model bridge keys + genFreshSeconds)',
+      'export shape {schema, version, exportedAt, settings} with exactly the 27 whitelisted keys (19 prefs + 8 on/off+model bridge keys + genFreshSeconds + hudWidth)',
       { schema: m.schema, keys: m.keys },
     );
     ok(m.leaks === false && !/LEAK-PROBE/.test(exp), 'export contains none of the seeded token/draft/cache probes', m.leaks);
@@ -588,7 +590,7 @@ try {
     const s = (await ev(SNAP)).value;
     const ls = (await ev(`({ lang: localStorage.getItem('__zprism-lang'), motion: localStorage.getItem('__zprism-motion'), ambient: localStorage.getItem('__zprism-ambient'), beam: localStorage.getItem('__zprism-beam'), layer: localStorage.getItem('__zprism-layer'), aura: localStorage.getItem('__zprism-aura'), fontBody: localStorage.getItem('__zprism-font-body'), trigger: localStorage.getItem('__zprism-thought-trigger') })`)).value;
     ok(
-      r.ok === true && r.reset === 26 &&
+      r.ok === true && r.reset === 27 &&
       s.vals['zp-sc-lang'] === 'en' && s.vals['zp-sc-motion'] === 'full' && s.vals['zp-sc-ambient'] === '100' &&
       s.vals['zp-sc-beam'] === 'off' && s.vals['zp-sc-rim'] === 'prism' &&
       s.vals['zp-sc-vial'] === 'vial' && s.vals['zp-sc-layer'] === 'top' && s.vals['zp-sc-quota'] === 'used' &&
@@ -611,8 +613,8 @@ try {
     ok(
       Array.isArray(outbox) && outbox.length === 1 &&
       typeof outbox[0].id === 'string' && outbox[0].id.length > 0 &&
-      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null }),
-      'reset batches the eight bridge defaults into ONE outbox patch (single daemon consumption)',
+      eq(outbox[0].patch, { omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', genFreshSeconds: 90, thoughtModel: null, hudWidth: 280 }),
+      'reset batches the nine bridge defaults into ONE outbox patch (single daemon consumption)',
       outbox && outbox[0],
     );
     await settleBridge(ev); // no daemon offline: ack the reset patch so §9 starts clean
@@ -714,6 +716,93 @@ try {
     );
     await ev(`window.__zprism.setLang("en")`);
     await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
+
+    // 9f. steps 控制已按行参数化：hudWidth 走自己的域（步长 10 / 240–360 / 桥键），
+    //     foldmin 保持原域（步长 60 / 120–2000 / localStorage）。两行同控件不同域
+    //     —— 若通用化误把 step 写死成 10，420px 断言立刻变红。
+    await ev(`window.__zprism.config.setSnapshot({ omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', genFreshSeconds: 90, thoughtModel: null, hudWidth: 280 })`);
+    await ev('window.__zprism.settings.refresh()');
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    s = (await ev(SNAP)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    ok(
+      s.vals['zp-sc-hudw'] === '280' && s.hudW === '280px' &&
+      (b.snapshot && b.snapshot.hudWidth === 280),
+      '面板宽度 row renders the bridge value (280px) through data-value + value span',
+      { v: s.vals['zp-sc-hudw'], txt: s.hudW },
+    );
+    const clickStep = (row, dir) => ev(`(function(){
+      var c = document.getElementById('${row}');
+      if (!c) return 'missing';
+      var btn = c.querySelector('[data-step="${dir}"]');
+      if (!btn) return 'no-button';
+      if (btn.disabled) return 'disabled';
+      btn.click();
+      return 'clicked';
+    })()`);
+    const up1 = (await clickStep('zp-sc-hudw', '1')).value;
+    s = (await ev(SNAP)).value;
+    ok(
+      up1 === 'clicked' && s.hudW === '290px' && s.vals['zp-sc-hudw'] === '290',
+      '+ raises hudWidth by one 10px step (280 → 290px)',
+      { r: up1, txt: s.hudW, v: s.vals['zp-sc-hudw'] },
+    );
+    b = (await ev(BRIDGE_SNAP)).value;
+    const hudEntry = Array.isArray(b.outbox) ? b.outbox[b.outbox.length - 1] : null;
+    ok(
+      hudEntry && eq(hudEntry.patch, { hudWidth: 290 }),
+      'each stepper click enqueues its own {hudWidth} patch (no debouncing, no coalescing)',
+      hudEntry,
+    );
+    // 「12 条目末值胜出」页面侧：240 起步连点 12 次 → 12 条有序 outbox，末条 360
+    await ev(`window.__zprism.settings.hudWidth(240)`);
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    for (let i = 0; i < 12; i++) await clickStep('zp-sc-hudw', '1');
+    s = (await ev(SNAP)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    const twelve = Array.isArray(b.outbox) ? b.outbox : [];
+    ok(
+      twelve.length === 12 &&
+      twelve.every((e, i) => e.patch && e.patch.hudWidth === 240 + (i + 1) * 10) &&
+      new Set(twelve.map((e) => e.id)).size === 12 &&
+      s.hudW === '360px' && s.vals['zp-sc-hudw'] === '360',
+      '12 rapid + clicks leave 12 ordered outbox entries (250…360) with distinct ids — the daemon folds last-wins',
+      { n: twelve.length, first: twelve[0] && twelve[0].patch, last: twelve[twelve.length - 1] && twelve[twelve.length - 1].patch, txt: s.hudW },
+    );
+    const edge = (await ev(`(function(){
+      var c = document.getElementById('zp-sc-hudw');
+      var d = c.querySelector('[data-step="-1"]'), i = c.querySelector('[data-step="1"]');
+      return { incDisabled: i.disabled, decDisabled: d.disabled };
+    })()`)).value;
+    ok(edge.incDisabled === true && edge.decDisabled === false, 'at 360 the + button is disabled and − stays live', edge);
+    const edgeClick = (await clickStep('zp-sc-hudw', '1')).value;
+    await ev('window.__zprism.settings.hudWidth(900)');
+    const clamped = (await ev(SNAP)).value.vals['zp-sc-hudw'];
+    await ev('window.__zprism.settings.hudWidth("abc")');
+    const fallback = (await ev(SNAP)).value.vals['zp-sc-hudw'];
+    ok(
+      edgeClick === 'disabled' && clamped === '360' && fallback === '280',
+      'api writes clamp into 240–360 and a non-numeric write falls back to 280',
+      { edgeClick, clamped, fallback },
+    );
+    // foldmin keeps its own domain through the same control (60px steps, LS only)
+    await ev(`window.__zprism.wb.setFoldMin(360)`);
+    await ev('window.__zprism.settings.refresh()');
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); } catch (e) {} return 'cleared'; })()`);
+    const foldClick = (await clickStep('zp-sc-foldmin', '1')).value;
+    s = (await ev(SNAP)).value;
+    const foldLs = (await ev(`localStorage.getItem('__zprism-wb-foldmin')`)).value;
+    b = (await ev(BRIDGE_SNAP)).value;
+    ok(
+      foldClick === 'clicked' && s.foldMin === '420px' && s.vals['zp-sc-foldmin'] === '420' &&
+      Number(foldLs) === 420 && (Array.isArray(b.outbox) ? b.outbox.length : -1) === 0,
+      'foldmin + still uses its own 60px step (360 → 420) and persists to localStorage with zero bridge traffic',
+      { foldMin: s.foldMin, v: s.vals['zp-sc-foldmin'], ls: foldLs, outbox: Array.isArray(b.outbox) ? b.outbox.length : b.outbox },
+    );
+    await ev(`window.__zprism.wb.setFoldMin(360)`);
+    await ev(`window.__zprism.settings.hudWidth(280)`);
+    await settleBridge(ev);
+    await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
   }
 
   /* ---- 10. section switch unmounts card when wrapper is reused ---------- */
@@ -803,8 +892,8 @@ try {
       };
     })()`)).value;
     ok(md0.inConfig && md0.folded && md0.rowsBuilt === 0 && md0.evBuilt === 0 &&
-      md0.statBuilt === 0 && md0.btnBuilt === 0 && md0.controls === 27 && md0.beforeAbout,
-      '19g sub-card arrives folded as a header + badge only: no body nodes built, 27-row inventory untouched', md0);
+      md0.statBuilt === 0 && md0.btnBuilt === 0 && md0.controls === 28 && md0.beforeAbout,
+      '19g sub-card arrives folded as a header + badge only: no body nodes built, 28-row inventory untouched', md0);
     ok(md0.badge === md0.apiBadge && md0.badge.length > 0 && ['ok', 'wait', 'fault'].indexOf(md0.badgeState) !== -1,
       'badge text is the same string the API reads and carries a state', md0);
     ok(md0.open === false && md0.probed === false && md0.gateway === null && md0.daemon === null,

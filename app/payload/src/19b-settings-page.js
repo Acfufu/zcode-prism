@@ -241,10 +241,14 @@
 
   function spControlHtml(r) {
     if (r.kind === 'steps') {
-      return '<span class="zp-sc-steps" id="' + r.id + '" data-value="' + wbFoldMin + '">' +
-        '<button type="button" class="zp-sc-step" data-step="-1" aria-label="' + wbEsc(uiT('foldDecTitle')) + '">&minus;</button>' +
-        '<span class="zp-sc-fmin" id="zp-sc-fmin-val">' + wbFoldMin + 'px</span>' +
-        '<button type="button" class="zp-sc-step" data-step="1" aria-label="' + wbEsc(uiT('foldIncTitle')) + '">+</button></span>';
+      // row-parameterized stepper: bounds/step/unit and the aria labels all come
+      // from the row, so 折叠 and 面板宽度 share one control with different
+      // domains. The value span id derives from the row id (never global).
+      var curV = Number(r.get());
+      return '<span class="zp-sc-steps" id="' + r.id + '" data-value="' + curV + '">' +
+        '<button type="button" class="zp-sc-step" data-step="-1" aria-label="' + wbEsc(uiT(r.decLab)) + '">&minus;</button>' +
+        '<span class="zp-sc-fmin" id="' + r.id + '-val">' + curV + wbEsc(r.unit) + '</span>' +
+        '<button type="button" class="zp-sc-step" data-step="1" aria-label="' + wbEsc(uiT(r.incLab)) + '">+</button></span>';
     }
     var labEsc = wbEsc(uiT(r.lab));
     if (r.kind === 'switch') {
@@ -453,12 +457,14 @@
     var c = document.getElementById(r.id);
     if (!c) return;
     if (r.kind === 'steps') {
-      var val = document.getElementById('zp-sc-fmin-val');
-      if (val && val.textContent !== wbFoldMin + 'px') val.textContent = wbFoldMin + 'px';
+      var curV = Number(r.get());
+      if (c.getAttribute('data-value') !== String(curV)) c.setAttribute('data-value', curV);
+      var val = document.getElementById(r.id + '-val');
+      if (val && val.textContent !== curV + r.unit) val.textContent = curV + r.unit;
       var dec = c.querySelector('[data-step="-1"]');
       var inc = c.querySelector('[data-step="1"]');
-      if (dec) dec.disabled = wbFoldMin <= SP_FOLD_MIN;
-      if (inc) inc.disabled = wbFoldMin >= SP_FOLD_MAX;
+      if (dec) dec.disabled = curV <= r.min;
+      if (inc) inc.disabled = curV >= r.max;
       return;
     }
     var cur = String(r.get());
@@ -794,8 +800,12 @@
     if (tab) { spSetTab(tab.getAttribute('data-tab')); return; }
     var step = t.closest('.zp-sc-step');
     if (step && !step.disabled) {
-      wbSetFoldMin(wbFoldMin + (step.getAttribute('data-step') === '1' ? SP_FOLD_STEP : -SP_FOLD_STEP));
-      spSync();
+      var stepper = step.closest('.zp-sc-steps');
+      var srow = stepper ? spRowById(stepper.id) : null;
+      if (srow) {
+        srow.apply(Number(srow.get()) + (step.getAttribute('data-step') === '1' ? srow.step : -srow.step));
+        spSync();
+      }
       return;
     }
     var cfg = t.closest('[data-cfg]');

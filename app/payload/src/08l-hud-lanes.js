@@ -14,7 +14,7 @@
   var LANES_SHOW = 2;       // visible lanes in the HUD body
   var LANE_SPARK_W = 54;    // sparkline svg width, px
   var LANE_SPARK_H = 16;
-  var LANE_TITLE_MAX = 16;  // chars before ellipsis (grid-safe, no overflow)
+  var LANE_TITLE_MAX = 40;  // DOM-size guard only; CSS ellipsis does the trimming
   var LANE_DRAWER_MAX = 5;  // per-agent rows before "see the subagent card"
 
   function laneSparkSvg(pts) {
@@ -36,8 +36,8 @@
   function laneShortTitle(title, sid) {
     var t = String(title || '').trim();
     if (!t || t === '—') return sid ? sid.slice(5, 13) : '—';
-    // CJK glyphs are ~2em wide in the mono HUD font: 16 chars keeps the name
-    // inside the flex cell without squeezing the sparkline (overflow review)
+    // only a DOM-size guard now: the fixed-width panel lets CSS ellipsis do the
+    // visual truncation, so a real conversation name reaches the row intact
     return t.length > LANE_TITLE_MAX ? t.slice(0, LANE_TITLE_MAX - 1) + '…' : t;
   }
 
@@ -92,16 +92,21 @@
     return '<div class="zp-lane-drawer" data-zp-lane-drawer="1">' + rows.join('') + more + '</div>';
   }
 
+  /* v0.22.x 两行泳道（POC B 案，随定宽面板一起改）：第一行 状态点 + 会话名 +
+   * 蜂群胶囊，第二行 迷你曲线 + 末段 t/s + 段数/累计 tok。单行在 280px 里塞不
+   * 下全部信息（溢出 53–100px 的成因就是这一行的 min-content 撑宽 grid 轨道），
+   * 所以把第二行整条换行、左侧缩进 11px 对齐会话名，而不是砍 spark 或段数。 */
   function laneHtml(lane, idx) {
     var cls = 'zp-lane' + (idx === 0 ? ' first' : '');
     if (laneActive(lane)) cls += ' cur';
     var tps = laneTpsText(lane);
     var segs = (lane.speed && lane.speed.sampleCount > 0) ? lane.speed.sampleCount : null;
-    var right = tps
-      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>' +
-        '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
-        (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>'
-      : '<div class="zp-lane-meta">—</div>';
+    var meta = '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
+      (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>';
+    var tpsHtml = tps
+      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>'
+      : '';
+    var right = '<div class="zp-lane-right">' + tpsHtml + (tps ? meta : '<div class="zp-lane-meta">—</div>') + '</div>';
     var genDot = '<span class="zp-lane-dot' + (lane.generating || lane.subagentActive ? ' gen' : '') + '"></span>';
     var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
     var dir = lane.directory ? titleAttrPath(lane.directory) : '';
@@ -109,9 +114,8 @@
       (dir ? 'title="' + wbEsc(dir) + '" ' : '') + 'data-zp-clickable="1">' +
       genDot +
       '<div class="zp-lane-name">' + title + '</div>' +
-      laneSparkSvg(lane.speed && lane.speed.recent) +
-      '<div class="zp-lane-right">' + right + '</div>' +
       laneSwarmPillHtml(lane) +
+      '<div class="zp-lane-l2">' + laneSparkSvg(lane.speed && lane.speed.recent) + right + '</div>' +
       '</div>' +
       laneDrawerHtml(lane);
   }

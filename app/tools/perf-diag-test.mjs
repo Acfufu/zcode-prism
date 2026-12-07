@@ -340,7 +340,7 @@ try {
     const s = (await ev(SNAP)).value;
     ok(s.hasRoot && s.inConfigGroup, 'checkup sub-card renders inside the config group', s);
     ok(s.beforeAbout, 'sub-card sits between the export/import block and the about footer', s.beforeAbout);
-    ok(s.rowsInDom === 27, 'control-row inventory unchanged by the sub-card (27 rows)', s.rowsInDom);
+    ok(s.rowsInDom === 28, 'control-row inventory unchanged by the sub-card (28 rows, incl. the hud-width stepper)', s.rowsInDom);
     ok(s.open === false && s.bodyHidden === true, 'folded by default: body hidden, no open class', s);
     ok(s.badgeCls === '' && /0 rAF/.test(s.badge || ''), 'idle badge is neutral and reads "standby · 0 rAF"', s.badge);
     ok(eq([s.state.open, s.state.armed, s.state.running, s.state.verdict], [false, false, false, 'none']),

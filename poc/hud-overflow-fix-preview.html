@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRISM HUD · 溢出与宽度抖动修复预览（mock）</title>
+<style>
+  :root{
+    --brand:#2dd4bf; --fg:#e5e5e5; --dim:#98a2a3; --faint:#5c6668;
+    --card:rgba(10,10,10,.92); --line:rgba(45,212,191,.28);
+    --hair:rgba(255,255,255,.07); --green:#34d399; --red:#f87171;
+    --hud-w:300px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 50% -10%,#101614 0%,#0b0d0c 55%);
+    color:var(--fg); font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;
+    min-height:100vh; padding:20px 24px 40px;
+  }
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+  .pill{display:inline-block;font-size:10px;letter-spacing:.14em;color:var(--brand);
+    border:1px solid var(--line);border-radius:999px;padding:3px 12px;background:rgba(45,212,191,.06)}
+  h1{font-size:19px;font-weight:800;letter-spacing:-.01em;margin-top:8px}
+  h1 small{font-size:11px;font-weight:400;color:var(--dim);margin-left:10px;letter-spacing:0}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap}
+  .tabs button{font:inherit;font-size:11px;color:var(--dim);background:rgba(255,255,255,.03);
+    border:1px solid var(--hair);border-radius:8px;padding:7px 13px;cursor:pointer}
+  .tabs button:hover{color:var(--fg)}
+  .tabs button.on{color:#062f2a;background:var(--brand);border-color:var(--brand);font-weight:700}
+
+  .bar{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:14px;
+    border:1px solid var(--hair);border-radius:10px;padding:10px 14px;background:rgba(0,0,0,.25)}
+  .bar label{font-size:10px;letter-spacing:.1em;color:var(--faint);margin-right:7px}
+  .seg{display:inline-flex;border:1px solid var(--hair);border-radius:7px;overflow:hidden}
+  .seg button{font:inherit;font-size:10.5px;color:var(--dim);background:transparent;border:0;
+    padding:5px 10px;cursor:pointer;border-right:1px solid var(--hair)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{color:#062f2a;background:var(--brand);font-weight:700}
+
+  #stage{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
+  .slot{display:flex;flex-direction:column;gap:8px}
+  .slothead{font-size:10px;letter-spacing:.14em;color:var(--faint)}
+  .slothead b{color:var(--brand);font-weight:700;letter-spacing:.1em}
+  .box{position:relative;padding:26px 30px 20px 26px;border:1px dashed rgba(255,255,255,.12);border-radius:12px;
+    background:rgba(0,0,0,.22);min-width:460px}
+  .metrics{font-size:10px;color:var(--faint);display:flex;gap:12px;flex-wrap:wrap}
+  .metrics b{font-weight:700;font-variant-numeric:tabular-nums}
+  .metrics .bad{color:var(--red)}
+  .metrics .good{color:var(--green)}
+  /* 溢出描红：任何越过面板右边界的元素 */
+  .box.spot .spill{outline:1px solid var(--red);outline-offset:0;background:rgba(248,113,113,.10)}
+  /* 抖动量测表 */
+  .jtable{border-collapse:collapse;font-size:10.5px}
+  .jtable th,.jtable td{border-bottom:1px solid var(--hair);padding:5px 12px 5px 0;text-align:right;
+    font-variant-numeric:tabular-nums}
+  .jtable th{color:var(--faint);font-weight:400;letter-spacing:.1em;font-size:9px}
+  .jtable td:first-child,.jtable th:first-child{text-align:left;color:var(--dim)}
+  .bar2{display:inline-block;height:7px;border-radius:2px;background:var(--brand);opacity:.75;vertical-align:middle}
+  .bar2.bad{background:var(--red)}
+  .jtable .bad,.jtable td.bad{color:var(--red)}
+
+  /* ============ 设置控件形态：S1 步进 vs S2 滑块（复刻 19b 行栅格与按钮皮肤） ============ */
+  .wgrid{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start;width:100%}
+  .scard{width:560px;background:rgba(24,24,27,.9);border:1px solid #27272a;border-radius:12px;overflow:hidden;
+    font:13px/1.45 system-ui,-apple-system,'PingFang SC',sans-serif;color:#e5e5e5}
+  .scard .srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;padding:11px 14px}
+  .scard .srow+.srow{border-top:1px solid #27272a}
+  .scard .slab{font-weight:500}
+  .scard .sdsc{margin-top:2px;color:#a1a1aa;font-size:12px}
+  .scard .sctl{display:flex;align-items:center;gap:6px;justify-self:end}
+  .step{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:26px;height:26px;border-radius:8px;
+    border:1px solid #3f3f46;background:#1f1f23;color:#e5e5e5;cursor:pointer;text-align:center;
+    font:13px/22px ui-monospace,Menlo,monospace;padding:0}
+  .step:hover{border-color:#52525b}
+  .step:disabled{opacity:.4;cursor:default}
+  .sval{min-width:52px;text-align:center;font:12px/22px ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+  input[type=range].srange{-webkit-appearance:none;appearance:none;box-sizing:border-box;width:150px;height:22px;
+    background:transparent;cursor:pointer;margin:0}
+  input[type=range].srange::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:#3f3f46}
+  input[type=range].srange::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;
+    border-radius:50%;background:#2dd4bf;border:none;margin-top:-5px}
+  input[type=range].srange:focus{outline:none}
+  input[type=range].srange:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px rgba(45,212,191,.35)}
+  .wcount{font-size:10.5px;color:var(--faint);display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+  /* S0：逐条复刻生产 .zp-sc-seg（19b-settings-page.js:112-121） */
+  .scard .s0seg{display:inline-flex;flex-wrap:wrap;gap:2px;max-width:100%;padding:2px;border-radius:999px;
+    border:1px solid #27272a;background:color-mix(in srgb,#1f1f23 72%,transparent)}
+  .scard .s0seg button{appearance:none;-webkit-appearance:none;border:none;background:transparent;cursor:pointer;
+    font:inherit;font-size:12px;font-weight:500;padding:4px 11px;border-radius:999px;color:#a1a1aa;white-space:nowrap}
+  .scard .s0seg button:hover{color:#e5e5e5}
+  .scard .s0seg button[aria-pressed="true"]{color:#e5e5e5;
+    background:linear-gradient(180deg,color-mix(in srgb,#2dd4bf 24%,transparent),color-mix(in srgb,#2dd4bf 13%,transparent));
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,#2dd4bf 45%,transparent)}
+  .wcount b{color:var(--brand);font-variant-numeric:tabular-nums}
+  .wcount .hot b{color:var(--red)}
+  .jtable .good{color:var(--green)}
+  .jtable code{font-size:9.5px;color:var(--brand)}
+
+  /* ============ 生产 HUD 样式复刻（06-hud.js，逐条对应） ============ */
+  /* 真机是 position:fixed → shrink-to-fit；此处用 width:fit-content 复刻同一
+     尺寸算法（POC 里不能真 fixed，否则卡片会跑出舞台），保证「宽度抖动」可测 */
+  .hud{position:relative;width:fit-content;font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:7px 10px;min-width:210px;max-width:300px;user-select:none;cursor:default;
+    box-shadow:0 6px 22px rgba(0,0,0,.45)}
+  .hud .zp-head{display:flex;align-items:center;gap:6px;letter-spacing:.09em;font-weight:700}
+  .hud .zp-gem{color:var(--brand)}
+  .hud .zp-dot{width:7px;height:7px;border-radius:50%;background:var(--brand);color:var(--brand);
+    box-shadow:0 0 6px currentColor;flex:none}
+  .hud .zp-actions{margin-left:auto;display:flex;gap:4px;align-items:center}
+  .hud .zp-btn{opacity:.5;padding:0 3px}
+  .hud .zp-body{margin-top:6px;display:grid;gap:5px}
+  .hud .zp-row{display:grid;gap:1px}
+  .hud .zp-lab{display:flex;justify-content:space-between;opacity:.75}
+  .hud .zp-val{font-variant-numeric:tabular-nums}
+  .hud .zp-sub{opacity:.6;font-size:10px}
+  .hud .zp-speed{border-top:1px solid var(--hair);padding-top:3px}
+  .hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}
+  .hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;
+    border-top:1px solid rgba(255,255,255,.07);padding-top:4px}
+  .hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}
+  .hud .zp-eff-val{font-weight:700}
+  .hud .zp-lanes-head{display:flex;justify-content:space-between;align-items:baseline;margin-top:3px;
+    font-size:9px;letter-spacing:.14em;opacity:.62;
+    border-top:1px solid var(--hair);padding-top:5px}
+  .hud .zp-lanes-open{opacity:.7;letter-spacing:.04em;color:var(--brand)}
+  .hud .zp-lane{display:flex;align-items:center;gap:5px;padding:3px 4px;margin:0 -4px;
+    border-radius:7px;min-width:0;overflow:hidden}
+  .hud .zp-lane-dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
+  .hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:0;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+  .hud .zp-lane-spark{flex:none}
+  .hud .zp-lane-right{text-align:right;flex:none;font-variant-numeric:tabular-nums}
+  .hud .zp-lane-tps b{font-weight:800;font-size:11px;font-variant-numeric:tabular-nums}
+  .hud .zp-lane-tps small{font-size:8.5px;opacity:.55}
+  .hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap}
+  .hud .zp-lane-swarm{display:inline-flex;align-items:center;gap:3px;flex:none;
+    border:1px solid rgba(229,229,229,.14);border-radius:999px;padding:0 6px;font-size:9px;
+    opacity:.75;line-height:1.7;white-space:nowrap;max-width:88px;overflow:hidden}
+  .hud .zp-lane-swarm i{width:5px;height:5px;border-radius:50%;background:rgba(229,229,229,.45);flex:none}
+
+  /* ============ 修复基座（A/B/C 共用，非设计选项） ============ */
+  .hud.fix{width:var(--hud-w);max-width:calc(100vw - 28px);min-width:0}
+  .hud.fix .zp-body{grid-template-columns:minmax(0,1fr)}
+  .hud.fix .zp-body>*{min-width:0}
+  .hud.fix #zp-lanes{min-width:0}
+  .hud.fix .zp-lane-name{flex:1 1 0;min-width:0}
+  .hud.fix .zp-lane-right{min-width:0;flex:0 1 auto}
+  .hud.fix .zp-lane-meta{overflow:hidden;text-overflow:ellipsis}
+  .hud.fix .zp-lane-swarm{flex:0 1 auto;min-width:0}
+  .hud.fix .zp-lane-spark{flex:0 1 auto}
+  .hud.fix .zp-lab{gap:10px;min-width:0}
+  /* 模型行：条目原子折行（名字内部绝不拆断），分隔靠 gap 而非「 · 」 */
+  .hud.fix .zp-mrow{display:flex;flex-wrap:wrap;gap:1px 9px}
+  .hud.fix .zp-mrow>span{white-space:nowrap;overflow-wrap:normal}
+  .hud.fix .zp-lab>span:first-child{flex:none}
+  .hud.fix .zp-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+
+  /* ============ 方案 A：单行泳道 + 密度回收 ============ */
+  .hud.vA .zp-lane-spark{flex:0 1 54px;min-width:22px}
+  .hud.vA .zp-lane-right{flex:none}
+  .hud.vA .zp-lane-meta{font-size:8.5px;letter-spacing:-.01em}
+  .hud.vA .zp-lane-swarm{flex:none;max-width:none;padding:0 5px}
+
+  /* ============ 方案 B：两行泳道（信息全保留） ============ */
+  .hud.vB .zp-lane{flex-wrap:wrap;gap:5px 6px;row-gap:2px}
+  .hud.vB .zp-lane-name{flex:1 1 60px;min-width:60px}
+  .hud.vB .zp-lane-swarm{flex:none;max-width:none}
+  .hud.vB .zp-lane-l2{flex:1 1 100%;display:flex;align-items:center;gap:6px;
+    margin-left:11px;min-width:0}
+  .hud.vB .zp-lane-spark{flex:0 1 54px;min-width:22px}
+  .hud.vB .zp-lane-l2 .zp-lane-tps{margin-left:auto}
+  .hud.vB .zp-lane-l2 .zp-lane-meta{opacity:.42}
+
+  /* ============ 方案 C：极简单行（spark/段数让位给仪表盘） ============ */
+  .hud.vC .zp-lane-spark,.hud.vC .zp-lane-meta{display:none}
+  .hud.vC .zp-lane-swarm{flex:none;max-width:none}
+
+  /* ============ 宽度抖动量测（副本挂成 fixed = 真机同一尺寸算法） ============ */
+  .hud.offscreen{position:fixed;left:-20000px;top:0}
+  .note{font-size:10.5px;color:var(--dim);line-height:1.7;max-width:640px;
+    border-left:2px solid var(--line);padding-left:12px;margin:14px 0 0}
+  .note b{color:var(--fg)}
+  .note code{color:var(--brand);font-size:10px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <span class="pill">POC · MOCK ONLY</span>
+    <h1>PRISM HUD 溢出与宽度抖动<small>真机 CSS 复刻 · 现场量测溢出像素 · 未改动 app/</small></h1>
+  </div>
+  <div class="tabs" id="tabs"></div>
+</header>
+
+<div class="bar">
+  <span><label>夹具</label><span class="seg" id="segFix"></span></span>
+  <span><label>蜂群</label><span class="seg" id="segSwarm"></span></span>
+  <span><label>面板宽</label><span class="seg" id="segW"></span></span>
+  <span><label>模型行</label><span class="seg" id="segModels"></span></span>
+  <span><label>溢出描红</label><span class="seg" id="segSpot"></span></span>
+</div>
+
+<div id="stage"></div>
+
+<div class="note" id="note"></div>
+
+<script>
+/* ---------- 夹具：逐字对齐用户两张截图（06-hud.js renderBody + 08l laneHtml） ---------- */
+const SPARK = [38, 62, 44, 71, 55, 83, 49, 66, 58, 74];
+const FIX = {
+  shot1: {
+    label: '截图 1（11 蜂群）',
+    today: { in: '214.7M', out: '1.6M', cache: '209.0M', req: '2143', sub: '12.9M' },
+    models: ['zai_glm-5.3-flash ×1192', 'hy4flash-free ×610', 'glm-5.3-flash ×192'],
+    speed: '145.1 t/s · 首字 2.8s',
+    lanes: [{ title: '增强仓库可交互HTML人工调研', tps: '143.1', segs: '134', cum: '12.1M', run: 0, total: 11 }],
+  },
+  shot2: {
+    label: '截图 2（3 蜂群）',
+    today: { in: '219.9M', out: '1.7M', cache: '213.1M', req: '2257', sub: '15.4M' },
+    models: ['zai_glm-5.3-flash ×1192', 'hy4flash-free ×621', 'hy4flash-free ×138'],
+    speed: '211.3 t/s · 首字 3.1s',
+    lanes: [{ title: '查看 obsidian-primary 插件市场', tps: '29.5', segs: '28', cum: '2.5M', run: 0, total: 3 }],
+  },
+  narrow: {
+    label: '窄数据（抖动演示）',
+    today: { in: '3.1M', out: '82K', cache: '1.2M', req: '14', sub: '' },
+    models: ['glm-5.3 ×7'],
+    speed: '58.2 t/s · 首字 1.1s',
+    lanes: [{ title: '短名', tps: '58.2', segs: '6', cum: '0.4M', run: 1, total: 2 }],
+  },
+  nolan: {
+    label: '无泳道',
+    today: { in: '214.7M', out: '1.6M', cache: '209.0M', req: '2143', sub: '12.9M' },
+    models: ['zai_glm-5.3-flash ×1192', 'hy4flash-free ×610', 'glm-5.3-flash ×192'],
+    speed: '145.1 t/s · 首字 2.8s',
+    lanes: [],
+  },
+};
+const SWARM = { keep: '原样', big: '0/11', run: '3/5' };
+const VARIANTS = [
+  { id: 'bug', name: '现状（bug 复刻）', cls: '', desc: '生产 CSS 逐条复刻：面板无显式宽度（shrink-to-fit），泳道行 nowrap 件不可压缩。' },
+  { id: 'A', name: 'A 单行压缩', cls: 'fix vA', desc: '固定宽度 + 轨道 minmax(0,1fr)；泳道单行保留，spark 可缩、meta 缩写、pill 去「蜂群」二字。' },
+  { id: 'B', name: 'B 两行泳道', cls: 'fix vB', desc: '固定宽度；泳道拆两行：第 1 行 名字+蜂群，第 2 行 spark+tps+段数/累计。信息零删减，每条 +12px 高。' },
+  { id: 'C', name: 'C 极简单行', cls: 'fix vC', desc: '固定宽度；泳道只留 名字 + tps + 蜂群，spark 与段数交给仪表盘（点泳道即开）。' },
+];
+
+const state = { fix: 'shot1', swarm: 'keep', w: '300', models: 'chip', spot: 'on', variant: 'B' };
+
+/* ---------- 渲染：与生产同构的 DOM ---------- */
+function sparkSvg(pts, w = 54, h = 16) {
+  const max = Math.max(...pts), min = Math.min(...pts), span = max - min || 1;
+  const co = pts.map((v, i) => `${((w * i) / (pts.length - 1)).toFixed(1)},${(h - 2 - (h - 4) * (v - min) / span).toFixed(1)}`).join(' ');
+  return `<svg class="zp-lane-spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polyline points="${co}" fill="none" stroke="var(--brand)" stroke-width="1.2" opacity=".78"/></svg>`;
+}
+function shortTitle(t) { return t.length > 16 ? t.slice(0, 15) + '…' : t; }
+function swarmTxt(l, variant) {
+  let run = l.run, total = l.total;
+  if (state.swarm === 'big') { run = 0; total = 11; }
+  if (state.swarm === 'run') { run = 3; total = 5; }
+  const word = variant === 'A' ? '' : ' 蜂群';
+  return `<span class="zp-lane-swarm"><i></i>${run}/${total}${word}›</span>`;
+}
+function metaTxt(l, variant) {
+  return variant === 'A'
+    ? `${l.segs}段 · Σ${l.cum}`
+    : `${l.segs} 段 · 累计 ${l.cum}`;
+}
+function laneHtml(l, variant) {
+  const right = `<div class="zp-lane-right"><div class="zp-lane-tps"><b>${l.tps}</b><small> t/s</small></div><div class="zp-lane-meta">${metaTxt(l, variant)}</div></div>`;
+  const pill = swarmTxt(l, variant);
+  const spark = sparkSvg(SPARK);
+  if (variant === 'B') {
+    return `<div class="zp-lane"><span class="zp-lane-dot"></span><div class="zp-lane-name">${shortTitle(l.title)}</div>${pill}` +
+      `<div class="zp-lane-l2">${spark}${right}</div></div>`;
+  }
+  return `<div class="zp-lane"><span class="zp-lane-dot"></span><div class="zp-lane-name">${shortTitle(l.title)}</div>${spark}${right}${pill}</div>`;
+}
+function modelsHtml(f) {
+  if (state.models === 'chip') {
+    return `<div class="zp-sub zp-mrow">${f.models.map((m) => `<span>${m}</span>`).join('')}</div>`;
+  }
+  let ms = f.models;
+  if (state.models === 'two') ms = ms.slice(0, 2);
+  const txt = ms.join(' · ');
+  const ell = state.models === 'ell' ? ' style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"' : '';
+  return `<div class="zp-sub"${ell}>${txt}${state.models === 'two' && f.models.length > 2 ? ` · +${f.models.length - 2}` : ''}</div>`;
+}
+function hudHtml(variant) {
+  const f = FIX[state.fix];
+  const lanes = f.lanes.length
+    ? `<div id="zp-lanes"><div class="zp-lanes-head"><span>会话速率</span><span class="zp-lanes-open">仪表盘⤢</span></div>${f.lanes.map((l) => laneHtml(l, variant)).join('')}</div>`
+    : '';
+  return `<div class="hud ${VARIANTS.find((v) => v.id === variant).cls}" style="--hud-w:${state.w}px">
+    <div class="zp-head"><span class="zp-gem">◆</span><span>PRISM</span><span class="zp-dot"></span>
+      <span class="zp-actions"><span class="zp-btn">⚙</span><span class="zp-btn">–</span></span></div>
+    <div class="zp-body">
+      <div class="zp-row"><div class="zp-lab"><span>今日</span><span class="zp-val">输入 ${f.today.in} · 输出 ${f.today.out}</span></div>
+        <div class="zp-sub">缓存 ${f.today.cache} · ${f.today.req} 次</div>${f.today.sub ? `<div class="zp-sub">子代理 ${f.today.sub}</div>` : ''}</div>
+      ${modelsHtml(f)}
+      <div class="zp-row zp-speed"><div class="zp-lab"><span>速度</span><span class="zp-val">${f.speed}</span></div></div>
+      ${lanes}
+      <div class="zp-age">刚刚同步</div>
+      <div class="zp-eff"><span class="zp-eff-lab">思考强度</span><span class="zp-eff-val">高</span></div>
+    </div></div>`;
+}
+
+/* ---------- 现场量测：面板盒 vs 内容右边界 ---------- */
+function measure(hud) {
+  const hr = hud.getBoundingClientRect();
+  let spill = 0, worst = null;
+  hud.querySelectorAll('*').forEach((el) => {
+    const b = el.getBoundingClientRect();
+    if (!b.width) return;
+    const over = b.right - hr.right;
+    el.classList.toggle('spill', over > 0.5);
+    if (over > spill) { spill = over; worst = el; }
+  });
+  const lane = hud.querySelector('.zp-lane');
+  let nameW = null;
+  if (lane) nameW = Math.round(lane.querySelector('.zp-lane-name').getBoundingClientRect().width);
+  const body = hud.querySelector('.zp-body');
+  const track = Math.round(Math.max(body.scrollWidth, body.getBoundingClientRect().width));
+  const sub = [...hud.querySelectorAll('.zp-sub')].pop();
+  const mLines = sub ? Math.round(sub.getBoundingClientRect().height / parseFloat(getComputedStyle(sub).lineHeight)) : null;
+  return { w: Math.round(hr.width), h: Math.round(hr.height), spill: Math.round(spill), track,
+    nameW, mLines, worst: worst ? (worst.id || worst.className) : null };
+}
+
+/* ---------- 视图 ---------- */
+function seg(el, opts, cur, key) {
+  el.innerHTML = opts.map(([v, t]) => `<button data-v="${v}" class="${v === cur ? 'on' : ''}">${t}</button>`).join('');
+  el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; state[key] = b.dataset.v; draw(); };
+}
+function card(variant, withMetrics = true) {
+  const d = document.createElement('div');
+  d.className = 'slot';
+  d.innerHTML = `<div class="box ${state.spot === 'on' ? 'spot' : ''}"><span class="slothead"><b>${VARIANTS.find((v) => v.id === variant).name}</b></span>${hudHtml(variant)}</div>` +
+    (withMetrics ? '<div class="metrics"></div>' : '');
+  return d;
+}
+function fillMetrics(el, m) {
+  const bad = (v) => v > 0 ? `<span class="bad">${v}</span>` : `<span class="good">${v}</span>`;
+  el.innerHTML =
+    `面板 <b>${m.w}px</b> · 高 <b>${m.h}px</b> · 轨道 <b>${m.track}px</b> · 溢出 ${bad(m.spill)}<b>px</b>` +
+    (m.nameW !== null ? ` · 名字可用 <b>${m.nameW}px</b>` : '') +
+    (m.mLines ? ` · 模型 <b>${m.mLines}</b> 行` : '') +
+    (m.spill > 0 && m.worst ? ` · 罪魁 <b>${String(m.worst).replace('hud ', '')}</b>` : '');
+}
+function draw() {
+  document.getElementById('tabs').innerHTML = VARIANTS.map((v) =>
+    `<button data-v="${v.id}" class="${v.id === state.variant ? 'on' : ''}">${v.name}</button>`).join('');
+  document.getElementById('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { state.variant = b.dataset.v; draw(); } };
+
+  seg(document.getElementById('segFix'), Object.entries(FIX).map(([k, f]) => [k, f.label]), state.fix, 'fix');
+  seg(document.getElementById('segSwarm'), Object.entries(SWARM), state.swarm, 'swarm');
+  seg(document.getElementById('segW'), [['264', '264'], ['280', '280'], ['300', '300']], state.w, 'w');
+  seg(document.getElementById('segModels'), [['wrap', '折行'], ['chip', '原子折行 · 荐'], ['two', '只留 2 个'], ['ell', '单行省略']], state.models, 'models');
+  seg(document.getElementById('segSpot'), [['on', '开'], ['off', '关']], state.spot, 'spot');
+
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '';
+  const show = state.variant === 'bug' ? ['bug'] : ['bug', state.variant];
+  show.forEach((v) => { const c = card(v); stage.appendChild(c); requestAnimationFrame(() => fillMetrics(c.querySelector('.metrics'), measure(c.querySelector('.hud')))); });
+
+  /* 宽度抖动量测：离屏 position:fixed，与真机同一 shrink-to-fit 算法 */
+  if (state.variant !== 'bug') {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    slot.style.width = '100%';
+    slot.innerHTML = '<div class="slothead">宽度抖动量测 · 同一 CSS 喂四种数据（离屏 <code>position:fixed</code> = 真机 shrink-to-fit）</div><table class="jtable"></table>';
+    stage.appendChild(slot);
+    const rows = ['nolan', 'narrow', 'shot1', 'shot2'].map((k) => {
+      const saved = state.fix; state.fix = k;
+      /* 量测用副本挂成 position:fixed —— 与真机同一条 shrink-to-fit 尺寸算法 */
+      const one = (v) => {
+        const holder = document.createElement('div');
+        holder.innerHTML = hudHtml(v);
+        const h = holder.firstElementChild;
+        h.classList.add('offscreen');
+        document.body.appendChild(h);
+        const m = measure(h);
+        h.remove();
+        return m;
+      };
+      const m0 = one('bug'), m1 = one(state.variant);
+      state.fix = saved;
+      return [FIX[k].label, m0, m1];
+    });
+    const spread = (i) => Math.max(...rows.map((r) => r[i].w)) - Math.min(...rows.map((r) => r[i].w));
+    const bar = (w, bad) => `<span class="bar2 ${bad ? 'bad' : ''}" style="width:${Math.round(w / 3)}px"></span>`;
+    slot.querySelector('.jtable').innerHTML =
+      `<tr><th>夹具</th><th>现状宽</th><th></th><th>方案宽</th><th></th><th>现状溢出</th><th>方案溢出</th></tr>` +
+      rows.map(([lab, a, b]) => `<tr><td>${lab}</td><td>${a.w}</td><td>${bar(a.w, a.spill > 0)}</td>` +
+        `<td>${b.w}</td><td>${bar(b.w)}</td><td class="${a.spill > 0 ? 'bad' : ''}">${a.spill}px</td><td>${b.spill}px</td></tr>`).join('') +
+      `<tr><td>数据切换时宽度变化量</td><td colspan="3" class="bad">Δ ${spread(1)}px</td>` +
+      `<td colspan="3" class="good">Δ ${spread(2)}px</td></tr>`;
+  }
+
+  /* 设置控件形态：S1 步进 vs S2 滑块（真拖，接面板宽度） */
+  if (state.variant !== 'bug') {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    slot.style.width = '100%';
+    slot.innerHTML = `<div class="slothead">设置控件形态 · <b>S1 步进 vs S2 滑块</b>（真拖 · 域 240–360 步长 10 · 接右侧面板宽度）</div>
+      <div class="wgrid">
+        <div class="scard">
+          <div class="srow"><div><div class="slab">面板宽度 · S0 seg 四档（荐）</div><div class="sdsc">生产现有控件，零参数化成本；与「动效 / 环境强度 / 语言」同形</div></div>
+            <div class="sctl"><span class="s0seg" id="segS0" role="group" aria-label="面板宽度"></span></div></div>
+          <div class="srow"><div><div class="slab">面板宽度 · S1 步进</div><div class="sdsc">就是你截图那条 foldmin 的形态：± 按钮，越界禁用</div></div>
+            <div class="sctl"><button type="button" class="step" data-s1="-1">&minus;</button><span class="sval">280px</span><button type="button" class="step" data-s1="1">+</button></div></div>
+          <div class="srow"><div><div class="slab">面板宽度 · S2 滑块</div><div class="sdsc">range 240–360；键盘方向键与焦点环免费得到</div></div>
+            <div class="sctl"><input type="range" class="srange" min="240" max="360" step="10" value="280" aria-label="面板宽度"><span class="sval">280px</span></div></div>
+          <div class="srow"><div><div class="slab">提交时机</div><div class="sdsc">桥键每提交一次 = daemon 对 config.json 做一次合并写</div></div>
+            <div class="sctl"><span class="seg" id="segCommit"></span></div></div>
+        </div>
+        <div class="box" style="min-width:0;padding:22px 24px"><span class="slothead"><b>活体面板</b></span><div class="whost"></div></div>
+      </div>
+      <div class="wcount"></div>`;
+    stage.appendChild(slot);
+    const host = slot.querySelector('.whost');
+    host.innerHTML = hudHtml(state.variant);
+    const hudEl = host.querySelector('.hud');
+    const range = slot.querySelector('.srange');
+    const vals = slot.querySelectorAll('.sval');
+    const cnt = slot.querySelector('.wcount');
+    const cSeg = slot.querySelector('#segCommit');
+    const s0 = slot.querySelector('#segS0');
+    const STOPS = [240, 280, 320, 360];
+    function paintS0() {
+      s0.innerHTML = STOPS.map((v) => `<button type="button" data-w="${v}" aria-pressed="${String(v) === state.w}">${v}</button>`).join('');
+    }
+    s0.onclick = (e) => { const b = e.target.closest('button'); if (b) apply(Number(b.dataset.w), 'commit'); };
+    const wst = { input: 0, commit: 0, paint: 0, mode: 'release' };
+    const snap = (w) => Math.max(240, Math.min(360, Math.round(w / 10) * 10));
+    function apply(w, kind) {
+      w = snap(w);
+      state.w = String(w);
+      hudEl.style.setProperty('--hud-w', w + 'px');
+      vals.forEach((v) => { v.textContent = w + 'px'; });
+      range.value = w;
+      paintS0();
+      slot.querySelectorAll('.step').forEach((b) => { b.disabled = b.dataset.s1 === '1' ? w >= 360 : w <= 240; });
+      if (kind !== 'init') {
+        wst.paint++;
+        if (kind === 'commit') wst.commit++;
+      }
+      const m = measure(hudEl);
+      cnt.innerHTML = `本次操作：<b>input 事件 ${wst.input}</b> · <b>桥提交 ${wst.commit}</b>（= config.json 合并写次数） · <b>本地重绘 ${wst.paint}</b>` +
+        ` ｜ 面板实测宽 <b>${m.w}px</b> · 溢出 <b>${m.spill}px</b>` +
+        (wst.mode === 'live' ? ' ｜ 拖动即提交：一次全范围拖动最多 <b>13</b> 次写' : ' ｜ 松手提交：一次拖动 <b>1</b> 次写');
+    }
+    function paintSeg() {
+      cSeg.innerHTML = [['release', '松手提交 · 荐'], ['live', '拖动即提交']]
+        .map(([v, t]) => `<button type="button" data-v="${v}" class="${v === wst.mode ? 'on' : ''}">${t}</button>`).join('');
+    }
+    cSeg.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; wst.mode = b.dataset.v; paintSeg(); apply(Number(state.w), 'init'); };
+    const reset = () => { wst.input = 0; wst.commit = 0; wst.paint = 0; };
+    range.addEventListener('pointerdown', reset);
+    range.addEventListener('keydown', reset);
+    range.addEventListener('input', () => { wst.input++; apply(Number(range.value), wst.mode === 'live' ? 'commit' : 'paint'); });
+    range.addEventListener('change', () => { if (wst.mode === 'release') apply(Number(range.value), 'commit'); });
+    slot.querySelectorAll('.step').forEach((b) => b.addEventListener('click', () => apply(Number(state.w) + Number(b.dataset.s1) * 10, 'commit')));
+    paintSeg();
+    apply(Number(state.w), 'init');
+  }
+
+  document.getElementById('note').innerHTML = {
+    bug: `<b>根因（headless 实测，非肉眼推测）</b>：面板没有显式 <code>width</code>，走 shrink-to-fit，宽度 = 内容 max-content（夹在 210–300）→ 数据一变宽度就抖（下方抖动条实测：窄数据 267px ↔ 长模型名 300px，同一 CSS 差 33px）。` +
+      `v0.22 泳道行 <code>#zp-lanes</code> 的 min-content = <b>389px</b>（名字 141 + spark 54 + 右块 92 + 蜂群 pill 73 + gap/padding ~30，且名字/meta/pill 全 <code>white-space:nowrap</code>、spark/right/pill 全 <code>flex:none</code>）。` +
+      `网格轨道的 auto 最小值取 min-content 且<b>永不压缩</b>，于是整条轨道被顶到 389px，超出面板 <b>100px</b>（截图 2 夹具 342px → 溢出 53px）——同一轨道里的「今日 / 缓存 / 模型 / 速度 / 刚刚同步」全部跟着溢出边框。` +
+      `<br>所以这不是「某个会话」的问题：任何一条生成中的泳道都会稳定复现，与蜂群数量、会话名字长短只影响溢出幅度无关。`,
+    A: `<b>方案 A · 单行压缩</b>：基座（固定宽 + <code>grid-template-columns:minmax(0,1fr)</code> + 全链 <code>min-width:0</code>）先杀掉溢出与抖动；` +
+      `泳道仍是单行，靠三处回收宽度换回名字空间：spark 由 <code>flex:none</code> 改 <code>0 1 54px / min 22px</code>（挤的时候自动变短）、` +
+      `meta <code>134 段 · 累计 12.1M</code> → <code>134段 · Σ12.1M</code>、pill 去掉「蜂群」二字只留 <code>0/11›</code>（语义靠 hover title + 仪表盘）。` +
+      `高度零增长，代价是两处文案缩写。`,
+    B: `<b>方案 B · 两行泳道</b>：基座同上；泳道拆两行——第 1 行 <code>● 名字 ………… 蜂群 pill</code>，第 2 行缩进 <code>spark + tps + 段数/累计</code>。` +
+      `信息零删减、pill 与 meta 都不用缩写，名字可用宽最大（≈195px，够 16 字标题不截断）；代价是每条泳道 +12px 高，两条共 +24px。`,
+    C: `<b>方案 C · 极简单行</b>：基座同上；泳道只留 <code>● 名字 + tps + 蜂群</code>，spark 与段数/累计移出（点泳行本就直接开仪表盘）。` +
+      `最省空间、名字最稳，但 HUD 里失去速率趋势的即时感——与你之前拍板「泳道头常驻作为仪表盘入口」的方向最一致，信息密度最低。`,
+  }[state.variant];
+}
+draw();
+</script>
+</body>
+</html>

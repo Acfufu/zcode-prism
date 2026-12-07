@@ -17,6 +17,11 @@
   var SP_FOLD_MIN = 120; // workbench fold threshold bounds (mirror 10-workbench)
   var SP_FOLD_MAX = 2000;
   var SP_FOLD_STEP = 60;
+  /* HUD panel width bounds (mirror normalizeHudWidth in app/config-bridge.mjs;
+   * config-bridge-test pins the two domains against each other) */
+  var SP_HUD_W_MIN = 240;
+  var SP_HUD_W_MAX = 360;
+  var SP_HUD_W_STEP = 10;
 
   var SP_LINKS = {
     repo: 'https://github.com/Acfufu/zcode-prism',
@@ -146,8 +151,22 @@
       apply: function (v) { omniConfigure({ linkTarget: v }); },
       dim: function () { return spCfgGet('omniModule') === 'off' || !omniCfg.enabled; } },
     { id: 'zp-sc-foldmin', tab: 'modules', kind: 'steps', lab: 'foldLabel', dsc: 'foldTitle',
+      min: SP_FOLD_MIN, max: SP_FOLD_MAX, step: SP_FOLD_STEP, unit: 'px',
+      decLab: 'foldDecTitle', incLab: 'foldIncTitle',
       get: function () { return wbFoldMin; },
       apply: function (v) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(Number(v)); } },
+    /* HUD panel width (v0.22.x): a config-bridge key, not localStorage — the
+     * daemon owns it so a hand-edit to config.json survives a profile move.
+     * Stepper, no debouncing: 12 clicks are 12 outbox entries, and the daemon
+     * folds the batch with Object.assign in order → last value wins. */
+    { id: 'zp-sc-hudw', tab: 'modules', kind: 'steps', lab: 'hudWidthLab', dsc: 'hudWidthTitle',
+      min: SP_HUD_W_MIN, max: SP_HUD_W_MAX, step: SP_HUD_W_STEP, unit: 'px',
+      decLab: 'stepDecTitle', incLab: 'stepIncTitle',
+      get: function () { return spCfgGet('hudWidth'); },
+      apply: function (v) {
+        spCfgApply('hudWidth', Number(v));
+        if (typeof hudWidthSync === 'function') hudWidthSync();
+      } },
     /* thought */
     { id: 'zp-sc-mode', tab: 'thought', kind: 'seg', lab: 'subLabel', dsc: 'subTitle',
       opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
@@ -241,7 +260,7 @@
   }
   function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
 
-  /* ---- config bridge (P1): the seven daemon-side keys ------------------
+  /* ---- config bridge (P1): the nine daemon-side keys -------------------
    * get() reads the daemon-pushed snapshot (window.__zprism.config
    * .setSnapshot), an optimistic override while a patch is in flight, or
    * the factory default; apply() enqueues a patch into __zprism-cfg-outbox
@@ -289,6 +308,14 @@
         if (v == null || v === '') return null; // null = engine default (glm-5.3-flash)
         var s = typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : '';
         return /^[A-Za-z0-9._-]{1,64}$/.test(s) ? s : null;
+      } },
+    { key: 'hudWidth', def: 280, row: 'zp-sc-hudw', dsc: 'hudWidthTitle',
+      norm: function (v) {
+        var isNum = typeof v === 'number' ? isFinite(v)
+          : (typeof v === 'string' && v.replace(/^\s+|\s+$/g, '') !== '' && isFinite(Number(v)));
+        if (!isNum) return 280;
+        // clamp, do not snap to a 10px stop: inside 240–360 any width is legal
+        return Math.min(SP_HUD_W_MAX, Math.max(SP_HUD_W_MIN, Math.round(Number(v))));
       } },
   ];
 
@@ -531,6 +558,13 @@
       read: function () { return spCfgGet('thoughtModel'); },
       normalize: function (v) { return spCfgNorm('thoughtModel', v); },
       apply: function (n) { var p = {}; p.thoughtModel = n; spCfgEnqueue(p); } },
+    { key: 'hudWidth', bridge: true, def: 280,
+      read: function () { return spCfgGet('hudWidth'); },
+      normalize: function (v) { return spCfgNorm('hudWidth', v); },
+      apply: function (n) {
+        var p = {}; p.hudWidth = n; spCfgEnqueue(p);
+        if (typeof hudWidthSync === 'function') hudWidthSync();
+      } },
   ];
 
   /* export: { schema, version, exportedAt, settings } — whitelist only */

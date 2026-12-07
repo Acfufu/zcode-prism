@@ -263,8 +263,8 @@ try {
     const sTh = (await ev(DIAG_SNAP)).value;
     ok(
       sTh.present && sTh.groupVisible && sTh.hasRoot && sTh.afterThoughtRows &&
-      sTh.rowsInDom === 27 && !sTh.open && sTh.ariaExpanded === 'false' && sTh.bodyHidden === true,
-      'renders folded below the 4 thought rows in thought tab without changing .zp-sc-row count (27, P3 font & trigger rows + gen-fresh row included)',
+      sTh.rowsInDom === 28 && !sTh.open && sTh.ariaExpanded === 'false' && sTh.bodyHidden === true,
+      'renders folded below the 4 thought rows in thought tab without changing .zp-sc-row count (28, P3 font & trigger rows + gen-fresh & hud-width rows included)',
       { groupVisible: sTh.groupVisible, afterThoughtRows: sTh.afterThoughtRows, rowsInDom: sTh.rowsInDom, open: sTh.open, bodyHidden: sTh.bodyHidden },
     );
 

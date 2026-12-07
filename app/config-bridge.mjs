@@ -65,7 +65,20 @@ function normalizeGenFresh(v) {
   return best;
 }
 
-/* the eight config.json keys exposed on the settings card */
+/* HUD panel width in px (renderer-only layout, never a payload-module toggle).
+ * The card's stepper walks the documented 10px stops, but the domain is
+ * continuous: a hand-edited 295 is a legitimate width, not a mis-typed step,
+ * so out-of-range shapes clamp instead of snapping to a stop. */
+export const HUD_WIDTH = { def: 280, min: 240, max: 360, step: 10 };
+function normalizeHudWidth(v) {
+  const isNum = typeof v === 'number'
+    ? Number.isFinite(v)
+    : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+  if (!isNum) return HUD_WIDTH.def;
+  return Math.min(HUD_WIDTH.max, Math.max(HUD_WIDTH.min, Math.round(Number(v))));
+}
+
+/* the nine config.json keys exposed on the settings card */
 export const CFG_BRIDGE_SPECS = [
   { key: 'omniModule', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'mcpIframe', def: 'on', normalize: normalizeOnOff('on') },
@@ -75,6 +88,7 @@ export const CFG_BRIDGE_SPECS = [
   { key: 'quotaRefresh', def: 'on', normalize: normalizeOnOff('on') },
   { key: 'genFreshSeconds', def: 90, normalize: normalizeGenFresh },
   { key: 'thoughtModel', def: null, normalize: normalizeModelId },
+  { key: 'hudWidth', def: HUD_WIDTH.def, normalize: normalizeHudWidth },
 ];
 
 const SPEC_BY_KEY = new Map(CFG_BRIDGE_SPECS.map((s) => [s.key, s]));

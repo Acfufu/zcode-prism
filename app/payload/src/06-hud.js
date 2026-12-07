@@ -164,7 +164,12 @@
       'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;' +
       'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 86%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent);' +
-      'border-radius:10px;padding:7px 10px;min-width:210px;max-width:300px;' +
+      /* width is pinned (hudWidth, 240–360, default 280): with position:fixed and
+       * no explicit width the panel shrink-wraps its content, so a long model name
+       * or a busy lane row silently changed the panel's shape. border-box is
+       * spelled out because the host's global reset is not ours to rely on. */
+      'border-radius:10px;padding:7px 10px;box-sizing:border-box;' +
+      'width:var(--zp-hud-w,280px);min-width:0;max-width:calc(100vw - 28px);' +
       'pointer-events:auto;user-select:none;-webkit-user-select:none;cursor:default;' +
       'box-shadow:0 6px 22px rgba(0,0,0,.45);backdrop-filter:blur(8px)}' +
       /* layer switch (v0.12.5): normal mode sinks the ambient trio below host
@@ -180,15 +185,30 @@
       '#zprism-hud .zp-actions{margin-left:auto;display:flex;gap:4px;align-items:center}' +
       '#zprism-hud .zp-btn{opacity:.5;padding:0 3px;cursor:pointer}' +
       '#zprism-hud .zp-btn:hover{opacity:.9}' +
-      '#zprism-hud .zp-body{margin-top:6px;display:grid;gap:5px}' +
+      /* minmax(0,1fr) + min-width:0 on the children: an implicit `auto` grid
+       * track never shrinks below its largest min-content contribution, which
+       * is how one wide lane row pushed every row past the panel border. */
+      '#zprism-hud .zp-body{margin-top:6px;display:grid;gap:5px;grid-template-columns:minmax(0,1fr)}' +
+      '#zprism-hud .zp-body>*{min-width:0}' +
       '#zprism-hud.zp-collapsed .zp-body{display:none}' +
       '#zprism-hud .zp-wait{opacity:.55}' +
       '#zprism-hud .zp-row{display:grid;gap:1px}' +
-      '#zprism-hud .zp-lab{display:flex;justify-content:space-between;opacity:.75}' +
+      /* 定宽面板下标签行的收放方向：标签永不压缩（宿主文案短），数值侧省略号
+       * 兜底 — 溢出好过把内容顶出边框。数值侧只作用于 HUD 自己的 .zp-lab。 */
+      '#zprism-hud .zp-lab{display:flex;justify-content:space-between;gap:10px;opacity:.75;min-width:0}' +
+      '#zprism-hud .zp-lab>*:first-child{flex:none}' +
       '#zprism-hud .zp-val{font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lab>.zp-val{min-width:0;flex:0 1 auto;text-align:right;' +
+      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      /* 今日模型: one span per model so wrapping is atomic — a name that does
+       * not fit moves whole to the next line. max-width:100% + ellipsis only
+       * bites at the narrowest panel (240px) where a single long id cannot fit
+       * any line: clipping beats spilling past the border or hyphen-splitting. */
+      '#zprism-hud .zp-sub.zp-mrow{display:flex;flex-wrap:wrap;gap:1px 9px}' +
+      '#zprism-hud .zp-sub.zp-mrow>span{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}' +
       /* quota credibility: one dot, no permanent text — the words live in title
        * and, for the vial popover, in a detail line (docs/DECISIONS.md Q-series) */
       '#zprism-hud .zp-qcred{display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;' +
@@ -234,7 +254,7 @@
        * a visible way back that drags like the hud and restores on click. The
        * hint animation plays on every class attach (hide + boot restore) so the
        * pebble announces where the hud went; resting opacity stays findable */
-      '#zprism-hud.zp-hidden{min-width:0;max-width:none;padding:2px 7px;opacity:.55;' +
+      '#zprism-hud.zp-hidden{width:auto;min-width:0;max-width:none;padding:2px 7px;opacity:.55;' +
       'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 55%,transparent);' +
       'border-color:transparent;box-shadow:none;cursor:pointer;' +
       'animation:zp-pebble-hint 1.4s ease-out}' +
@@ -250,29 +270,36 @@
        * gear → spOpenNative() jump and the settings-center row. */
       '#zprism-hud.zp-gone{display:none}' +
       /* session swimlanes (v0.22, 08l): two recent conversations under TODAY;
-       * swarm pill (running/total) expands an inline per-agent drawer */
+       * swarm pill (running/total) expands an inline per-agent drawer.
+       * v0.22.x 定宽面板下的两行泳道（POC B 案）：第一行 状态点 + 会话名 + 蜂群
+       * 胶囊，第二行 迷你曲线 + t/s + 段数/累计 tok — 单行塞不下 280px，信息一律
+       * 保留，不砍 spark 也不砍段数。 */
+      '#zprism-hud #zp-lanes{min-width:0}' +
       '#zprism-hud .zp-lanes-head{display:flex;justify-content:space-between;align-items:baseline;' +
       'margin-top:3px;font-size:9px;letter-spacing:.14em;opacity:.62;' +
       'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:5px}' +
       '#zprism-hud .zp-lanes-empty{font-size:9.5px;opacity:.4;padding:3px 0 1px}' +
       '#zprism-hud .zp-lanes-open{opacity:.7;cursor:pointer;letter-spacing:.04em;color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-lanes-open:hover{opacity:1}' +
-      '#zprism-hud .zp-lane{display:flex;align-items:center;gap:5px;padding:3px 4px;margin:0 -4px;' +
-      'border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
+      '#zprism-hud .zp-lane{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;' +
+      'padding:3px 4px;margin:0 -4px;border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
       '#zprism-hud .zp-lane:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 8%,transparent)}' +
       '#zprism-hud .zp-lane-dot{width:6px;height:6px;border-radius:50%;' +
       'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
       '#zprism-hud .zp-lane-dot.gen{background:var(--color-success,#22c55e)}' +
-      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:0;overflow:hidden;' +
-      'text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}' +
-      '#zprism-hud .zp-lane-spark{flex:none}' +
-      '#zprism-hud .zp-lane-right{text-align:right;flex:none;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:60px;overflow:hidden;' +
+      'text-overflow:ellipsis;white-space:nowrap;flex:1 1 60px}' +
+      '#zprism-hud .zp-lane-l2{flex:1 1 100%;display:flex;align-items:center;gap:6px;' +
+      'margin-left:11px;min-width:0}' +
+      '#zprism-hud .zp-lane-l2 .zp-lane-meta{opacity:.42}' +
+      '#zprism-hud .zp-lane-spark{flex:0 1 54px;min-width:22px}' +
+      '#zprism-hud .zp-lane-right{margin-left:auto;text-align:right;flex:0 1 auto;min-width:0;font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-lane-tps b{font-weight:800;font-size:11px;font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-lane-tps small{font-size:8.5px;opacity:.55}' +
-      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#zprism-hud .zp-lane-swarm{display:inline-flex;align-items:center;gap:3px;flex:none;' +
       'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);border-radius:999px;' +
-      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap;max-width:88px;overflow:hidden}' +
+      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap}' +
       '#zprism-hud .zp-lane-swarm:hover{opacity:1;border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent)}' +
       '#zprism-hud .zp-lane-swarm i{width:5px;height:5px;border-radius:50%;' +
       'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
@@ -390,6 +417,7 @@
       if (localStorage.getItem(LS_HUD_GONE_KEY) === '1') { hud.classList.add('zp-gone'); }
       else if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
     } catch (e) {}
+    hudWidthSync();
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
       hideResetTip();
@@ -398,6 +426,35 @@
     zpAddInterval(renderAge, 5000);
     zpAddInterval(effortRowSync, 2000, { pauseWhenHidden: true });
     return hud;
+  }
+
+  /* hudWidth lives in config.json (settings-card bridge), not localStorage:
+   * the renderer only mirrors it into --zp-hud-w. Same clamp as
+   * app/config-bridge.mjs normalizeHudWidth — the 240–360 domain is written
+   * twice on purpose (the CSS fallback and here) because the payload cannot
+   * import the daemon module; settings-center-test pins the two against each
+   * other. No bridge value yet (older daemon / first tick) keeps 280px. */
+  function hudWidthSync() {
+    var el = document.getElementById('zprism-hud');
+    if (!el) return;
+    var want = '';
+    if (typeof spCfgGet === 'function') {
+      var raw = Number(spCfgGet('hudWidth'));
+      if (isFinite(raw) && raw >= 240 && raw <= 360) want = Math.round(raw) + 'px';
+    }
+    if (el.style.getPropertyValue('--zp-hud-w') !== want) {
+      if (want) el.style.setProperty('--zp-hud-w', want);
+      else el.style.removeProperty('--zp-hud-w');
+    }
+  }
+
+  /* setter for the settings-card stepper and the API: the bridge normalizer
+   * owns the domain (clamp 240–360, non-numeric → 280), so this only forwards
+   * and then paints whatever the effective value ended up being. */
+  function zpHudSetWidth(px) {
+    if (typeof spCfgApply === 'function') spCfgApply('hudWidth', px);
+    hudWidthSync();
+    if (typeof spSync === 'function') spSync();
   }
 
   function positionHud(x, y) {
@@ -437,6 +494,7 @@
   }
 
   function renderBody(d) {
+    hudWidthSync();
     var body = document.getElementById('zp-body');
     if (!body) return;
     var html = [];
@@ -474,10 +532,12 @@
         '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div>' +
         subTodayHtml + '</div>');
       if (u.models && u.models.length) {
+        // atomic chips: the gap is the separator, so a model name that does not
+        // fit moves whole to the next line instead of breaking mid-identifier
         var tops = u.models.slice(0, 3).map(function (m) {
-          return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
-        }).join(' · ');
-        html.push('<div class="zp-sub">' + tops + '</div>');
+          return '<span>' + wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0) + '</span>';
+        }).join('');
+        html.push('<div class="zp-sub zp-mrow">' + tops + '</div>');
       }
     }
     var sp = (d && 'speed' in d) ? d.speed : speedData;

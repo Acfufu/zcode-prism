@@ -1004,6 +1004,10 @@ var zpBootMain = function () {
       foldTitle: 'code fold threshold (rendered height)',
       foldDecTitle: 'lower fold threshold',
       foldIncTitle: 'raise fold threshold',
+      hudWidthLab: 'panel width',
+      hudWidthTitle: 'HUD panel width: the float stopped growing with today\'s model names',
+      stepDecTitle: 'decrease',
+      stepIncTitle: 'increase',
       quotaLabel: 'quota',
       quotaTitle: 'quota counter: used (count-up) / left (count-down)',
       quotaUsed: 'used',
@@ -1480,6 +1484,10 @@ var zpBootMain = function () {
       foldTitle: '代码块折叠高度阈值',
       foldDecTitle: '降低折叠阈值',
       foldIncTitle: '提高折叠阈值',
+      hudWidthLab: '面板宽度',
+      hudWidthTitle: 'HUD 面板宽度：面板不再随今日模型名变长而变宽',
+      stepDecTitle: '调小',
+      stepIncTitle: '调大',
       quotaLabel: '额度',
       quotaTitle: '额度统计方式：正计（已用）/ 倒计（剩余）',
       quotaUsed: '正计',
@@ -2614,7 +2622,12 @@ var zpBootMain = function () {
       'font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;' +
       'color:var(--color-foreground,#e5e5e5);background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 86%,transparent);' +
       'border:1px solid color-mix(in srgb,var(--color-brand,#2dd4bf) 28%,transparent);' +
-      'border-radius:10px;padding:7px 10px;min-width:210px;max-width:300px;' +
+      /* width is pinned (hudWidth, 240–360, default 280): with position:fixed and
+       * no explicit width the panel shrink-wraps its content, so a long model name
+       * or a busy lane row silently changed the panel's shape. border-box is
+       * spelled out because the host's global reset is not ours to rely on. */
+      'border-radius:10px;padding:7px 10px;box-sizing:border-box;' +
+      'width:var(--zp-hud-w,280px);min-width:0;max-width:calc(100vw - 28px);' +
       'pointer-events:auto;user-select:none;-webkit-user-select:none;cursor:default;' +
       'box-shadow:0 6px 22px rgba(0,0,0,.45);backdrop-filter:blur(8px)}' +
       /* layer switch (v0.12.5): normal mode sinks the ambient trio below host
@@ -2630,15 +2643,30 @@ var zpBootMain = function () {
       '#zprism-hud .zp-actions{margin-left:auto;display:flex;gap:4px;align-items:center}' +
       '#zprism-hud .zp-btn{opacity:.5;padding:0 3px;cursor:pointer}' +
       '#zprism-hud .zp-btn:hover{opacity:.9}' +
-      '#zprism-hud .zp-body{margin-top:6px;display:grid;gap:5px}' +
+      /* minmax(0,1fr) + min-width:0 on the children: an implicit `auto` grid
+       * track never shrinks below its largest min-content contribution, which
+       * is how one wide lane row pushed every row past the panel border. */
+      '#zprism-hud .zp-body{margin-top:6px;display:grid;gap:5px;grid-template-columns:minmax(0,1fr)}' +
+      '#zprism-hud .zp-body>*{min-width:0}' +
       '#zprism-hud.zp-collapsed .zp-body{display:none}' +
       '#zprism-hud .zp-wait{opacity:.55}' +
       '#zprism-hud .zp-row{display:grid;gap:1px}' +
-      '#zprism-hud .zp-lab{display:flex;justify-content:space-between;opacity:.75}' +
+      /* 定宽面板下标签行的收放方向：标签永不压缩（宿主文案短），数值侧省略号
+       * 兜底 — 溢出好过把内容顶出边框。数值侧只作用于 HUD 自己的 .zp-lab。 */
+      '#zprism-hud .zp-lab{display:flex;justify-content:space-between;gap:10px;opacity:.75;min-width:0}' +
+      '#zprism-hud .zp-lab>*:first-child{flex:none}' +
       '#zprism-hud .zp-val{font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lab>.zp-val{min-width:0;flex:0 1 auto;text-align:right;' +
+      'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
       '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
+      /* 今日模型: one span per model so wrapping is atomic — a name that does
+       * not fit moves whole to the next line. max-width:100% + ellipsis only
+       * bites at the narrowest panel (240px) where a single long id cannot fit
+       * any line: clipping beats spilling past the border or hyphen-splitting. */
+      '#zprism-hud .zp-sub.zp-mrow{display:flex;flex-wrap:wrap;gap:1px 9px}' +
+      '#zprism-hud .zp-sub.zp-mrow>span{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}' +
       /* quota credibility: one dot, no permanent text — the words live in title
        * and, for the vial popover, in a detail line (docs/DECISIONS.md Q-series) */
       '#zprism-hud .zp-qcred{display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;' +
@@ -2684,7 +2712,7 @@ var zpBootMain = function () {
        * a visible way back that drags like the hud and restores on click. The
        * hint animation plays on every class attach (hide + boot restore) so the
        * pebble announces where the hud went; resting opacity stays findable */
-      '#zprism-hud.zp-hidden{min-width:0;max-width:none;padding:2px 7px;opacity:.55;' +
+      '#zprism-hud.zp-hidden{width:auto;min-width:0;max-width:none;padding:2px 7px;opacity:.55;' +
       'background:color-mix(in srgb,var(--color-sidebar,#0a0a0a) 55%,transparent);' +
       'border-color:transparent;box-shadow:none;cursor:pointer;' +
       'animation:zp-pebble-hint 1.4s ease-out}' +
@@ -2700,29 +2728,36 @@ var zpBootMain = function () {
        * gear → spOpenNative() jump and the settings-center row. */
       '#zprism-hud.zp-gone{display:none}' +
       /* session swimlanes (v0.22, 08l): two recent conversations under TODAY;
-       * swarm pill (running/total) expands an inline per-agent drawer */
+       * swarm pill (running/total) expands an inline per-agent drawer.
+       * v0.22.x 定宽面板下的两行泳道（POC B 案）：第一行 状态点 + 会话名 + 蜂群
+       * 胶囊，第二行 迷你曲线 + t/s + 段数/累计 tok — 单行塞不下 280px，信息一律
+       * 保留，不砍 spark 也不砍段数。 */
+      '#zprism-hud #zp-lanes{min-width:0}' +
       '#zprism-hud .zp-lanes-head{display:flex;justify-content:space-between;align-items:baseline;' +
       'margin-top:3px;font-size:9px;letter-spacing:.14em;opacity:.62;' +
       'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:5px}' +
       '#zprism-hud .zp-lanes-empty{font-size:9.5px;opacity:.4;padding:3px 0 1px}' +
       '#zprism-hud .zp-lanes-open{opacity:.7;cursor:pointer;letter-spacing:.04em;color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-lanes-open:hover{opacity:1}' +
-      '#zprism-hud .zp-lane{display:flex;align-items:center;gap:5px;padding:3px 4px;margin:0 -4px;' +
-      'border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
+      '#zprism-hud .zp-lane{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;' +
+      'padding:3px 4px;margin:0 -4px;border-radius:7px;cursor:pointer;min-width:0;overflow:hidden}' +
       '#zprism-hud .zp-lane:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 8%,transparent)}' +
       '#zprism-hud .zp-lane-dot{width:6px;height:6px;border-radius:50%;' +
       'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 40%,transparent);flex:none}' +
       '#zprism-hud .zp-lane-dot.gen{background:var(--color-success,#22c55e)}' +
-      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:0;overflow:hidden;' +
-      'text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}' +
-      '#zprism-hud .zp-lane-spark{flex:none}' +
-      '#zprism-hud .zp-lane-right{text-align:right;flex:none;font-variant-numeric:tabular-nums}' +
+      '#zprism-hud .zp-lane-name{font-weight:700;font-size:10.5px;min-width:60px;overflow:hidden;' +
+      'text-overflow:ellipsis;white-space:nowrap;flex:1 1 60px}' +
+      '#zprism-hud .zp-lane-l2{flex:1 1 100%;display:flex;align-items:center;gap:6px;' +
+      'margin-left:11px;min-width:0}' +
+      '#zprism-hud .zp-lane-l2 .zp-lane-meta{opacity:.42}' +
+      '#zprism-hud .zp-lane-spark{flex:0 1 54px;min-width:22px}' +
+      '#zprism-hud .zp-lane-right{margin-left:auto;text-align:right;flex:0 1 auto;min-width:0;font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-lane-tps b{font-weight:800;font-size:11px;font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-lane-tps small{font-size:8.5px;opacity:.55}' +
-      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap}' +
+      '#zprism-hud .zp-lane-meta{font-size:8.5px;opacity:.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '#zprism-hud .zp-lane-swarm{display:inline-flex;align-items:center;gap:3px;flex:none;' +
       'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent);border-radius:999px;' +
-      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap;max-width:88px;overflow:hidden}' +
+      'padding:0 6px;font-size:9px;opacity:.75;cursor:pointer;line-height:1.7;white-space:nowrap}' +
       '#zprism-hud .zp-lane-swarm:hover{opacity:1;border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 40%,transparent)}' +
       '#zprism-hud .zp-lane-swarm i{width:5px;height:5px;border-radius:50%;' +
       'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 45%,transparent);flex:none}' +
@@ -2840,6 +2875,7 @@ var zpBootMain = function () {
       if (localStorage.getItem(LS_HUD_GONE_KEY) === '1') { hud.classList.add('zp-gone'); }
       else if (localStorage.getItem(LS_HUD_HIDDEN_KEY) === '1') { hud.classList.add('zp-hidden'); hud.title = uiT('showHudTitle'); }
     } catch (e) {}
+    hudWidthSync();
     zpAddDisposer(function () {
       if (zpAgeObs) { try { zpAgeObs.disconnect(); } catch (e) {} zpAgeObs = null; }
       hideResetTip();
@@ -2848,6 +2884,35 @@ var zpBootMain = function () {
     zpAddInterval(renderAge, 5000);
     zpAddInterval(effortRowSync, 2000, { pauseWhenHidden: true });
     return hud;
+  }
+
+  /* hudWidth lives in config.json (settings-card bridge), not localStorage:
+   * the renderer only mirrors it into --zp-hud-w. Same clamp as
+   * app/config-bridge.mjs normalizeHudWidth — the 240–360 domain is written
+   * twice on purpose (the CSS fallback and here) because the payload cannot
+   * import the daemon module; settings-center-test pins the two against each
+   * other. No bridge value yet (older daemon / first tick) keeps 280px. */
+  function hudWidthSync() {
+    var el = document.getElementById('zprism-hud');
+    if (!el) return;
+    var want = '';
+    if (typeof spCfgGet === 'function') {
+      var raw = Number(spCfgGet('hudWidth'));
+      if (isFinite(raw) && raw >= 240 && raw <= 360) want = Math.round(raw) + 'px';
+    }
+    if (el.style.getPropertyValue('--zp-hud-w') !== want) {
+      if (want) el.style.setProperty('--zp-hud-w', want);
+      else el.style.removeProperty('--zp-hud-w');
+    }
+  }
+
+  /* setter for the settings-card stepper and the API: the bridge normalizer
+   * owns the domain (clamp 240–360, non-numeric → 280), so this only forwards
+   * and then paints whatever the effective value ended up being. */
+  function zpHudSetWidth(px) {
+    if (typeof spCfgApply === 'function') spCfgApply('hudWidth', px);
+    hudWidthSync();
+    if (typeof spSync === 'function') spSync();
   }
 
   function positionHud(x, y) {
@@ -2887,6 +2952,7 @@ var zpBootMain = function () {
   }
 
   function renderBody(d) {
+    hudWidthSync();
     var body = document.getElementById('zp-body');
     if (!body) return;
     var html = [];
@@ -2924,10 +2990,12 @@ var zpBootMain = function () {
         '<div class="zp-sub">' + uiT('cacheTok') + fmt(u.cacheRead) + ' · ' + (u.requests || 0) + uiT('reqUnit') + '</div>' +
         subTodayHtml + '</div>');
       if (u.models && u.models.length) {
+        // atomic chips: the gap is the separator, so a model name that does not
+        // fit moves whole to the next line instead of breaking mid-identifier
         var tops = u.models.slice(0, 3).map(function (m) {
-          return wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0);
-        }).join(' · ');
-        html.push('<div class="zp-sub">' + tops + '</div>');
+          return '<span>' + wbEsc(String(m.model || '').replace(/^.*\//, '')) + ' ×' + Number(m.count || 0) + '</span>';
+        }).join('');
+        html.push('<div class="zp-sub zp-mrow">' + tops + '</div>');
       }
     }
     var sp = (d && 'speed' in d) ? d.speed : speedData;
@@ -8318,7 +8386,7 @@ var zpBootMain = function () {
   var LANES_SHOW = 2;       // visible lanes in the HUD body
   var LANE_SPARK_W = 54;    // sparkline svg width, px
   var LANE_SPARK_H = 16;
-  var LANE_TITLE_MAX = 16;  // chars before ellipsis (grid-safe, no overflow)
+  var LANE_TITLE_MAX = 40;  // DOM-size guard only; CSS ellipsis does the trimming
   var LANE_DRAWER_MAX = 5;  // per-agent rows before "see the subagent card"
 
   function laneSparkSvg(pts) {
@@ -8340,8 +8408,8 @@ var zpBootMain = function () {
   function laneShortTitle(title, sid) {
     var t = String(title || '').trim();
     if (!t || t === '—') return sid ? sid.slice(5, 13) : '—';
-    // CJK glyphs are ~2em wide in the mono HUD font: 16 chars keeps the name
-    // inside the flex cell without squeezing the sparkline (overflow review)
+    // only a DOM-size guard now: the fixed-width panel lets CSS ellipsis do the
+    // visual truncation, so a real conversation name reaches the row intact
     return t.length > LANE_TITLE_MAX ? t.slice(0, LANE_TITLE_MAX - 1) + '…' : t;
   }
 
@@ -8396,16 +8464,21 @@ var zpBootMain = function () {
     return '<div class="zp-lane-drawer" data-zp-lane-drawer="1">' + rows.join('') + more + '</div>';
   }
 
+  /* v0.22.x 两行泳道（POC B 案，随定宽面板一起改）：第一行 状态点 + 会话名 +
+   * 蜂群胶囊，第二行 迷你曲线 + 末段 t/s + 段数/累计 tok。单行在 280px 里塞不
+   * 下全部信息（溢出 53–100px 的成因就是这一行的 min-content 撑宽 grid 轨道），
+   * 所以把第二行整条换行、左侧缩进 11px 对齐会话名，而不是砍 spark 或段数。 */
   function laneHtml(lane, idx) {
     var cls = 'zp-lane' + (idx === 0 ? ' first' : '');
     if (laneActive(lane)) cls += ' cur';
     var tps = laneTpsText(lane);
     var segs = (lane.speed && lane.speed.sampleCount > 0) ? lane.speed.sampleCount : null;
-    var right = tps
-      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>' +
-        '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
-        (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>'
-      : '<div class="zp-lane-meta">—</div>';
+    var meta = '<div class="zp-lane-meta">' + (segs ? segs + uiT('laneSegsSuffix') : '') +
+      (lane.subagentCount > 0 ? uiT('laneCumSuffix') + fmt(lane.subagentTokens) : '') + '</div>';
+    var tpsHtml = tps
+      ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>'
+      : '';
+    var right = '<div class="zp-lane-right">' + tpsHtml + (tps ? meta : '<div class="zp-lane-meta">—</div>') + '</div>';
     var genDot = '<span class="zp-lane-dot' + (lane.generating || lane.subagentActive ? ' gen' : '') + '"></span>';
     var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
     var dir = lane.directory ? titleAttrPath(lane.directory) : '';
@@ -8413,9 +8486,8 @@ var zpBootMain = function () {
       (dir ? 'title="' + wbEsc(dir) + '" ' : '') + 'data-zp-clickable="1">' +
       genDot +
       '<div class="zp-lane-name">' + title + '</div>' +
-      laneSparkSvg(lane.speed && lane.speed.recent) +
-      '<div class="zp-lane-right">' + right + '</div>' +
       laneSwarmPillHtml(lane) +
+      '<div class="zp-lane-l2">' + laneSparkSvg(lane.speed && lane.speed.recent) + right + '</div>' +
       '</div>' +
       laneDrawerHtml(lane);
   }
@@ -15057,6 +15129,8 @@ var zpBootMain = function () {
         }
         for (var k in spCfgLocal) if ((k in s) && !inflight[k]) delete spCfgLocal[k];
         if (typeof spSync === 'function') spSync();
+        // a hand-edit to config.json lands here before the next HUD render
+        if (typeof hudWidthSync === 'function') hudWidthSync();
         return spCfgSnap;
       },
       snapshot: function () { return spCfgSnap; }
@@ -15165,6 +15239,13 @@ var zpBootMain = function () {
         return spSetTab(t);
       },
       preset: function (n) { return typeof spApplyPreset === 'function' ? spApplyPreset(n) : 'missing'; },
+      /* HUD panel width (hudWidth bridge key): no arg reads the effective px,
+       * otherwise sets it — paints the panel now and enqueues through the
+       * same bridge path the settings-card stepper uses. */
+      hudWidth: function (px) {
+        if (px != null && typeof zpHudSetWidth === 'function') zpHudSetWidth(px);
+        return typeof spCfgGet === 'function' ? spCfgGet('hudWidth') : null;
+      },
       exportPrefs: function () { return typeof spExportSettings === 'function' ? spExportSettings() : null; },
       importPrefs: function (s) {
         return typeof spImportSettings === 'function' ? spImportSettings(s) : { ok: false, error: 'missing' };
@@ -15491,10 +15572,14 @@ var zpBootMain = function () {
 
   function spControlHtml(r) {
     if (r.kind === 'steps') {
-      return '<span class="zp-sc-steps" id="' + r.id + '" data-value="' + wbFoldMin + '">' +
-        '<button type="button" class="zp-sc-step" data-step="-1" aria-label="' + wbEsc(uiT('foldDecTitle')) + '">&minus;</button>' +
-        '<span class="zp-sc-fmin" id="zp-sc-fmin-val">' + wbFoldMin + 'px</span>' +
-        '<button type="button" class="zp-sc-step" data-step="1" aria-label="' + wbEsc(uiT('foldIncTitle')) + '">+</button></span>';
+      // row-parameterized stepper: bounds/step/unit and the aria labels all come
+      // from the row, so 折叠 and 面板宽度 share one control with different
+      // domains. The value span id derives from the row id (never global).
+      var curV = Number(r.get());
+      return '<span class="zp-sc-steps" id="' + r.id + '" data-value="' + curV + '">' +
+        '<button type="button" class="zp-sc-step" data-step="-1" aria-label="' + wbEsc(uiT(r.decLab)) + '">&minus;</button>' +
+        '<span class="zp-sc-fmin" id="' + r.id + '-val">' + curV + wbEsc(r.unit) + '</span>' +
+        '<button type="button" class="zp-sc-step" data-step="1" aria-label="' + wbEsc(uiT(r.incLab)) + '">+</button></span>';
     }
     var labEsc = wbEsc(uiT(r.lab));
     if (r.kind === 'switch') {
@@ -15703,12 +15788,14 @@ var zpBootMain = function () {
     var c = document.getElementById(r.id);
     if (!c) return;
     if (r.kind === 'steps') {
-      var val = document.getElementById('zp-sc-fmin-val');
-      if (val && val.textContent !== wbFoldMin + 'px') val.textContent = wbFoldMin + 'px';
+      var curV = Number(r.get());
+      if (c.getAttribute('data-value') !== String(curV)) c.setAttribute('data-value', curV);
+      var val = document.getElementById(r.id + '-val');
+      if (val && val.textContent !== curV + r.unit) val.textContent = curV + r.unit;
       var dec = c.querySelector('[data-step="-1"]');
       var inc = c.querySelector('[data-step="1"]');
-      if (dec) dec.disabled = wbFoldMin <= SP_FOLD_MIN;
-      if (inc) inc.disabled = wbFoldMin >= SP_FOLD_MAX;
+      if (dec) dec.disabled = curV <= r.min;
+      if (inc) inc.disabled = curV >= r.max;
       return;
     }
     var cur = String(r.get());
@@ -16044,8 +16131,12 @@ var zpBootMain = function () {
     if (tab) { spSetTab(tab.getAttribute('data-tab')); return; }
     var step = t.closest('.zp-sc-step');
     if (step && !step.disabled) {
-      wbSetFoldMin(wbFoldMin + (step.getAttribute('data-step') === '1' ? SP_FOLD_STEP : -SP_FOLD_STEP));
-      spSync();
+      var stepper = step.closest('.zp-sc-steps');
+      var srow = stepper ? spRowById(stepper.id) : null;
+      if (srow) {
+        srow.apply(Number(srow.get()) + (step.getAttribute('data-step') === '1' ? srow.step : -srow.step));
+        spSync();
+      }
       return;
     }
     var cfg = t.closest('[data-cfg]');
@@ -16336,6 +16427,11 @@ var zpBootMain = function () {
   var SP_FOLD_MIN = 120; // workbench fold threshold bounds (mirror 10-workbench)
   var SP_FOLD_MAX = 2000;
   var SP_FOLD_STEP = 60;
+  /* HUD panel width bounds (mirror normalizeHudWidth in app/config-bridge.mjs;
+   * config-bridge-test pins the two domains against each other) */
+  var SP_HUD_W_MIN = 240;
+  var SP_HUD_W_MAX = 360;
+  var SP_HUD_W_STEP = 10;
 
   var SP_LINKS = {
     repo: 'https://github.com/Acfufu/zcode-prism',
@@ -16465,8 +16561,22 @@ var zpBootMain = function () {
       apply: function (v) { omniConfigure({ linkTarget: v }); },
       dim: function () { return spCfgGet('omniModule') === 'off' || !omniCfg.enabled; } },
     { id: 'zp-sc-foldmin', tab: 'modules', kind: 'steps', lab: 'foldLabel', dsc: 'foldTitle',
+      min: SP_FOLD_MIN, max: SP_FOLD_MAX, step: SP_FOLD_STEP, unit: 'px',
+      decLab: 'foldDecTitle', incLab: 'foldIncTitle',
       get: function () { return wbFoldMin; },
       apply: function (v) { if (typeof wbSetFoldMin === 'function') wbSetFoldMin(Number(v)); } },
+    /* HUD panel width (v0.22.x): a config-bridge key, not localStorage — the
+     * daemon owns it so a hand-edit to config.json survives a profile move.
+     * Stepper, no debouncing: 12 clicks are 12 outbox entries, and the daemon
+     * folds the batch with Object.assign in order → last value wins. */
+    { id: 'zp-sc-hudw', tab: 'modules', kind: 'steps', lab: 'hudWidthLab', dsc: 'hudWidthTitle',
+      min: SP_HUD_W_MIN, max: SP_HUD_W_MAX, step: SP_HUD_W_STEP, unit: 'px',
+      decLab: 'stepDecTitle', incLab: 'stepIncTitle',
+      get: function () { return spCfgGet('hudWidth'); },
+      apply: function (v) {
+        spCfgApply('hudWidth', Number(v));
+        if (typeof hudWidthSync === 'function') hudWidthSync();
+      } },
     /* thought */
     { id: 'zp-sc-mode', tab: 'thought', kind: 'seg', lab: 'subLabel', dsc: 'subTitle',
       opts: function () { return [{ v: 'off', t: uiT('subOff') }, { v: 'bilingual', t: uiT('subBi') }, { v: 'immersive', t: uiT('subImm') }]; },
@@ -16560,7 +16670,7 @@ var zpBootMain = function () {
   }
   function spThemeName(v) { return v === 'none' || !!THEMES[v] ? v : 'prism'; }
 
-  /* ---- config bridge (P1): the seven daemon-side keys ------------------
+  /* ---- config bridge (P1): the nine daemon-side keys -------------------
    * get() reads the daemon-pushed snapshot (window.__zprism.config
    * .setSnapshot), an optimistic override while a patch is in flight, or
    * the factory default; apply() enqueues a patch into __zprism-cfg-outbox
@@ -16608,6 +16718,14 @@ var zpBootMain = function () {
         if (v == null || v === '') return null; // null = engine default (glm-5.3-flash)
         var s = typeof v === 'string' ? v.replace(/^\s+|\s+$/g, '') : '';
         return /^[A-Za-z0-9._-]{1,64}$/.test(s) ? s : null;
+      } },
+    { key: 'hudWidth', def: 280, row: 'zp-sc-hudw', dsc: 'hudWidthTitle',
+      norm: function (v) {
+        var isNum = typeof v === 'number' ? isFinite(v)
+          : (typeof v === 'string' && v.replace(/^\s+|\s+$/g, '') !== '' && isFinite(Number(v)));
+        if (!isNum) return 280;
+        // clamp, do not snap to a 10px stop: inside 240–360 any width is legal
+        return Math.min(SP_HUD_W_MAX, Math.max(SP_HUD_W_MIN, Math.round(Number(v))));
       } },
   ];
 
@@ -16850,6 +16968,13 @@ var zpBootMain = function () {
       read: function () { return spCfgGet('thoughtModel'); },
       normalize: function (v) { return spCfgNorm('thoughtModel', v); },
       apply: function (n) { var p = {}; p.thoughtModel = n; spCfgEnqueue(p); } },
+    { key: 'hudWidth', bridge: true, def: 280,
+      read: function () { return spCfgGet('hudWidth'); },
+      normalize: function (v) { return spCfgNorm('hudWidth', v); },
+      apply: function (n) {
+        var p = {}; p.hudWidth = n; spCfgEnqueue(p);
+        if (typeof hudWidthSync === 'function') hudWidthSync();
+      } },
   ];
 
   /* export: { schema, version, exportedAt, settings } — whitelist only */
