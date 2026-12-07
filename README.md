@@ -140,7 +140,7 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 | 依赖项 | 最低要求 | 说明 |
 | :--- | :--- | :--- |
 | **操作系统** | macOS（Apple Silicon，主目标）/ Linux（Beta）/ Windows（Beta） | macOS 走 `launchd`；Linux 走 systemd user unit（无 systemd 时 XDG autostart，见 [docs/LINUX.md](./docs/LINUX.md)）；Windows 走 Task Scheduler 登录任务（见 [docs/WINDOWS.md](./docs/WINDOWS.md)） |
-| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.0.0.10870`（Electron 44.7.0 / Chromium 152）；Linux 实测基线：`ZCode Linux Beta 4.1.2`（deb）；Windows 实测基线：`ZCode 4.1.2 win-arm64`（NSIS） |
+| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.2.0.11320`（Electron 44.7.0 / Chromium 152.0.7977.130；`4.0.0`–`4.1.2` 同链已验证）；Linux 实测基线：`ZCode Linux Beta 4.1.2`（deb）；Windows 实测基线：`ZCode 4.1.2 win-arm64`（NSIS） |
 | **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
 | **可选凭证（GLM 翻译）** | `~/.zcode/v2/config.json` | 思考字幕默认 `off`；仅当手动开启并切换 `GLM` 引擎时按需读取本地 Coding Plan API Key（无需额外环境变量） |
 
