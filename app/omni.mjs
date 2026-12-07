@@ -792,6 +792,15 @@ export class OmniGateway {
     return (ids.ownerId || '-') + ' ' + (ids.sessionId || '-') + ' ' + ids.taskId;
   }
 
+  /* The actionId ledger is scoped by the task key, not by actionId alone:
+   * THOUGHT_ID_RE allows the same string across windows, so a bare actionId
+   * would let window B replay window A's success answer and never run its own
+   * recovery round. Task ids cannot contain spaces, so this key is unambiguous. */
+  _thoughtActionKey(ids) {
+    const key = this._thoughtKey(ids);
+    return key ? `${key} #${ids.actionId}` : null;
+  }
+
   _thoughtBound(map, key, value) {
     map.delete(key);
     map.set(key, value);
@@ -900,12 +909,16 @@ export class OmniGateway {
     const dec = mtAdmit(opts);
     if (dec.budget && !dec.proceed) {
       if (this.thoughtStats[dec.status] !== undefined) this.thoughtStats[dec.status]++;
+      // the refusal carries a cycleId the page may retry against, so the task
+      // must exist for that retry's liveness gate even though nothing ran
+      if (key) this._thoughtTask(key, ids).state = 'pending';
       return this._thoughtReply(res, dec);
     }
     if (this.thoughtInflight >= MAX_INFLIGHT) {
       // a lease was claimed for a round that will not run: hand it straight back
       if (dec.budget && dec.ticket) mtRelease(dec.ticket);
       this.thoughtStats.busy++;
+      if (key) this._thoughtTask(key, ids).state = 'pending';
       // local admission, not an upstream fault: the page must not count it as
       // a channel failure when it decides whether to back off
       return this._json(res, 429, { ok: false, status: 'busy', error: 'Busy', errorClass: 'busy' });
@@ -1003,7 +1016,8 @@ export class OmniGateway {
      * from the ledger before any liveness gate: the task it retired is exactly
      * why the page may be re-sending it. */
     if (ids.actionId) {
-      const seen = this.thoughtActions.get(ids.actionId);
+      const akey = this._thoughtActionKey(ids);
+      const seen = akey ? this.thoughtActions.get(akey) : null;
       if (seen) { seen.at = Date.now(); return this._json(res, seen.code, seen.reply); }
     }
     if (this.thoughtRetired.has(key) || !this.thoughtTasks.has(key)) {
@@ -1032,6 +1046,7 @@ export class OmniGateway {
     }
     this.thoughtInflight++;
     const ctrl = new AbortController();
+    opts.signal = ctrl.signal;
     const onPageGone = () => { if (!res.writableEnded) ctrl.abort(); };
     res.once('close', onPageGone);
     const task = this._thoughtTask(key, ids);
@@ -1054,7 +1069,10 @@ export class OmniGateway {
       else if (this.thoughtStats[out.status] !== undefined) this.thoughtStats[out.status]++;
       const code = this._thoughtCode(out);
       const reply = this._thoughtBody(out);
-      if (ids.actionId) this._thoughtBound(this.thoughtActions, ids.actionId, { reply, code, at: Date.now() });
+      if (ids.actionId) {
+        const akey = this._thoughtActionKey(ids);
+        if (akey) this._thoughtBound(this.thoughtActions, akey, { reply, code, at: Date.now() });
+      }
       return this._json(res, code, reply);
     } finally {
       res.removeListener('close', onPageGone);

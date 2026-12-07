@@ -6,6 +6,7 @@
 // workbench page shape. Usage: node tools/omni-gateway-test.mjs [--keep]
 import { OmniGateway, discoverOpenWithApps, clearOpenWithCache, openVettedReadFile, stripPathDecorations } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
+import { resetMtRecovery, setTranslateClock, cacheClear, resetTranslateSticky } from '../translate.mjs';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -875,6 +876,192 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   } finally {
     await gwOpen.stop();
     clearOpenWithCache();
+  }
+}
+
+/* ---- POST /api/translate (submit / retry / cancel over a mocked upstream) -- */
+{
+  console.log('POST /api/translate:');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // feature-off gate on the shared gateway first
+  const rOff = await fetch(`${base}/api/translate`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-zprism-token': tok }, body: JSON.stringify({ text: 'x' }),
+  });
+  ok(rOff.status === 403, 'translate provider absent → 403 feature-off', rOff.status);
+
+  const gtxBody = (t) => JSON.stringify([[[t, 'en', null, null, 1]], null, 'en']);
+  const edgeBody = (t) => JSON.stringify([{ detectedLanguage: 'en', translations: [{ text: t, to: 'zh-Hans' }] }]);
+  /* The mock echoes the request text into the reply, so a ledger replay from
+   * the WRONG window is directly observable in the translated payload. */
+  const up = { mode: 'fail', gtxCalls: 0, edgeCalls: 0, signals: [], hangResolve: null };
+  const mockFetch = (url, init = {}) => {
+    const isGtx = String(url).includes('translate_a/single');
+    if (isGtx) up.gtxCalls++; else up.edgeCalls++;
+    up.signals.push(init.signal || null);
+    if (up.mode === 'hang') {
+      return new Promise((resolve, reject) => {
+        const sig = init.signal;
+        const onAbort = () => { if (sig) sig.removeEventListener('abort', onAbort); reject(Object.assign(new Error('mock aborted'), { name: 'AbortError' })); };
+        if (sig && sig.aborted) return onAbort();
+        if (sig) sig.addEventListener('abort', onAbort, { once: true });
+        up.hangResolve = () => resolve({ ok: true, status: 200, text: async () => gtxBody('hang-answer'), json: async () => JSON.parse(gtxBody('hang-answer')) });
+      });
+    }
+    if (up.mode === 'success') {
+      let q = '';
+      if (isGtx) q = decodeURIComponent(String(init.body || '').replace(/^q=/, ''));
+      else { try { q = JSON.parse(String(init.body || '[]'))[0] || ''; } catch { /* not ours */ } }
+      return { ok: true, status: 200, text: async () => (isGtx ? gtxBody('译:' + q) : edgeBody('译:' + q)) };
+    }
+    return { ok: false, status: 503, text: async () => 'upstream down' };
+  };
+
+  /* Deterministic clock: the recovery ladder (2s/4s/8s backoff, 120s cycle) is
+   * stepped by moving simNow, never by sleeping. */
+  let simNow = 1_800_000_000_000;
+  setTranslateClock(() => simNow);
+  cacheClear();
+  resetTranslateSticky();
+  resetMtRecovery();
+
+  const gwT = new OmniGateway({ translate: { allowMock: false, glmApiKey: null, glmModel: null, fetchImpl: mockFetch } });
+  const tInfo = await gwT.start();
+  const tBase = tInfo.baseUrl;
+  const tTok = tInfo.token;
+  try {
+    const postT = async (body, { signal } = {}) => {
+      const r = await fetch(`${tBase}/api/translate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-zprism-token': tTok },
+        body: JSON.stringify(body),
+        signal,
+      });
+      let j = null;
+      try { j = await r.json(); } catch { /* socket destroyed on the cancel path */ }
+      return { status: r.status, body: j };
+    };
+    const ids = (owner, sess, task) => ({ ownerId: owner, sessionId: sess, taskId: task });
+    const step = (ms) => { simNow += ms; };
+
+    /* Phase 1 — window W burns the whole recovery budget: one failed round per
+     * backoff step, then the cycle stops as exhausted. */
+    const W = ids('ownerW', 'sessW', 'taskW');
+    const wText = 'warmup window text alpha';
+    let r = await postT({ op: 'submit', ...W, text: wText, target: 'zh-CN' });
+    ok(r.status === 202 && r.body.status === 'waiting' && r.body.cycleId && r.body.attempt === 1,
+      'the first upstream failure opens a recovery cycle (waiting + cycleId)', r);
+    const steps = [[2000, 2], [4000, 3]];
+    for (const [wait, attempt] of steps) {
+      step(wait);
+      r = await postT({ op: 'submit', ...W, text: wText, target: 'zh-CN' });
+      ok(r.status === 202 && r.body.status === 'waiting' && r.body.attempt === attempt,
+        `backoff step ${attempt}: the round is scheduled, not silently dropped`, r);
+    }
+    step(8000);
+    r = await postT({ op: 'submit', ...W, text: wText, target: 'zh-CN' });
+    ok(r.status === 503 && r.body.status === 'exhausted' && r.body.cycleId && r.body.attempt === 4,
+      'the fourth failed round exhausts the recovery cycle (503, no more rounds)', r);
+    ok(gwT.thoughtTasks.get('ownerW sessW taskW')?.state === 'pending',
+      'the window that ran the rounds stays a live task', [...gwT.thoughtTasks.keys()]);
+
+    /* Phase 2 — a window whose FIRST submission was refused must still own a
+     * live task, or its retry would be answered 409 and never recover. */
+    const X = ids('ownerX', 'sessX', 'taskX');
+    const xText = 'fresh window text bravo';
+    const rx = await postT({ op: 'submit', ...X, text: xText, target: 'zh-CN' });
+    const gtxBeforeX = up.gtxCalls;
+    ok(rx.status === 503 && rx.body.status === 'exhausted' && up.gtxCalls === gtxBeforeX,
+      'a first submission during exhaustion is refused with zero outbound work', { rx, gtx: up.gtxCalls });
+    ok(gwT.thoughtTasks.has('ownerX sessX taskX'),
+      'the refused submission still registers a live task for its retry', [...gwT.thoughtTasks.keys()]);
+    up.mode = 'success';
+    const rxRetry = await postT({ op: 'retry', ...X, actionId: 'act-shared', expectedCycleId: rx.body.cycleId, text: xText, target: 'zh-CN' });
+    ok(rxRetry.status === 200 && rxRetry.body.status === 'result' && rxRetry.body.translated === '译:' + xText,
+      'retry after a refused submission runs its own recovery round to a result', rxRetry);
+    ok(up.gtxCalls > gtxBeforeX, 'the recovery retry actually reached the upstream', { before: gtxBeforeX, after: up.gtxCalls });
+
+    /* Phase 3 — the same actionId arriving from a DIFFERENT window must not be
+     * answered from the first window's ledger entry. */
+    const Y = ids('ownerY', 'sessY', 'taskY');
+    const yText = 'second window text charlie';
+    up.mode = 'fail';
+    const ry = await postT({ op: 'submit', ...Y, text: yText, target: 'zh-CN' });
+    ok(ry.status === 202 && ry.body.status === 'waiting' && ry.body.cycleId,
+      'window Y opens its own failure cycle once the channel is healthy again', ry);
+    const gtxBeforeY = up.gtxCalls;
+    up.mode = 'success';
+    const ryRetry = await postT({ op: 'retry', ...Y, actionId: 'act-shared', expectedCycleId: ry.body.cycleId, text: yText, target: 'zh-CN' });
+    ok(ryRetry.status === 200 && ryRetry.body.translated === '译:' + yText,
+      'the same actionId from another window runs its own round, never replays the first window\'s answer', ryRetry);
+    ok(up.gtxCalls > gtxBeforeY, 'the second window\'s retry reached the upstream too', { before: gtxBeforeY, after: up.gtxCalls });
+    const ledgerKeys = [...gwT.thoughtActions.keys()];
+    ok(ledgerKeys.length === 2 && new Set(ledgerKeys).size === 2 && ledgerKeys.every((k) => k.endsWith('#act-shared')),
+      'the action ledger is scoped per task key, not per bare actionId', ledgerKeys);
+    const gtxAfterY = up.gtxCalls;
+    const ryReplay = await postT({ op: 'retry', ...Y, actionId: 'act-shared', expectedCycleId: ry.body.cycleId, text: yText, target: 'zh-CN' });
+    ok(ryReplay.status === 200 && ryReplay.body.translated === ryRetry.body.translated && up.gtxCalls === gtxAfterY,
+      'a replayed actionId from the SAME window still answers from the ledger with zero upstream work',
+      { ryReplay, before: gtxAfterY, after: up.gtxCalls });
+
+    /* Phase 4 — cancel while a retry round is parked at the upstream: the
+     * signal the round handed upstream must be the task's own controller. */
+    const C = ids('ownerC', 'sessC', 'taskC');
+    const cText = 'cancel window text delta';
+    up.mode = 'fail';
+    const rc = await postT({ op: 'submit', ...C, text: cText, target: 'zh-CN' });
+    ok(rc.status === 202 && rc.body.cycleId, 'window C opens a failure cycle for the cancel probe', rc);
+    up.mode = 'hang';
+    const hangFetch = postT({ op: 'retry', ...C, actionId: 'act-cancel', expectedCycleId: rc.body.cycleId, text: cText, target: 'zh-CN' },
+      { signal: AbortSignal.timeout(10_000) });
+    // handlers attach BEFORE the cancel: the gateway aborts the round synchronously
+    // inside the cancel request, so the socket can die while we are still awaiting
+    const hangSettled = hangFetch.then(() => 'resolved', (e) => 'rejected:' + (e && e.name));
+    await sleep(150);
+    const inSignal = up.signals[up.signals.length - 1];
+    ok(up.hangResolve && inSignal, 'the retry round is parked at the mocked upstream with a live signal', { parked: Boolean(up.hangResolve) });
+    await postT({ op: 'cancel', ...C });
+    await sleep(150);
+    ok(inSignal && inSignal.aborted === true,
+      'cancel aborts the signal the retry round handed to the upstream', inSignal && inSignal.aborted);
+    const settled = await Promise.race([hangSettled, sleep(4000).then(() => 'timeout')]);
+    ok(settled !== 'timeout', 'the cancelled retry request settles promptly instead of hanging forever', settled);
+    up.mode = 'success';
+    if (up.hangResolve) { const hr = up.hangResolve; up.hangResolve = null; hr(); }
+
+    /* Phase 5 — the MAX_INFLIGHT busy refusal must also register the task:
+     * the two parked rounds hold both slots, the third window is told busy. */
+    // the cancel probe left the shared cycle waiting; the seam resets it so both
+    // H-rounds are healthy first attempts, which is what MAX_INFLIGHT actually gates
+    resetMtRecovery();
+    up.mode = 'hang';
+    const H1 = ids('ownerH', 'sessH', 'taskH1');
+    const H2 = ids('ownerH', 'sessH', 'taskH2');
+    const H3 = ids('ownerH', 'sessH', 'taskH3');
+    const h1 = postT({ op: 'submit', ...H1, text: 'inflight text one', target: 'zh-CN' }, { signal: AbortSignal.timeout(10_000) });
+    const h1s = h1.then(() => 'resolved', (e) => 'rejected:' + (e && e.name));
+    await sleep(120);
+    const h2 = postT({ op: 'submit', ...H2, text: 'inflight text two', target: 'zh-CN' }, { signal: AbortSignal.timeout(10_000) });
+    const h2s = h2.then(() => 'resolved', (e) => 'rejected:' + (e && e.name));
+    await sleep(120);
+    const h3 = await postT({ op: 'submit', ...H3, text: 'inflight text three', target: 'zh-CN' });
+    ok(h3.status === 429 && h3.body.status === 'busy', 'the third concurrent round is refused busy (local admission)', h3);
+    ok(gwT.thoughtTasks.has('ownerH sessH taskH3'),
+      'the busy refusal also registers the task so a later retry is not 409', [...gwT.thoughtTasks.keys()]);
+    await postT({ op: 'cancel', ...H1 });
+    await postT({ op: 'cancel', ...H2 });
+    await postT({ op: 'cancel', ...H3 });
+    const h1r = await h1s;
+    const h2r = await h2s;
+    ok(h1r.startsWith('rejected') && h2r.startsWith('rejected'),
+      'cancelling the parked rounds tears their sockets down (no reader left)', { h1: h1r, h2: h2r });
+    up.mode = 'success';
+    if (up.hangResolve) { const hr = up.hangResolve; up.hangResolve = null; hr(); }
+  } finally {
+    await gwT.stop();
+    setTranslateClock(null);
+    cacheClear();
+    resetTranslateSticky();
+    resetMtRecovery();
   }
 }
 
