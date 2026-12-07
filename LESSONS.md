@@ -128,3 +128,9 @@
     - Done right: 只把可指认的事实写进双语 README/SECURITY（`REGION_FAMILIES` / `MCP_USAGE_URL` / `RESET_STATUS_URL` / `GTX_URL` / `EDGE_URL` / `GLM_URL` / `LS_DRAFT_KEY` + `DRAFT_TTL_MS` / `LS_THOUGHT_CACHE_KEY` 300 上限），并在计划 D1 证据段落记下弃用的臆造项与弃用原因；后续可考虑把「LS 键集合 ↔ SECURITY 披露清单」升格为 `static-ratchet` 门禁（L3），避免新增键静默漏披露。
     - **同一规则对我自己也成立**：V1 收口时我在进度播报里写「浏览器侧可控时钟已有 4 处内联副本（含 `ctx-audit` / `thought-diagnostics`）」并给出 `:3695` / `:1981` 等行号——`grep -rn "__zpOff\|__zpRealNow" app/tools` 实测只有 2 个文件（`hud-i18n-quota-test.mjs` / `third-party-provider-test.mjs`），行号也是凭印象拼的。凭「我记得读过」发言与抄委托审计的臆造同源，播报前同样要 `grep` 一次。
     - Seen 2× (2026-12-07).
+
+21. **活体断言前先钉住运行代际，且断言词汇以源码为准**
+    - 授权的活体只读验收开场，第一条探针 `__zprism.modules()` 就抛 `TypeError`：活体文档仍跑旧代 `#858fd06e`（日志 `2026-12-06T19:52Z` 注入，本地已是 12-07 03:52，早于 C1/C2），`GET /health` 的 `build` 为 `null`（旧 daemon 本地 03:51 启动，早于 C2 提交 09:07）。若不先比对代际，「旧载荷没有新 API」会被读成「新功能回归」。同一轮里我又用 `m.status !== 'ok'` 过滤必选模块，差点报出两条「必选未就绪」——真词汇是 `ready` / `waiting` / `not-applicable`。
+    - 规则：活体验收固定三步——①`ps -o lstart` 比 daemon 启动时间与目标提交时间；②读页面自证 `__zprism.hash` 与新 API 是否存在；③不等先 `prismctl resume`，再以 daemon 日志的 `injected payload …（upgrade from …）` + `pushData … targets=1` 作落地证据，然后才开始断言。状态词汇、键名、行号同理：写比较式前先 `grep` 源码取值域，别拿「常理词汇」当真机词汇。
+    - Done right: 计划 §V1 活体证据段留了 resume 前后的代际对照、三源版本一致、`modules()` 真机读数与残留计数；一次性只读探针放 `/tmp`，未进 `app/tools`、未派发任何事件。
+    - Seen 1× (2026-12-07).

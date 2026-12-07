@@ -24,6 +24,7 @@
 
 详见 [docs/HOST_FACTS.md](../../docs/HOST_FACTS.md)，写或跑任何 `uitest-*` / `probe-*` 必须严守：
 
+0. **先钉住运行代际再断言**：活体页面可能仍在上一代 payload 上（`Page.addScriptToEvaluateOnNewDocument` 只影响新文档，daemon 进程早于最新提交时 `/health` 的 `build` 甚至为 `null`）。开场先读 `__zprism.hash` / `__zprism.modules()` 与 `node app/payload/build.mjs --check` 对照，不等就先 `./app/prismctl resume`，再从 daemon 日志取 `injected payload …（upgrade from …）` 与 `pushData … targets=1` 证明落地，之后的一切「新功能没生效」结论才成立。
 1. **绝不派发合成 `Escape` 键**：合成 ESC 会触发宿主渲染层的「中断工具调用」快捷键，杀掉驱动测试的会话命令。关闭面板/弹层一律改用 `body` 外点合成 `pointerdown` / 纯鼠标事件。
 2. **保护生产页面状态（测试租约 + LS 还原）**：
    - 跑涉及网关/主题/元数据的活体套件时，要么暂停生产 daemon（`./app/prismctl pause`），要么按 `uitest-v05/v06/v08` 范式在页面申领带 TTL 的 `window.__zprismTestLease`。

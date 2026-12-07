@@ -445,8 +445,9 @@
 
 - [x] 完成下节矩阵、Red/Break 与同类横扫；重新构建并执行本机完整离线回归。
 - [x] 在分别可用的平台执行对应 CI 命令；未执行的平台明确 Not run。（本机仅 `--ci-macos` 可用 → 5/5；`--ci-linux` / `--ci-windows` 需各自 runner，见下方 V1 证据的 `Not run`）
-- [ ] 经另行授权执行活体零宿主重启热升级与真实 DOM 验收，保留隐私安全的结果摘要。
-- [x] 验证源文件、机械产物、hash/代际、运行状态一致；无未恢复夹具、开关、存储或定时器。（离线部分完成；**活体 hash/代际读数属上一条**，未授权前不写成已验）
+- [x] 经维护者授权执行活体零宿主重启热升级，保留隐私安全的真实读数摘要。（2026-12-07 只读半已验：代际落地 + `modules()` + 三源版本自证，见下方「V1 活体证据」）
+- [ ] 活体设置路由下的 `[data-mdiag]` 卡真实 DOM 断言与折叠/展开眼验（本轮严守「只读」，未代宿主导航）。
+- [x] 验证源文件、机械产物、hash/代际、运行状态一致；无未恢复夹具、开关、存储或定时器。（离线 + 活体两侧均已核对：磁盘 `build.mjs --check` == daemon `/health` 声明 == 运行载荷自证 == 代际日志，见「V1 证据」与「V1 活体证据」）
 
 完成门：允许按切片交付，但只有全部首批目标及对应证据齐备才称“完整首批已完成”。
 
@@ -454,8 +455,17 @@
 > **反证留存**：P0–C2 各切片的 `Ran:` / `Red` / `Break` 记录逐条在 7 条切片提交正文内（`git log d33e542..56d19d5`），Red check 在 `a093c89` 的独立 worktree 上精准变红；V1 另加 P0 的两组夹具 Break（见 §P0 证据）。
 > **一致性核对**：`boot.js == concat(45 modules)`；`PRISM_VERSION` 仍为 `0.21.0`（按计划不发版）；三条主线**未新增任何 config 桥接键 / feature flag**（`git diff d33e542~1..42734c2 -- app/config-bridge.mjs app/config.json` 无 `+ key:` 命中）；payload 无 `TODO` / `FIXME` / 调试开关，仅 19f/19g 两卡在剪贴板不可用时打印**已脱敏的摘要 JSON**（既有同款设计）；`/health` 实测只回 `{ok, version, build}`；D1 的披露改动只动文档与注释（`ci.yml` / `check.mjs` 均为注释行）。
 > **仓库自洽**：tracked 文档引用的 `docs/research/github-zcode-landscape-2026-12-06.html` 已入库，`git grep` 确认 tracked 文件不引用任何仍为 untracked 的 `docs/research/zcode-plugins*`、`poc/*`、`zcodebox-research.html`，克隆后无断链。
-> **`Not run`（不得由离线绿灯补位）**：`--ci-linux` / `--ci-windows`（本机无 systemd、无 `powershell`/`pwsh`，`--fast` 在该项打印 SKIP）；活体零重启热升级与 `modules()` / 版本证据真实读数（需维护者授权与本机宿主）；浅色 × 深色 × EN/中文 × 360px 眼验；真实上游（`zcode.z.ai` / `open.bigmodel.cn` / `api.z.ai`）连通性与 `zai` 账号家族；rpm / AppImage 包形态。
-> **顺带记下一条本机观察**（只读取证，未动任何进程）：状态目录里 `daemon.pid = 96078` 与唯一监听 `127.0.0.1:63221` 一致，日志每分钟一条 `pushData … targets=1`（无双注入）；但另有一个 12-06 23:03 起、无监听、16h 仅 0:39 CPU 的 `daemon.mjs` 遗留进程 41747，早于 `mainGate` 单实例门的存在时点。它不影响本轮交付证据，**是否清理由维护者决定**（不擅自 `kill`）。
+> **`Not run`（不得由离线绿灯补位）**：`--ci-linux` / `--ci-windows`（本机无 systemd、无 `powershell`/`pwsh`，`--fast` 在该项打印 SKIP）；活体设置路由下的 `[data-mdiag]` 卡体真实 DOM 断言与折叠/展开眼验、屏幕截图（本轮授权口径为「只读 DOM 断言」，未代宿主导航、未 `Page.reload`、未派发任何事件）；浅色 × 深色 × EN/中文 × 360px 眼验；真实上游（`zcode.z.ai` / `open.bigmodel.cn` / `api.z.ai`）连通性与 `zai` 账号家族；rpm / AppImage 包形态。
+>
+> V1 活体证据（2026-12-07，经维护者授权 `prismctl resume` + 只读 CDP 断言，全程零宿主重启；下文日志戳按日志原样 UTC，本地时间 = +8h）：**先钉代际再发言**——resume 前活体自证 `__zprism.hash = 858fd06e1adc`（旧代，日志 `2026-12-06T19:52Z` = 本地 12-07 03:52 注入，`modules()` 直接 `TypeError`），`GET /health` 的 `build` 为 `null`（旧 daemon 本地 03:51 启动，早于 C2 提交 09:07，故 `/health` 尚不带 `build`）。这两项正是 C2 版本证据要暴露的「热升级未落地」形态，本机当场拿到了一次真实样本。
+> **代际落地**：新 daemon（pid 36293）启动 4 秒后日志一条 `injected payload v0.21.0#5b18862c into target 14DD474B…（upgrade from 0.21.0#858fd06e）`，无 relaunch（同刻日志 `app 76558 confirmed flagged (CDP answered); relaunch guard armed`，走既有实例确认；CDP 61593 在），此后 `pushData … targets=1` 严格每分钟一条 → 无重复注入、无双代并存。
+> **三源版本一致（仅版本/哈希，无用户内容）**：磁盘 `build.mjs --check` = `#5b18862c86e782c4`（45 模块逐字节）；daemon 声明 `GET /health` → `build:{prism:"0.21.0", boot:"5b18862c86e782c4", sandbox:"0.15.0", sandboxBoot:"c197c3838b717049"}`（第四值可独立复算：`sha256(app/payload/sandbox.js)[:16] == c197c3838b717049`，与 `daemon.mjs:88` 同式）；运行载荷自证 `__zprism.version/hash` = `0.21.0` / `5b18862c86e7`、`modules().gen = 51`。另实测网关协议版本 `/health.version = 0.10.0`——它与载荷版本含义不同，卡体把三者各占一行属离线 `settings-center` 已锁的设计，本轮活体未渲染该卡故不复述其 DOM。`/health` 由页面内自带 token 的 `fetch` 读取，token 从不离开渲染层。
+> **`modules()` 真机读数**：23 张能力卡 = `ready 19` / `waiting 3`（`vial`、`lanes`、`compact`，`reason` 均为 `null`）/ `not-applicable 1`（`settings`，因设置路由未开）/ `failed 0` / `degraded 0`；必选模块无一条未就绪；`modulesDigest() = {gen:51,total:23,ready:19,bad:[]}`。故徽标应读作「等待 3」而非故障，与离线 `settings-center` 的等待态分支同构；顺带真机证明 `mdReasonTxt(null)` 落 `mdiReasonNone` 而不是 `undefined`。
+> **只读残留核对**：`#zprism-hud` / `#zprism-beam` / `#zprism-aura` 各恰好 1，无重复浮层；`zprism*` Shadow 宿主 0 个。活体共 22 个 `zprism-*` 顶层 ID，其中 21 个直接出现在 `zpSweepStale` 的 ID 清单里；唯一不在清单的 `#zprism-thought-sub` 由 `12-thought.js:503` 挂 `data-zprism-owned`，而 `zpSweepStale`（`01-core-runtime.js:347`）与 `UNMOUNT_SNIPPET` 都按属性清扫——活体 `[data-zprism-owned]` 恰好就是这一个节点，归属闭环成立。
+> **热升级未复位用户态**：换代后 `sandboxTheme()` 仍返回 `{theme:"prism", dark:true, sig:"prism|d|1k94n39"}`（`scopes.dark/light` 均为 `prism`），`getMotion() = full`、`getAmbient() = 100`、`getLang() = zh` 全部保持；当时无沙盒 iframe 目标（`sandboxIframeTargets = 0` / 共 5 个 target），故跨代沙盒主题同步本轮只观察到底层快照，未做真机 iframe 断言。
+> **Q1/Q3 的活体侧证（只读，未据此改代码）**：`__zprism.data.quota.obs` 在真机携带完整来源结构——`refreshId:"q2"`、`owner{known:true,stable:true,changedDuringRound:false}`、`sources.monitor{source:"monitor",attemptResult:"failed",errorClass:"empty"}`、`sources.mcp{source:"mcp",attemptResult:"skipped",errorClass:"frozen"}`。这解释了日志里 `quota round q1: failed`（daemon 启动 0.6s）与 `quota round q2: failed`（首个计划刷新，日志 `2026-12-07T07:56:26Z` = 本地 15:56）两条：`classifyQuotaRound`（`app/data.mjs:489`）在 `good === 0` 时判 `failed`，而 `frozen` 计为 `aside`（既不算胜也不算通道故障，`data.mjs:487`）——同轮 `pushData: quota=true` 依旧推送，即「失败来源保留上一次真实观测时刻」的设计在真机成立。`frozen` 腿是此前 401/403 的按凭据指纹冻结（`checkAuthFreeze`，`data.mjs:217-224`），凭据指纹变化即自动解冻，非永久停摆。全日志 `quota round … : failed` 共 2 条，均为此形态，非回归。
+> **活体轮之后的最终树复跑**：本机全量 `check.mjs` **41/41（278.37s）**、`--fast` 10/10、`build.mjs --check` 仍逐字节新鲜——本轮只动文档与 `app/tools/AGENTS.md`，无产品代码变更。
+> **顺带记下一条本机观察**（只读取证，未动任何进程）：`prismctl resume` 让旧 daemon 96078 干净退出（日志 `SIGTERM; bye`），新 daemon 36293 成为唯一监听者（`lsof` 仅 `127.0.0.1:61140`），此后 `pushData … targets=1` 与 `injected payload` 各只出现一份 → 无双注入。**但另有一个 12-06 23:03 起、无任何监听的 `daemon.mjs` 遗留进程 41747 仍存活**：resume 后再观察 ~16 分钟，其 CPU 从 `0:39` 涨到 `0:41`（说明它在跑某种定时器），日志里却没有它的第二条 `pushData`，也没有第二次注入。该进程早于 `mainGate` 单实例门的引入时点，不影响本轮交付证据，**是否清理由维护者决定**（不擅自 `kill`）。
 
 <a id="verification"></a>
 ## 8. 验收矩阵与反证
