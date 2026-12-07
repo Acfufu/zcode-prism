@@ -805,6 +805,82 @@ try {
     await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
   }
 
+  /* ---- 9g. R9 — a hudWidth patch acked while the settings card is CLOSED
+   * must not pin the override: setSnapshot settles the receipts even with the
+   * card unmounted, so a later snapshot (hand-edit, another window) always
+   * wins. Pre-fix the pending entry stayed alive, the `inflight` guard kept
+   * the override forever, and every later getter answered the stale value.
+   * The card really leaves the DOM here: with it mounted, the 1s spMountAttempt
+   * tick syncs the bridge and would settle the patch behind our back. -- */
+  {
+    const SNAPG = (w) => `window.__zprism.config.setSnapshot({ omniModule: 'on', mcpIframe: 'on', peakBadge: 'on', customCss: 'off', unreadBadge: 'on', genFreshSeconds: 90, thoughtModel: null, hudWidth: ${w} })`;
+    const gEff = async () => (await ev(`window.__zprism.settings.hudWidth()`)).value;
+    await ev(SNAPG(280));
+    await ev(`(function(){ try { localStorage.setItem('__zprism-cfg-outbox', '[]'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
+    await ev(`window.__zprism.settings.hudWidth(320)`); // optimistic override, pending patch
+    let eff = await gEff();
+    ok(eff === 320, 'the optimistic hudWidth(320) answers immediately through the bridge getter', eff);
+
+    /* close the settings page: no nav holds aria-current → the tick unmounts */
+    const wasNav = (await ev(`(function(){
+      var pg = document.getElementById('fixture-settings-page');
+      if (!pg) return null;
+      var cur = pg.querySelector('[aria-current="page"]');
+      var id = cur ? cur.getAttribute('data-testid') : null;
+      if (cur) cur.removeAttribute('aria-current');
+      window.__zprism.settings.mount();
+      return id;
+    })()`)).value;
+    const gone = (await ev(`!document.getElementById('zprism-settings-card')`)).value;
+    ok(typeof wasNav === 'string' && wasNav && gone === true,
+      'the fixture really closed the settings page — the card left the DOM', { wasNav, gone });
+
+    /* daemon stand-in with NO card to tick: consume → ok ack → clear box */
+    const acked = (await ev(`(function(){
+      var raw = null;
+      try { raw = localStorage.getItem('__zprism-cfg-outbox'); } catch (e) {}
+      var box = null;
+      try { box = raw ? JSON.parse(raw) : null; } catch (e) { box = null; }
+      if (!Array.isArray(box) || !box.length) return 0;
+      var ack = { at: Date.now(), results: box.map(function (e) { return { id: e.id, ok: true, values: e.patch || {} }; }) };
+      localStorage.setItem('__zprism-cfg-ack', JSON.stringify(ack));
+      localStorage.removeItem('__zprism-cfg-outbox');
+      return box.length;
+    })()`)).value;
+    ok(acked === 1, 'the daemon stand-in really acked exactly the one hudWidth patch', acked);
+
+    await ev(SNAPG(320)); // daemon saved 320 and pushes its snapshot — page still closed
+    eff = await gEff();
+    ok(eff === 320, 'after the unmounted settle the effective width matches the saved snapshot', eff);
+
+    /* the pin discriminator: a later snapshot hands hudWidth back to 280
+     * (hand-edit / another window) — the closed-card override must not win */
+    await ev(SNAPG(280));
+    eff = await gEff();
+    ok(eff === 280, 'a later snapshot with a different hudWidth wins — the closed-card override did not pin', eff);
+
+    /* reopen the page: the fresh card must not resurrect the stale override */
+    await ev(`(function(){
+      var pg = document.getElementById('fixture-settings-page');
+      var nav = pg.querySelector('[data-testid="${wasNav}"]');
+      if (nav) nav.setAttribute('aria-current', 'page');
+      window.__zprism.settings.mount();
+      return Boolean(document.getElementById('zprism-settings-card'));
+    })()`);
+    eff = await gEff();
+    ok(eff === 280, 'the snapshot value survives the card waking up — no stale override resurrection', eff);
+    const hudDsc = (await ev(`(function(){
+      var el = document.querySelector('[data-dsc="zp-sc-hudw"]');
+      return el ? { text: el.textContent, err: el.classList.contains('zp-sc-err') } : null;
+    })()`)).value;
+    ok(hudDsc && !hudDsc.err && hudDsc.text.includes('saved to config.json'),
+      'the hudWidth row reads 已保存 from the receipt settled while the card was closed', hudDsc);
+
+    await ev(SNAPG(280));
+    await ev('window.__zprism.settings.refresh()');
+    await ev(`(function(){ try { localStorage.removeItem('__zprism-cfg-outbox'); localStorage.removeItem('__zprism-cfg-ack'); } catch (e) {} return 'cleared'; })()`);
+  }
+
   /* ---- 10. section switch unmounts card when wrapper is reused ---------- */
   console.log('10. section switch (reused div.mx-auto unmounts on General, remounts on Appearance):');
   {

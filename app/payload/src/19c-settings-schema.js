@@ -361,16 +361,20 @@
   }
 
   /* bridge receipts: consume __zprism-cfg-ack once per ack timestamp, expire
-   * stale pending patches, prune overrides that now equal the snapshot, and
-   * repaint each bridge row's description with 保存中 / 已保存 / 失败 states
-   * (falls back to the static description). Called from spSync's 1 s tick. */
-  function spSyncCfg(card) {
+   * stale pending patches, and prune overrides that now equal the snapshot.
+   * This state machine owns the DATA, so it must run whether or not the
+   * settings card is mounted: a card closed mid-save would otherwise pin the
+   * optimistic override forever and answer a later snapshot with a stale
+   * value (or mark a genuinely-saved patch as a timeout on reopen). The
+   * card-bound repainting lives in spSyncCfg below. */
+  var spCfgAckAt = 0;
+  function spCfgSettle() {
     var now = Date.now();
     var changed = false;
     var ack = null;
     try { ack = JSON.parse(localStorage.getItem(SP_CFG_ACK_KEY) || 'null'); } catch (e) {}
-    if (ack && ack.results && ack.at && card._zpAckAt !== ack.at) {
-      card._zpAckAt = ack.at;
+    if (ack && ack.results && ack.at && spCfgAckAt !== ack.at) {
+      spCfgAckAt = ack.at;
       for (var i = 0; i < ack.results.length; i++) {
         var r = ack.results[i];
         var pend = spCfgPending[r.id];
@@ -402,9 +406,15 @@
     for (var lk in spCfgLocal) {
       if (spCfgSnap && lk in spCfgSnap && spCfgLocal[lk] === spCfgSnap[lk]) delete spCfgLocal[lk];
     }
-    // receipts resolved THIS tick: repaint the affected controls immediately
-    // (spSyncCfg runs after spSyncRow in the spSync pass — without this the
-    // revert/saved state would only show one tick later)
+    return changed;
+  }
+
+  /* Receipts resolved THIS tick repaint the affected controls immediately
+   * (spSyncCfg runs after spSyncRow in the spSync pass — without this the
+   * revert/saved state would only show one tick later). */
+  function spSyncCfg(card) {
+    var now = Date.now();
+    var changed = spCfgSettle();
     if (changed && typeof spSyncRow === 'function') {
       for (var d2 = 0; d2 < SP_CFG_DEFS.length; d2++) {
         var rr = typeof spRowById === 'function' ? spRowById(SP_CFG_DEFS[d2].row) : null;

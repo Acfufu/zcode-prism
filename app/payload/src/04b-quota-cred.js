@@ -115,4 +115,3 @@
     return Boolean(pool && typeof pool === 'object') &&
       pool.validity !== 'invalid' && pool.validity !== 'unproven';
   };
-

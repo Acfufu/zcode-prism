@@ -2170,7 +2170,6 @@ var zpBootMain = function () {
     return Boolean(pool && typeof pool === 'object') &&
       pool.validity !== 'invalid' && pool.validity !== 'unproven';
   };
-
   /* ---- thought recovery wording (T4) ------------------------------------
    * merged into UI_I18N instead of living inside 04-i18n-format.js, which sits
    * at the 1200-line module ratchet. uiT reads UI_I18N at call time, so a later
@@ -15213,6 +15212,11 @@ var zpBootMain = function () {
       setSnapshot: function (s) {
         if (!s || typeof s !== 'object' || Array.isArray(s)) return spCfgSnap;
         spCfgSnap = s;
+        /* settle the receipt state machine even with the settings card
+         * unmounted: pending overrides and a waiting ack must resolve against
+         * this snapshot now, or an override pinned by a closed card would
+         * answer every later getter with a stale value */
+        if (typeof spCfgSettle === 'function') spCfgSettle();
         // a fresh snapshot is newer truth than any acked override (it also
         // carries hand-edits to config.json); keep overrides only for keys
         // with an in-flight patch — those may still land after this snapshot
@@ -16865,16 +16869,20 @@ var zpBootMain = function () {
   }
 
   /* bridge receipts: consume __zprism-cfg-ack once per ack timestamp, expire
-   * stale pending patches, prune overrides that now equal the snapshot, and
-   * repaint each bridge row's description with 保存中 / 已保存 / 失败 states
-   * (falls back to the static description). Called from spSync's 1 s tick. */
-  function spSyncCfg(card) {
+   * stale pending patches, and prune overrides that now equal the snapshot.
+   * This state machine owns the DATA, so it must run whether or not the
+   * settings card is mounted: a card closed mid-save would otherwise pin the
+   * optimistic override forever and answer a later snapshot with a stale
+   * value (or mark a genuinely-saved patch as a timeout on reopen). The
+   * card-bound repainting lives in spSyncCfg below. */
+  var spCfgAckAt = 0;
+  function spCfgSettle() {
     var now = Date.now();
     var changed = false;
     var ack = null;
     try { ack = JSON.parse(localStorage.getItem(SP_CFG_ACK_KEY) || 'null'); } catch (e) {}
-    if (ack && ack.results && ack.at && card._zpAckAt !== ack.at) {
-      card._zpAckAt = ack.at;
+    if (ack && ack.results && ack.at && spCfgAckAt !== ack.at) {
+      spCfgAckAt = ack.at;
       for (var i = 0; i < ack.results.length; i++) {
         var r = ack.results[i];
         var pend = spCfgPending[r.id];
@@ -16906,9 +16914,15 @@ var zpBootMain = function () {
     for (var lk in spCfgLocal) {
       if (spCfgSnap && lk in spCfgSnap && spCfgLocal[lk] === spCfgSnap[lk]) delete spCfgLocal[lk];
     }
-    // receipts resolved THIS tick: repaint the affected controls immediately
-    // (spSyncCfg runs after spSyncRow in the spSync pass — without this the
-    // revert/saved state would only show one tick later)
+    return changed;
+  }
+
+  /* Receipts resolved THIS tick repaint the affected controls immediately
+   * (spSyncCfg runs after spSyncRow in the spSync pass — without this the
+   * revert/saved state would only show one tick later). */
+  function spSyncCfg(card) {
+    var now = Date.now();
+    var changed = spCfgSettle();
     if (changed && typeof spSyncRow === 'function') {
       for (var d2 = 0; d2 < SP_CFG_DEFS.length; d2++) {
         var rr = typeof spRowById === 'function' ? spRowById(SP_CFG_DEFS[d2].row) : null;

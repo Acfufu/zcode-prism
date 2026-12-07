@@ -343,6 +343,11 @@
       setSnapshot: function (s) {
         if (!s || typeof s !== 'object' || Array.isArray(s)) return spCfgSnap;
         spCfgSnap = s;
+        /* settle the receipt state machine even with the settings card
+         * unmounted: pending overrides and a waiting ack must resolve against
+         * this snapshot now, or an override pinned by a closed card would
+         * answer every later getter with a stale value */
+        if (typeof spCfgSettle === 'function') spCfgSettle();
         // a fresh snapshot is newer truth than any acked override (it also
         // carries hand-edits to config.json); keep overrides only for keys
         // with an in-flight patch — those may still land after this snapshot
