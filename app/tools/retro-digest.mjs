@@ -4,7 +4,8 @@
 //   1. Rework clusters (fix commits closely following same-scope feat/fix/perf commits
 //      and non-generated source files hit by multiple fix commits)
 //   2. Commits modifying app/ code without explicit "Not run" / verification disclosure
-//   3. LESSONS.md line-budget usage and Seen 3x promotion candidates
+//   3. LESSONS.md line-budget usage and dual-axis Seen promotion candidates
+//      (chronic: D>=3 distinct days; acute: N>=3 hits but D<3)
 //
 // Strictly read-only: never modifies any file or git state.
 //
@@ -153,31 +154,34 @@ function loadCommits(rangeArgs) {
 
 function analyzeLessons() {
   if (!existsSync(LESSONS_PATH)) {
-    return { exists: false, lines: 0, maxLines: LESSONS_MAX_LINES, entries: [], promoteReady: [], watchlist: [] };
+    return { exists: false, lines: 0, maxLines: LESSONS_MAX_LINES, entries: [], titleCount: 0, missingSeen: 0, chronic: [], acute: [], watchlist: [] };
   }
   const raw = readFileSync(LESSONS_PATH, 'utf8');
   const lines = raw.split(/\r?\n/).length - (raw.endsWith('\n') ? 1 : 0);
   const activeIdx = raw.search(/^##\s+Active Lessons\b/m);
   const activeSec = activeIdx >= 0 ? raw.slice(activeIdx) : '';
 
+  // Dual axis: `Seen N× / Dd (YYYY-MM-DD, ...)` — N = cumulative hits,
+  // D = distinct days. L2 promotes on two independent lines (chronic D>=3,
+  // acute N>=3 & D<3), mirroring static-ratchet-test.mjs section 7.
   const entries = [];
+  let titleCount = 0;
   let currentTitle = '';
   for (const line of activeSec.split(/\r?\n/)) {
     const titleMatch = line.match(/^\s*\d+\.\s+\*\*(.+?)\*\*/);
     if (titleMatch) {
+      titleCount++;
       currentTitle = titleMatch[1].trim();
       continue;
     }
-    const seenMatch = line.match(/^\s*-\s*Seen\s+(\d+)×\s*\(([^)]+)\)/i);
+    const seenMatch = line.match(/^\s*-\s*Seen\s+(\d+)×\s*\/\s*(\d+)d\s*\(([^)]+)\)/i);
     if (seenMatch) {
-      const count = Number.parseInt(seenMatch[1], 10);
-      const dates = (seenMatch[2].match(/\d{4}-\d{2}-\d{2}/g) || []);
-      const distinctDates = [...new Set(dates)];
+      const distinctDates = [...new Set(seenMatch[3].match(/\d{4}-\d{2}-\d{2}/g) || [])];
       entries.push({
         title: currentTitle || '(untitled lesson)',
-        count,
+        count: Number.parseInt(seenMatch[1], 10),
+        days: Number.parseInt(seenMatch[2], 10),
         dates: distinctDates,
-        effectiveCount: Math.max(count, distinctDates.length),
       });
     }
   }
@@ -187,8 +191,11 @@ function analyzeLessons() {
     lines,
     maxLines: LESSONS_MAX_LINES,
     entries,
-    promoteReady: entries.filter((e) => e.count >= 3 || e.dates.length >= 3),
-    watchlist: entries.filter((e) => e.count === 2 && e.dates.length < 3),
+    titleCount,
+    missingSeen: titleCount - entries.length,
+    chronic: entries.filter((e) => e.days >= 3),
+    acute: entries.filter((e) => e.count >= 3 && e.days < 3),
+    watchlist: entries.filter((e) => e.days === 2 && e.count < 3),
   };
 }
 
@@ -293,7 +300,7 @@ console.log(
 );
 console.log(
   `- LESSONS.md: **${lessons.lines} / ${lessons.maxLines} lines**, **${lessons.entries.length}** active lesson(s) ` +
-    `(promote-ready: ${lessons.promoteReady.length}, Seen 2× watchlist: ${lessons.watchlist.length})\n`,
+    `(chronic promote-ready: ${lessons.chronic.length}, acute candidates: ${lessons.acute.length}, 2-day watchlist: ${lessons.watchlist.length})\n`,
 );
 
 console.log('## 1. Same-Scope Rework Candidates (<=72h)\n');
@@ -335,19 +342,35 @@ if (history.missingNotRun.length > 10) {
 console.log('');
 
 console.log('## 4. LESSONS.md Promotion Queue\n');
-if (lessons.promoteReady.length === 0) {
-  console.log('- Promote-ready (`Seen 3×`): none.');
+if (lessons.missingSeen > 0) {
+  console.log(`- **${lessons.missingSeen} active lesson(s) have no parseable \`Seen N× / Dd (dates)\` line** (${lessons.entries.length} parsed / ${lessons.titleCount} titled) — the dual-axis format is required.`);
+}
+const malformed = lessons.entries.filter((e) => !(e.days >= 1 && e.days <= e.count && e.days === e.dates.length));
+if (malformed.length > 0) {
+  console.log(`- **MALFORMED \`Seen N× / Dd\` metadata** (D must equal the date list and stay <= N):`);
+  for (const e of malformed) {
+    console.log(`  - ${e.title} — Seen ${e.count}× / ${e.days}d (${e.dates.join(', ')})`);
+  }
+}
+if (lessons.chronic.length === 0) {
+  console.log('- Chronic promote-ready (`/ 3d` or more): none.');
 } else {
-  console.log('- **PROMOTE NOW (`Seen 3×`)** — move to `AGENTS.md` or `static-ratchet-test.mjs` and remove from `LESSONS.md`:');
-  for (const e of lessons.promoteReady) {
-    console.log(`  - **${e.title}** — Seen ${e.count}× (${e.dates.join(', ')})`);
+  console.log('- **PROMOTE NOW (chronic: `D ≥ 3`)** — move to `AGENTS.md` or `static-ratchet-test.mjs` and remove from `LESSONS.md`:');
+  for (const e of lessons.chronic) {
+    console.log(`  - **${e.title}** — Seen ${e.count}× / ${e.days}d (${e.dates.join(', ')})`);
+  }
+}
+if (lessons.acute.length > 0) {
+  console.log('- Acute candidates (`N ≥ 3` but `D < 3` — same-day evidence, chronic line not reached; maintainer decides):');
+  for (const e of lessons.acute) {
+    console.log(`  - ${e.title} — Seen ${e.count}× / ${e.days}d (${e.dates.join(', ')})`);
   }
 }
 if (lessons.watchlist.length > 0) {
-  console.log('- Watchlist (`Seen 2×`, one more distinct day triggers promotion):');
+  console.log('- Watchlist (`/ 2d`, one more distinct day crosses the chronic line):');
   for (const e of lessons.watchlist) {
-    console.log(`  - ${e.title} — Seen ${e.count}× (${e.dates.join(', ')})`);
+    console.log(`  - ${e.title} — Seen ${e.count}× / ${e.days}d (${e.dates.join(', ')})`);
   }
 }
 console.log('\n---');
-console.log('Retro checklist: (1) review rework pairs & add/increment LESSONS.md entries; (2) promote any Seen 3× item; (3) keep LESSONS.md <= 150 lines.');
+console.log('Retro checklist: (1) review rework pairs & add/increment LESSONS.md entries (`Seen N× / Dd`, N counts hits, D counts distinct days); (2) promote every `/ 3d+` item and judge each acute candidate; (3) keep LESSONS.md <= 150 lines.');

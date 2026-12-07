@@ -2,7 +2,7 @@
 
 > 本文件是 `zcode-prism` 仓库的**唯一 Agent 规范真源**（`CLAUDE.md` 仅作 `@AGENTS.md` + `@LESSONS.md` 薄指针）。
 > 项目定位：基于公开 Chrome DevTools Protocol（CDP）与本地 `127.0.0.1` 网关的 **ZCode 桌面版（Electron）净室光学增强套件**，主目标 macOS（Apple Silicon），并提供 Linux Beta（systemd user unit / XDG autostart；详见 [docs/LINUX.md](docs/LINUX.md)）与 Windows Beta（Task Scheduler 登录任务；详见 [docs/WINDOWS.md](docs/WINDOWS.md)）运行时，Node.js 24，零外部依赖。
-> - **每次动手改代码前必读**：[LESSONS.md](LESSONS.md)（动态工程错题本，≤150 行，`Seen 3×` 升格进本文件或 `static-ratchet-test.mjs`）。
+> - **每次动手改代码前必读**：[LESSONS.md](LESSONS.md)（动态工程错题本，≤150 行，`Seen N× / Dd` 双轴计数：跨 3 个**不同日期**强制升格、同日累计 3 次命中只出提醒）。
 > - **改 UI / 交互 / 架构边界前必查**：[docs/DECISIONS.md](docs/DECISIONS.md) 对应模块节（维护者已拍板决策，未经明确指令严禁反转）。
 
 ## 绝对红线（Hard Invariants）
@@ -65,7 +65,7 @@ node app/tools/check.mjs --suite static-ratchet
 # 5. 启用本机零依赖 pre-commit hook（一次配置）
 git config core.hooksPath .githooks
 
-# 6. 阶段 / 发版前只读复盘信号采集（返工簇 / 漏交代验证 / Seen 3× 待升格）
+# 6. 阶段 / 发版前只读复盘信号采集（返工簇 / 漏交代验证 / 慢性与急性待升格条目）
 node app/tools/retro-digest.mjs
 ```
 
@@ -81,6 +81,7 @@ node app/tools/retro-digest.mjs
 - **反假绿验证与同类横扫**：
   - **所有 `fix` 类 bug 修复**：新增或强化的离线测试必须完成 **Red check**（在旧代码或临时回退修补上验证以预期行为断言精准失败——编译/语法错误或被跳过不算），并顺手做 **同类横扫（Siblings sweep）** 一并修齐同族入口。
   - **三类高危 `feat` 守卫**：涉及**安全/路径过滤**、**进程/热升级代际隔离**、**缓存/状态失效**的新功能测试，须对核心守卫断言做一次 **Break check**（临时改坏守卫分支确认断言真红）。
+  - **制造态三件套**（LESSONS #22 升格条款）：凡「先制造一个状态（浅色 / 窄窗 / 故障 / 折叠 / 动效关闭）再断言」，必须先自证三件事——**来源真**（值取自宿主自己声明的选择器合并表或仓内既有实现，严禁凭印象手写 token）、**落地真**（制造前后各读一次 `getComputedStyle` 必须不同、视口内截图位图必须互异；`captureBeyondViewport: true` 的产物一律不信）、**未落地即声明**（状态没落成就输出 `not evaluated — state never manufactured`，严禁静默跳过或沿用上一态基线凑绿）。活体浅色的正确通道与两个假阴性陷阱（`data-zprism-theme` 深浅两态恒为 `"prism"`；只翻宿主类不重渲染＝杂交态）见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34。
 - **提交信息与 PR 合并风格**（中英皆可）：
   - 日常提交：`type(scope): 简洁摘要`（如 `feat(workbench): ...`、`fix(vial): ...`、`perf(daemon): ...`、`docs: ...`）
   - 发版提交：`zcode-prism vX.Y.Z: 摘要`
@@ -90,7 +91,7 @@ node app/tools/retro-digest.mjs
   2. 同步版本号：`CITATION.cff`、`README.md`（徽标/正文/BibTeX）、`README.en.md`（徽标/正文/BibTeX）、`CHANGELOG.md`（顶部版本段）
   3. 确认 `SECURITY.md` 支持版本表覆盖当前 `major.minor.x`
   4. 更新 `HANDOFF.md` 顶部当前状态（历史验收细项按需追加到 `docs/archive/HANDOFF_LOG.md`）
-  5. 运行 `node app/tools/retro-digest.mjs` 复盘近期提交并处理 `LESSONS.md` 中达到 `Seen 3×` 的条目
+  5. 运行 `node app/tools/retro-digest.mjs` 复盘近期提交并处理 `LESSONS.md` 中触发**慢性线**（`/ 3d` 及以上）的条目，并逐条判定**急性候选**（`N ≥ 3` 但 `D < 3`）
   6. 运行 `node app/tools/check.mjs` 全绿，按改动范围补跑对应活体回归；推 tag 后由 `.github/workflows/release.yml` 硬校验目标 commit 的 `linux-fast` + `macos-guard` 双绿再生成 Draft Release
 
 ## 局部规则与深度文档导航（按需加载）

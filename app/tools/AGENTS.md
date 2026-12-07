@@ -37,12 +37,13 @@
    - 折叠测高夹具必须用真实多行内容撑高（`scrollHeight` 穿透不了纯 CSS `height:` 盒高）。
    - `evalJson` 不会自动 await async IIFE，且不能只看 eval 无异常——必须断言真实 DOM 状态；对象返回值用 `JSON.stringify` 序列化回传更稳。
 6. **端口与目录**：部分旧 `uitest`（`v02–v08`）可能读取 `ZPRISM_TEST_PORT`，运行前先看脚本头部注释；写截图前自行 `mkdirSync(..., { recursive: true })`；测试绝不写死 9222 端口，一律 `port=0` 随机。
+7. **制造态三件套**（[AGENTS.md](../../AGENTS.md) 验收纪律升格条款，细则见 [docs/HOST_FACTS.md](../../docs/HOST_FACTS.md) 事实 34）：凡先制造状态（浅色 / 窄窗 / 故障 / 折叠 / 动效关闭）再断言，必须 ①**来源真**——值取宿主自身声明的合并表或仓内既有实现（活体浅色的现成通道是 `probe.mjs --emulate-light`，别自己翻类）；②**落地真**——制造前后各读一次 `getComputedStyle` 必须不同、视口内截图位图必须互异，`captureBeyondViewport: true` 的产物一律不信；③**未落地即声明**——状态没落成就输出 `not evaluated — state never manufactured`，严禁沿用上一态基线凑绿。两个已知假阴性：`data-zprism-theme` 深浅两态恒为 `"prism"`（只查属性必然误判「模拟无效」），只翻宿主类不重渲染造的是「宿主浅 + 载荷深变量」杂交态。模拟媒体查询路线天然满足第 2 条 LS 还原铁律：全程零 `setTheme`、零 localStorage 写入，收尾用 `setEmulatedMedia({media:'screen',features:[]})`。
 
 ## 3. 全目录脚本速查索引
 
 ### 编排器与公共设施
 - `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / `--ci-linux` / `--ci-macos` / 默认全量 / `--list` / `--suite`）
-- `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中满 `Seen 3×` 的待升格条目）
+- `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中的待升格条目——按双轴 `Seen N× / Dd` 分**慢性**（`D ≥ 3`，强制升格）与**急性**（`N ≥ 3` 且 `D < 3`，仅提醒）两条线，并标出缺该行或 D 与日期列表不符的条目）
 - `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf` + 夹具 `makeMockZCodeApp` / `writeNodeFixture`
 - `virtual-clock.mjs` — 浏览器侧可控时钟注入源码（`virtualClock` / `virtualClockAdvance` / `virtualClockRestore` / `virtualClockClean`）：凡断言依赖 `Date.now()` 派生状态（配额陈旧、刷新退避、字幕恢复等待）一律用它推进，不用 `sleep` 猜时间；`finally` 必还原并以 `virtualClockClean()` 的 `delta === 0` 证明已摘除
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线

@@ -47,3 +47,8 @@
 - **失败与主动重试入口**：首次失败轻提示、过程中更新状态、耗尽提示可主动重试；字幕故障提示与现有设置诊断卡共用恢复操作，不增常驻按钮、不发测试文本、不复活失效任务，本地健康探测不代表上游恢复（[确认方案](./research/github-zcode-landscape-2026-12-06.html#translation-contract)）。
   - **入口形状（2026-12-07 维护者选定）**：耗尽态的字幕提示文本本身即可点 / 可聚焦入口，与设置诊断卡按钮调用同一个重试动作（同一 `cycleId`、双击幂等）；卡内按钮复用既有 `zp-sc-pillbtn` 样式，不新增常驻控件、不碰 `boot.js` 色值基线。
   - 落地口径：`thRetryTask()` 是唯一动作（在途合并、非耗尽态直接拒绝且不写句子），字幕 `.zp-th-retry` 与卡内 `[data-diag="retry"]` 共用 `thRetryView()` 一份文案；本地 `/health` 与上游通道分两行。门禁在 `thought-diagnostics-test.mjs` §5（含真实 Enter、双语/双主题/360px）。
+
+## 工程治理（验证与升格）
+
+- **`Seen` 双轴计数口径（2026-12-07 已拍板，C 案已落地；A/B/D 明确否决）**：`Seen N× / Dd (日期列表)` 中 **N = 累计命中次数、D = 不同日期数**，两轴不再压进同一个数字；L2 拆成**慢性线**（`D ≥ 3` 强制升格）与**急性线**（`N ≥ 3` 且 `D < 3` 只出提醒，是否升格由维护者判）。否决 A（只按不同日期计数）——会把「一天内被多条独立证据坐实的深度收口」永久挡在漏斗外；否决 B（只按命中次数）——重新把两件事混成一个信号，且与文档措辞冲突；否决 D（只改数据不改口径）——矛盾源（`count` 与自身日期列表打架无人校验）仍在。机械侧由 `static-ratchet-test.mjs` §7 的「每个活跃条目必须有可解析双轴行」（旧格式行静默消失 → titles≠entries 即红）与 D 自洽校验锁死；**未经明确指令不得反转，也不得把两轴重新合并成单轴**。
+- **LESSONS #22 的升格口径（2026-12-07 已拍板，C + A 已落地，B 明确否决）**：`Seen 3×` 分半处理——**事实半**（CDP 模拟媒体查询能真翻浅色、159ms 传递性、`data-zprism-theme` 属性假阴性、只翻类不重渲染＝杂交态、`features:[]` 还原）进 [docs/HOST_FACTS.md](HOST_FACTS.md) 事实 34；**纪律半**（制造态三件套：来源真 / 落地真 / 未落地即声明）进 [AGENTS.md](../AGENTS.md) 验收纪律常驻条款。错题本只保留未升格的现场（`captureBeyondViewport` 旧位图、手工 token 假对比、无头几何自报）。**未经明确指令不得反转以下两条否决**：①否决 `static-ratchet-test.mjs` 的「凡调用 `setEmulatedMedia` / `setDeviceMetricsOverride` 必须同文件读 `getComputedStyle`」lint 门禁——ratchet 自陈零浏览器依赖，只能查源码形状，治不了「检查了错的东西」；且现网 8 个命中文件里 `motion-axis-test.mjs` 的模拟是 `prefers-reduced-motion` 的 CI 确定性钉而非视觉态，门禁只会授权后人塞一条 vacuous `getComputedStyle` 交差，把假绿换个合法位置长出来。②否决把事实细节留在 LESSONS——该文件有 150 行硬预算，事实需要的是可检索而非强制力。

@@ -24,9 +24,11 @@
 //      GPL-3.0-only consistency across NOTICE/CITATION/README/CONTRIBUTING,
 //      community health files, and pull_request_target safety invariants.
 //   7. Engineering governance ratchet: enforces LESSONS.md <= 150 lines hard
-//      cap, parses active Seen N× counts (emitting non-blocking promotion HINT
-//      at Seen 3×), verifies CLAUDE.md/AGENTS.md/DECISIONS.md wiring, checks
-//      PR Not-run disclosure & ci.yml <-> release.yml CI gate alignment.
+//      cap, parses the dual-axis "Seen N× / Dd (dates)" metadata (every active
+//      entry must carry one; N>=D and D must match the date list), and emits
+//      non-blocking promotion HINTs on two independent lines — chronic (D>=3)
+//      and acute (N>=3 but D<3). Also verifies CLAUDE.md/AGENTS.md/DECISIONS.md
+//      wiring, PR Not-run disclosure & ci.yml <-> release.yml CI gate alignment.
 //   8. Module capability table (C1): ZP_CAPS ids unique, needs[] edges declared +
 //      acyclic, every roots[] node swept by both unmount closures and owned by one
 //      module, every seam mounted through zpBootModule() in needs order, no bare
@@ -824,54 +826,117 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
 }
 
 /* ==== 7. Engineering governance ratchet (LESSONS / DECISIONS / CI gate) === */
-console.log('7. engineering governance ratchet (LESSONS.md cap, Seen 3x hint, DECISIONS & CI gate):');
+console.log('7. engineering governance ratchet (LESSONS.md cap, dual-axis Seen lines, DECISIONS & CI gate):');
 {
   const LESSONS_MAX_LINES = 150;
 
+  // Dual-axis Seen metadata: `Seen N× / Dd (YYYY-MM-DD, ...)`.
+  //   N = cumulative hits (same-day recurrences DO increment it)
+  //   D = distinct days, which must equal the deduped date list in parentheses
+  // The old single-axis shape (`Seen 3× (one date)`) is intentionally
+  // unparseable: a leftover line silently drops out of `entries`, which the
+  // titles-vs-entries equality gate below turns red instead of letting the
+  // funnel quietly count zero candidates.
+  const SEEN_RE = /^\s*-\s*Seen\s+(\d+)×\s*\/\s*(\d+)d\s*\(([^)]+)\)/i;
+  const TITLE_RE = /^\s*\d+\.\s+\*\*(.+?)\*\*/;
+
   function parseActiveLessons(md) {
     const activeIdx = md.search(/^##\s+Active Lessons\b/m);
-    if (activeIdx < 0) return { hasSection: false, entries: [] };
+    if (activeIdx < 0) return { hasSection: false, entries: [], titles: 0 };
     const activeSec = md.slice(activeIdx);
     const entries = [];
+    let titles = 0;
     let currentTitle = '';
     for (const line of activeSec.split(/\r?\n/)) {
-      const tm = line.match(/^\s*\d+\.\s+\*\*(.+?)\*\*/);
+      const tm = line.match(TITLE_RE);
       if (tm) {
+        titles++;
         currentTitle = tm[1].trim();
         continue;
       }
-      const sm = line.match(/^\s*-\s*Seen\s+(\d+)×\s*\(([^)]+)\)/i);
+      const sm = line.match(SEEN_RE);
       if (sm) {
-        const count = Number.parseInt(sm[1], 10);
-        const dates = [...new Set(sm[2].match(/\d{4}-\d{2}-\d{2}/g) || [])];
-        entries.push({ title: currentTitle || '(untitled)', count, dates });
+        const dates = [...new Set(sm[3].match(/\d{4}-\d{2}-\d{2}/g) || [])];
+        entries.push({
+          title: currentTitle || '(untitled)',
+          count: Number.parseInt(sm[1], 10),
+          days: Number.parseInt(sm[2], 10),
+          dates,
+        });
       }
     }
-    return { hasSection: true, entries };
+    return { hasSection: true, entries, titles };
   }
 
-  // 7a. Self-test Active Lessons parser (header prose mentioning Seen 3x must not false-trigger)
+  function validSeenEntry(e) {
+    return (
+      Number.isInteger(e.count) && e.count >= 1 &&
+      Number.isInteger(e.days) && e.days >= 1 &&
+      e.days <= e.count &&
+      e.days === e.dates.length
+    );
+  }
+
+  // L2 has two independent lines: chronic (>=3 distinct days) forces promotion,
+  // acute (>=3 hits but <3 days) only hints and waits for the maintainer.
+  function classifySeen(e) {
+    if (e.days >= 3) return 'chronic';
+    if (e.count >= 3) return 'acute';
+    if (e.days === 2) return 'watch';
+    return 'idle';
+  }
+
+  // 7a. Self-test the parser / validator / classifier, including a legacy line
+  //     that must silently vanish (proving the titles-vs-entries gate has teeth)
   const syntheticLessons = [
     '# LESSONS',
     '> Rule: promote at Seen 3× (2026-01-01, 2026-01-02, 2026-01-03).',
     '## Active Lessons',
-    '1. **Sample A**',
-    '   - Seen 2× (2026-12-04, 2026-12-05).',
-    '2. **Sample B**',
-    '   - Seen 3× (2026-12-01, 2026-12-02, 2026-12-03).',
+    '1. **Sample chronic**',
+    '   - Seen 3× / 3d (2026-12-01, 2026-12-02, 2026-12-03).',
+    '2. **Sample acute**',
+    '   - Seen 4× / 2d (2026-12-04, 2026-12-05).',
+    '3. **Sample watch**',
+    '   - Seen 2× / 2d (2026-12-04, 2026-12-05).',
+    '4. **Sample idle**',
+    '    - Seen 1× / 1d (2026-12-06).',
+    '5. **Sample legacy**',
+    '    - Seen 3× (2026-12-06).',
   ].join('\n');
   const parsedSelf = parseActiveLessons(syntheticLessons);
+  const selfBuckets = parsedSelf.entries.map((e) => `${e.title.split(' ')[1]}:${classifySeen(e)}`);
   ok(
     parsedSelf.hasSection &&
-      parsedSelf.entries.length === 2 &&
-      parsedSelf.entries[0].count === 2 &&
-      parsedSelf.entries[1].count === 3 &&
-      parsedSelf.entries[1].dates.length === 3,
-    'Active Lessons parser ignores header prose and extracts active Seen N× counts/dates',
-    parsedSelf,
+      parsedSelf.titles === 5 &&
+      parsedSelf.entries.length === 4 &&
+      parsedSelf.entries[0].count === 3 &&
+      parsedSelf.entries[0].days === 3 &&
+      parsedSelf.entries[1].count === 4 &&
+      parsedSelf.entries[1].days === 2 &&
+      parsedSelf.entries[1].dates.length === 2 &&
+      JSON.stringify(selfBuckets) === JSON.stringify(['chronic:chronic', 'acute:acute', 'watch:watch', 'idle:idle']),
+    'Active Lessons parser ignores header prose and extracts both Seen axes + buckets them',
+    { titles: parsedSelf.titles, entries: parsedSelf.entries.length, selfBuckets },
+  );
+  ok(
+    parsedSelf.entries.length === parsedSelf.titles - 1,
+    'a legacy single-axis Seen line yields no entry (titles-vs-entries gate catches it)',
+    { titles: parsedSelf.titles, entries: parsedSelf.entries.length },
+  );
+  const validatorCases = [
+    [{ count: 3, days: 1, dates: ['2026-12-07'] }, true],
+    [{ count: 3, days: 3, dates: ['a', 'b', 'c'] }, true],
+    [{ count: 1, days: 2, dates: ['a', 'b'] }, false],
+    [{ count: 3, days: 2, dates: ['a'] }, false],
+    [{ count: 2, days: 0, dates: [] }, false],
+  ];
+  ok(
+    validatorCases.every(([e, want]) => validSeenEntry(e) === want),
+    'Seen validator accepts days<=count with a matching date list and rejects the three drift shapes',
+    validatorCases.map(([e, want]) => `${e.count}×/${e.days}d→${validSeenEntry(e)}(want ${want})`),
   );
 
-  // 7b. LESSONS.md existence, hard <= 150-line cap & non-blocking Seen 3x promotion HINT
+  // 7b. LESSONS.md existence, hard <= 150-line cap & non-blocking dual-line HINTs
   const lessonsPath = join(REPO_ROOT, 'LESSONS.md');
   ok(existsSync(lessonsPath), 'LESSONS.md exists at repository root');
   if (existsSync(lessonsPath)) {
@@ -884,12 +949,25 @@ console.log('7. engineering governance ratchet (LESSONS.md cap, Seen 3x hint, DE
     );
     const parsed = parseActiveLessons(lessonsMd);
     ok(parsed.hasSection, 'LESSONS.md contains "## Active Lessons" section');
-    const invalidEntries = parsed.entries.filter((e) => !(e.count >= 1 && e.dates.length >= 1));
-    ok(invalidEntries.length === 0, `all ${parsed.entries.length} active LESSONS entries have valid Seen N× (YYYY-MM-DD) metadata`, invalidEntries);
-    const promoteReady = parsed.entries.filter((e) => e.count >= 3 || e.dates.length >= 3);
-    for (const e of promoteReady) {
+    ok(
+      parsed.entries.length === parsed.titles && parsed.titles > 0,
+      `every one of the ${parsed.titles} active LESSONS entries carries a parseable "Seen N× / Dd (dates)" line`,
+      { titles: parsed.titles, entries: parsed.entries.length },
+    );
+    const invalidEntries = parsed.entries.filter((e) => !validSeenEntry(e));
+    ok(
+      invalidEntries.length === 0,
+      `all ${parsed.entries.length} active LESSONS entries have self-consistent Seen N× / Dd (YYYY-MM-DD) metadata`,
+      invalidEntries,
+    );
+    for (const e of parsed.entries.filter((x) => x.days >= 3)) {
       console.log(
-        `  HINT LESSONS.md promotion candidate (Seen ${e.count}× on ${e.dates.join(', ')}): "${e.title}" -> promote to AGENTS.md or static-ratchet-test.mjs and remove from LESSONS.md`,
+        `  HINT LESSONS.md CHRONIC promotion candidate (Seen ${e.count}× / ${e.days}d: ${e.dates.join(', ')}): "${e.title}" -> promote to AGENTS.md or static-ratchet-test.mjs and remove from LESSONS.md`,
+      );
+    }
+    for (const e of parsed.entries.filter((x) => x.days < 3 && x.count >= 3)) {
+      console.log(
+        `  HINT LESSONS.md ACUTE candidate (Seen ${e.count}× / ${e.days}d — ${e.days} day(s) only): "${e.title}" -> chronic line not reached; maintainer decides whether to promote`,
       );
     }
   }
