@@ -21,6 +21,9 @@ poc/cache-hit-trend-preview/
 poc/compact-context-preview/
 poc/third-party-provider-preview/
 
+# 第三方 GitHub 页面完整抓取原始层：License 未核验，只留本地（蒸馏层 docs/research/zcode-plugins-runtime/ 按需另行定夺）
+docs/research/zcode-plugins/
+
 # 敏感文件与本地运行产物兜底防护
 *.log
 .env
