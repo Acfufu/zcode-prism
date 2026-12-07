@@ -131,7 +131,11 @@
         vialRefSchedule(VIAL_REF_FAIL_COOLDOWN_MS + 30);
         return;
       }
-      if (serverOk) {
+      if (serverOk && disp !== 'failed') {
+        /* `ok:true` with `inflight`/`paused`/`off`/no disposition proves
+         * nothing about acquisition — stay neutral. `failed` is the opposite:
+         * the protocol ran and every source missed, so it takes the same
+         * failure feedback and cooldown a dead socket gets. */
         if (manual) {
           vialRefFlash = null;
           vialRefreshSyncBtn();

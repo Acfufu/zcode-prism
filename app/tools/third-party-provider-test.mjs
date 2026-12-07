@@ -732,6 +732,119 @@ try {
       'the disposition section leaves no injected clock behind', after);
   }
 
+  /* ---- 7d. `failed` is the opposite of neutral: the protocol ran and every
+   * source missed, so it takes the failure branch — amber ↻ + 刷新失败 wording
+   * + the shared 15s cooldown, for the clicked round AND a background pull.
+   * Pre-fix it fell through the neutral stay-put branch: no tint, no cooldown,
+   * a second click after the 5s throttle re-sent immediately. ---- */
+  {
+    const FAILED = '刷新失败，稍后再试';
+    const read = async () => JSON.parse(await ev(`JSON.stringify((function(){
+      var pick = function (id) {
+        var b = document.getElementById(id);
+        return b ? { t: b.textContent, title: b.title,
+                     fail: b.classList.contains('fail'), ok: b.classList.contains('ok'),
+                     loading: b.classList.contains('loading') } : null;
+      };
+      return { bg: pick('zp-bgq-refresh'), vc: pick('zp-vc-refresh'),
+               calls: (window.__zpQCalls || []).slice() };
+    })())`));
+    try {
+      await ev(`(function(){
+        /* §7c leaves a live partial cooldown anchored in ITS virtual timeline
+         * (~115s ahead of its real pin) on this shared state machine — this
+         * section pins far enough ahead that that anchor is already expired,
+         * then the beats below anchor fresh cooldowns on their own clock. */
+        ${virtualClock(300000)}
+        window.__zpQResp = { ok: true, refreshId: 'rA' };  // no disposition: open pull stays neutral
+        window.__zpQCalls = [];
+        window.__zpRealFetch = window.fetch;
+        window.fetch = function (url, init) {
+          if (String(url).indexOf('/quota-refresh') >= 0) {
+            window.__zpQCalls.push(String((init && init.body) || ''));
+            return Promise.resolve({ ok: true, json: function () { return Promise.resolve(window.__zpQResp); } });
+          }
+          return window.__zpRealFetch.apply(this, arguments);
+        };
+        window.__zprism.setLang('zh');
+        window.__zprism.omni.setMeta({ baseUrl: 'http://127.0.0.1:1', token: 'tk7d' });
+        window.__zprism.vial.open();
+        var trig = document.getElementById('zp-bgq-trigger');
+        if (trig) trig.click();
+      })()`);
+      await sleep(150);
+      const idle = await read();
+      ok(Boolean(idle.bg) && !idle.bg.fail && !idle.bg.ok,
+        'the open pull with no disposition stays neutral — the baseline really is untinted', idle);
+
+      /* manual click on a failed round: failure branch, not silence */
+      await ev(`window.__zpQResp = { ok: true, disposition: 'failed', refreshId: 'rF' };
+        document.getElementById('zp-bgq-refresh').click();`);
+      const f = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.bg && st.bg.fail && st.bg.title === FAILED);
+      }, 3000, 40);
+      const fState = await read();
+      ok(f && fState.bg.fail && fState.bg.t === '↻' && fState.bg.title === FAILED,
+        'a clicked round that reports every source failed paints 刷新失败 amber — not neutral silence', fState);
+      ok(Boolean(fState.vc) && fState.vc.fail && fState.vc.title === FAILED,
+        'the popover ↻ mirrors the failed state (one state machine, two doors)', fState);
+
+      /* past the 5s throttle, inside the 15s cooldown: refused, still explaining */
+      const cooled = fState.calls.length;
+      await ev(`${virtualClockAdvance(8000)}
+        document.getElementById('zp-bgq-refresh').click();`);
+      await sleep(250);
+      const during = await read();
+      ok(during.calls.length === cooled && during.bg.fail && during.bg.title === FAILED,
+        'a retry 8s after the failed round is refused by the cooldown and keeps explaining why', { cooled, after: during.calls });
+
+      /* past the cooldown a click sends again and can still succeed */
+      await ev(`window.__zpQResp = { ok: true, disposition: 'completed', refreshed: true, refreshId: 'rD' };
+        ${virtualClockAdvance(20000)}
+        document.getElementById('zp-bgq-refresh').click();`);
+      const done = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.bg && st.bg.ok && st.bg.t === '✓');
+      }, 3000, 40);
+      const dState = await read();
+      ok(done && dState.calls.length === cooled + 1,
+        'past the failed cooldown the next click really sends again (exactly one force POST)', dState.calls);
+      ok(done && dState.bg.ok && !dState.bg.fail,
+        'the recovered round clears the failed tint', dState.bg);
+
+      /* siblings sweep in the same family: a BACKGROUND access pull that
+       * reports failure paints the same state with no click at all */
+      await ev(`window.__zpQResp = { ok: true, disposition: 'failed', refreshId: 'rB' };
+        ${virtualClockAdvance(10000)}
+        document.getElementById('zp-bgq-close').click();`);
+      await sleep(80);
+      await ev(`var trig = document.getElementById('zp-bgq-trigger'); if (trig) trig.click();`);
+      const bgF = await waitFor(async () => {
+        const st = await read();
+        return Boolean(st.bg && st.bg.fail && st.bg.title === FAILED);
+      }, 3000, 40);
+      const bgState = await read();
+      ok(bgF && bgState.bg.fail && bgState.bg.title === FAILED &&
+         bgState.calls.some((c) => /"access"/.test(c)),
+        'a background access pull reporting failure paints 刷新失败 too — same settle, no click needed', bgState);
+    } finally {
+      await ev(`(function(){
+        ${virtualClockRestore()}
+        if (window.__zpRealFetch) { window.fetch = window.__zpRealFetch; delete window.__zpRealFetch; }
+        delete window.__zpQResp; delete window.__zpQCalls;
+        window.__zprism.omni.setMeta(null);
+        var c = document.getElementById('zprism-bgquota-card');
+        if (c && c.classList.contains('open')) c.querySelector('#zp-bgq-close').click();
+        window.__zprism.vial.close();
+      })()`);
+      await sleep(60);
+    }
+    const afterD = await ev(virtualClockClean());
+    ok(!afterD.injected && afterD.delta === 0,
+      'the failed-disposition section leaves no injected clock behind', afterD);
+  }
+
   /* ---- 8. UNMOUNT_SNIPPET removes #zprism-bgquota-card & style cleanly ---- */
   await ev(UNMOUNT_SNIPPET);
   const s7 = JSON.parse(await ev(`JSON.stringify({
