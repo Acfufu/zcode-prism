@@ -269,6 +269,13 @@ try {
 } finally {
   await c.send('Emulation.setEmulatedMedia', { media: 'screen', features: [] }).catch(() => {});
   await ev(`(function(){ var h = document.getElementById('zprism-hud'); if (h) h.className = ${JSON.stringify(snap.cls || '')}; return 'restored'; })()`).catch(() => {});
+  /* A throw anywhere in the width section must not leave the user's panel (and
+   * the outbox's last entry) stuck at the probe value: queue the as-found width
+   * again while still leased, so the daemon's single fold ends on the user's
+   * own value (never a hardcoded 280 — the value is restored AS FOUND). */
+  if (snap && typeof snap.hudWidth === 'number') {
+    await ev(`(function(){ try { window.__zprism.settings.hudWidth(${snap.hudWidth}); return 'width-restored'; } catch (e) { return 'width-restore-failed'; } })()`).catch(() => {});
+  }
   await ev(releaseLeaseJs).catch(() => {});
 }
 
