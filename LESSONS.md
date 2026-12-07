@@ -134,3 +134,9 @@
     - 规则：活体验收固定三步——①`ps -o lstart` 比 daemon 启动时间与目标提交时间；②读页面自证 `__zprism.hash` 与新 API 是否存在；③不等先 `prismctl resume`，再以 daemon 日志的 `injected payload …（upgrade from …）` + `pushData … targets=1` 作落地证据，然后才开始断言。状态词汇、键名、行号同理：写比较式前先 `grep` 源码取值域，别拿「常理词汇」当真机词汇。
     - Done right: 计划 §V1 活体证据段留了 resume 前后的代际对照、三源版本一致、`modules()` 真机读数与残留计数；一次性只读探针放 `/tmp`，未进 `app/tools`、未派发任何事件。
     - Seen 1× (2026-12-07).
+
+22. **制造出来的状态必须先自证「真的落进了像素」，否则断言会在旧状态上打绿**
+    - V1 浅色/窄窗眼验连撞三堵墙：①`Emulation.setEmulatedMedia(prefers-color-scheme)` 对本载荷完全无效——浅色真源是 `03-themes.js:237 hostIsDark()` 读 `html.dark`，模拟媒体查询改了也无人消费；②`setDeviceMetricsOverride` + `captureScreenshot({captureBeyondViewport:true})` 连续两次返回**逐字节相同**的旧位图，`03-narrow-380-light.png` 与 `05-narrow-380-dark.png` md5 一致却「通过」；③手工发明的浅色 token 算出 1.25:1 假对比度。更早一轮抓 token 的遍历返回空表（Chrome 在 `CSSStyleRule` 上也暴露 `cssRules`，先下钻就把声明规则走丢了），空 map 让四项断言全部 vacuous 打绿。
+    - 规则：凡「我制造了一个状态再断言」，先自证三件事——**来源真**（值取自宿主自己声明的选择器合并表，非凭印象写）、**落地真**（`getComputedStyle` 前后不同 + 视口内截图 md5 必须变化，`captureBeyondViewport` 的产物一律不信）、**断言 gated**（状态未落地就输出 `not evaluated — state never manufactured`，绝不静默跳过）。另加**忠实性 no-op 门禁**：把提取得到的「当前态」map 重新贴回去，计算样式必须零变化，证明提取器读的就是真值。`evalJson` 返回值先验类型再比较（`modDiag.summary()` 已返回字符串，二次 `JSON.stringify` 会把转义反斜杠数成「571 个路径分隔符」）。
+    - Done right: `/tmp/live-light4.mjs`（18/18，含宿主浅色 map 合并、dark-map no-op 门禁、`rgb(43,43,43)`→`rgb(255,255,255)` 落地证明、截图 md5 必须互异、完整还原）与 `/tmp/color-audit.mjs`（扫 58 条 `zp-sc-*` 色值声明，0 例字面量越界，静态印证 DECISIONS.md:37「零新色值」）。
+    - Seen 1× (2026-12-07).
