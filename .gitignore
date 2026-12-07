@@ -20,9 +20,16 @@ poc/*/shots/*.png
 poc/cache-hit-trend-preview/
 poc/compact-context-preview/
 poc/third-party-provider-preview/
+poc/module-diag-copy-preview/
+poc/zcodebox-runtime-preview/
 
-# 第三方 GitHub 页面完整抓取原始层：License 未核验，只留本地（蒸馏层 docs/research/zcode-plugins-runtime/ 按需另行定夺）
+# 第三方 GitHub 页面完整抓取原始层：License 未核验，只留本地
 docs/research/zcode-plugins/
+
+# 研究线本地产物（拍板暂留 git 外，后续按需单独定夺入库）
+docs/research/seen-count-convention-2026-12-07.html
+docs/research/zcode-plugins-runtime/
+zcodebox-research.html
 
 # 敏感文件与本地运行产物兜底防护
 *.log
