@@ -28,9 +28,32 @@ process.env.ZPRISM_V2_CONFIG = cfgPath;
 
 let pass = 0;
 let fail = 0;
+let notEval = 0;
+let exceptions = 0;
+const depGaps = [];
 function ok(cond, label, extra) {
   if (cond) { pass++; console.log(`  PASS ${label}`); }
   else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
+}
+// Dependency gate: prove the target exists before comparing its value. A missing
+// target is a FAIL of its own and its dependents are counted as not-evaluated —
+// never coerced into a comparison that could pass by accident (`undefined === false`).
+function need(cond, label, extra) {
+  if (cond) { pass++; console.log(`  PASS ${label}`); return true; }
+  fail++;
+  depGaps.push(label);
+  console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''} — dependents not evaluated`);
+  return false;
+}
+function skip(n, why) {
+  notEval += n;
+  console.log(`  SKIP ${n} dependent assertion(s) not evaluated — ${why}`);
+}
+// An exception is neither a pass nor a behavioural fail: it aborts the case, so
+// it gets its own bucket and its own non-zero exit.
+function noteException(where, err) {
+  exceptions++;
+  console.log(`  EXCEPTION ${where}: ${String((err && err.message) || err).split('\n')[0].slice(0, 220)}`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(fn, timeoutMs = 10_000, stepMs = 100) {
@@ -172,26 +195,35 @@ try {
   const cat = fetchSessionCatalog();
   ok(cat.sessions.length === 8, '24h window keeps fresh + usage-recent + 2 generating sessions + fillers', cat.sessions.map((s) => s.sessionId));
   const lane = cat.sessions[0];
-  ok(lane.sessionId === 'sess_recent', 'newest lane is the fresh main session');
-  ok(lane.title === 'recent lane', 'lane carries the session title');
-  ok(lane.directory === '/tmp/recent', 'lane carries the directory');
+  const laneOk = need(lane, 'catalog exposes a first lane');
+  if (laneOk) {
+    ok(lane.sessionId === 'sess_recent', 'newest lane is the fresh main session');
+    ok(lane.title === 'recent lane', 'lane carries the session title');
+    ok(lane.directory === '/tmp/recent', 'lane carries the directory');
+  } else skip(3, 'no first lane to read');
   ok(!cat.sessions.some((s) => s.sessionId === 'sess_gone'), 'deleted session never appears despite fresh rows');
 
   /* ---- 1b. generating truth (presence ∧ working) ------------------------- */
   console.log('1b. generating flag:');
   const genLane = cat.sessions.find((s) => s.sessionId === 'sess_gen');
-  ok(Boolean(genLane), 'streaming session appears in the catalog');
-  ok(genLane && genLane.generating === true, 'presence ∧ running row → generating=true');
+  const genOk = need(genLane, 'streaming session appears in the catalog');
+  if (genOk) ok(genLane.generating === true, 'presence ∧ running row → generating=true');
+  else skip(1, 'sess_gen lane absent');
   const freshLane = cat.sessions.find((s) => s.sessionId === 'sess_fresh');
-  ok(freshLane && freshLane.generating === true, 'tool-execution phase (last main turn 80s old, no running row) → generating=true');
-  ok(lane.generating === false, 'completed-only session 1s-old-row but no presence → not generating');
+  const freshOk = need(freshLane, 'tool-phase session appears in the catalog');
+  if (freshOk) ok(freshLane.generating === true, 'tool-execution phase (last main turn 80s old, no running row) → generating=true');
+  else skip(1, 'sess_fresh lane absent');
+  if (laneOk) ok(lane.generating === false, 'completed-only session 1s-old-row but no presence → not generating');
+  else skip(1, 'no first lane to read');
   ok(cat.sessions.every((s) => s.sessionId !== 'sess_old' || s.generating === false), 'swarm child running does not mark the parent generating');
 
   /* ---- 2. per-lane speed figures ---------------------------------------- */
   console.log('2. per-lane speed figures:');
-  ok(lane.speed && lane.speed.lastTps === 200, 'last-segment tps wins (200)', lane.speed);
-  ok(lane.speed && lane.speed.sampleCount === 1, 'segment count from main_turn rows only');
-  ok(lane.speed && Array.isArray(lane.speed.recent) && lane.speed.recent.length === 1, 'recent series present');
+  if (laneOk) {
+    ok(lane.speed && lane.speed.lastTps === 200, 'last-segment tps wins (200)', lane.speed);
+    ok(lane.speed && lane.speed.sampleCount === 1, 'segment count from main_turn rows only');
+    ok(lane.speed && Array.isArray(lane.speed.recent) && lane.speed.recent.length === 1, 'recent series present');
+  } else skip(3, 'no first lane to read');
   // 8 lanes > the old 6-session window: a shorter speed window than the pool
   // left the older lanes with a bare "— tok/s" (review 2026-12-06)
   ok(cat.sessions.every((s) => s.speed), 'every listed lane gets a speed pass, not just the newest few',
@@ -201,10 +233,12 @@ try {
   console.log('3. swarm counters:');
   // sess_old is already in-window via usage recency; just read its lane
   const oldLane = cat.sessions.find((s) => s.sessionId === 'sess_old');
-  ok(Boolean(oldLane), 'parent with child swarm appears once inside the window');
-  ok(oldLane && oldLane.subagentCount === 1, 'swarm total counts child sessions (1)', oldLane && oldLane.subagentCount);
-  ok(oldLane && oldLane.subagentRunning === 1, 'swarm running counts non-terminal child rows (1)', oldLane && oldLane.subagentRunning);
-  ok(oldLane && oldLane.subagentTokens === 4650, 'swarm tokens fold completed child in+out (4650)', oldLane && oldLane.subagentTokens);
+  const oldOk = need(oldLane, 'parent with child swarm appears once inside the window');
+  if (oldOk) {
+    ok(oldLane.subagentCount === 1, 'swarm total counts child sessions (1)', oldLane.subagentCount);
+    ok(oldLane.subagentRunning === 1, 'swarm running counts non-terminal child rows (1)', oldLane.subagentRunning);
+    ok(oldLane.subagentTokens === 4650, 'swarm tokens fold completed child in+out (4650)', oldLane.subagentTokens);
+  } else skip(3, 'sess_old lane absent');
 
   /* ---- 4. watermark cache & non-throwing contract ------------------------ */
   console.log('4. cache & failure contract:');
@@ -217,24 +251,29 @@ try {
   // but the watermark only moves on writes — a cache hit must still re-answer
   // the flag against the current clock, or a lane stays lit indefinitely on a
   // fully silent DB (observed live: stuck 138s past the 90s window).
+  // The window/clock cases below read a flag off a lane that may not exist. The
+  // existence check and the value check stay separate: a missing lane is a
+  // dependency FAIL, and `generating === false` is never satisfied by `undefined`.
+  function assertGen(snapshot, sid, expected, caseLabel, label) {
+    const s = snapshot.sessions.find((x) => x.sessionId === sid);
+    if (!need(s, `${caseLabel}: lane ${sid} present`)) { skip(1, `${label} (no ${sid} lane)`); return; }
+    ok(s.generating === expected, label, s.generating);
+  }
   const beforeFlip = fetchSessionCatalog();
-  ok(beforeFlip.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, 'pre-flip: tool-phase session still lit inside the window');
+  assertGen(beforeFlip, 'sess_fresh', true, 'pre-flip', 'tool-phase session still lit inside the window');
   setNowFn(() => BASE_NOW + 91_000); // advance the clock with ZERO db writes
   const afterFlip = fetchSessionCatalog();
-  ok(afterFlip.sessions.find((s) => s.sessionId === 'sess_fresh').generating === false, 'cache hit + clock past the window → generating flips off without any db write');
-  ok(afterFlip.sessions.find((s) => s.sessionId === 'sess_gen').generating === true, 'in-flight running row keeps its lane lit regardless of the clock');
+  assertGen(afterFlip, 'sess_fresh', false, 'clock +91s', 'cache hit + clock past the window → generating flips off without any db write');
+  assertGen(afterFlip, 'sess_gen', true, 'clock +91s', 'in-flight running row keeps its lane lit regardless of the clock');
   setNowFn(() => BASE_NOW);
   // configurable window: 30s steps snap via the bridge, data plane clamps
   const { setCatalogGenFreshMs } = data;
   setCatalogGenFreshMs(30_000);
-  const tight = fetchSessionCatalog();
-  ok(tight.sessions.find((s) => s.sessionId === 'sess_fresh').generating === false, '30s window: 80s-old completion is already stale');
+  assertGen(fetchSessionCatalog(), 'sess_fresh', false, '30s window', '30s window: 80s-old completion is already stale');
   setCatalogGenFreshMs(180_000);
-  const wide = fetchSessionCatalog();
-  ok(wide.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, '180s window: 80s-old completion is still fresh');
+  assertGen(fetchSessionCatalog(), 'sess_fresh', true, '180s window', '180s window: 80s-old completion is still fresh');
   setCatalogGenFreshMs(-5); // illegal → ignored, window stays 180s
-  const clamped = fetchSessionCatalog();
-  ok(clamped.sessions.find((s) => s.sessionId === 'sess_fresh').generating === true, 'illegal setCatalogGenFreshMs is ignored (window unchanged)');
+  assertGen(fetchSessionCatalog(), 'sess_fresh', true, 'illegal window', 'illegal setCatalogGenFreshMs is ignored (window unchanged)');
   setCatalogGenFreshMs(90_000); // restore the factory window
   closeUsageDb();
   process.env.ZPRISM_USAGE_DB = join(workDir, 'missing.sqlite');
@@ -295,6 +334,79 @@ try {
         } catch { return false; }
       }, 10_000, 150), 'boot mounted (DOMContentLoaded defer)');
 
+      /* Page-side readers. Without them a missing node throws TypeError inside the
+       * eval and aborts the suite before the summary, so "node absent" and "value
+       * wrong" become indistinguishable. MISSING lets the outer assertion record a
+       * dependency FAIL and leave the value comparison as not-evaluated. */
+      const MISSING = String.fromCharCode(0) + 'zprism-missing';
+      await c.evalJson(`(function(){ window.__ZT = {
+        M: ${JSON.stringify(MISSING)},
+        q: function (sel, id) { return id ? document.getElementById(sel) : document.querySelector(sel); },
+        txt: function (sel, id) { var e = window.__ZT.q(sel, id); return e ? String(e.textContent == null ? '' : e.textContent) : window.__ZT.M; },
+        attr: function (sel, name, id) { var e = window.__ZT.q(sel, id); return e ? String(e.getAttribute(name) == null ? '' : e.getAttribute(name)) : window.__ZT.M; },
+        st: function (sel, cls, id) { var e = window.__ZT.q(sel, id); return e ? (e.classList.contains(cls) ? 1 : 0) : window.__ZT.M; },
+        ex: function (sel, id) { return window.__ZT.q(sel, id) ? 1 : window.__ZT.M; },
+        sty: function (sel, prop, id) { var e = window.__ZT.q(sel, id); return e && e.style ? String(e.style[prop]) : window.__ZT.M; },
+        move: function (sel, fx, fy) { var e = document.querySelector(sel); if (!e) return window.__ZT.M;
+          var r = e.getBoundingClientRect();
+          e.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX: r.left + r.width * fx, clientY: r.top + r.height * fy }));
+          return 'ok'; },
+        leave: function (sel) { var e = document.querySelector(sel); if (!e) return window.__ZT.M;
+          e.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, cancelable: true })); return 'ok'; },
+        nth: function (sel, i) { var n = document.querySelectorAll(sel); if (n.length <= i) return window.__ZT.M;
+          n[i].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return 'ok'; },
+        act: function (sel, type, id) { var e = window.__ZT.q(sel, id); if (!e) return window.__ZT.M;
+          var E = /^pointer/.test(type) ? PointerEvent : MouseEvent;
+          e.dispatchEvent(new E(type, { bubbles: true, cancelable: true })); return 'ok'; },
+      }; return 'ok'; })()`);
+      // kind: txt | txtId | attr:<name> | attrId:<name> | cls:<name> | clsId:<name> | act:<type> | actId:<type> | n | raw
+      async function pg(kind, sel, label, arg) {
+        const idMode = kind.includes('Id') ? ',1' : '';
+        const expr = kind.startsWith('txt') ? `__ZT.txt(${JSON.stringify(sel)}${idMode})`
+          : kind.startsWith('attr') ? `__ZT.attr(${JSON.stringify(sel)}, ${JSON.stringify(arg)}${idMode})`
+          : kind.startsWith('cls') ? `__ZT.st(${JSON.stringify(sel)}, ${JSON.stringify(arg)}${idMode})`
+          : kind.startsWith('act') ? `__ZT.act(${JSON.stringify(sel)}, ${JSON.stringify(arg)}${idMode})`
+          : kind.startsWith('ex') ? `__ZT.ex(${JSON.stringify(sel)}${idMode})`
+          : kind.startsWith('sty') ? `__ZT.sty(${JSON.stringify(sel)}, ${JSON.stringify(arg)}${idMode})`
+          : kind === 'move' ? `__ZT.move(${JSON.stringify(sel)}, ${arg.fx}, ${arg.fy})`
+          : kind === 'leave' ? `__ZT.leave(${JSON.stringify(sel)})`
+          : kind === 'nth' ? `__ZT.nth(${JSON.stringify(sel)}, ${arg})`
+          : kind === 'n' ? `document.querySelectorAll(${JSON.stringify(sel)}).length`
+          : String(sel);
+        const r = await c.evalJson(expr);
+        if (r && r.error) { noteException(`${label} (page read)`, r.error); return { miss: true }; }
+        const v = r ? r.value : undefined;
+        if (v === MISSING) { need(false, `${label} — page node ${sel} present`); return { miss: true }; }
+        if (kind === 'n' || kind === 'raw') { need(true, `${label} — page query ran`); return { v }; }
+        if (/^(act|move|leave|nth)/.test(kind)) {
+          const done = need(v === 'ok', `${label} — target ${sel} present`);
+          if (!done) skip(1, `${label} dependents`);
+          return { v, done };
+        }
+        need(true, `${label} — page node ${sel} present`);
+        return { v };
+      }
+      // IIFE probes that report their own missing host (`{ err: 'no-hud' }`): gate
+      // on the returned shape so a later property read cannot throw.
+      async function pgObj(expr, label, key) {
+        const r = await c.evalJson(expr);
+        if (r && r.error) { noteException(`${label} (page probe)`, r.error); return { miss: true }; }
+        const v = r ? r.value : undefined;
+        if (!v || typeof v !== 'object' || v[key] === undefined) {
+          need(false, `${label} — probe returned a ${key} field`, v);
+          return { miss: true };
+        }
+        need(true, `${label} — probe returned a ${key} field`);
+        return { v };
+      }
+      // Structured values handed back as JSON text: parse only what actually arrived.
+      async function pgJson(expr, label) {
+        const r = await c.evalJson(expr);
+        if (r && r.error) { noteException(`${label} (page json)`, r.error); return { miss: true }; }
+        if (typeof r.value !== 'string') { need(false, `${label} — page returned JSON text`, r.value); return { miss: true }; }
+        try { return { v: JSON.parse(r.value) }; } catch (e) { noteException(`${label} (parse)`, e); return { miss: true }; }
+      }
+
       const SID = 'sess_recent';
       const laneSpeed = {
         sessionId: SID,
@@ -325,7 +437,8 @@ try {
       // the page's Date.now() is the real wall clock (≈4 days after the
       // BASE_NOW fixture stamps), so the payload stamps ride the page clock
       // or the 10-minute 活跃 window would be empty by construction
-      const pageNow = (await c.evalJson('Date.now()')).value;
+      const clock = await pg('raw', 'Date.now()', 'page wall clock readable');
+      const pageNow = clock.v;
       const catalogPayload = {
         sessions: [
           { sessionId: SID, title: 'recent lane', directory: '/tmp/recent', updated: pageNow - 1000, requests: 2, generating: true, subagentCount: 0, subagentRunning: 0, subagentTokens: 0, subagentActive: false, speed: laneSpeed },
@@ -339,11 +452,15 @@ try {
         quota: null, reset: null, usage: null, speed: laneSpeed, catalog: catalogPayload, ts: Date.now(),
       })})`);
 
-      ok((await c.evalJson('Boolean(document.getElementById("zp-lanes"))')).value === true, 'lanes block mounts in HUD body');
-      ok((await c.evalJson('document.querySelectorAll("#zp-lanes .zp-lane").length')).value === 2, 'HUD lanes show only generating sessions (2 of 3)');
-      ok((await c.evalJson('document.querySelector("#zp-lanes .zp-lane").getAttribute("data-zp-lane")')).value === SID, 'first lane is the focused session');
-      ok((await c.evalJson('Boolean(document.querySelector("#zp-lanes .zp-lane-swarm"))')).value === true, 'swarm pill renders on the swarm lane');
-      ok(String((await c.evalJson('document.querySelector("#zp-lanes .zp-lane-swarm").textContent')).value).includes('3/5'), 'pill uses running/total (3/5) semantics');
+      await pg('exId', 'zp-lanes', 'lanes block mounts in HUD body');
+      const laneCount = await pg('n', '#zp-lanes .zp-lane', 'HUD lane count');
+      if (!laneCount.miss) ok(laneCount.v === 2, 'HUD lanes show only generating sessions (2 of 3)', laneCount.v);
+      const laneAttr = await pg('attr', '#zp-lanes .zp-lane', 'first lane id attribute', 'data-zp-lane');
+      if (!laneAttr.miss) ok(laneAttr.v === SID, 'first lane is the focused session', laneAttr.v);
+      const pill = await pg('txt', '#zp-lanes .zp-lane-swarm', 'swarm pill renders on the swarm lane');
+      if (!pill.miss) {
+        ok(pill.v.includes('3/5'), 'pill uses running/total (3/5) semantics', pill.v);
+      } else skip(1, 'swarm pill absent');
 
       /* ---- 布局：定宽面板 + 两行泳道 + 零溢出 ----------------------------
        * 制造态三件套：先塞进截图 1 形状的宽内容（长会话名 / 长模型名 / 12/11
@@ -399,21 +516,26 @@ try {
         },
         speed: laneSpeed, catalog: WIDE_CATALOG,
       })})`);
-      const wide = (await c.evalJson(SPILL_EXPR)).value;
-      ok(
-        wide.box === 'border-box' && wide.cssW === '280px' && wide.w === 280 && wide.spill <= 0.5,
-        'wide fixture: panel stays 280px (border-box) and nothing crosses its right edge',
-        wide,
-      );
-      ok(
-        Array.isArray(wide.ink) && wide.ink.length === 0,
-        'wide fixture: every layout overflow is clipped — no leaf paints past its own box',
-        wide.ink,
-      );
-      const landed = (await c.evalJson(`(function(){
+      const wideP = await pgObj(SPILL_EXPR, 'wide fixture spill probe', 'spill');
+      if (!wideP.miss) {
+        const wide = wideP.v;
+        ok(
+          wide.box === 'border-box' && wide.cssW === '280px' && wide.w === 280 && wide.spill <= 0.5,
+          'wide fixture: panel stays 280px (border-box) and nothing crosses its right edge',
+          wide,
+        );
+        ok(
+          Array.isArray(wide.ink) && wide.ink.length === 0,
+          'wide fixture: every layout overflow is clipped — no leaf paints past its own box',
+          wide.ink,
+        );
+      } else skip(2, 'spill probe had no HUD to measure');
+      const landed = await pgObj(`(function(){
         var n = document.querySelector('#zp-lanes .zp-lane-name');
         var row = document.querySelector('#zprism-hud .zp-mrow');
         var lane = document.querySelector('#zp-lanes .zp-lane');
+        var hud = document.getElementById('zprism-hud');
+        if (!hud) return { err: 'no-hud', nameClipped: null };
         var chip = row && row.firstElementChild;
         return {
           nameClipped: n ? n.scrollWidth > n.clientWidth : null,
@@ -433,39 +555,50 @@ try {
             return Math.round((l2.getBoundingClientRect().right - pill.getBoundingClientRect().right) * 10) / 10;
           })(),
         };
-      })()`)).value;
-      ok(
-        landed.nameClipped === true && landed.nameInPanel === true &&
-          landed.nameText === WIDE_CATALOG.sessions[0].title,
-        'manufactured state landed: long lane title overflows and is ellipsized by CSS, not by JS truncation (full text reaches the DOM intact)',
-        landed,
-      );
-      ok(landed.twoLine === true && landed.laneH > 26, 'lane rows render two lines (name+pill / spark+tps+meta)', landed);
-      ok(landed.l2VsPill !== null && Math.abs(landed.l2VsPill) <= 1,
-        'lane line 2 is flush right with line 1\u2019s swarm pill (margin-left:auto on .zp-lane-right)', landed);
-      ok(landed.chips === 3 && landed.chipNowrap === 'nowrap' && parseFloat(landed.chipGap) > 0,
-        'model row renders atomic chips (3 nowrap spans separated by column-gap)', landed);
+      })()`, 'lane layout landed probe', 'nameClipped');
+      if (!landed.miss) {
+        const l = landed.v;
+        ok(
+          l.nameClipped === true && l.nameInPanel === true &&
+            l.nameText === WIDE_CATALOG.sessions[0].title,
+          'manufactured state landed: long lane title overflows and is ellipsized by CSS, not by JS truncation (full text reaches the DOM intact)',
+          l,
+        );
+        ok(l.twoLine === true && l.laneH > 26, 'lane rows render two lines (name+pill / spark+tps+meta)', l);
+        ok(l.l2VsPill !== null && Math.abs(l.l2VsPill) <= 1,
+          'lane line 2 is flush right with line 1\u2019s swarm pill (margin-left:auto on .zp-lane-right)', l);
+        ok(l.chips === 3 && l.chipNowrap === 'nowrap' && parseFloat(l.chipGap) > 0,
+          'model row renders atomic chips (3 nowrap spans separated by column-gap)', l);
+      } else skip(4, 'lane/model nodes unavailable for the landed probe');
 
       // 域响应：面板宽度可调 240–360，两端都不许溢出
-      await c.evalJson(`window.__zprism.settings.hudWidth(240)`);
-      const wMin = (await c.evalJson(SPILL_EXPR)).value;
-      await c.evalJson(`window.__zprism.settings.hudWidth(360)`);
-      const wMax = (await c.evalJson(SPILL_EXPR)).value;
-      ok(wMin.cssW === '240px' && wMin.spill <= 0.5, 'setHudWidth(240) narrows the panel with zero spill', wMin);
-      ok(wMax.cssW === '360px' && wMax.spill <= 0.5, 'setHudWidth(360) widens the panel with zero spill', wMax);
-      ok(wMin.ink.length === 0 && wMax.ink.length === 0,
-        'hudWidth endpoints keep every layout overflow clipped (240px and 360px)', { wMinInk: wMin.ink, wMaxInk: wMax.ink });
-      await c.evalJson(`window.__zprism.settings.hudWidth(280)`);
+      const hwOk = await pg('raw', `(function(){ var a = window.__zprism; return a && a.settings && typeof a.settings.hudWidth === 'function' ? 'ok' : __ZT.M; })()`, 'hudWidth bridge present');
+      if (hwOk.miss) skip(6, 'hudWidth bridge unavailable — width domain not exercised');
+      if (hwOk.v === 'ok') {
+        await c.evalJson(`window.__zprism.settings.hudWidth(240)`);
+        const wMin = await pgObj(SPILL_EXPR, 'spill probe at hudWidth 240', 'spill');
+        await c.evalJson(`window.__zprism.settings.hudWidth(360)`);
+        const wMax = await pgObj(SPILL_EXPR, 'spill probe at hudWidth 360', 'spill');
+        if (!wMin.miss && !wMax.miss) {
+          ok(wMin.v.cssW === '240px' && wMin.v.spill <= 0.5, 'setHudWidth(240) narrows the panel with zero spill', wMin.v);
+          ok(wMax.v.cssW === '360px' && wMax.v.spill <= 0.5, 'setHudWidth(360) widens the panel with zero spill', wMax.v);
+          ok(wMin.v.ink.length === 0 && wMax.v.ink.length === 0,
+            'hudWidth endpoints keep every layout overflow clipped (240px and 360px)', { wMinInk: wMin.v.ink, wMaxInk: wMax.v.ink });
+        } else skip(3, 'spill probe could not measure the HUD at the width endpoints');
+        await c.evalJson(`window.__zprism.settings.hudWidth(280)`);
+      }
 
       // the pebble ignores the width: hidden state shrinks to the gem, not 280px
-      const peb = (await c.evalJson(`(function(){
+      const peb = await pgObj(`(function(){
         var hud = document.getElementById('zprism-hud');
+        if (!hud) return { err: 'no-hud' };
         hud.classList.add('zp-hidden');
         var w = Math.round(hud.getBoundingClientRect().width);
         hud.classList.remove('zp-hidden');
         return { pebbleW: w, backW: Math.round(hud.getBoundingClientRect().width) };
-      })()`)).value;
-      ok(peb.pebbleW < 100 && peb.backW === 280, 'hidden pebble shrinks to the gem and restores 280px', peb);
+      })()`, 'pebble width probe', 'pebbleW');
+      if (!peb.miss) ok(peb.v.pebbleW < 100 && peb.v.backW === 280, 'hidden pebble shrinks to the gem and restores 280px', peb.v);
+      else skip(1, 'HUD node unavailable');
 
       // hand the original catalog back: §dashboard below reads api.data.catalog
       await c.evalJson(`window.__zprism.setData(${JSON.stringify({
@@ -474,163 +607,166 @@ try {
 
       // idle fallback: with no generating session the header stays as the
       // dashboard entry (user-picked "泳道头常驻") + empty hint, zero lane rows
-      await c.evalJson(`(function(){
+      const seedIdle = await pg('raw', `(function(){
         var api = window.__zprism;
+        if (!api || !api.data || !api.data.catalog || !api.data.catalog.sessions) return __ZT.M;
         var d = JSON.parse(JSON.stringify(api.data));
         d.catalog.sessions.forEach(function (s) { s.generating = false; });
         api.setData(d);
         return 'ok';
-      })()`);
-      ok((await c.evalJson('Boolean(document.getElementById("zp-lanes"))')).value === true, 'idle host keeps the lanes header (permanent dashboard entry)');
-      ok((await c.evalJson('document.querySelectorAll("#zp-lanes .zp-lane").length')).value === 0, 'idle host renders zero lane rows');
-      ok((await c.evalJson('Boolean(document.getElementById("zp-lanes-open"))')).value === true, 'dashboard entry survives the idle state');
-      ok(String((await c.evalJson('document.getElementById("zp-lanes").textContent')).value).length > 0, 'idle host shows the empty hint');
+      })()`, 'idle catalog seeded');
+      const idleHost = !seedIdle.miss;
+      await pg('exId', 'zp-lanes', 'idle host keeps the lanes header (permanent dashboard entry)');
+      const idleLanes = await pg('n', '#zp-lanes .zp-lane', 'idle lane rows');
+      if (!idleLanes.miss) ok(idleLanes.v === 0, 'idle host renders zero lane rows', idleLanes.v);
+      await pg('exId', 'zp-lanes-open', 'dashboard entry survives the idle state');
+      const idleText = await pg('txtId', 'zp-lanes', 'idle lanes text');
+      if (!idleText.miss) ok(String(idleText.v).length > 0, 'idle host shows the empty hint', idleText.v);
       // and the entry still opens the dashboard from the idle state
-      await c.evalJson(`(function(){
-        document.getElementById('zp-lanes-open').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('Boolean(document.getElementById("zprism-tps-dash").classList.contains("open"))')).value === true, 'dashboard opens from the idle header entry');
+      const openIdle = await pg('actId', 'zp-lanes-open', 'click idle dashboard entry', 'click');
+      if (openIdle.done) {
+        const dashIdle = await pg('clsId', 'zprism-tps-dash', 'dashboard open from idle', 'open');
+        if (!dashIdle.miss) ok(dashIdle.v === 1, 'dashboard opens from the idle header entry', dashIdle.v);
+      } else skip(1, 'dashboard opens from the idle header entry');
       // restore the generating fixture for the following assertions
-      await c.evalJson(`(function(){
+      const seedGen = await pg('raw', `(function(){
         var api = window.__zprism;
+        if (!api || !api.data || !api.data.catalog || api.data.catalog.sessions.length < 2) return __ZT.M;
         var d = JSON.parse(JSON.stringify(api.data));
         d.catalog.sessions[0].generating = true;
         d.catalog.sessions[1].generating = true;
         api.setData(d);
         document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
         return 'ok';
-      })()`);
+      })()`, 'generating fixture restored');
 
       // drawer toggle (bubbling click on the pill)
-      await c.evalJson(`(function(){
-        document.querySelector('#zp-lanes .zp-lane-swarm').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('Boolean(document.querySelector("#zp-lanes .zp-lane-drawer.on"))')).value === true, 'pill click expands the drawer');
+      const clickPill = await pg('act', '#zp-lanes .zp-lane-swarm', 'click swarm pill', 'click');
+      if (clickPill.done) {
+        const drawer = await pg('cls', '#zp-lanes .zp-lane-drawer', 'drawer state', 'on');
+        if (!drawer.miss) ok(drawer.v === 1, 'pill click expands the drawer', drawer.v);
+      } else skip(1, 'pill click expands the drawer');
 
       // dashboard opens from the lanes header
-      await c.evalJson(`(function(){
-        document.getElementById('zp-lanes-open').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('Boolean(document.getElementById("zprism-tps-dash") && document.getElementById("zprism-tps-dash").classList.contains("open"))')).value === true, 'dashboard opens from the lanes header');
-      ok((await c.evalJson('document.querySelectorAll("#zprism-tps-dash [data-zp-tpd-pool]").length')).value === 3, 'dashboard 24h pool lists all lanes');
-      ok((await c.evalJson('Boolean(document.querySelector("#zprism-tps-dash .zp-tpd-big-n"))')).value === true, 'detail big tps renders');
-      ok((await c.evalJson('Boolean(document.querySelector("#zprism-tps-dash svg"))')).value === true, 'recent-segments curve svg renders');
+      const clickOpen = await pg('actId', 'zp-lanes-open', 'click lanes header entry', 'click');
+      if (!clickOpen.done) skip(5, 'dashboard entry node missing');
+      if (clickOpen.done) {
+        const dash = await pg('clsId', 'zprism-tps-dash', 'dashboard open state', 'open');
+        if (!dash.miss) ok(dash.v === 1, 'dashboard opens from the lanes header', dash.v);
+        const pool = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool]', 'dashboard 24h pool rows');
+        if (!pool.miss) ok(pool.v === 3, 'dashboard 24h pool lists all lanes', pool.v);
+        await pg('ex', '#zprism-tps-dash .zp-tpd-big-n', 'detail big tps renders');
+        await pg('ex', '#zprism-tps-dash svg', 'recent-segments curve svg renders');
 
-      // the two session chips must read whole-session accounting; before the fix
-      // 会话累计输出 was bound to lane.subagentTokens (swarm tokens) and read 0
-      // for every subagent-free lane, while 会话请求数 echoed the narrower
-      // sampleCount instead of the session's completed main turns
-      const statChipsRaw = (await c.evalJson(`(function(){
-        var chips = document.querySelectorAll('#zprism-tps-dash .zp-tpd-stat4 .zp-tpd-chip-n');
-        return JSON.stringify([String(chips[2].textContent).trim(), String(chips[3].textContent).trim()]);
-      })()`)).value;
-      const statChips = JSON.parse(statChipsRaw);
-      ok(statChips[0].indexOf('92.1K') === 0, 'session-output chip sums main-turn output tokens', statChips);
-      ok(statChips[1].indexOf('132') === 0, 'session-requests chip counts every completed main turn', statChips);
+        // the two session chips must read whole-session accounting; before the fix
+        // 会话累计输出 was bound to lane.subagentTokens (swarm tokens) and read 0
+        // for every subagent-free lane, while 会话请求数 echoed the narrower
+        // sampleCount instead of the session's completed main turns
+        const statChips = await pgJson(`(function(){
+          var chips = document.querySelectorAll('#zprism-tps-dash .zp-tpd-stat4 .zp-tpd-chip-n');
+          function t(i) { return i < chips.length ? String(chips[i].textContent).trim() : null; }
+          return JSON.stringify({ count: chips.length, out: t(2), req: t(3) });
+        })()`, 'stat4 session chips');
+        if (!statChips.miss) {
+          const hasOut = need(statChips.v.out !== null, 'stat4 session-output chip node present', statChips.v);
+          if (hasOut) ok(statChips.v.out.indexOf('92.1K') === 0, 'session-output chip sums main-turn output tokens', statChips.v.out);
+          else skip(1, 'session-output chip missing');
+          const hasReq = need(statChips.v.req !== null, 'stat4 session-requests chip node present', statChips.v);
+          if (hasReq) ok(statChips.v.req.indexOf('132') === 0, 'session-requests chip counts every completed main turn', statChips.v.req);
+          else skip(1, 'session-requests chip missing');
+        }
+      }
 
       /* Q3 metric scope: the dashboard clarifies what each rate number means. The
        * wording itself is language-driven, so the load-bearing checks are identity
        * (peak + curve share one sentence, TTFT keeps its own) and that no scope
        * text leaked into a value. Exact EN/ZH strings are pinned in hud-i18n-quota. */
-      const dashTips = JSON.parse((await c.evalJson(`(function(){
+      const dashTips = await pgJson(`(function(){
         var spans = document.querySelectorAll('#zprism-tps-dash .zp-tpd-meta span');
         var info = document.getElementById('zp-tpd-curve-info');
         var t = function (el) { return el ? String(el.getAttribute('title') || '') : ''; };
-        return JSON.stringify({
-          count: spans.length,
+        return JSON.stringify({ count: spans.length, hasInfo: info ? 1 : 0,
           ttft: t(spans[0]), ttftText: spans[0] ? String(spans[0].textContent) : '',
           peak: t(spans[1]), peakText: spans[1] ? String(spans[1].textContent) : '',
-          info: t(info), infoText: info ? String(info.textContent) : ''
-        });
-      })()`)).value);
-      ok(dashTips.count >= 2 && dashTips.ttft && dashTips.peak && dashTips.info &&
-         dashTips.peak === dashTips.info && dashTips.ttft !== dashTips.peak,
-        'dashboard peak chip and curve label carry one shared scope sentence while TTFT keeps its own', dashTips);
-      ok(!/^\s*[\d.,%\s–—-]+$/.test(dashTips.peak) && !/^\s*[\d.,%\s–—-]+$/.test(dashTips.ttft),
-        'the scope tooltips are prose, not a second number rendered as data', dashTips);
-      ok(/\d/.test(dashTips.peakText) && /\d/.test(dashTips.ttftText) && /\d/.test(dashTips.infoText) &&
-         !/轮次|turns/.test(dashTips.peakText + dashTips.ttftText + dashTips.infoText),
-        'the visible chip values stay numeric: the clarification lives only in the tooltip', dashTips);
+          info: t(info), infoText: info ? String(info.textContent) : '' });
+      })()`, 'dashboard scope tooltips');
+      if (!dashTips.miss && need(dashTips.v.count >= 2 && dashTips.v.hasInfo === 1,
+        'tooltip targets (2 meta spans + curve info) present', dashTips.v)) {
+        const dt = dashTips.v;
+        ok(dt.ttft && dt.peak && dt.info && dt.peak === dt.info && dt.ttft !== dt.peak,
+          'dashboard peak chip and curve label carry one shared scope sentence while TTFT keeps its own', dt);
+        ok(!/^\s*[\d.,%\s\u2013\u2014-]+$/.test(dt.peak) && !/^\s*[\d.,%\s\u2013\u2014-]+$/.test(dt.ttft),
+          'the scope tooltips are prose, not a second number rendered as data', dt);
+        ok(/\d/.test(dt.peakText) && /\d/.test(dt.ttftText) && /\d/.test(dt.infoText) &&
+          !/\u8f6e\u6b21|turns/.test(dt.peakText + dt.ttftText + dt.infoText),
+          'the visible chip values stay numeric: the clarification lives only in the tooltip', dt);
+      } else skip(3, 'tooltip targets missing - scope wording not evaluated');
 
       // hovering the rate curve surfaces that segment's numbers (vial-spark
       // idiom): idx, tps and the segment's own token count
-      await c.evalJson(`(function(){
-        var svg = document.querySelector('#zprism-tps-dash .zp-tpd-curve');
-        var r = svg.getBoundingClientRect();
-        svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true,
-          clientX: r.left + r.width * 0.9, clientY: r.top + r.height * 0.5 }));
-        return 'ok';
-      })()`);
-      const hoverTxt = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
-      ok(hoverTxt.indexOf('#2') === 0 && hoverTxt.indexOf('200.0 t/s') > 0 && hoverTxt.indexOf('400 tok') > 0,
-        'curve hover prints idx + tps + segment tokens', hoverTxt);
-      ok((await c.evalJson('document.getElementById("zp-tpd-cxhair").style.display === "" && ' +
-        'document.getElementById("zp-tpd-cxdot").style.display === ""')).value === true,
-        'crosshair and point marker appear on hover');
-      await c.evalJson(`(function(){
-        var svg = document.querySelector('#zprism-tps-dash .zp-tpd-curve');
-        var r = svg.getBoundingClientRect();
-        svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true,
-          clientX: r.left + r.width * 0.1, clientY: r.top + r.height * 0.5 }));
-        return 'ok';
-      })()`);
-      const hoverFirst = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
-      ok(hoverFirst.indexOf('#1') === 0 && hoverFirst.indexOf('181.0 t/s') > 0,
-        'hover snaps to the nearest segment, not the last one', hoverFirst);
-      await c.evalJson(`(function(){
-        var el = document.getElementById('zprism-tps-dash');
-        el.dispatchEvent(new PointerEvent('pointerleave', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      const restored = String((await c.evalJson('String(document.getElementById("zp-tpd-curve-info").textContent)')).value);
-      ok(restored.indexOf('近') === 0 || /last \d+ segments/.test(restored),
-        'leaving the curve restores the segment-count label', restored);
-      ok((await c.evalJson('document.getElementById("zp-tpd-cxhair").style.display === "none"')).value === true,
-        'crosshair hides again after pointerleave');
+      const hoverMove = await pg('move', '#zprism-tps-dash .zp-tpd-curve', 'hover curve right end', { fx: 0.9, fy: 0.5 });
+      const hoverTxt = hoverMove.done ? await pg('txtId', 'zp-tpd-curve-info', 'curve hover readout') : { miss: true };
+      if (!hoverTxt.miss) ok(String(hoverTxt.v).indexOf('#2') === 0 && String(hoverTxt.v).indexOf('200.0 t/s') > 0 && String(hoverTxt.v).indexOf('400 tok') > 0,
+        'curve hover prints idx + tps + segment tokens', hoverTxt.v);
+      if (hoverMove.done) {
+        const hair1 = await pg('styId', 'zp-tpd-cxhair', 'crosshair inline display', 'display');
+        const dot1 = await pg('styId', 'zp-tpd-cxdot', 'marker inline display', 'display');
+        if (!hair1.miss && !dot1.miss) ok(hair1.v === '' && dot1.v === '', 'crosshair and point marker appear on hover', { hair: hair1.v, dot: dot1.v });
+      }
+      const hoverMove2 = await pg('move', '#zprism-tps-dash .zp-tpd-curve', 'hover curve left end', { fx: 0.1, fy: 0.5 });
+      const hoverFirst = hoverMove2.done ? await pg('txtId', 'zp-tpd-curve-info', 'curve hover readout (left)') : { miss: true };
+      if (!hoverFirst.miss) ok(String(hoverFirst.v).indexOf('#1') === 0 && String(hoverFirst.v).indexOf('181.0 t/s') > 0,
+        'hover snaps to the nearest segment, not the last one', hoverFirst.v);
+      const leave = await pg('leave', '#zprism-tps-dash', 'pointerleave the dashboard', null);
+      const restored = leave.done ? await pg('txtId', 'zp-tpd-curve-info', 'curve label after leave') : { miss: true };
+      if (!restored.miss) ok(String(restored.v).indexOf('近') === 0 || /last \d+ segments/.test(String(restored.v)),
+        'leaving the curve restores the segment-count label', restored.v);
+      if (leave.done) {
+        const hair2 = await pg('styId', 'zp-tpd-cxhair', 'crosshair display after leave', 'display');
+        if (!hair2.miss) ok(hair2.v === 'none', 'crosshair hides again after pointerleave', hair2.v);
+      }
 
       // filter chips: 生成中 tab keeps the two generating lanes
-      await c.evalJson(`(function(){
-        document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="gen"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('document.querySelectorAll("#zprism-tps-dash [data-zp-tpd-pool]").length')).value === 2, '生成中 filter keeps generating lanes only');
-      ok((await c.evalJson('document.querySelector("#zprism-tps-dash [data-zp-tpd-filter=\\"gen\\"]").classList.contains("on")')).value === true, 'active filter chip highlighted');
+      const clickGen = await pg('act', '#zprism-tps-dash [data-zp-tpd-filter="gen"]', 'click 生成中 filter', 'click');
+      if (clickGen.done) {
+        const poolGen = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool]', '生成中 pool rows');
+        if (!poolGen.miss) ok(poolGen.v === 2, '生成中 filter keeps generating lanes only', poolGen.v);
+        const genOn = await pg('cls', '#zprism-tps-dash [data-zp-tpd-filter="gen"]', '生成中 chip state', 'on');
+        if (!genOn.miss) ok(genOn.v === 1, 'active filter chip highlighted', genOn.v);
+      }
 
       // 活跃 tab: idle lane updated 3s ago is active (10min window)
-      await c.evalJson(`(function(){
-        document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="active"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('document.querySelectorAll("#zprism-tps-dash [data-zp-tpd-pool]").length')).value === 3, '活跃 filter keeps recently-updated lanes');
+      const clickActive = await pg('act', '#zprism-tps-dash [data-zp-tpd-filter="active"]', 'click 活跃 filter', 'click');
+      if (clickActive.done) {
+        const poolAct = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool]', '活跃 pool rows');
+        if (!poolAct.miss) ok(poolAct.v === 3, '活跃 filter keeps recently-updated lanes', poolAct.v);
+      }
 
       // back to 24h, pool switch to the swarm lane
-      await c.evalJson(`(function(){
-        document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="all"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        var items = document.querySelectorAll('#zprism-tps-dash [data-zp-tpd-pool]');
-        items[1].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      const dname = String((await c.evalJson('document.querySelector("#zprism-tps-dash .zp-tpd-dname").textContent')).value);
-      ok(dname.includes('swarm'), 'pool click switches detail pane', dname);
-      const detailTxt = String((await c.evalJson('document.querySelector("#zprism-tps-dash .zp-tpd-detail").textContent')).value);
-      ok(detailTxt.includes('18.4K tok') && detailTxt.includes('3/5'), 'swarm lane shows folded tokens + running/total (no cross-session agent rows)', detailTxt.slice(0, 120));
+      const clickAll = await pg('act', '#zprism-tps-dash [data-zp-tpd-filter="all"]', 'click 24h filter', 'click');
+      const clickPool2 = clickAll.done ? await pg('nth', '#zprism-tps-dash [data-zp-tpd-pool]', 'click second pool row', 1) : { done: false };
+      if (clickPool2.done) {
+        const dnameR = await pg('txt', '#zprism-tps-dash .zp-tpd-dname', 'detail name');
+        if (!dnameR.miss) ok(String(dnameR.v).includes('swarm'), 'pool click switches detail pane', dnameR.v);
+        const detailR = await pg('txt', '#zprism-tps-dash .zp-tpd-detail', 'detail body');
+        if (!detailR.miss) ok(String(detailR.v).includes('18.4K tok') && String(detailR.v).includes('3/5'),
+          'swarm lane shows folded tokens + running/total (no cross-session agent rows)', String(detailR.v).slice(0, 120));
+      }
 
       // outside pointerdown closes
       await c.evalJson(`(function(){
         document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
         return 'ok';
       })()`);
-      ok((await c.evalJson('!document.getElementById("zprism-tps-dash").classList.contains("open")')).value === true, 'outside pointerdown closes the dashboard');
+      const dashClosed = await pg('clsId', 'zprism-tps-dash', 'dashboard closed after outside click', 'open');
+      if (!dashClosed.miss) ok(dashClosed.v === 0, 'outside pointerdown closes the dashboard', dashClosed.v);
 
       // lane click reopens with that lane selected
-      await c.evalJson(`(function(){
-        document.querySelector('#zp-lanes .zp-lane').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        return 'ok';
-      })()`);
-      ok((await c.evalJson('document.getElementById("zprism-tps-dash").classList.contains("open")')).value === true, 'lane click reopens the dashboard');
+      const clickLane = await pg('act', '#zp-lanes .zp-lane', 'click first HUD lane', 'click');
+      if (clickLane.done) {
+        const dashRe = await pg('clsId', 'zprism-tps-dash', 'dashboard reopened by lane click', 'open');
+        if (!dashRe.miss) ok(dashRe.v === 1, 'lane click reopens the dashboard', dashRe.v);
+      } else skip(1, 'lane click reopens the dashboard');
 
       /* ---- pool lists the whole snapshot and scrolls inside the detail card
        * (review 2026-12-06: the 24h chip counted 11 while the list cut off at
@@ -659,36 +795,46 @@ try {
         api.setData(d);
         return 'ok';
       })()`);
-      const poolRaw = (await c.evalJson(`(function(){
+      const poolGeomR = await pgJson(`(function(){
         var el = document.getElementById('zprism-tps-dash');
-        var pool = el.querySelector('.zp-tpd-pool');
+        if (!el) return JSON.stringify({ missing: 'zprism-tps-dash' });
+        function box(sel) { var e = el.querySelector(sel); return e ? { h: Math.round(e.getBoundingClientRect().height) } : null; }
+        var pool = box('.zp-tpd-pool'), det = box('.zp-tpd-detail');
         var list = el.querySelector('.zp-tpd-pool-list');
-        var det = el.querySelector('.zp-tpd-detail');
         var chip = el.querySelector('[data-zp-tpd-filter="all"] .zp-tpd-chip-n');
         return JSON.stringify({
           rows: el.querySelectorAll('[data-zp-tpd-pool]').length,
-          chip: chip && chip.firstChild ? String(chip.firstChild.textContent).trim() : '',
-          poolH: Math.round(pool.getBoundingClientRect().height),
-          detH: Math.round(det.getBoundingClientRect().height),
-          scrolls: list.scrollHeight - list.clientHeight > 1,
+          chip: chip && chip.firstChild ? String(chip.firstChild.textContent).trim() : null,
+          poolH: pool ? pool.h : null,
+          detH: det ? det.h : null,
+          scrolls: list ? (list.scrollHeight - list.clientHeight > 1) : null,
           noRate: Array.prototype.filter.call(el.querySelectorAll('.zp-tpd-pool-tps'), function (t) {
             return t.textContent.indexOf('—') >= 0;
           }).length,
         });
-      })()`)).value;
-      const poolGeom = JSON.parse(poolRaw);
-      ok(poolGeom.rows === 11, 'pool lists every catalog lane (no silent truncation)', poolGeom.rows);
-      ok(poolGeom.chip === '11', '24h chip counts the same lanes the pool lists', poolGeom.chip);
-      ok(poolGeom.noRate === 0, 'no listed lane falls back to a bare dash', poolGeom.noRate);
-      ok(poolGeom.scrolls, 'overflowing pool scrolls inside its own card', poolGeom);
-      ok(poolGeom.poolH <= poolGeom.detH + 1, 'pool never exceeds the detail card height', poolGeom);
+      })()`, 'pool geometry probe');
+      if (!poolGeomR.miss && need(poolGeomR.v.missing === undefined, 'pool probe reached the dashboard root', poolGeomR.v)) {
+        const poolGeom = poolGeomR.v;
+        ok(poolGeom.rows === 11, 'pool lists every catalog lane (no silent truncation)', poolGeom.rows);
+        ok(poolGeom.noRate === 0, 'no listed lane falls back to a bare dash', poolGeom.noRate);
+        if (need(poolGeom.chip !== null, '24h pool chip node present', poolGeom)) {
+          ok(poolGeom.chip === '11', '24h chip counts the same lanes the pool lists', poolGeom.chip);
+        } else skip(1, '24h pool chip missing');
+        if (need(poolGeom.poolH !== null && poolGeom.detH !== null && poolGeom.scrolls !== null,
+          'pool list / detail / scroll nodes present', poolGeom)) {
+          ok(poolGeom.scrolls, 'overflowing pool scrolls inside its own card', poolGeom);
+          ok(poolGeom.poolH <= poolGeom.detH + 1, 'pool never exceeds the detail card height', poolGeom);
+        } else skip(2, 'pool geometry nodes missing');
+      }
       // the pool chip must aggregate every lane's whole-session output (11 lanes
       // of 1000 + n*100 = 16500), not the last-14-segments window it used to read
-      const poolCumChip = String((await c.evalJson(`(function(){
+      const cumR = await pgJson(`(function(){
         var chips = document.querySelectorAll('#zprism-tps-dash .zp-tpd-chips .zp-tpd-chip-n');
-        return String(chips[chips.length - 1].textContent).trim();
-      })()`)).value);
-      ok(poolCumChip.indexOf('16.5K') === 0, 'pool chip sums whole-session output across all lanes', poolCumChip);
+        return JSON.stringify({ n: chips.length, last: chips.length ? String(chips[chips.length - 1].textContent).trim() : null });
+      })()`, 'cumulative output chip');
+      if (!cumR.miss && need(cumR.v.last !== null, 'cumulative output chip node present', cumR.v)) {
+        ok(cumR.v.last.indexOf('16.5K') === 0, 'pool chip sums whole-session output across all lanes', cumR.v.last);
+      } else skip(1, 'cumulative output chip missing');
       // a snapshot that hit the data-layer cap must not read as an exact count
       await c.evalJson(`(function(){
         var api = window.__zprism;
@@ -697,10 +843,13 @@ try {
         api.setData(d);
         return 'ok';
       })()`);
-      ok((await c.evalJson(`(function(){
+      const cappedR = await pgJson(`(function(){
         var chip = document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="all"] .zp-tpd-chip-n');
-        return String(chip.firstChild.textContent).trim();
-      })()`)).value === '11+', 'capped snapshot marks the 24h chip with a trailing +');
+        return JSON.stringify({ v: chip && chip.firstChild ? String(chip.firstChild.textContent).trim() : null });
+      })()`, 'capped 24h chip');
+      if (!cappedR.miss && need(cappedR.v.v !== null, 'capped chip text node present', cappedR.v)) {
+        ok(cappedR.v.v === '11+', 'capped snapshot marks the 24h chip with a trailing +', cappedR.v.v);
+      } else skip(1, 'capped chip text missing');
       await c.send('Emulation.clearDeviceMetricsOverride');
 
       // unmount symmetry (static): new ids listed in both cleanup manifests
@@ -719,17 +868,24 @@ try {
       ok((await c.evalJson('!document.getElementById("zprism-tps-dash") && !document.getElementById("zprism-tpd-style")')).value === true, 'overlay ids removable (sweep-compatible)');
 
       c.close();
+    } catch (e) {
+      noteException('browser section (remaining page cases not evaluated)', e);
     } finally {
       chrome.kill('SIGKILL');
       await rmRf(profile);
       srv.close();
     }
   }
+} catch (e) {
+  noteException('suite body (later sections not evaluated)', e);
 } finally {
   try { writer.close(); } catch (e) {}
   try { closeUsageDb(); } catch (e) {}
   await rmRf(workDir);
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// Three separate buckets: a wrong value, a dependency that never arrived, and an
+// exception that aborted the run. Only the first bucket may be called "behaviour".
+console.log(`\n${pass} passed, ${fail} failed, ${notEval} not evaluated, ${exceptions} exceptions`);
+if (depGaps.length) console.log('dependency gaps:\n' + depGaps.map((g) => `  - ${g}`).join('\n'));
+process.exit(fail || notEval || exceptions ? 1 : 0);
