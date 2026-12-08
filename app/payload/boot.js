@@ -991,7 +991,7 @@ var zpBootMain = function () {
       speedTurnsTip: ' turns',
       speedSubTip: 'subagents ',
       metricScopeTip: 'speed covers completed turns only; history stays valid',
-      metricTtftTip: 'time to first token of the last completed turn',
+      metricTtftTip: 'time to first token of the latest valid speed sample',
       syncNow: 'sync now',
       syncAgoPrefix: 'sync ',
       syncAgoSuffix: 's ago',
@@ -1405,6 +1405,7 @@ var zpBootMain = function () {
       dashLive: 'live',
       dashChip24h: 'sessions (24h)',
       dashChipGen: 'generating',
+      dashChipGenTip: 'covers tool phases and the settle window after the last turn — it does not mean a request is still in flight',
       dashChipActive: 'active (<10min)',
       dashChipCum: 'cumulative output',
       dashPoolLab: 'session lanes',
@@ -1471,7 +1472,7 @@ var zpBootMain = function () {
       speedTurnsTip: ' 轮',
       speedSubTip: '子代理 ',
       metricScopeTip: '速度仅统计已完成的轮次；历史数据不随时间失效',
-      metricTtftTip: '最近一次已完成轮次的首字延迟',
+      metricTtftTip: '最近一个有效测速样本的首字延迟',
       syncNow: '刚刚同步',
       syncAgoPrefix: '',
       syncAgoSuffix: '秒前同步',
@@ -1885,6 +1886,7 @@ var zpBootMain = function () {
       dashLive: '实时',
       dashChip24h: '24h 内会话',
       dashChipGen: '生成中',
+      dashChipGenTip: '含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途',
       dashChipActive: '活跃 (10 分钟内)',
       dashChipCum: '各会话累计输出',
       dashPoolLab: '会话泳道',
@@ -8482,7 +8484,8 @@ var zpBootMain = function () {
       ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>'
       : '';
     var right = '<div class="zp-lane-right">' + tpsHtml + (tps ? meta : '<div class="zp-lane-meta">—</div>') + '</div>';
-    var genDot = '<span class="zp-lane-dot' + (lane.generating || lane.subagentActive ? ' gen' : '') + '"></span>';
+    var genLit = lane.generating || lane.subagentActive;
+    var genDot = '<span class="zp-lane-dot' + (genLit ? ' gen' : '') + '"' + (genLit ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>';
     var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
     var dir = lane.directory ? titleAttrPath(lane.directory) : '';
     return '<div class="' + cls + '" data-zp-lane="' + wbEsc(String(lane.sessionId || '')) + '" ' +
@@ -8671,8 +8674,9 @@ var zpBootMain = function () {
     if (st.info) st.info.textContent = tpdCurveReadout(best.pt);
   }
 
-  function tpdChip(label, value, unit, cls, filter) {
+  function tpdChip(label, value, unit, cls, filter, tip) {
     var fl = filter ? ' data-zp-tpd-filter="' + filter + '" data-zp-clickable="1"' : '';
+    if (tip) fl += ' title="' + wbEsc(tip) + '"';
     return '<div class="zp-tpd-chip' + (filter ? ' zp-tpd-chip-fl' : '') + (TPD_STATE.filter && TPD_STATE.filter === filter ? ' on' : '') + '"' + fl + '><div class="zp-tpd-chip-k">' + label + '</div>' +
       '<div class="zp-tpd-chip-n' + (cls ? ' ' + cls : '') + '">' + value +
       (unit ? '<small>' + unit + '</small>' : '') + '</div></div>';
@@ -8707,7 +8711,7 @@ var zpBootMain = function () {
       : '';
     var meta = (lane.speed && lane.speed.sampleCount > 0 ? lane.speed.sampleCount + uiT('laneSegsSuffix') : '') + swarm;
     return '<div class="zp-tpd-pool-item' + (sel ? ' sel' : '') + '" data-zp-tpd-pool="' + wbEsc(String(lane.sessionId || '')) + '">' +
-      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"></span>' +
+      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"' + (lane.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>' +
       '<span class="zp-tpd-pool-name">' + wbEsc(laneShortTitle(lane.title, lane.sessionId)) + '</span></div>' +
       '<div class="zp-tpd-pool-r2"><span class="zp-tpd-pool-path">' + wbEsc(lane.directory ? titleAttrPath(lane.directory) : '') + '</span>' +
       spark + '<span class="zp-tpd-pool-tps">' + (tps || '—') + '<small> tok/s</small></span></div>' +
@@ -8808,7 +8812,7 @@ var zpBootMain = function () {
     // chip never reads as an exact count the list cannot show
     var n24 = String(sessions.length) + (catalog && catalog.truncated ? '+' : '');
     return tpdChip(uiT('dashChip24h'), n24, uiT('subUnitCount'), 'fl', 'all') +
-      tpdChip(uiT('dashChipGen'), String(gen), uiT('subUnitCount'), 'g fl', 'gen') +
+      tpdChip(uiT('dashChipGen'), String(gen), uiT('subUnitCount'), 'g fl', 'gen', uiT('dashChipGenTip')) +
       tpdChip(uiT('dashChipActive'), String(active), uiT('subUnitCount'), 'fl', 'active') +
       tpdChip(uiT('dashChipCum'), fmt(totalOut), ' tok', 'a');
   }
@@ -8865,7 +8869,7 @@ var zpBootMain = function () {
       '</div></div></div>' +
       '<div class="zp-tpd-detail">' +
       '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
-      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '">' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
+      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '"' + (sel.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '>' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
       '<span class="zp-tpd-dpath">' + wbEsc(sel.directory ? titleAttrPath(sel.directory) : '') + '</span></div>' +
       tpdDetailHtml(sel) +
       '</div>' +

@@ -107,7 +107,8 @@
       ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>'
       : '';
     var right = '<div class="zp-lane-right">' + tpsHtml + (tps ? meta : '<div class="zp-lane-meta">—</div>') + '</div>';
-    var genDot = '<span class="zp-lane-dot' + (lane.generating || lane.subagentActive ? ' gen' : '') + '"></span>';
+    var genLit = lane.generating || lane.subagentActive;
+    var genDot = '<span class="zp-lane-dot' + (genLit ? ' gen' : '') + '"' + (genLit ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>';
     var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
     var dir = lane.directory ? titleAttrPath(lane.directory) : '';
     return '<div class="' + cls + '" data-zp-lane="' + wbEsc(String(lane.sessionId || '')) + '" ' +

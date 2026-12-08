@@ -419,7 +419,7 @@ try {
   // Q3 metric scope: each speed figure explains itself, TTFT keeps its own wording,
   // and the clarification never leaks into the value column (numbers stay numbers)
   const SCOPE_ZH = '速度仅统计已完成的轮次；历史数据不随时间失效';
-  const TTFT_ZH = '最近一次已完成轮次的首字延迟';
+  const TTFT_ZH = '最近一个有效测速样本的首字延迟';
   const mTips = await evObj(`(() => {
     const g = (sel) => {
       const el = document.querySelector(sel);
@@ -442,6 +442,23 @@ try {
     'TTFT gets its own scope instead of borrowing the average-speed wording', mTips);
   ok(mTips.vals.length >= 3 && mTips.vals.every((v) => v && !/仅统计|首字延迟|轮次/.test(v)),
     'clarifying the wording never leaks prose into the value column', mTips.vals);
+
+  // the TTFT clarification must say the same thing in the other language, and
+  // flipping language must never move the number it explains
+  const TTFT_EN = 'time to first token of the latest valid speed sample';
+  const ttftZhVal = String(await ev(`(document.querySelector('#zprism-vial-pop .zp-vc-trow[data-zp-metric="ttft"] .zp-val') || {}).textContent || ''`)).trim();
+  await ev(`window.__zprism.setLang('en')`);
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credMidQuota }))})`);
+  await sleep(160);
+  const ttftEn = await evObj(`(() => {
+    const row = document.querySelector('#zprism-vial-pop .zp-vc-trow[data-zp-metric="ttft"]');
+    return { title: row ? (row.getAttribute('title') || '') : null, val: row ? ((row.querySelector('.zp-val') || {}).textContent || '').trim() : null };
+  })()`);
+  ok(!!ttftZhVal && ttftEn.title === TTFT_EN, 'EN: the TTFT tooltip keeps the same sample scope in the other language', { zh: TTFT_ZH, en: ttftEn.title });
+  ok(ttftEn.val === ttftZhVal, 'switching the TTFT wording never changes the TTFT number', { zh: ttftZhVal, en: ttftEn.val });
+  await ev(`window.__zprism.setLang('zh')`);
+  await ev(`window.__zprism.setData(${JSON.stringify(makePayload({ quotas: credMidQuota }))})`);
+  await sleep(160);
 
   // Open card by clicking trigger
   await ev(`document.getElementById('zp-v-subtrigger').click()`);

@@ -1448,6 +1448,8 @@ try {
   {
     const SCOPE_EN = 'speed covers completed turns only; history stays valid';
     const SCOPE_ZH = '速度仅统计已完成的轮次；历史数据不随时间失效';
+    const GEN_TIP_EN = 'covers tool phases and the settle window after the last turn — it does not mean a request is still in flight';
+    const GEN_TIP_ZH = '含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途';
     const laneData = {
       ...SAMPLE_DATA,
       catalog: {
@@ -1466,7 +1468,8 @@ try {
         speedTitle: sp ? (sp.getAttribute('title') || '') : '',
         speedVal: sp ? sp.querySelector('.zp-val').textContent : '',
         laneTitle: lane ? (lane.getAttribute('title') || '') : '',
-        laneText: lane ? lane.textContent.trim() : ''
+        laneText: lane ? lane.textContent.trim() : '',
+        dotTitle: (document.querySelector('#zp-lanes .zp-lane-dot') || {}).title || ''
       };
     })()`)).value;
     await ev(`window.__zprism.setData(${JSON.stringify(laneData)})`);
@@ -1476,6 +1479,8 @@ try {
       'EN: HUD speed row and lane rate both end with the scope sentence', enScope);
     ok(enScope.speedVal === '68.4 t/s · TTFT 1.2s' && enScope.laneText.startsWith('72.1'),
       'the scope tooltip changed no number: rate values keep their pre-Q3 contract', enScope);
+    ok(enScope.dotTitle === GEN_TIP_EN,
+      'EN: the lit lane dot explains that "generating" covers tool phases, not an in-flight request', enScope.dotTitle);
     await ev(`window.__zprism.setLang('zh')`);
     await sleep(140);
     const zhScope = await readScope();
@@ -1484,6 +1489,8 @@ try {
     ok(zhScope.speedVal === enScope.speedVal.replace('TTFT', '首字') &&
        zhScope.laneText === enScope.laneText && /^68\.4 t\/s/.test(zhScope.speedVal),
       'only the label translates: 68.4 / 72.1 / 1.2s stay identical across languages', { enScope, zhScope });
+    ok(zhScope.dotTitle === GEN_TIP_ZH && zhScope.dotTitle !== enScope.dotTitle,
+      'ZH: the same lane dot localizes the generating window without changing its state', { en: enScope.dotTitle, zh: zhScope.dotTitle });
     await ev(`window.__zprism.setLang('en')`);
   }
 

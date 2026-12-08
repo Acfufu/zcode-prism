@@ -733,6 +733,32 @@ try {
         if (!poolGen.miss) ok(poolGen.v === 2, '生成中 filter keeps generating lanes only', poolGen.v);
         const genOn = await pg('cls', '#zprism-tps-dash [data-zp-tpd-filter="gen"]', '生成中 chip state', 'on');
         if (!genOn.miss) ok(genOn.v === 1, 'active filter chip highlighted', genOn.v);
+
+        // every affordance that says 生成中 must explain the same window with one
+        // sentence: the filter chip, the detail badge, the pool dot, the lane dot
+        const genTips = await pgJson(`(function(){
+          var t = function (el) { return el ? String(el.getAttribute('title') || '') : null; };
+          var dash = document.getElementById('zprism-tps-dash');
+          if (!dash) return JSON.stringify({ err: 'no-dash' });
+          return JSON.stringify({
+            chip: t(dash.querySelector('[data-zp-tpd-filter="gen"]')),
+            badge: t(dash.querySelector('.zp-tpd-badge.gen')),
+            poolDot: t(dash.querySelector('.zp-tpd-pool-dot.gen')),
+            laneDot: t(document.querySelector('#zp-lanes .zp-lane-dot.gen'))
+          });
+        })()`, 'generating affordance tooltips');
+        if (!genTips.miss && need(!genTips.v.err, 'dashboard still mounted for the tooltip sweep', genTips.v)) {
+          const gt = genTips.v;
+          const all = [gt.chip, gt.badge, gt.poolDot, gt.laneDot];
+          const hasAll = need(all.every((x) => typeof x === 'string' && x.length > 0),
+            'all four generating affordances expose a tooltip', gt);
+          if (hasAll) {
+            ok(new Set(all).size === 1,
+              'the 生成中 chip, detail badge, pool dot and lane dot read one identical sentence', all);
+            ok(all.every((x) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(x)),
+              'the generating affordances render a sentence, never a bare i18n key name', all);
+          } else skip(2, 'affordance titles incomplete - identity not evaluated');
+        } else skip(2, 'generating affordances missing - tooltip wiring not evaluated');
       }
 
       // 活跃 tab: idle lane updated 3s ago is active (10min window)
@@ -751,6 +777,15 @@ try {
         const detailR = await pg('txt', '#zprism-tps-dash .zp-tpd-detail', 'detail body');
         if (!detailR.miss) ok(String(detailR.v).includes('18.4K tok') && String(detailR.v).includes('3/5'),
           'swarm lane shows folded tokens + running/total (no cross-session agent rows)', String(detailR.v).slice(0, 120));
+      }
+
+      // an idle lane must not inherit the generating window: no gen class, no tooltip
+      const clickIdle = await pg('act', '#zprism-tps-dash [data-zp-tpd-pool="sess_idle"]', 'select the idle lane', 'click');
+      if (clickIdle.done) {
+        const idleTitle = await pg('attr', '#zprism-tps-dash .zp-tpd-badge', 'idle detail badge title', 'title');
+        const idleText = await pg('txt', '#zprism-tps-dash .zp-tpd-badge', 'idle detail badge text');
+        if (!idleTitle.miss && !idleText.miss) ok(idleTitle.v === '' && String(idleText.v).trim() === '—',
+          'an idle lane shows no generating badge and carries no generating tooltip', { title: idleTitle.v, text: idleText.v });
       }
 
       // outside pointerdown closes
@@ -787,14 +822,15 @@ try {
         subagentCount: 0, subagentRunning: 0, subagentTokens: 0, subagentActive: false,
         speed: poolLaneSpeed(i),
       }));
-      await c.evalJson(`(function(){
+      await pg('raw', `(function(){
         var api = window.__zprism;
+        if (!api || !api.data || !api.data.catalog || !api.data.catalog.sessions) return __ZT.M;
         var d = JSON.parse(JSON.stringify(api.data));
         d.catalog.sessions = ${JSON.stringify(manyLanes)};
         d.catalog.truncated = false;
         api.setData(d);
         return 'ok';
-      })()`);
+      })()`, '11-lane catalog seeded');
       const poolGeomR = await pgJson(`(function(){
         var el = document.getElementById('zprism-tps-dash');
         if (!el) return JSON.stringify({ missing: 'zprism-tps-dash' });
@@ -836,13 +872,14 @@ try {
         ok(cumR.v.last.indexOf('16.5K') === 0, 'pool chip sums whole-session output across all lanes', cumR.v.last);
       } else skip(1, 'cumulative output chip missing');
       // a snapshot that hit the data-layer cap must not read as an exact count
-      await c.evalJson(`(function(){
+      await pg('raw', `(function(){
         var api = window.__zprism;
+        if (!api || !api.data || !api.data.catalog) return __ZT.M;
         var d = JSON.parse(JSON.stringify(api.data));
         d.catalog.truncated = true;
         api.setData(d);
         return 'ok';
-      })()`);
+      })()`, 'truncated snapshot seeded');
       const cappedR = await pgJson(`(function(){
         var chip = document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="all"] .zp-tpd-chip-n');
         return JSON.stringify({ v: chip && chip.firstChild ? String(chip.firstChild.textContent).trim() : null });
@@ -850,6 +887,28 @@ try {
       if (!cappedR.miss && need(cappedR.v.v !== null, 'capped chip text node present', cappedR.v)) {
         ok(cappedR.v.v === '11+', 'capped snapshot marks the 24h chip with a trailing +', cappedR.v.v);
       } else skip(1, 'capped chip text missing');
+      /* the TTFT clarification is one i18n key behind two surfaces: the dashboard
+       * meta line and the vial trend row must print the identical sentence. Exact
+       * EN/ZH literals are pinned in subagent-telemetry, so this is the identity. */
+      const ttftShared = await pgJson(`(function(){
+        function t(sel){ var e = document.querySelector(sel); return e ? String(e.getAttribute('title') || '') : null; }
+        var dash = t('#zprism-tps-dash .zp-tpd-meta span');
+        var api = window.__zprism;
+        if (!api || !api.vial || !api.vial.open) return JSON.stringify({ dash: dash, vial: null, err: 'no-vial-api' });
+        api.vial.open();
+        var tab = document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="trend"]');
+        if (tab) tab.click();
+        var vial = t('#zprism-vial-pop .zp-vc-trow[data-zp-metric="ttft"]');
+        if (api.vial.close) api.vial.close();
+        return JSON.stringify({ dash: dash, vial: vial });
+      })()`, 'ttft tooltip on dashboard and vial');
+      if (!ttftShared.miss) {
+        const ts2 = ttftShared.v;
+        if (need(typeof ts2.dash === 'string' && ts2.dash.length > 0 && typeof ts2.vial === 'string' && ts2.vial.length > 0,
+          'both TTFT surfaces expose a tooltip', ts2)) {
+          ok(ts2.dash === ts2.vial, 'the TPS dashboard and the vial trend row explain TTFT with one identical sentence', ts2);
+        } else skip(1, 'TTFT surfaces incomplete - identity not evaluated');
+      } else skip(2, 'ttft tooltip probe missing - identity not evaluated');
       await c.send('Emulation.clearDeviceMetricsOverride');
 
       // unmount symmetry (static): new ids listed in both cleanup manifests
