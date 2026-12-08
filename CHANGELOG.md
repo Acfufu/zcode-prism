@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复 — mock CDP 升级套接字 RST 打崩套件（2026-12-08，发版后补）
+- `v0.22.0` 发版门禁首轮在 `windows-fast` 唯一红：`session-follow` 全部断言通过后，teardown 期间未处理的 `read ECONNRESET` 让进程以 1 退出（release 门禁据此拒绝建 Draft）。根因是 `session-follow` 与 `window-filter` 的裸 `upgrade` socket 没有 `'error'` 监听，daemon 被 `SIGKILL` 后的对端 RST 成为未处理事件。
+- 修复：两处同族一并补 `socket.on('error', () => {})`。最小复现 Red check（`resetAndDestroy` 制造 RST）无监听退出码 1、有监听 0，堆栈与 CI 日志同形。重跑 `windows-fast` **37/37**，release 门禁通过并生成 Draft。
+- **验证**：`Ran:` `session-follow` 12.43s · `window-filter` 8.76s · `check.mjs --fast` 10/10 · CI `windows-fast` 重跑 37/37。**`Not run:`** Windows 本地复跑（本机 macOS，以 CI 重跑为证）。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。
