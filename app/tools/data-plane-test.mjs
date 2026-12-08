@@ -2233,6 +2233,46 @@ try {
   ok(data.quotaRoundKeepsResetCard({}) === true,
     'an obs with no owner fields at all (legacy payload) keeps the old behaviour', null);
 
+  /* ---- 21. byModel buckets (model-bucketed speed stats) ---------------- */
+  console.log('21. byModel buckets (per-model_id avg/peak/last):');
+  resetDataPlaneForTest();
+  writer.prepare('DELETE FROM session_runtime_presence').run();
+  writer.prepare('DELETE FROM model_usage').run();
+  writer.prepare('DELETE FROM session').run();
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)').run(
+    'sess_mix-9001', null, '/tmp/ws-mix', BASE_NOW);
+  // two models interleaved in one session: buckets must never blend, and the
+  // list sorts newest-first so buckets[0] is the model currently running.
+  // Null-safe reads: on pre-bucket code every line here must FAIL, not throw.
+  const insertMix = (seq, model, out, genMs) => insertUsage({
+    session_id: 'sess_mix-9001',
+    model_id: model,
+    started_at: BASE_NOW - 100_000 + seq * 10_000,
+    first_token_at: BASE_NOW - 100_000 + seq * 10_000 + 200,
+    completed_at: BASE_NOW - 100_000 + seq * 10_000 + 200 + genMs,
+    time_to_first_token_ms: 200,
+    input_tokens: 10_000,
+    output_tokens: out,
+  });
+  insertMix(0, 'model-slow', 300, 10_000); // 30 t/s
+  insertMix(1, 'model-slow', 600, 20_000); // 30 t/s
+  insertMix(2, 'model-fast', 500, 2_000);  // 250 t/s
+  insertMix(3, 'model-fast', 300, 1_000);  // 300 t/s
+  insertMix(4, 'model-fast', 400, 2_000);  // 200 t/s
+  const spdMix = fetchSpeed('sess_mix-9001');
+  const mixBuckets = Array.isArray(spdMix.byModel) ? spdMix.byModel : [];
+  const bFast = mixBuckets[0] || {};
+  const bSlow = mixBuckets[1] || {};
+  ok(spdMix.lastModel === 'model-fast' && mixBuckets.length === 2 &&
+     bFast.model === 'model-fast' && bSlow.model === 'model-slow',
+    'byModel sorts newest-first and lastModel names the current model', spdMix.byModel);
+  ok(bFast.count === 3 && bFast.avgTps === 240 && bFast.peakTps === 300 && bFast.lastTps === 200,
+    'model-fast bucket: weighted avg 1200/5s=240, robust peak 300, last 200', bFast);
+  ok(bSlow.count === 2 && bSlow.avgTps === 30 && bSlow.peakTps === 30 && bSlow.lastTps === 30,
+    'model-slow bucket: 900/30s=30 avg, peak 30, last 30', bSlow);
+  ok(spdMix.sessionAvgTps === 60,
+    'blended sessionAvgTps (2100/35s=60) matches neither bucket — exactly why the chips must read the bucket', spdMix.sessionAvgTps);
+
   resetDataPlaneForTest();
   setFetchImpl(null);
   setNowFn(null);

@@ -120,6 +120,12 @@
       (unit ? '<small>' + unit + '</small>' : '') + '</div></div>';
   }
 
+  /* model-bucketed stats (local patch): short bucket label for chips/meta */
+  function tpdShortModel(m) {
+    var s = String(m || '').split('/').pop().trim() || '(unknown)';
+    return s.length > 18 ? s.slice(0, 17) + '…' : s;
+  }
+
   function tpdLaneTps(lane) {
     var sp = lane.speed;
     if (!sp) return null;
@@ -210,9 +216,32 @@
       return big + '<div class="zp-tpd-meta">' + meta0 + '</div>' + tpdSwarmCard(lane);
     }
     var meta = [];
+    // model-bucketed stats (local patch): with >1 model in the session the
+    // blended sessionAvgTps/peakTps describe nothing — the avg/peak chips and
+    // the 峰值 meta read the CURRENT model's own bucket, older models collapse
+    // into a side summary on the meta line (weighted avg per model_id)
+    var tpdBuckets = (sp.byModel && sp.byModel.length > 1) ? sp.byModel : null;
+    var tpdCur = null;
+    if (tpdBuckets) {
+      for (var tbi = 0; tbi < tpdBuckets.length; tbi++) {
+        if (tpdBuckets[tbi].model === sp.lastModel) { tpdCur = tpdBuckets[tbi]; break; }
+      }
+      if (!tpdCur) tpdCur = tpdBuckets[0];
+    }
+    var tpdAvg = tpdCur ? tpdCur.avgTps : sp.sessionAvgTps;
+    var tpdPeak = tpdCur ? tpdCur.peakTps : sp.peakTps;
+    var tpdTag = tpdCur ? '·' + wbEsc(tpdShortModel(tpdCur.model)) : '';
     if (sp.lastTtftMs != null && fmtMs(sp.lastTtftMs)) meta.push('<span title="' + wbEsc(uiT('metricTtftTip')) + '">' + uiT('ttft') + '<b>' + fmtMs(sp.lastTtftMs) + '</b></span>');
-    if (sp.peakTps != null && isFinite(sp.peakTps)) meta.push('<span title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashMetaPeak') + '<b>' + Number(sp.peakTps).toFixed(1) + '</b></span>');
+    if (tpdPeak != null && isFinite(tpdPeak)) meta.push('<span title="' + wbEsc(uiT('metricScopeTip')) + '">' + uiT('dashMetaPeak') + '<b>' + Number(tpdPeak).toFixed(1) + '</b></span>');
     meta.push('<b>' + sp.sampleCount + '</b>' + uiT('laneSegsSuffix'));
+    if (tpdBuckets) {
+      var tpdOthers = [];
+      for (var tbj = 0; tbj < tpdBuckets.length; tbj++) {
+        if (tpdBuckets[tbj] === tpdCur || tpdBuckets[tbj].avgTps == null) continue;
+        tpdOthers.push(wbEsc(tpdShortModel(tpdBuckets[tbj].model)) + ' <b>' + Number(tpdBuckets[tbj].avgTps).toFixed(1) + '</b>');
+      }
+      if (tpdOthers.length) meta.push('<span title="' + wbEsc(uiT('metricScopeTip')) + '">' + tpdOthers.join(' · ') + '</span>');
+    }
     var cum = lane.subagentCount > 0
       ? uiT('dashMetaSwarm') + fmt(lane.subagentTokens)
       : '';
@@ -220,8 +249,8 @@
     // mainReqCount), not the speed-sample subset the 段 counter uses: a turn
     // too short to sample still really produced its tokens (review 2026-12-06)
     var stat4 =
-      tpdChip(uiT('dashCardAvg'), sp.sessionAvgTps != null ? Number(sp.sessionAvgTps).toFixed(1) : '—', '') +
-      tpdChip(uiT('dashCardPeak'), sp.peakTps != null ? Number(sp.peakTps).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardAvg') + tpdTag, tpdAvg != null ? Number(tpdAvg).toFixed(1) : '—', '') +
+      tpdChip(uiT('dashCardPeak') + tpdTag, tpdPeak != null ? Number(tpdPeak).toFixed(1) : '—', '') +
       tpdChip(uiT('dashCardCum'), fmt(sp.mainOutTokens || 0), ' tok') +
       tpdChip(uiT('dashCardReqs'), String(sp.mainReqCount || 0), uiT('reqUnit'));
     return big +
@@ -361,7 +390,7 @@
         '#zprism-tps-dash .zp-tpd-chip-fl.on{border-color:var(--color-brand,#2dd4bf);' +
         'background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent)}' +
         '#zprism-tps-dash .zp-tpd-pool-empty{opacity:.5;text-align:center;padding:18px 0;font-size:10px}' +
-        '#zprism-tps-dash .zp-tpd-chip-k{font-size:9.5px;opacity:.6}' +
+        '#zprism-tps-dash .zp-tpd-chip-k{font-size:9.5px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}' +
         '#zprism-tps-dash .zp-tpd-chip-n{font-size:16px;font-weight:800;margin-top:1px;font-variant-numeric:tabular-nums}' +
         '#zprism-tps-dash .zp-tpd-chip-n small{font-size:9px;opacity:.55;font-weight:400;margin-left:2px}' +
         '#zprism-tps-dash .zp-tpd-chip-n.g{color:var(--color-success,#22c55e)}' +

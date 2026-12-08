@@ -2134,6 +2134,8 @@ function emptySpeedSnapshot(sessionId = null) {
     lastTps: null,
     lastTtftMs: null,
     peakTps: null,
+    byModel: [],
+    lastModel: null,
     recent: [],
     cacheAnomaly: null,
     cacheEvents: { events: [], latest: null },
@@ -2157,6 +2159,7 @@ function cloneSpeedValue(v, subagentActive) {
   return {
     ...v,
     recent: v.recent.map((pt) => ({ ...pt })),
+    byModel: (v.byModel || []).map((b) => ({ ...b })),
     cacheAnomaly: v.cacheAnomaly ? { ...v.cacheAnomaly } : null,
     cacheEvents: v.cacheEvents
       ? {
@@ -2213,6 +2216,38 @@ function computeRobustPeakTps(samples) {
   const inliers = sorted.filter((v) => v <= fence);
   const best = inliers.length ? inliers[inliers.length - 1] : sorted[sorted.length - 1];
   return round1(best);
+}
+
+/* Per-model buckets (local patch): a session that switches models must not
+ * blend speeds into one avg/peak — each model_id gets its own weighted avg
+ * and IQR-fenced peak over its own samples. Sorted newest-first (lastAt
+ * desc) so buckets[0] is the model the session is currently running. */
+function speedByModelBuckets(samples) {
+  const map = new Map();
+  for (const s of samples) {
+    const model = s.modelId || '(unknown)';
+    let b = map.get(model);
+    if (!b) {
+      b = { model, count: 0, out: 0, genMs: 0, lastTps: null, lastAt: 0, samples: [] };
+      map.set(model, b);
+    }
+    b.count++;
+    b.out += s.out;
+    b.genMs += s.genMs;
+    b.lastTps = s.tps;
+    if (s.completedAt > b.lastAt) b.lastAt = s.completedAt;
+    b.samples.push(s);
+  }
+  return [...map.values()]
+    .map(({ model, count, out, genMs, lastTps, lastAt, samples: ss }) => ({
+      model,
+      count,
+      avgTps: round1(out / (genMs / 1000)),
+      peakTps: computeRobustPeakTps(ss),
+      lastTps,
+      lastAt,
+    }))
+    .sort((a, b) => b.lastAt - a.lastAt);
 }
 
 function detectCacheAnomaly(samples) {
@@ -2652,6 +2687,7 @@ function fetchSpeedQuery(sessionId, opts = null) {
   const sampleCount = samples.length;
   const lastSample = sampleCount > 0 ? samples[sampleCount - 1] : null;
   const peakTps = computeRobustPeakTps(samples);
+  const byModel = speedByModelBuckets(samples);
   const recent = samples.slice(-RECENT_SPEED_LIMIT).map((s) => ({
     idx: s.idx,
     tps: s.tps,
@@ -2694,6 +2730,8 @@ function fetchSpeedQuery(sessionId, opts = null) {
     lastTps: lastSample ? lastSample.tps : null,
     lastTtftMs: lastSample ? lastSample.ttftMs : null,
     peakTps,
+    byModel,
+    lastModel: lastSample ? lastSample.modelId : null,
     recent,
     cacheAnomaly,
     cacheEvents,
@@ -2861,6 +2899,8 @@ function fetchSessionCatalogQuery(opts = null) {
             lastTps: fast.lastTps,
             lastTtftMs: fast.lastTtftMs,
             peakTps: fast.peakTps,
+            byModel: fast.byModel,
+            lastModel: fast.lastModel,
             sampleCount: fast.sampleCount,
             mainOutTokens: fast.mainOutTokens,
             mainReqCount: fast.mainReqCount,
