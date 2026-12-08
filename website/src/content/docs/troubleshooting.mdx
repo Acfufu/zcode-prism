@@ -1,0 +1,75 @@
+---
+title: 常见问题与排障手册
+description: 按症状定位安装、守护进程、三平台兼容差异与 ZCode 版本升级后的故障排查方法。
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## 先跑三步通用自检
+
+遇到任何未生效、状态异常或升级后失效，请先按顺序收集只读状态：
+
+```bash
+./prismctl doctor      # 1. 查看 9 项健康检查（退出码 0/1/2）
+./prismctl status      # 2. 核对 daemon pid、CDP 端口与载荷版本
+./prismctl logs 100    # 3. 查看最近 100 行 daemon / 网关日志
+```
+
+*(Linux 请使用 `./prismctl-linux`；Windows 请使用 `powershell -File prismctl-win.ps1`；git clone 原位安装请加 `app/` 前缀。)*
+
+---
+
+## 按平台常见现象
+
+<Tabs>
+  <TabItem label="macOS">
+- **拒绝第一次弹窗后，为什么后续执行或启动一直没反应？**
+  拒绝原生重启确认对话框后，daemon 会进入 **30 分钟温和冷却**，绝不强行抢焦点重启。想要立即接入，可直接再执行一次 `./prismctl resume`，或手动退出重开 ZCode。
+- **每次手动从 Dock 打开 ZCode 后总是要等一轮才注入？**
+  从官方图标冷启动默认不带 `--remote-debugging-port=0`，daemon 检测到无调试端口实例后会温和重拉一次。推荐运行 `./prismctl launcher install` 在 `/Applications` 生成直启包装器。
+- **为什么不用脚本直接 spawn ZCode.app？**
+  直接绕过 LaunchServices 拉起会让麦克风等系统 TCC 权限错误归属到终端或节点进程，因此 macOS 端统一走 `open -a` 原生语义拉起。
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+- **开机后 daemon 起来了，但日志报 `not touching the app` 或 ZCode 没被重启？**
+  systemd user unit 可能早于桌面会话导入 `DISPLAY` / `WAYLAND_DISPLAY` 启动。daemon 拿不到图形会话时会**主动拒绝重启 ZCode**（防止 Electron 报 `Missing X server` 闪退），通常等几秒或由 `systemctl --user show-environment` 补回变量后下一个 tick 即自动接管。
+- **`systemctl --user` 不可用怎么办？**
+  `install-linux.sh` 会自动降级写入 XDG autostart（`${XDG_CONFIG_HOME:-~/.config}/autostart/zcode-prism.desktop`）；也可以设 `ZPRISM_SKIP_SYSTEMD=1` 强制走 XDG 模式。
+- **使用 AppImage 找不到主程序？**
+  AppImage 需自行解包或准备包装脚本，并在安装和运行时通过 `ZPRISM_APP_PATH` 指向可执行入口。
+- **重启 daemon 时会把 ZCode 一起关掉吗？**
+  正常不会：`install-linux.sh` 生成的 unit 锁死了 `KillMode=process`，防止 cgroup 联带清理宿主进程。如果异常连带退出，请检查 unit 文件是否被手动修改。
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+- **为什么我关不掉 ZCode，或者重开 ZCode 后要等二十几秒才重新出现悬浮窗？**
+  Windows 版 ZCode 默认开启「关窗隐藏到托盘」，普通 `WM_CLOSE` / `taskkill`（不带 `/F`）无法让它退出；daemon 因此改用 Windows 注销/关机通道（`WM_QUERYENDSESSION + WM_ENDSESSION`）请求它干净退出并带 `--remote-debugging-port=0` 重拉，全过程约 **25 秒**，且绝不自动升级为 `taskkill /F` 以免丢失正在跑的一轮对话。
+- **需要手动安全关掉 Windows 版 ZCode？**
+  可运行 `powershell -File prismctl-win.ps1 close`（会如实汇报究竟退出还是隐藏进托盘）；仅在彻底卡死且确认无需保留进行中回合时才用 `close --force`。
+- **退出后重开很久没恢复？**
+  检查 `prismctl-win.ps1 status` 看 daemon watchdog 是否仍在运行；Windows 下通过计划任务（登录时触发）加 `run-daemon-watchdog.ps1` 自守护，手动 `resume` 会重启恢复守护。
+  </TabItem>
+</Tabs>
+
+---
+
+## 高频功能级问题
+
+- **为什么我开启了 `zcode-prism`，打开一个普通文件时 ZCode 没反应或报错？**
+  请检查是不是从 `Downloads`、`Desktop` 或临时目录直接运行了未安装的解压副本（`doctor` 会输出 `location` WARN）；或确认环境变量 `ZPRISM_APP_PATH` 是否指向正确的宿主程序。
+- **我使用第三方 API Key，为什么找不到 Coding Plan 配额曲线？**
+  数据面识别为自定义 API Key 时会自动切为「今日用量流水 + 可收纳 Coding Plan 后台浮卡」布局；若该账号原本就无 Coding Plan 配额源或鉴权被拒（401/403），对应来源会进入**来源冻结**而不会伪造余额。
+- **ZCode 官方升级后，某些模块突然失灵或卡片不见了？**
+  请先打开 ZCode **设置 → 外观 → PRISM 控制中心 → 配置与关于 → 模块能力检查** 折叠子卡，复制脱敏后的 JSON 诊断摘要。如果是宿主更新改变了 DOM 结构或调试入口，欢迎按下方通道提交反馈。
+
+---
+
+## 求助与提交 Issue 前的隐私提醒
+
+<Aside type="caution" title="发帖与贴日志前务必打码">
+分享截图、诊断文本或 `prismctl logs` 输出前，**请务必移除或打码**：个人会话内容、配额具体数字、API Key / 凭据以及包含本机用户名的敏感路径。
+</Aside>
+
+- **安装/使用答疑、`custom.css` 皮肤交流**：前往 [GitHub Discussions](https://github.com/Acfufu/zcode-prism/discussions)
+- **ZCode 升级导致兼容失效**：使用 [Host Breakage 表单](https://github.com/Acfufu/zcode-prism/issues/new?template=host_breakage.yml)（请注明 ZCode 版本号）
+- **可复现 Bug 或 UI 错位**：使用 [Bug Report 表单](https://github.com/Acfufu/zcode-prism/issues/new?template=bug_report.yml)
+- **安全漏洞**：请勿发公开 Issue，走 [GitHub Security Advisories](https://github.com/Acfufu/zcode-prism/security/advisories/new) 私密上报

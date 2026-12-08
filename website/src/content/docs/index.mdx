@@ -1,0 +1,73 @@
+---
+title: zcode-prism
+description: ZCode 桌面端（Electron）净室光学增强、只读配额与缓存遥测、Omni 文件检视与思考字幕套件。
+template: splash
+hero:
+  title: 给 ZCode 桌面端加上一层光学棱镜
+  tagline: 基于公开 Chrome DevTools Protocol（CDP）与本地 127.0.0.1 网关构建 · 零 npm 运行时依赖 · 零宿主磁盘篡改 · 支持无损卸载
+  image:
+    file: ../../../../assets/logo.svg
+    alt: zcode-prism 棱镜徽标
+  actions:
+    - text: 立即安装（v0.23.0+）
+      link: /zcode-prism/start/install/
+      icon: right-arrow
+    - text: GitHub 仓库
+      link: https://github.com/Acfufu/zcode-prism
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## 核心设计原则
+
+<CardGrid>
+  <Card title="宿主磁盘零改写" icon="approve-check-circle">
+    绝不修改 <code>ZCode.app</code>、<code>app.asar</code> 或应用签名；增强载荷全部运行在渲染进程内存中，停止并卸载即可 100% 恢复原生状态。
+  </Card>
+  <Card title="只读数据面" icon="document">
+    仅以只读方式解析本地 <code>~/.zcode/v2/config.json</code> 与 SQLite WAL 日志，绝不触碰任何套餐额度核销或写接口。
+  </Card>
+  <Card title="回环隔离网关" icon="setting">
+    CDP 与本地 Omni 网关严格绑定 <code>127.0.0.1</code> 随机端口，搭配 32 字节随机令牌、<code>Host</code> 钉死与 <code>Origin</code> 门禁。
+  </Card>
+  <Card title="三平台同源维护" icon="laptop">
+    主力支持 macOS（Apple Silicon），并在树内维护 Linux Beta（systemd / XDG）与 Windows Beta（登录任务 + 自守护）运行时。
+  </Card>
+</CardGrid>
+
+## 文档导航
+
+<CardGrid>
+  <LinkCard
+    title="安装与首次激活"
+    description="macOS / Linux / Windows 三平台产物直装、SHA256SUMS 校验、doctor 自检与人工 resume 激活。"
+    href="/zcode-prism/start/install/"
+  />
+  <LinkCard
+    title="主题、字体与设置中心"
+    description="Prism / Forest / Ember 双作用域配色、MCP 沙盒同调、25 项控制、双轴字体覆写与光学叠层。"
+    href="/zcode-prism/guides/themes-settings/"
+  />
+  <LinkCard
+    title="配额 HUD、WebGL2 试管与遥测"
+    description="5h/周/MCP 配额与刷新口径、1M 上下文拆解、缓存断崖、/compact 阈值与 TPS 泳道仪表盘。"
+    href="/zcode-prism/guides/telemetry-vial/"
+  />
+  <LinkCard
+    title="思考字幕与 Omni 检视台"
+    description="默认关闭的双语思考字幕、MT/GLM 双引擎与有界恢复，以及零 DOM 篡改超链与沙盒文件预览。"
+    href="/zcode-prism/guides/thought-subtitles/"
+  />
+  <LinkCard
+    title="custom.css 自定义样式"
+    description="TOCTOU 安全热重载机制、已验证 ZCode 4.x 稳定选择器、语义 CSS 变量与即贴配方。"
+    href="/zcode-prism/guides/custom-css/"
+  />
+  <LinkCard
+    title="常见问题与排障手册"
+    description="doctor 退出码解读、Windows 托盘关闭机制、Linux 图形会话竞态与 Issue 提交前打码清单。"
+    href="/zcode-prism/troubleshooting/"
+  />
+</CardGrid>

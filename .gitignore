@@ -42,3 +42,8 @@ zcodebox-research.html
 
 # 发布产物（node app/tools/package-user.mjs 的本地输出，不入库）
 dist/
+
+# 文档站本地依赖与构建产物（GitHub Actions 现场构建部署 Pages）
+website/node_modules/
+website/.astro/
+website/dist/

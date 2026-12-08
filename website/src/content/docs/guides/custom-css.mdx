@@ -1,0 +1,149 @@
+---
+title: custom.css 自定义样式
+description: 启用 custom.css 热重载、查询已验证的 ZCode 4.x 稳定选择器与语义变量，以及即贴即用排版配色配方。
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+如果内置的三套主题（`Prism` / `Forest` / `Ember`）仍不满足你的偏好，可以通过 `custom.css` 注入个人样式。`zcode-prism` 使用 `O_NOFOLLOW` 与打开前后 `dev:ino` 复检读取文件（拒绝符号链接，UTF-8 上限 **256 KB**），并在 **3 秒 tick** 内自动热推送至主界面与 `zcode-sandbox://` 沙盒 iframe。
+
+---
+
+## 1. 存放路径与开启方法
+
+<Tabs>
+  <TabItem label="macOS">
+```text
+~/Library/Application Support/zcode-prism/custom.css
+```
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+```text
+${XDG_STATE_HOME:-~/.local/state}/zcode-prism/custom.css
+```
+*(若设置了 `ZPRISM_STATE_DIR`，则位于 `${ZPRISM_STATE_DIR}/custom.css`。)*
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+```text
+%LOCALAPPDATA%\zcode-prism\custom.css
+```
+  </TabItem>
+</Tabs>
+
+**启用步骤**：
+
+1. 在 ZCode 原生设置页的 **PRISM 控制中心** 中开启 `custom.css`（或在活跃的 `config.json` 中将 `"customCss"` 设为 `"on"`）。
+2. 若你是手动改写 `config.json`，运行一次对应平台的 `resume`（如 `./prismctl resume`）让 daemon 载入新配置（无需重启 ZCode）。
+3. 之后每次编辑保存 `custom.css`，3 秒内即自动热生效；默认卸载时会**保留你的 `custom.css`**（仅传入 `--purge` / `-Purge` 时才会删除）。
+
+<Aside type="caution" title="安全提醒：仅使用可信本地 CSS">
+ZCode 主渲染页面本身不带限制外联资源的 `<meta CSP>`，因此切勿在 `custom.css` 中直接粘贴来历不明的远程 `@import`、外链字体 URL 或陌生样式片段。
+</Aside>
+
+---
+
+## 2. 已验证的 ZCode 4.x 稳定选择器
+
+建议优先针对以下实测稳定的 `data-testid` / `data-*` 属性写规则，避免依赖可能随版本变化的 Tailwind 编译类名：
+
+| 区域 | 稳定选择器 | 说明 |
+| :--- | :--- | :--- |
+| 主会话窗格 | `[data-testid="v4-session-pane-workspace-main"]` | 含 `data-session-id`、`data-session-lifecycle` |
+| 对话时间线 | `[data-testid="v4-timeline"]` | 虚拟滚动主容器（含 `[data-testid="conversation"]`） |
+| 对话行条目 | `[data-testid^="v4-row-"]` | 时间线单条消息行（含 `data-row-id`） |
+| 底部输入区域 | `[data-testid="v4-composer"]` | 外层区域容器（`.chat-composer-region`） |
+| 输入卡片表面 | `[data-testid="v4-composer"] .chat-composer-input-surface` | 带圆角的外层输入框卡片 |
+| Lexical 编辑框 | `[data-testid="v4-composer-input"]` | `contenteditable="true"` 富文本输入节点 |
+| 发送 / 停止按钮 | `[data-testid="v4-composer-send"]` / `[data-testid="v4-stop"]` | 空闲为发送，生成中切换为停止 |
+| 左侧边栏 | `[data-testid="sidebar"]` | 含 `[data-testid="task-list"]` 与项目树 |
+| 模型选择弹层 | `[data-testid="composer-model-panel"]` | 含 `[data-testid="chat-model-select-trigger"]` 触发器 |
+| 深色 / 亮色根作用域 | `html.dark` / `html:not(.dark)` | 宿主跟随系统外观切换的根类 |
+| Prism 主题作用域 | `html[data-zprism-theme]` | Prism 当前激活主题属性（`prism`/`forest`/`ember`） |
+
+---
+
+## 3. 语义 CSS 变量体系（`--color-*`）
+
+ZCode 4.x 渲染层声明了完整的语义 `--color-*` 变量体系，覆盖表面、文字与状态色：
+
+- **表面与文字**：`--color-background`、`--color-background-alt`、`--color-header`、`--color-panel`、`--color-sidebar`、`--color-card`、`--color-popover`、`--color-surface`、`--color-foreground`、`--color-foreground-subtle`
+- **输入框与强调色**：`--color-brand`、`--color-accent`、`--color-primary`、`--color-input`、`--color-input-border`、`--color-border`
+- **气泡与状态**：`--color-user-message-bubble`、`--color-warning`、`--color-destructive`（宿主危险色名是 `destructive` 而非 `danger`）、`--color-success`、`--color-diff-added`、`--color-diff-removed`
+
+---
+
+## 4. 即贴即用配方
+
+### 配方 A：紧凑排版（高密度信息浏览）
+
+```css
+[data-testid="v4-composer"] {
+  padding-bottom: 8px;
+}
+
+[data-testid="v4-composer"] .chat-composer-input-surface form > div:last-child {
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+[data-testid="v4-composer-input"] {
+  min-height: 28px;
+}
+
+[data-testid="v4-timeline"] [data-testid^="v4-row-"] {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+[data-testid="task-list"] [data-testid^="task-item-"] {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+```
+
+### 配方 B：用户消息气泡微着色（自适应深浅色）
+
+```css
+html.dark {
+  --color-user-message-bubble: color-mix(in srgb, var(--color-brand) 12%, transparent);
+}
+
+html:not(.dark) {
+  --color-user-message-bubble: color-mix(in srgb, var(--color-brand) 8%, transparent);
+}
+```
+
+### 配方 C：柔和滚动条与输入框聚焦微光
+
+```css
+[data-testid="v4-timeline"]::-webkit-scrollbar {
+  width: 6px;
+}
+
+[data-testid="v4-timeline"]::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-foreground-subtle) 35%, transparent);
+  border-radius: 999px;
+}
+
+[data-testid="v4-composer"]:focus-within .chat-composer-input-surface {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-brand) 38%, transparent);
+}
+```
+
+### 配方 D：侧栏开合零过渡（减少切换重排）
+
+```css
+[data-panel]:has([data-workspace-side-frame="true"]) {
+  transition-duration: 0s !important;
+}
+```
+
+### 配方 E：长回合离屏跳过绘制（实验性）
+
+```css
+/* 显式排除正在流式生成的活尾，并使用 auto 保留已测量高度避免虚拟列表跳动 */
+[data-v4-turn-unit="true"]:not([data-v4-running-live-tail]) [data-row-id] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+```

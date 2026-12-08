@@ -1,0 +1,145 @@
+---
+title: 安装与首次激活
+description: 在 macOS、Linux（Beta）与 Windows（Beta）上通过 Release 产物或源码安装 zcode-prism，完成校验、自检与安全激活。
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+`zcode-prism` 安装过程**不会修改 ZCode 安装目录**，安装器默认将守护进程置为 `paused`（静默等待），在你亲自执行激活命令之前绝不会触碰正在运行的 ZCode 实例。
+
+## 前置要求
+
+| 依赖项 | 最低要求 | 说明 |
+| :--- | :--- | :--- |
+| **操作系统** | macOS（Apple Silicon，主目标）/ Linux（Beta）/ Windows（Beta） | macOS 走 `launchd`；Linux 走 systemd user unit（无 systemd 退回 XDG autostart）；Windows 走 Task Scheduler 登录任务 |
+| **宿主软件** | ZCode Desktop（Electron） | macOS 实测基线：`ZCode 4.2.0.11320`（`4.0.0`–`4.1.2` 同链已验证）；Linux：`ZCode Linux Beta 4.1.2`；Windows：`ZCode 4.1.2 win-arm64` |
+| **Node.js** | `>= 24.0.0`（支持 ESM） | 核心运行时零第三方 npm 依赖，实测基线 `Node v24.19.0` |
+
+<Aside type="note" title="让 AI 助手帮你安装？">
+仓库根目录的 [`AGENT-INSTALL.md`](https://github.com/Acfufu/zcode-prism/blob/main/AGENT-INSTALL.md) 是唯一对 AI 助手生效的安装合同：要求下载 Release 产物、校验 `SHA256SUMS`、用 `doctor --json` 自证，并**严禁助手代替你运行 `resume` 或强杀 ZCode**。
+</Aside>
+
+---
+
+## 方式一：Release 产物直装（推荐，自 `v0.23.0` 起）
+
+Release 产物为扁平目录结构（`zcode-prism-<platform>/` 顶层直接包含安装器、控制脚本与运行时）。安装脚本会把运行时复制到系统托管目录，**下载和解压目录用完即可删除**：
+
+- **macOS**：`~/Library/Application Support/zcode-prism/runtime`
+- **Linux**：`${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`
+- **Windows**：`%LOCALAPPDATA%\zcode-prism\runtime`
+
+<Tabs>
+  <TabItem label="macOS">
+```bash
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-macos.tar.gz
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar xzf zcode-prism-macos.tar.gz && cd zcode-prism-macos
+./install.sh
+./prismctl doctor
+# 确认无报错后，由你亲自运行激活：
+./prismctl resume
+```
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+```bash
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-linux.tar.gz
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar xzf zcode-prism-linux.tar.gz && cd zcode-prism-linux
+bash install-linux.sh
+./prismctl-linux doctor
+# 确认无报错后，由你亲自运行激活：
+./prismctl-linux resume
+```
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+```powershell
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-windows.zip
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+Get-FileHash zcode-prism-windows.zip -Algorithm SHA256   # 与 SHA256SUMS 中对应行核对
+Expand-Archive zcode-prism-windows.zip -DestinationPath .
+cd zcode-prism-windows
+powershell -ExecutionPolicy Bypass -File install-win.ps1
+powershell -File prismctl-win.ps1 doctor
+# 确认无报错后，由你亲自运行激活：
+powershell -File prismctl-win.ps1 resume
+```
+  </TabItem>
+</Tabs>
+
+<Aside type="caution" title="关于 SHA256SUMS 的边界说明">
+`SHA256SUMS` 与归档取自同一个 GitHub Release 分发源，它用于防范下载损坏或传输截断，不能防发布源本身被篡改。校验和不匹配时请立即停止，不要继续解压安装。
+</Aside>
+
+---
+
+## 首次激活流程
+
+<Steps>
+
+1. **运行 `doctor` 只读自检**
+
+   检查 Node 版本、运行时文件闭包、配置解析与宿主应用路径。此时 daemon 处于 `paused` 属于 `INFO`（不会报错）；退出码为 `0`（通过）或 `1`（仅警告，如 ZCode 暂未运行）即可继续，退出码 `2` 请先按提示修复失败项。
+
+2. **亲自执行 `resume` 并确认一次**
+
+   - **macOS**：弹出原生 `osascript` 对话框确认是否允许以带随机 CDP 端口的方式温和重启 ZCode（若拒绝则进入 30 分钟冷却，不打断当前对话）。
+   - **Linux / Windows**：在终端提示 `y/N` 确认（自动化非交互场景可显式传 `ZPRISM_ASSUME_YES=1`）。
+
+3. **温和接入与自动注入**
+
+   如果 ZCode 当前已带调试端口启动，`resume` 会直接热注入；如果当前没有调试端口，daemon 会先通过平台安全通道请求当前归属实例温和退出，再以 `--remote-debugging-port=0` 重新拉起并完成注入（会话与草稿由宿主自行持久化）。
+
+   如果此时 ZCode **完全没有在运行**，daemon **不会**冷启动它——你手动打开 ZCode 后，daemon 会在下一轮探测（约 3 秒 tick）中自动接管并注入。
+
+</Steps>
+
+---
+
+## 方式二：Git Clone（贡献者 / 体验主干开发版）
+
+如果你要修改源码、跑本地测试或直接使用 `main` 分支最新开发态，可克隆仓库并按**原位模式**安装（不复制到托管目录）：
+
+<Tabs>
+  <TabItem label="macOS">
+```bash
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism/app
+./install.sh
+./prismctl doctor
+./prismctl resume
+```
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+```bash
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism/app
+bash install-linux.sh
+./prismctl-linux doctor
+./prismctl-linux resume
+```
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+```powershell
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism
+powershell -ExecutionPolicy Bypass -File app\install-win.ps1
+powershell -File app\prismctl-win.ps1 doctor
+powershell -File app\prismctl-win.ps1 resume
+```
+  </TabItem>
+</Tabs>
+
+<Aside type="tip">
+原位安装会把守护进程指向你的克隆路径，请将仓库放在固定目录中，不要从临时目录或 `Downloads` 运行长期实例。
+</Aside>
+
+---
+
+## 平台专属注意点
+
+- **macOS 直启包装器（可选）**：运行 `./prismctl launcher install` 可在 `/Applications` 生成轻量直启包装器，之后日常打开 ZCode 即自带 `--remote-debugging-port=0`，避免每次无参启动后还得等待重开一轮。
+- **Linux AppImage / 自定义路径**：deb 与 rpm 默认位于 `/opt/ZCode/zcode`；使用 AppImage 或自定义路径时，请在安装前设置 `ZPRISM_APP_PATH`。
+- **Windows 默认路径**：官方 NSIS 安装包位于 `%ProgramFiles%\ZCode\ZCode.exe`。若路径不同，同样通过 `ZPRISM_APP_PATH` 指定。

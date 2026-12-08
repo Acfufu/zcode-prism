@@ -1,0 +1,48 @@
+---
+title: Omni 检视台、高亮与大纲
+description: 使用零 DOM 篡改文件超链、右键编辑器跳行、Omni 本地沙盒检视台、会话大纲与长对话虚拟滚动突围。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Omni 套件负责把对话气泡里的文件路径与 URL 变成可即时预览和跳转的工作台入口，同时尽量不干扰 ZCode 原生 React 树的渲染与文本复制。
+
+![zcode-prism Omni 检视台、会话大纲与双语思考字幕](../../../../../assets/screenshots/workbench-omni-thought.webp)
+
+---
+
+## 零 DOM 篡改文件超链（`CSS.highlights`）
+
+传统插件往往向对话文本里强行插入 `<a>` 或 `<span>` 标签，容易打乱复制换行或引发 React Diff 异常。`zcode-prism` 改用浏览器原生 **`CSS.highlights` API**（`zp-omni-url` 与 `zp-omni-path`）进行纯视觉高亮：
+
+- **自动识别**：支持对话气泡与工作流中的 URL 以及带行号/列号的文件路径（如 `app/daemon.mjs:120:4`），相对路径优先基于只读 `db.sqlite` 中当前活跃会话的工作区目录（`wsRoot`）解析。
+- **扩展名白名单收敛**：普通中文斜杠文本或非路径斜杠不会误高亮。
+- **右键原生菜单**：在高亮路径上点击右键，即可选择：
+  - 在 **Omni 悬浮检视台** 中打开（默认 `linkTarget: "panel"`，不可嵌入时自动降级到系统浏览器）；
+  - 复制绝对路径 / 转为 `@引用`；
+  - 在 Finder 中定位 / 用本地编辑器精确跳行打开。
+
+<Aside type="note" title="跨平台编辑器跳转说明">
+`/open-with` 本地编辑器探测目前仅支持 **macOS**（静态白名单扫描 `/Applications`、`~/Applications` 与 `Terminal.app` 跳转至 VS Code / Cursor / Zed / Antigravity / iTerm）。Linux 与 Windows Beta 下的编辑器列表默认返回空，复制路径与 Omni 检视台功能照常可用。
+</Aside>
+
+---
+
+## Omni 本地沙盒检视台
+
+所有文件通过 `127.0.0.1` 随机端口的本地流式网关（带 `32-byte` 随机令牌、`Host` 钉死、`Origin` 门禁及 `O_NOFOLLOW` + `dev:ino` 防符号链接穿越校验）提供只读预览：
+
+- **结构化表格**：CSV / TSV / JSONL 支持冻结表头与列排序。
+- **文档与富媒体**：PDF 双页对照、音频波形预览、视频逐帧步进。
+- **字体样张**：TTF / OTF / WOFF2 瀑布流字号对比。
+- **隔离 HTML 沙盒**：预览本地 HTML 时落入 `/sandbox/<id>/<token>/` root-jail 目录隔离与严格不透明沙盒 CSP，防止目录穿越与越权访问。
+- **敏感路径硬拦截**：`.ssh`、`.aws`、`.gnupg`、`.zcode`、`.docker`、`.env*`、Shell 历史与密钥文件均在网关层被直接拒绝读取。
+
+---
+
+## 会话大纲、Diff 折叠与日常护航
+
+- **会话大纲与虚拟滚动突围**：自动提取长对话中的用户提问生成可检索悬浮大纲；借助持久化会话锚点突破虚拟滚动列表（Virtualizer）限制，一键跳回已被卸载的历史轮次。
+- **代码块吸顶与折叠**：为 `<diffs-container>`（Open Shadow DOM）代码块提供吸顶工具条与一键折叠，长 diff 浏览更利落。
+- **后台未读计数 `(N)`**：开启 `unreadBadge`（默认 `on`）后，ZCode 在后台完成回复时窗口标题自动加上 `(N)` 提醒，切回焦点即清零。
+- **重启草稿守护**：温和重启期间未发送的输入框内容会暂存在宿主 `localStorage`（`__zprism-pending-drafts`，15 分钟 TTL），重启完成后自动续接。

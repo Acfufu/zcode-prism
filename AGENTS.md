@@ -6,7 +6,7 @@
 
 ## 绝对红线（Hard Invariants）
 
-1. **零 npm 依赖**：`app/` 与 `poc/` 严禁引入 `package.json` 或任何第三方 npm / Python 运行时包，只使用 Node 标准库与系统自带工具（macOS：`zsh`、`lsof`、`ps`、`osascript`；Linux：`bash`/`sh`、`systemctl`、`notify-send`、`zenity`/`kdialog`；Windows：`powershell`、`taskkill`、`Get-CimInstance Win32_Process`）。
+1. **零 npm 依赖**：`app/`、`poc/` 与仓库根目录严禁引入 `package.json` 或任何第三方 npm / Python 运行时包，只使用 Node 标准库与系统自带工具（macOS：`zsh`、`lsof`、`ps`、`osascript`；Linux：`bash`/`sh`、`systemctl`、`notify-send`、`zenity`/`kdialog`；Windows：`powershell`、`taskkill`、`Get-CimInstance Win32_Process`）。仅文档站构建目录 `website/` 允许独立持有 `package.json` / `package-lock.json`（不进入任何运行时或发布产物，详见 `static-ratchet-test.mjs` §6a）。
 2. **净室与法务边界**：`reference/`（GPL-3.0 上游克隆，已 gitignore）仅限只读研读思路与机制，**严禁复制任何代码进 `app/`**。绝不提交 `reference/`、`app/config.json` 或 `app/evidence/` 下的截图与日志（仅 `app/evidence/v05-demo.csv` 演示夹具例外）。
 3. **零磁盘篡改与最小权限**：不修改宿主 `ZCode.app` / `app.asar` / `zcode.cjs`（Linux：`/opt/ZCode/**`；Windows：`%ProgramFiles%\ZCode\**`）；数据面只读 `~/.zcode/v2/config.json` 与 `~/.zcode/cli/db/db.sqlite`（严禁触碰套餐核销/写接口）；CDP 与 Omni 网关仅绑定 `127.0.0.1` 随机端口；凭据永不回传前端或落盘。
 4. **Payload 构建唯一入口**：修改渲染层载荷一律编辑 `app/payload/src/00..20*.js`，**严禁手改 `app/payload/boot.js`**（纯机械拼接产物）。改完必须执行 `node app/payload/build.mjs`，否则 `payload-build-test` 拦截漂移。
@@ -38,6 +38,7 @@
 | `app/prismctl-linux` / `install-linux.sh` / `uninstall-linux.sh` / `daemon-linux.sh` | Linux 运行时：systemd user unit（`KillMode=process`，XDG autostart 兜底）、终端 opt-in 控制台、无损卸载（详见 `docs/LINUX.md`） |
 | `app/prismctl-win.ps1` / `install-win.ps1` / `uninstall-win.ps1` | Windows 运行时：Task Scheduler 登录任务（启动文件夹兜底）、终端 opt-in 控制台与 `close` 逃生口、无损卸载（详见 `docs/WINDOWS.md`） |
 | `app/tools/` | 统一校验编排器 `check.mjs` + 离线测试套件（以 `check.mjs --list` 为真源）+ 只读复盘采集 `retro-digest.mjs` + 活体回归 `uitest-*` + 探针 `probe-*`（详见 `app/tools/AGENTS.md`） |
+| `website/` | Astro Starlight 在线文档站源码（仅构建 GitHub Pages，与 `app/` 运行时与发布产物完全隔离） |
 
 ## 常用开发与验证命令
 

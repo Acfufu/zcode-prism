@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="zcode-prism logo">
+  <defs>
+    <linearGradient id="zp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10151c"/>
+      <stop offset="1" stop-color="#0a0e13"/>
+    </linearGradient>
+    <linearGradient id="zp-glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#8b5cf6" stop-opacity=".10"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#zp-bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="none" stroke="#233042" stroke-width="2"/>
+  <polygon points="64,26 34,92 94,92" fill="url(#zp-glass)" stroke="#94a3b8" stroke-width="3" stroke-linejoin="round"/>
+  <line x1="10" y1="68" x2="44.9" y2="68" stroke="#e2e8f0" stroke-width="4" stroke-linecap="round"/>
+  <line x1="44.9" y1="68" x2="83.1" y2="68" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" opacity=".35"/>
+  <line x1="83.1" y1="68" x2="120" y2="50" stroke="#2dd4bf" stroke-width="4" stroke-linecap="round"/>
+  <line x1="83.1" y1="68" x2="120" y2="68" stroke="#8b5cf6" stroke-width="4" stroke-linecap="round"/>
+  <line x1="83.1" y1="68" x2="120" y2="86" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+</svg>

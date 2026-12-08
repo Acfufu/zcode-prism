@@ -51,7 +51,7 @@ git config core.hooksPath .githooks
 
 ## 提 PR 工程红线
 
-1. **零依赖红线**：`app/` 与 `poc/` 保持零 npm/Python 依赖、纯 Node 标准库与系统工具。不要引入 `package.json`、`node_modules` 或任何第三方包（CI 静态棘轮会自动拦截）。
+1. **零依赖红线**：`app/` 与 `poc/` 保持零 npm/Python 依赖、纯 Node 标准库与系统工具。不要在 `website/` 以外引入 `package.json`、lockfile、`node_modules` 或任何第三方包（CI 静态棘轮与 PR 分流会自动拦截；`website/` 仅用于构建 GitHub Pages 文档站，不进入运行时与发版产物）。
 2. **净室红线**：`app/` 与 `poc/` 不得复制 `reference/`（GPL 上游克隆）或任何外部项目的代码片段；思路与机制可以借鉴，代码不行。引入外部拷贝代码的 PR 会被整单拒绝。
 3. **payload 改动走构建管线**：编辑 `app/payload/src/` 下的源模块（**勿手改 `app/payload/boot.js`**——它是机械拼接产物，`payload-build-test` 新鲜度检查会拦下漂移），改完运行 `node app/payload/build.mjs` 重建。若多 PR 并发导致 `boot.js` 冲突，只需解决 `src/` 冲突后重跑 `node app/payload/build.mjs`。
 4. **热升级与版本号口径**：

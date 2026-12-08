@@ -1,0 +1,102 @@
+---
+title: 升级、自检与无损卸载
+description: 如何使用 doctor 体检、通过 update --check 安全升级，以及如何彻底卸载并还原纯净原生 ZCode。
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## 只读安装体检（`doctor`）
+
+`doctor` 只检查本地文件系统、进程与回环 CDP 端口，**不写入配置、不触碰 ZCode、全程零联网**。
+
+<Tabs>
+  <TabItem label="macOS">
+```bash
+./prismctl doctor          # 人类可读报告
+./prismctl doctor --json   # 机器可读 JSON
+```
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+```bash
+./prismctl-linux doctor
+./prismctl-linux doctor --json
+```
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+```powershell
+powershell -File prismctl-win.ps1 doctor
+powershell -File prismctl-win.ps1 doctor --json
+```
+  </TabItem>
+</Tabs>
+
+*(若通过 git clone 原位安装，在仓库根目录执行时请为上述路径加上 `app/` 前缀，如 `./app/prismctl doctor`。)*
+
+### 退出码与检查项
+
+| 退出码 | 含义 | 说明 |
+| :---: | :--- | :--- |
+| `0` | 全部 `OK` / `INFO` | 处于出厂 `paused` 态或「ZCode 未运行」均记为 `INFO`，不会判错 |
+| `1` | 存在 `WARN` | 例如从 `Downloads`/`tmp` 临时路径运行、ZCode 路径未命中、守护未加载 |
+| `2` | 存在 `FAIL` | 例如 Node < 24、运行时关键文件缺失、`config.json` 语法损坏 |
+
+`doctor` 依次核查 9 项：`node` 版本、`layout` 文件闭包、`config` 解析与激活态、`location` 持久性、`host-app` 存在性、`supervisor` 注册状态、`daemon` 进程存活、回环 `cdp` 端口应答，以及下次即将注入的 `payload` 版本与 16 位哈希指纹。
+
+---
+
+## 检查更新与升级（`update --check`）
+
+`update --check` 是本工具**唯一显式触发 GitHub 联网**的 CLI 命令：只向 `https://api.github.com/repos/Acfufu/zcode-prism/releases/latest` 发出一次只读 GET 请求读取最新标签，**不携带任何机器标识或本地数据**（未认证接口受 GitHub 出口 IP 约 60 次/小时限流）。
+
+```bash
+./prismctl update --check   # macOS（Linux 换 ./prismctl-linux；Windows 换 prismctl-win.ps1）
+```
+
+| 退出码 | 含义 |
+| :---: | :--- |
+| `0` | 当前已是最新（或版本不可比较） |
+| `3` | 线上存在更高版本 Release |
+| `2` | 网络请求或解析失败 |
+
+发现新版后，下载新版本对应平台归档与 `SHA256SUMS`，校验后重新运行新版安装脚本即可。产物安装器采用原子替换更新托管目录中的运行时，**自动保留你原有的 `config.json` 与 `custom.css`**，并重启守护进程。
+
+---
+
+## 暂停、硬停与开发热升级
+
+| 命令 | 对宿主的影响 | 适用场景 |
+| :--- | :--- | :--- |
+| `pause` | 立即向已注入页面下发卸载脚本移除浮层，daemon 留守但不触碰 app | 临时回归原版界面对比或排查问题 |
+| `suspend` | 写硬停标记；即使配置激活也不再触碰 ZCode，仅 `resume` 可解锁 | 长期停用但保留守护注册 |
+| `resume` | 解锁并触发接入；开发期改动 `payload/boot.js` 后可直接热重注新代际，**ZCode 无需重启** | 正常开启或热升级注入载荷 |
+
+---
+
+## 无损卸载与彻底清理
+
+卸载会停用系统守护（launchd / systemd / 登录任务 + watchdog）、停止 daemon 并清理运行时状态文件，**默认保留你的 `custom.css`**；只有在显式传入 `--purge`（Windows 为 `-Purge`）时才会连同用户样式与状态目录一并移除。
+
+<Tabs>
+  <TabItem label="macOS">
+```bash
+./uninstall.sh          # 保留 custom.css；会安全卸载受控 launcher 包装器
+./uninstall.sh --purge  # 彻底删除（含 custom.css 与运行状态目录）
+```
+  </TabItem>
+  <TabItem label="Linux (Beta)">
+```bash
+./uninstall-linux.sh          # 停用 systemd unit / XDG autostart，保留 custom.css
+./uninstall-linux.sh --purge  # 彻底删除
+```
+  </TabItem>
+  <TabItem label="Windows (Beta)">
+```powershell
+powershell -ExecutionPolicy Bypass -File uninstall-win.ps1         # 保留 custom.css
+powershell -ExecutionPolicy Bypass -File uninstall-win.ps1 -Purge  # 彻底删除
+```
+  </TabItem>
+</Tabs>
+
+<Aside type="note">
+卸载完成后，重启一次 ZCode 即回到 100% 官方原生状态。`uninstall` 刻意不会触碰 ZCode 浏览器自身站点数据（如已缓存的输入框临时草稿或思考缓存）。
+</Aside>

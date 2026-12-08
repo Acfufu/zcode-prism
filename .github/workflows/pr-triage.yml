@@ -82,7 +82,7 @@ jobs:
               { re: /^poc\/evidence\//, reason: 'local test evidence (`poc/evidence/`)' },
               { re: /^poc\/[^/]+\/shots\/.+\.png$/, reason: 'local prototype screenshot (`poc/*/shots/*.png`)' },
               { re: /(?:^|\/)(?:\.env(?:\..+)?|.*\.log|.*\.sqlite(?:-.*)?|.*\.key|.*\.pem)$/, reason: 'sensitive local artifact (`.env`/`.log`/`.sqlite`/`.key`/`.pem`)' },
-              { re: /(?:^|\/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|node_modules\/)/, reason: 'zero-dependency invariant (`package.json` / lockfile / `node_modules`)' },
+              { re: /^(?!website\/(?:package\.json|package-lock\.json)$)(?:.*\/)?(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|node_modules(?:\/|$))|^website\/(?:\.astro|dist)(?:\/|$)/, reason: 'zero-dependency invariant (`package.json` / lockfile / `node_modules` outside `website/`)' },
             ];
             const forbiddenHits = [];
             for (const f of filenames) {

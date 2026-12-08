@@ -752,11 +752,31 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
     }
     ok(forbiddenHits.length === 0, `no forbidden/clean-room/sensitive tracked files (${tracked.length} tracked)`, forbiddenHits);
 
-    const depHits = tracked.filter((p) =>
-      /(?:^|\/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(p) ||
-      /(?:^|\/)node_modules\//.test(p),
-    );
-    ok(depHits.length === 0, 'zero npm/package-manager manifests or node_modules tracked', depHits);
+    const isForbiddenDepPath = (p) => {
+      if (/^website\/(?:package\.json|package-lock\.json)$/.test(p)) return false;
+      return /(?:^|\/)(?:package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(p) ||
+        /(?:^|\/)node_modules(?:\/|$)/.test(p) ||
+        /^website\/(?:\.astro|dist)(?:\/|$)/.test(p);
+    };
+    const depCases = [
+      ['website/package.json', false],
+      ['website/package-lock.json', false],
+      ['package.json', true],
+      ['app/package.json', true],
+      ['poc/package.json', true],
+      ['website-evil/package.json', true],
+      ['website/sub/package.json', true],
+      ['website/yarn.lock', true],
+      ['website/pnpm-lock.yaml', true],
+      ['website/node_modules/astro/package.json', true],
+      ['website/.astro/types.d.ts', true],
+      ['website/dist/index.html', true],
+    ];
+    const badDepCases = depCases.filter(([p, want]) => isForbiddenDepPath(p) !== want);
+    ok(badDepCases.length === 0, 'zero-dep path guard allows only website/{package,package-lock}.json', badDepCases);
+
+    const depHits = tracked.filter(isForbiddenDepPath);
+    ok(depHits.length === 0, 'zero npm/package-manager manifests or node_modules tracked outside website/', depHits);
   }
 
   // 6b. License consistency (GPL-3.0-only across legal & contributor docs)
