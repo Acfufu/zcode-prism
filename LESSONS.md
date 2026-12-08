@@ -18,10 +18,6 @@
    - 切离设置「外观」页 React 复用外层致卡片残留（`8f971d9`）；12-05 审计关思考字幕后队列与尾段补发仍外发。**规则**：开关关闭、路由切离或热升级必须同证「视觉不可见 + 队列/请求/rAF 归零」。
    - Seen 2× / 2d (2026-12-04, 2026-12-05).
 
-4. **Headless Chrome 离线套件禁赌固定延迟，须等真实事件或挂载条件**
-   - `ambient=0` rAF 竞态（`5901220`）、未等 `Target.targetCreated` OOPIF（`d6f023b`）、冷启动 `DOMContentLoaded` 不足（`f8b47a4`）、慢 runner reload 晚于 until 首轮致旧文档提前通过而蒸发（`c9d49ae`）。**规则**：按状态轮询收口（离 `about:blank` → 夹具 → `__zprism` → OOPIF/rAF 稳）；reload 前盖 `__zpReloadGate`，等盖章消失 + readyState + body 三重门；Done right：`persist-orphan` `reloadAndWait` ×5（`c9d49ae`）。
-   - Seen 2× / 2d (2026-12-04, 2026-12-07).
-
 5. **安全过滤、路径归属与竞态测试须用对抗夹具做 Red check，防同构假阴性**
    - 12-05 审计暴露 `lsof` 子串误判 `ZCode-dev`、`SENSITIVE_NAMES` 漏 `.env.local/.env.production`、TOCTOU 响应按旧 `st.size` 截断致尾部检测假阴性。**规则**：安全/路径/竞态测试必含兄弟前缀、变体后缀、头部探针等对抗用例，且在未修代码精准打穿（Red check）。
    - Seen 1× / 1d (2026-12-05).

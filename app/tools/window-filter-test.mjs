@@ -36,6 +36,21 @@ async function waitFor(fn, timeoutMs = 15_000, stepMs = 200) {
   return false;
 }
 
+/* A freshly spawned Chrome target answers at about:blank before the served URL
+ * commits; boot.js evaluated there is wiped by the navigation, so the capability
+ * report reads {missing:true} while the later broken-mount assertions still pass
+ * (false red under CPU contention, seen in --ci-linux 2026-12-08). Gate every
+ * boot injection on the real document + fixture DOM, per tools/AGENTS.md rule 2. */
+async function waitForDocument(c, hrefPart, sel) {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const r = (await c.evalJson(`({ href: location.href, hit: !!document.querySelector(${JSON.stringify(sel)}) })`)).value;
+    if (r && r.href.includes(hrefPart) && r.hit) return r;
+    await sleep(60);
+  }
+  return null;
+}
+
 /* ---- 1. URL & target filtering ------------------------------------------- */
 console.log('1. CDP URL & target filtering:');
 {
@@ -317,8 +332,9 @@ console.log('3. headless Chrome boot.js windowKind guard:');
       'boot.js refuses to mount in ?windowKind=update-status page', JSON.stringify(updState.value));
 
     await c.send('Page.enable');
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${portHttp}/index.html?restoreSession=true&supportsSettings=true` });
-    await sleep(500);
+    const mainUrl = `http://127.0.0.1:${portHttp}/index.html?restoreSession=true&supportsSettings=true`;
+    await c.send('Page.navigate', { url: mainUrl });
+    ok(Boolean(await waitForDocument(c, 'restoreSession=true', '#root')), 'main document committed before boot injection');
     await c.evalJson(BOOT_SRC);
     const mainState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
     ok(mainState.value && mainState.value.api === true && mainState.value.hud === true && mainState.value.attr === 'on',
@@ -377,6 +393,7 @@ console.log('4. headless Chrome capability report when a seam really fails:');
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
     await c.send('Page.enable');
+    ok(Boolean(await waitForDocument(c, `127.0.0.1:${portHttp}/index.html`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
     await c.evalJson(BOOT_SRC);
     await waitFor(async () => Boolean((await c.evalJson('Boolean(window.__zprism && window.__zprism.modulesDigest)')).value), 8_000, 60);
     const h = (await c.evalJson(REPORT)).value;
