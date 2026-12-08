@@ -70,12 +70,11 @@ function archive(kind, outDir, dirName) {
     const zip = join(outDir, `${dirName}.zip`);
     let r = spawnSync('zip', ['-qr', `${dirName}.zip`, dirName], { cwd: outDir, encoding: 'utf8' });
     if (r.error && r.error.code === 'ENOENT') {
-      // Compress-Archive dropped the base folder on the GitHub Windows runner
-      // (extraction lost zcode-prism-windows/), so pin .NET's explicit
-      // includeBaseDirectory=true semantics instead.
-      r = spawnSync('powershell', ['-NoProfile', '-Command',
-        `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-        `[IO.Compression.ZipFile]::CreateFromDirectory('${join(outDir, dirName)}', '${zip}', 'Optimal', $true)`], { encoding: 'utf8' });
+      // No Info-ZIP (GitHub windows-fast). bsdtar -a writes a spec-compliant
+      // zip with '/' entry names and keeps the top folder; PowerShell 5.1's
+      // ZipFile.CreateFromDirectory writes '\' separators that Expand-Archive
+      // then extracts as literal file names.
+      r = spawnSync('tar', ['-a', '-cf', zip, '-C', outDir, dirName], { encoding: 'utf8' });
     }
     if (r.status !== 0) die(`zip failed: ${r.stderr || r.error}`);
     return zip;
