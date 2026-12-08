@@ -263,9 +263,12 @@ console.log('6. managed-copy install behaviour:');
       const built = run(process.execPath, [PACKAGER, '--platform', 'windows', '--out', pkg], process.env);
       if (built.status !== 0) return ok(false, 'windows: packager builds the artifact', built.stderr);
       const extract = join(root, 'artifact');
-      require_dir(extract);
+      // No require_dir, no -Force: PS 5.1's Expand-Archive calls the 3-arg
+      // ExtractToDirectory overload (a .NET Core API) when the destination
+      // exists and -Force is set, and throws on Framework where only the
+      // 2-arg overload exists.
       const z = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${join(pkg, 'zcode-prism-windows.zip')}' -DestinationPath '${extract}' -Force`], process.env);
+        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${join(pkg, 'zcode-prism-windows.zip')}' -DestinationPath '${extract}'`], process.env);
       if (z.status !== 0) return ok(false, 'windows: artifact extracts', z.stderr);
       const artifact = join(extract, 'zcode-prism-windows');
       const topOk = existsSync(join(artifact, 'install-win.ps1'));
