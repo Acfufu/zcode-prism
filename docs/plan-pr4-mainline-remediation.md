@@ -1,7 +1,7 @@
 # PR #4 审查后：主干问题修复与验证补强计划
 
 - 日期：2026-12-09。
-- 状态：**已批准并按 §12 执行（2026-12-09）**。P1–P7 与追加轴已落地，执行结果与 `Ran:` / `Not run:` 见 §12；本批提交清单（含验收后的文档校正）以 `git log --oneline origin/main..HEAD` 为真源。推送与 PR #4 集成仍需维护者单独授权。
+- 状态：**已批准并按 §12 执行（2026-12-09）**。P1–P7 与追加轴已落地，执行结果与 `Ran:` / `Not run:` 见 §12；本批提交清单（含验收后的文档校正）以 GitHub 提交历史为真源。推送已于 2026-12-09 完成（`7b78a9e`，三平台 CI 绿）；PR #4 集成仍需维护者单独授权。
 - 主干基线：`300de42c86a7e7070ab4f99df4fd6941122642a0`。
 - 原审查锁定的 PR head：`e43339c3c12966388eae5438b9833e0c41f21741`。这是历史审查快照，不代表撰写或执行本文时远端 PR 一定没有更新；后续集成前必须重新查询。
 - 关联：[PR #4](https://github.com/Acfufu/zcode-prism/pull/4)；[已发布的审查回复与两张脱敏对比图](https://github.com/Acfufu/zcode-prism/pull/4#issuecomment-7524300102)。
@@ -481,7 +481,7 @@ node app/tools/retro-digest.mjs
 - [x] 构建、定向、全量、跨平台、组合树与活体结果各自列账；未跑面逐项列出。见「本轮 Ran / Not run」。
 - [x] 记录实际变更文件数、增删行、载荷体积与命令耗时，不沿用计划估计。见「变更面实测」。
 - [x] 检查 LESSONS #2 的实际发生日期与是否已计数，按已有升格规则处理，不新增伪静态门禁。→ 三日期独立核实，`D=3` 触慢性线，升格落 `app/payload/AGENTS.md` §5（无新门禁）。
-- [x] 提交/推送/发布状态与真实执行结果一致：一批未推送提交，条数不写死（rebase 会漂移），哈希清单以 `git log --oneline origin/main..HEAD` 为真源，逐提交变更面见「变更面实测」，未推送、未打 tag、未发版、未改 PR 评论。
+- [x] 提交/推送/发布状态与真实执行结果一致：一批提交已推送（`7b78a9e`，含验收后的文档校正；清单以 GitHub 提交历史为真源，不写死条数），逐提交变更面见「变更面实测」，三平台 CI run `48158701911` 全绿；未打 tag、未发版、未改 PR 评论。
 - [x] 追加轴（活体先发现的「打开态浮层不随语言重绘」）已完成离线断言 + 活体直证 + 同族横扫记账，取舍与两处已知债落 DECISIONS。→ 见「追加轴：打开态浮层随语言重绘」。
 
 ### 本轮执行记录（2026-12-09，实施轮）
@@ -551,7 +551,7 @@ node app/tools/retro-digest.mjs
 
 治理面：LESSONS #3 记今天即 `Seen 3× / 3d`，触慢性线，升格落 `app/payload/AGENTS.md` §3 第 4 条（含「断言必须先开层、只调偏好、中间不得 `setData`」这条方法论）；DECISIONS 记「一层收口 + 一层记录」的取舍与两处已知债。
 
-#### 变更面实测（含是否触发 CI：全部为本地提交，未推送 → 未触发）
+#### 变更面实测（含是否触发 CI：本地提交阶段未触发；推送后由 run `48158701911` 覆盖）
 
 | 提交 | 阶段 | 文件 | 增/删 |
 | --- | --- | --- | --- |
@@ -606,13 +606,13 @@ node app/tools/retro-digest.mjs
 **Ran：** `node app/payload/build.mjs` + `--check`（代际 `5371fcf8` → `7bd95017` → `462fb00c`）；`check.mjs --fast` 11/11；`check.mjs` 全量 44/44（257.94s → 252.44s → 追加轴后 248.98s，均 exit 0）；`session-catalog` 260/260 → 475/475 → **478/478**（含 P2 的 24 态布局矩阵 + 追加轴语言重绘断言）与 7 刀 Red、4 刀 P4/P5 Red、1 刀追加轴 Red；`hud-i18n-quota`、`subagent-telemetry`、`data-plane`、`static-ratchet`、`docs-contract` 定向复跑；活体 `uitest-v22` 5/5 + 只读代际钉住 + 只读 tooltip 取证；**活体 P6 两套各 16 态台账（baseline `5371fcf8` / candidate `7bd95017`，32 张位图 + 逐行 hash 归属 + as-found 还原核对）**；**活体 EN 文案与语言轴取证（`live-en-tips.txt`）**；**活体语言重绘直证（`live-lang-repaint.txt`，`prismctl resume` 到 `462fb00c` 后不推数据 zh↔en 往返）**；PR head 重查与 pinned 组合树构建（fast 11/11 + 全量 43/44 + 缺桶负向探针）；`retro-digest.mjs` 复盘（窗口内 3 提交、缺失 `Not run` 披露 0、慢性待升格 1 条即 LESSONS #2，同日追加轴再触 LESSONS #3 慢性线）。
 
 **Not run：**
-1. Windows / Linux 实机与跨平台 CI：改动未推送 → 未触发；窄窗形状是同源 CSS 媒体查询，未在 Linux/Windows 实机复验其滚动条宽度差异（candidate 窄态轨道 145.5×2 里的 5px 差额来自 macOS overlay scrollbar，Linux 经典滚动条下会再窄一点，但 `worst ≤ 0.5` 的余量是 12px）。
+1. Windows / Linux 实机与跨平台 CI：推送后代码批次 `7b78a9e` 的 `linux-fast` / `windows-fast` / `macos-guard` 三任务全绿（run `48158701911`）；另在本地 Docker（Debian arm64 + Chromium + Noto/Liberation）预演 `--ci-linux` **40/40**，与 macOS 全量 44/44 同口径。窄窗形状是同源 CSS 媒体查询，上述两面均未暴露字体依赖，但未做 Windows 实机滚动条宽度复验（candidate 窄态轨道 145.5×2 里的 5px 差额来自 macOS overlay scrollbar，Linux 经典滚动条下会再窄一点，但 `worst ≤ 0.5` 的余量是 12px）。
 2. PR 侧负向链修复（`mixedBuckets[0].count` 守卫）——归属 PR 作者，主干不代签。
 3. 真窗拖窄眼验：宿主窗口未手工拖到 360px，360/440/441 三带由 `Emulation.setDeviceMetricsOverride` 制造（每态读回 `innerWidth` 自证落地）；32 张位图做了同轴互异与哈希归属比对，未逐张人眼复核。
 4. 追加轴只收口 TPS 详情卡一层：`08j-compact-submit.js` 的 open 态语言重绘、以及 `ctxData` 为空时 `vialRefreshOpenPop()` 整族被跳过（`06-hud.js:32-37` 的 `else` 分支只走 `vialDockSync`）——按「一层收口 + 一层记录」留作已知债，未混入本批。
 5. 按轴 4 = `本轮`：未新增 `uitest-v23.mjs` 常驻活体套件，活体取证留在 `/private/tmp/zprism-pr4-e2e/`。
 6. 关闭态面板的悬停出泡眼验：只证明 DOM 携带字符串，未证明 tooltip 弹出外观。
-7. 未推送、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本批本地提交经 `git rebase origin/main`（远端仅 `c9bbe44` 动 `.github/**`，零重叠）重写，**哈希以 `git log --oneline origin/main..HEAD` 为真源**，本文与提交说明里出现的早期短哈希是 rebase 前旧值；推送前需维护者对最终 commit 列表单独授权。
+7. 已推送（`7b78a9e`，经维护者对最终 commit 列表单独授权）、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本批本地提交经 `git rebase origin/main`（远端仅 `c9bbe44` 动 `.github/**`，零重叠）重写，**哈希以 GitHub 提交历史为真源**，本文与提交说明里出现的早期短哈希是 rebase 前旧值；三平台 CI run `48158701911` 全绿。
 
 #### 本轮新暴露事实
 
