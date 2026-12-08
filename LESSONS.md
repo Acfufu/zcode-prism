@@ -11,8 +11,8 @@
    - Seen 1× / 1d (2026-12-06).
 
 2. **窄栏 Grid 与动态高度浮层必做长文本防爆与切换后重锚**
-   - 长模型名撑破试管右栏（`fe58d4d`）、vial 切 breakdown 漂移（`e17a161`）、浮层被遮（`273136c`）、TPS 列表与详情卡高度失配（`35110b5`）。**规则**：多栏/浮层必带 `min-width:0` + 省略号与切换后锚点/高度复算，并横扫同族；Done right：`8f3c489` 泳道防爆；Q3 详情行 `grid-column:2/-1 + min-width:0 + overflow-wrap:anywhere`，证「360px 有无长句 overflow 相等」。
-   - Seen 2× / 2d (2026-12-05, 2026-12-06).
+   - 长模型名撑破试管右栏（`fe58d4d`）、vial 切 breakdown 漂移（`e17a161`）、浮层被遮（`273136c`）、TPS 列表与详情卡高度失配（`35110b5`）、PR #4 复审 E2：TPS 详情卡 360–440px 四列 `repeat(4,1fr)` 靠 min-content 地板撑破右栏（2026-12-09 审查发现 → 同日窄窗降两列收口）。**规则**：多栏/浮层必带 `min-width:0` + 省略号与切换后锚点/高度复算，并横扫同族；网格 `1fr` 轨道必须写成 `minmax(0,1fr)`，否则 min-content 地板让轨道永不收缩；Done right：`8f3c489` 泳道防爆；Q3 详情行 `grid-column:2/-1 + min-width:0 + overflow-wrap:anywhere`，证「360px 有无长句 overflow 相等」；PR #4 P2 用 `@media (max-width:440px)` 把 `.zp-tpd-chips/.zp-tpd-stat4` 降到 `repeat(2,minmax(0,1fr))`（宽窗保持四列），活体 360px `worst` 49.4px → −12px。**溢出几何断言必须用有符号量**：只有「越过内右边 >0」才是失败，居中浮层的 12px 内缩不是（用 `Math.abs()` 会把好状态误判成红）。
+   - Seen 3× / 3d (2026-12-05, 2026-12-06, 2026-12-09). **已升格** → `app/payload/AGENTS.md` §5。
 
 3. **关闭功能开关或切离宿主分页，不得只隐藏 DOM——须同步停队列、清定时、卸非托管挂载**
    - 切离设置「外观」页 React 复用外层致卡片残留（`8f971d9`）；12-05 审计关思考字幕后队列与尾段补发仍外发。**规则**：开关关闭、路由切离或热升级必须同证「视觉不可见 + 队列/请求/rAF 归零」。

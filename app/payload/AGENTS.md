@@ -43,6 +43,7 @@
 - UI 样式优先消费宿主 247 个 `--color-*` 语义变量（可写 `var(--color-xxx, fallback)`，scanner 自动豁免 `THEMES` 定义块、`:root` token 定义块与 `var()` 回退色）。
 - 裸色值总数锁死在 `app/tools/ratchet-baseline.json`（超基线 FAIL；低于基线会提示可运行 `node app/tools/static-ratchet-test.mjs --update-baseline` 收紧）。
 - 宿主常驻浮件层级遵循 `html[data-zp-layer="normal"]` 开关约定：常驻三件（HUD/珠子/试管/大纲入口）降档为 `42/41/40`，召唤件（面板/菜单/弹窗）保持顶格。
+- **窄栏网格防爆（LESSONS #2 升格，2026-12-05 / 06 / 09 三度返工）**：`repeat(N,1fr)` 等价 `minmax(auto,1fr)`，min-content 地板会让轨道**永不收缩**，长标签与大数字在窄窗把卡片顶过右边界。固定列数的行/网格必须 `repeat(N,minmax(0,1fr))` + 子项 `min-width:0`（或断点降列），并在 360–440px 制造态用「计算轨道宽度 + 位图互异」双证；`repeat(auto-fit,minmax(Npx,1fr))` 的轨道数只由容器宽度推导，4 项窄窗会排成 3+1 孤儿行，不能当作防爆手段。
 
 ## 6. `sandbox.js` 独立沙盒载荷
 
