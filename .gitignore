@@ -1,5 +1,5 @@
 # 上游 GPL-3.0 完整克隆:只读参考,永不入库(传染风险 + 自带 .git)
-reference/
+/reference/
 
 # 系统杂项
 .DS_Store

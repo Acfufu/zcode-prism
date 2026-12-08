@@ -1,0 +1,62 @@
+---
+title: CLI 命令与 config.json 参考
+description: 三平台控制脚本（prismctl / prismctl-linux / prismctl-win.ps1）命令清单、config.json 配置键与环境变量参考。
+---
+
+## 三平台控制命令对照
+
+产物直装模式下，在解压目录内运行控制脚本会自动委派给系统托管目录副本；安装完成后即使删除下载目录，仍可直接调用托管目录中的控制脚本。若为 `git clone` 原位安装，则在仓库 `app/` 目录（或以 `./app/prismctl`）调用。
+
+| 命令 | macOS (`prismctl`) | Linux (`prismctl-linux`) | Windows (`prismctl-win.ps1`) | 作用说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| 状态总览 | `./prismctl status` | `./prismctl-linux status` | `prismctl-win.ps1 status` | 查看守护进程、CDP 端口、载荷指纹与配置 |
+| 激活 / 热更 | `./prismctl resume` | `./prismctl-linux resume` | `prismctl-win.ps1 resume` | 首次确认后接入；改完源码可直接热重注 |
+| 暂停 | `./prismctl pause` | `./prismctl-linux pause` | `prismctl-win.ps1 pause` | 卸载前端浮层并暂停接入，ZCode 不重启 |
+| 硬停 | `./prismctl suspend` | `./prismctl-linux suspend` | `prismctl-win.ps1 suspend` | 写硬停标记，完全不触碰 ZCode |
+| 安装自检 | `./prismctl doctor [--json]` | `./prismctl-linux doctor [--json]` | `prismctl-win.ps1 doctor [--json]` | 只读零联网 9 项健康检查（退出码 `0/1/2`） |
+| 检查更新 | `./prismctl update --check` | `./prismctl-linux update --check` | `prismctl-win.ps1 update --check` | 只读查询 GitHub 最新 Release（`0/3/2`） |
+| 查看日志 | `./prismctl logs [n]` | `./prismctl-linux logs [n]` | `prismctl-win.ps1 logs [n]` | 输出最近 `n` 行 daemon / 网关日志 |
+| 打印配置 | `./prismctl config` | `./prismctl-linux config` | `prismctl-win.ps1 config` | 打印当前活跃 `config.json` 路径与内容 |
+| 直启包装器 | `./prismctl launcher install\|remove\|status` | — | — | 仅 macOS：安装 `/Applications` 直启包装器 |
+| 手动关闭 | — | — | `prismctl-win.ps1 close [--force]` | 仅 Windows：发送会话结束消息安全退出（`--force` 强杀慎用） |
+
+---
+
+## `config.json` 配置键参考
+
+日常偏好推荐直接在 ZCode **原生设置页 → PRISM 控制中心** 调节。手动修改本地 `config.json`（默认模板见 [`app/config.default.json`](https://github.com/Acfufu/zcode-prism/blob/main/app/config.default.json)）后，请运行一次 `pause && resume`（或 `resume`）使 daemon 生效：
+
+| 配置键 | 默认值 | 可选值与含义 |
+| :--- | :--- | :--- |
+| `paused` | `true` | `true` 静默不触碰 app；`false` 允许接入（由 `resume` 写入） |
+| `theme` | `null` | `null`（按暗/亮作用域各自记忆）\| `"prism"` \| `"forest"` \| `"ember"`（强制锁定） |
+| `omniModule` | `"on"` | `"on"` \| `"off"` — 控制 Omni 本地网关与对话路径超链高亮 |
+| `mcpIframe` | `"on"` | `"on"` \| `"off"` — 是否向 `zcode-sandbox://plugin-*` iframe 同步主题 |
+| `linkTarget` | `"panel"` | `"panel"`（应用内浮层，不可达时降级浏览器）\| `"external"`（始终系统浏览器） |
+| `peakBadge` | `"on"` | `"on"` \| `"off"` — 模型选择面板展示 Coding Plan 峰谷倍率徽标 |
+| `customCss` | `"off"` | `"off"` \| `"on"` — 是否热重载用户 `custom.css`（≤ 256 KB，拒绝符号链接） |
+| `unreadBadge` | `"on"` | `"on"` \| `"off"` — 后台生成完成时在窗口标题加 `(N)` 未读数 |
+| `quotaRefresh` | `"on"` | `"on"` \| `"off"` — 是否允许 `↻` 强制刷新配额及开启弹窗 60s 自动复查 |
+| `genFreshSeconds` | `90` | `30` \| `90` \| `180` — 末次回合完成后泳道继续显示「生成中」的保持窗口（秒） |
+| `hudWidth` | `280` | `240`–`360`（px）— 固定悬浮 HUD 面板宽度，防模型名撑宽抖动 |
+| `draftCapacity` | `"on"` | `"on"` \| `"off"` — 草稿态试管是否随所选模型写回容量刻度 |
+| `thoughtModel` | `null` | `null`（默认 `glm-5.3-flash`）或指定 Coding Plan 模型 ID（仅 GLM 字幕引擎用） |
+| `peakBadgeRules` | *(未设)* | 可选自定义倍率覆盖规则 `{ mode, schedule, models }` |
+| `contextCapacity` | *(未设)* | 可选 `{"<model-prefix>": tokens}` 覆写上下文容量（默认 `1048576`） |
+
+*(注：设置中心内的主题作用域 `scopes.dark/light`、语言 `hudLang`、动效档位、字体两轴等偏好保存在渲染层 `localStorage`，其中 7 个后端相关键通过设置桥自动同步至 `config.json`。)*
+
+---
+
+## 环境变量覆盖（高级 / 排障用）
+
+| 环境变量 | 用途 |
+| :--- | :--- |
+| `ZPRISM_APP_PATH` | 自定义 ZCode 可执行文件路径（如 Linux AppImage、Windows 非默认盘安装） |
+| `ZPRISM_SESSION_DIR` | 自定义 Electron `DevToolsActivePort` 所在 session 目录 |
+| `ZPRISM_STATE_DIR` | 隔离 `state.json`、`daemon.pid`、`daemon.log`、`custom.css` 目录（调试防污染生产态） |
+| `ZPRISM_CONFIG` | 指定替代的 `config.json` 文件路径 |
+| `ZPRISM_NODE_BIN` | 显式指定 Node.js 24 可执行文件绝对路径（当不在默认 `PATH` 时） |
+| `ZPRISM_ASSUME_YES` | 在 Linux / Windows 设为 `1` 以跳过 `resume` 终端交互确认 |
+| `ZPRISM_INSTALL_MODE` | `auto` \| `managed` \| `inplace` — 强制选择托管复制或原位运行 |
+| `ZPRISM_RUNTIME_DIR` | 覆写托管运行时的目标安装目录 |
