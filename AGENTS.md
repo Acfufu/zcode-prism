@@ -106,11 +106,11 @@ node app/tools/retro-digest.mjs
   - 设置中心 / 底光 / 体检 / 模块能力检查 → `DECISIONS.md`（设置中心节）+ `LESSONS` `#7, #9`
   - 载荷构建 / 热升级 / 变异检查 / 语法报错 → `app/payload/AGENTS.md` + `LESSONS` `#8, #16, #21`
   - 进程拉起 / 归属 / Linux·Windows 运行时 / 路径安全 → `LESSONS` `#5, #6, #10, #11, #12, #13`
-  - Headless 夹具 / 制造态 / 披露边界 → `app/tools/AGENTS.md` §2.7 + `HOST_FACTS.md` #34 + `LESSONS` `#4, #14, #19, #20, #23`
+  - Headless 夹具 / 制造态 / 披露边界 → `app/tools/AGENTS.md` §1.2 注入门禁 + §2.7 + `HOST_FACTS.md` #34 + `LESSONS` `#14, #19, #20, #23`
 - 修改 `app/payload/src/` 或 `sandbox.js` 前，先读 **[app/payload/AGENTS.md](app/payload/AGENTS.md)**
 - 新增或运行测试/探针前，先读 **[app/tools/AGENTS.md](app/tools/AGENTS.md)**
 - 排查宿主 DOM / Electron / CDP / SQLite 怪癖或历史事故，查 **[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 - 查看当前生产状态、活跃路线图与开放技术债，查 **[HANDOFF.md](HANDOFF.md)**
 - 追溯 `v0.2–v0.16` 逐版历史验收细节，查 **[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
-- 专题文档：`docs/LINUX.md`（Linux 安装/守护模式/限制/CI）、`docs/WINDOWS.md`（Windows 安装/登录任务/托盘陷阱/CI）、`docs/CUSTOM_CSS_GUIDE.md`、`docs/resource-usage-audit.md`、`docs/design-context-vial-session-following.md`、`docs/absorption-plan-agy-powertools.md`、`docs/absorption-plan-zcode-statusbar.md`
+- 专题文档：`docs/LINUX.md`（Linux 安装/守护模式/限制/CI）、`docs/WINDOWS.md`（Windows 安装/登录任务/托盘陷阱/CI）、`docs/CUSTOM_CSS_GUIDE.md`、`docs/resource-usage-audit.md`、`docs/deepening-cost-audit.md`（下一步全量深化的体积/运行时预算）、`docs/design-context-vial-session-following.md`、`docs/absorption-plan-agy-powertools.md`、`docs/absorption-plan-zcode-statusbar.md`
 - 协作与安全策略：`CONTRIBUTING.md`、`SECURITY.md`

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 测试 — `window-filter` §3 目标选择与文档提交门禁（2026-12-09，windows-fast 假产品红复盘）
+- `windows-fast` run `48178349156` 唯一红：`boot.js refuses to mount in ?windowKind=update-status page` 报 `{"api":true,"hud":true,"attr":"on"}`。根因在夹具不在产品——§3 沿用丢弃返回值的 `waitFor(location.href, 5_000)`，而 `waitForPageTarget` 按首个 `type:page` 取目标，Edge 首张页未必是 CLI URL 那张，boot 于是注入进 `location.search` 为空的文档并照常挂载（守卫逻辑本身未改，`boot.js` 与 HEAD 逐字节一致）。
+- 修复：新增 `waitForUrlTarget()` 按 URL 命中优先（首张页仅作兜底）；§3 两条断言改为「先证文档已提交（href + 夹具 DOM）、再断挂载」，门禁不过输出 `not evaluated — document never committed`，不再级联假红（`a0c47b4`）。
+- **验证**：`Ran:` 本机全量 `check.mjs` 44/44 · Break check（临时摘掉 `00-header.js` 窗口守卫 → 门禁仍绿、refuses-to-mount 精准红且详情与 CI 日志逐字相同）· `a0c47b4` 推送后 `linux-fast` / `windows-fast` / `macos-guard` 全绿（run `48184709061`）。**`Not run:`** 真 Windows/Edge 本地复跑（本机无 Edge，以 CI 为证）。同类未修面（19 套共用该原语）见 [HANDOFF.md](HANDOFF.md) 技术债 #11。
+
 ### 修复 — TPS 详情卡窄窗溢出与打开态语言重绘（2026-12-09，PR #4 主干整改）
 - 360–440px 下四列 `repeat(4,1fr)` 等价 `minmax(auto,1fr)`，芯片 min-content 地板让轨道永不收缩，统计区与筛选行越过面板内右边界（离线 15.9 / 53.0 / 67.8px，活体最坏 **49.4px**）。修复：复用既有 `@media (max-width:440px)` 把 `.zp-tpd-chips` / `.zp-tpd-stat4` 降到 `repeat(2,minmax(0,1fr))`——窄窗归零，宽窗轨道与列数一字不动（布局轴选定 B，`auto-fit` 留作后续备选）。
 - 顺带收口同轮活体发现的偏好缺口：仪表盘开着改语言不重绘（`setUiLang` 未列举 open 态浮层，只有数据推送路径会重绘）。新增 `tpsDashRefreshIfOpen()` 并在 `setUiLang()` 末尾调用；`08j-compact-submit.js` 与 `ctxData` 为空时整族被跳过这两处记为已知债，未混入本批。
