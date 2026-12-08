@@ -8999,7 +8999,12 @@ var zpBootMain = function () {
         '#zprism-tps-dash .zp-lane-swtps{margin-left:auto;font-weight:700;font-variant-numeric:tabular-nums}' +
         '#zprism-tps-dash .zp-lane-swtps small{font-size:8.5px;opacity:.55;font-weight:400}' +
         '#zprism-tps-dash .zp-lane-draw-more{opacity:.4;font-size:9px;padding:2px 0}' +
-        '@media (max-width:440px){#zprism-tps-dash{width:calc(100vw - 20px);padding:11px 12px}}';
+        '@media (max-width:440px){#zprism-tps-dash{width:calc(100vw - 20px);padding:11px 12px}' +
+        /* fixed four-column rows cannot shrink here: repeat(4,1fr) is
+         * minmax(auto,1fr), so the chip min-content sets the floor and the row
+         * crosses the panel edge (67.8px at 360px). Drop the count instead of
+         * clipping a value — axis 1 = option B, LESSONS #2. */
+        '#zprism-tps-dash .zp-tpd-chips,#zprism-tps-dash .zp-tpd-stat4{grid-template-columns:repeat(2,minmax(0,1fr))}}';
       document.documentElement.appendChild(st);
     }
     var root = document.getElementById('zprism-tps-dash');

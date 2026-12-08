@@ -1204,7 +1204,180 @@ try {
         resetDataPlaneForTest();
       }
 
-      // unmount symmetry (static): new ids listed in both cleanup manifests
+      /* ---- 7. P2 (plan §5 R1): TPS detail-card layout matrix -----------------
+       * Axis 1 = option B (maintainer, 2026-12-09): at ≤440px the chips row and
+       * the stat4 row drop to two columns; the wide window keeps its four.
+       * 16 core states (2 lang × {1710,360} × 2 themes × 2 content) + 8 breakpoint
+       * states ({440,441,660,661} × 2 lang, dark, adversarial) = 24 per version.
+       * Overflow is asserted on both axes (LESSONS #2/#23): nothing may cross the
+       * panel's content box or the visible viewport, and a leaf whose content is
+       * wider than its box must be CLIPPED, never painted past the edge — while
+       * the value itself stays intact in textContent.
+       */
+      const P2_TITLE = 'zprism-p2-adversarial-session-title-that-keeps-goingglm-5.3-flash-cp';
+      const P2_PATH = '/tmp/zprism-p2/probe/very/long/nested/workspace/directory';
+      const P2_PROBE = `(function(){
+        var d = document.getElementById('zprism-tps-dash');
+        if (!d) return { err: 'no-dash' };
+        if (!d.classList.contains('open')) return { err: 'dash-closed' };
+        var dr = d.getBoundingClientRect(), cs = getComputedStyle(d), de = document.documentElement;
+        var bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0;
+        var sbw = d.offsetWidth - d.clientWidth - bl - br;
+        var cL = dr.left + (parseFloat(cs.paddingLeft) || 0) + bl;
+        var cR = dr.right - (parseFloat(cs.paddingRight) || 0) - br - sbw;
+        var worst = 0, tag = '', ink = [];
+        var els = d.querySelectorAll('*');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i], b = el.getBoundingClientRect();
+          if (!b.width || !b.height) continue;
+          var over = Math.max(b.right - cR, cL - b.left);
+          if (over > worst) {
+            worst = over;
+            tag = (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || el.tagName;
+          }
+          if (!el.children.length && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible') {
+            ink.push({ sel: ((el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className) || el.tagName) + '', text: (el.textContent || '').trim().slice(0, 20), d: el.scrollWidth - el.clientWidth });
+          }
+        }
+        var tracks = function (sel) {
+          var e = d.querySelector(sel);
+          return e ? getComputedStyle(e).gridTemplateColumns.split(' ').filter(Boolean).length : -1;
+        };
+        var cards = d.querySelectorAll('.zp-tpd-stat4 .zp-tpd-chip'), nums = [];
+        for (var j = 0; j < cards.length; j++) nums.push((cards[j].textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 44));
+        var root = getComputedStyle(de);
+        var bigEl = d.querySelector('.zp-tpd-big'), nameEl = d.querySelector('.zp-tpd-dname');
+        var labels = [];
+        d.querySelectorAll('.zp-tpd-chips .zp-tpd-chip-k').forEach(function (e) { labels.push((e.textContent || '').trim()); });
+        return {
+          err: undefined, vw: window.innerWidth, clientW: de.clientWidth,
+          dashL: Math.round(dr.left * 10) / 10, dashR: Math.round(dr.right * 10) / 10,
+          dashW: Math.round(dr.width), cssW: cs.width,
+          worst: Math.round(worst * 10) / 10, tag: tag, ink: ink,
+          offscreen: Math.round(Math.max(0, dr.right - de.clientWidth, -dr.left) * 10) / 10,
+          chipsTracks: tracks('.zp-tpd-chips'), statTracks: tracks('.zp-tpd-stat4'),
+          cards: cards.length, nums: nums, labels: labels,
+          big: bigEl ? (bigEl.textContent || '').replace(/\\s+/g, ' ').trim() : null,
+          name: nameEl ? (nameEl.textContent || '').trim() : null,
+          lang: (window.__zprism && __zprism.getLang && __zprism.getLang()) || null,
+          hostDark: de.classList.contains('dark'),
+          sig: [root.getPropertyValue('--color-brand').trim(), root.getPropertyValue('--color-selected').trim(),
+            getComputedStyle(d).borderTopColor, getComputedStyle(d.querySelector('.zp-tpd-big-n') || d).color].join('|'),
+        };
+      })()`;
+      const p2Catalog = (wide) => {
+        const cat = JSON.parse(JSON.stringify(catalogPayload));
+        if (wide) {
+          cat.sessions.forEach((s) => {
+            s.title = P2_TITLE;
+            s.directory = P2_PATH;
+            s.requests = 1234567;
+            if (s.speed) s.speed = Object.assign({}, s.speed, { lastTps: 99999.9, sessionAvgTps: 88888.8, peakTps: 77777.7 });
+          });
+        }
+        return `{ quota: null, reset: null, usage: null, speed: ${JSON.stringify(laneSpeed)}, catalog: ${JSON.stringify(cat)}, ts: Date.now() }`;
+      };
+      const p2Seen = { ran: 0, notEval: 0, sig: {}, enLabels: new Set(), zhLabels: new Set(), wideName: 0, themePairs: [] };
+      const p2State = async (name, { width, lang, dark, wide, stat }) => {
+        await c.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        // the class toggle and the language call are ONE statement: a syntax slip
+        // here used to silently leave every state at the page default (the probe
+        // then read the same lang/scheme for all 24 rows and the axis was fake).
+        const set = await c.evalJson(`(function(){
+          var cl = document.documentElement.classList;
+          if (${dark ? 'true' : 'false'}) { cl.add('dark'); } else { cl.remove('dark'); }
+          window.__zprism.setLang(${JSON.stringify(lang)});
+          return [cl.contains('dark') ? 1 : 0, window.__zprism.getLang()];
+        })()`);
+        if (set && set.error) { noteException(`layout state ${name} (state setter)`, set.error); p2Seen.notEval++; return null; }
+        if (!set.value || set.value[0] !== (dark ? 1 : 0) || set.value[1] !== lang) {
+          need(false, `${name}: theme/language actually switched before measuring`, set.value);
+          p2Seen.notEval++;
+          return null;
+        }
+        await c.evalJson(`window.__zprism.setData(${p2Catalog(wide)})`);
+        await sleep(120);
+        const r = await c.evalJson(P2_PROBE);
+        if (r && r.error) { noteException(`layout state ${name} (page probe)`, r.error); p2Seen.notEval++; return null; }
+        const v = r.value;
+        if (!v || v.err) {
+          need(false, `layout state ${name} — measurable open dashboard`, v);
+          p2Seen.notEval++;
+          return null;
+        }
+        p2Seen.ran++;
+        (p2Seen.sig[`${width}|${lang}|${wide}`] = p2Seen.sig[`${width}|${lang}|${wide}`] || {})[dark ? 'dark' : 'light'] = v.sig;
+        (lang === 'en' ? p2Seen.enLabels : p2Seen.zhLabels).add(v.labels.join(','));
+        if (wide && v.name && v.name.indexOf(P2_TITLE.slice(0, 24)) === 0) p2Seen.wideName++;
+        need(v.vw === width || v.clientW === width, `${name}: the ${width}px viewport landed`, { vw: v.vw, clientW: v.clientW });
+        need(v.lang === lang && v.hostDark === dark, `${name}: lang/host-scheme switched`, { lang: v.lang, hostDark: v.hostDark });
+        if (wide) need(v.name && v.name.indexOf(P2_TITLE.slice(0, 24)) === 0, `${name}: adversarial title reached the DOM (laneShortTitle may ellipsis the tail)`, v.name);
+        ok(v.cards === 4, `${name}: all four stat cards rendered`, v.cards);
+        ok(v.worst <= 0.5, `${name}: nothing crosses the panel's content box`, { worst: v.worst, tag: v.tag });
+        ok(v.offscreen === 0, `${name}: the panel stays inside the visible area`, { offscreen: v.offscreen, dashR: v.dashR, clientW: v.clientW });
+        ok(Array.isArray(v.ink) && v.ink.length === 0, `${name}: layout overflow is clipped, not painted`, v.ink);
+        ok(v.statTracks === stat && v.chipsTracks === stat, `${name}: ${stat} grid tracks at ${width}px`, { stat: v.statTracks, chips: v.chipsTracks });
+        ok(v.nums.every((t) => t && !t.includes('…')), `${name}: stat values stay whole in textContent`, v.nums);
+        return v;
+      };
+      {
+        console.log('7. P2 layout matrix (axis 1 = option B, 24 states):');
+        const dashOpen = await pg('clsId', 'zprism-tps-dash', 'dashboard open for the layout matrix', 'open');
+        if (!dashOpen.miss && dashOpen.v === 0) {
+          const re = await pg('act', '#zp-lanes .zp-lane', 'reopen the dashboard for the layout matrix', 'click');
+          if (re.done) ok((await pg('clsId', 'zprism-tps-dash', 'dashboard reopened for the matrix')).v === 1, 'dashboard is open for the layout matrix');
+        }
+        const p2Lang = await c.evalJson('window.__zprism.getLang()');
+        const p2Dark = await c.evalJson('document.documentElement.classList.contains("dark") ? 1 : 0');
+        const p2Plan = [];
+        for (const wide of [false, true]) {
+          for (const lang of ['zh', 'en']) {
+            for (const dark of [true, false]) {
+              for (const width of [1710, 360]) p2Plan.push({ width, lang, dark, wide, stat: width <= 440 ? 2 : 4 });
+            }
+          }
+        }
+        for (const width of [440, 441, 660, 661]) {
+          for (const lang of ['zh', 'en']) p2Plan.push({ width, lang, dark: true, wide: true, stat: width <= 440 ? 2 : 4 });
+        }
+        const p2Rows = [];
+        for (const s of p2Plan) p2Rows.push(await p2State(`${s.width}|${s.lang}|${s.dark ? 'dark' : 'light'}|${s.wide ? 'wide' : 'normal'}`, s));
+        const p2Ok = p2Rows.filter(Boolean);
+        for (const [k, v] of Object.entries(p2Seen.sig)) {
+          if (v.dark && v.light) p2Seen.themePairs.push({ k, same: v.dark === v.light, dark: v.dark.slice(0, 34), light: v.light.slice(0, 34) });
+        }
+        ok(p2Plan.length === 24 && p2Seen.ran === 24, 'all 24 planned layout states measured (none silently skipped)', { planned: p2Plan.length, ran: p2Seen.ran, notEval: p2Seen.notEval });
+        // The theme axis has to prove itself or step aside: this fixture page ships
+        // no host token table, so `html.dark` alone leaves every token at its
+        // payload fallback and the dark/light rows are the SAME rendering. Claiming
+        // 16 distinct core states on identical geometry would be a fabricated axis
+        // (LESSONS #19/#23), so the duplicate rows are counted and disclosed, and
+        // the light scheme is measured for real in the live ledger instead.
+        if (p2Seen.themePairs.some((p) => !p.same)) {
+          ok(true, 'the theme axis is real — the same state computes a different token set under the two roots', p2Seen.themePairs.slice(0, 3));
+        } else {
+          console.log('  not evaluated — theme axis: the offline fixture carries no host token table, so html.dark is a '
+            + `${p2Seen.themePairs.length}-of-${p2Seen.themePairs.length} no-op and the 8 light rows repeat their dark twins; `
+            + 'distinct geometry states = 16, light scheme measured live (P6)');
+          skip(p2Seen.themePairs.length, 'theme manufacturing unproven in this fixture — light rows are duplicates, not extra coverage');
+        }
+        ok(p2Seen.enLabels.size === 1 && p2Seen.zhLabels.size === 1
+          && [...p2Seen.enLabels][0] !== [...p2Seen.zhLabels][0] && [...p2Seen.enLabels][0].length > 0,
+          'the language axis is real — chip labels differ and neither set is empty', { en: [...p2Seen.enLabels][0], zh: [...p2Seen.zhLabels][0] });
+        ok(p2Seen.wideName >= 8, 'the adversarial content axis landed in every wide state', p2Seen.wideName);
+        const p2Narrow = p2Ok.filter((v) => v.dashW > v.clientW);
+        ok(p2Narrow.length === 0, 'no state lets the panel outgrow the visible client width', p2Narrow.map((v) => ({ dashW: v.dashW, clientW: v.clientW })));
+        await c.evalJson(`(function(){ var cl = document.documentElement.classList; ${Number(p2Dark.value) ? "cl.add('dark')" : "cl.remove('dark')"}; window.__zprism.setLang(${JSON.stringify(String(p2Lang.value))}); return 1; })()`);
+        await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
+        await c.evalJson(`window.__zprism.setData({ quota: null, reset: null, usage: null, speed: ${JSON.stringify(laneSpeed)}, catalog: ${JSON.stringify(catalogPayload)}, ts: Date.now() })`);
+        await sleep(80);
+        const p2Back = await c.evalJson(P2_PROBE);
+        need(!p2Back.error && p2Back.value && p2Back.value.err === undefined
+          && p2Back.value.hostDark === Boolean(Number(p2Dark.value)) && p2Back.value.lang === p2Lang.value,
+          'layout matrix restored the as-found theme, language and 900px viewport',
+          p2Back.value && { hostDark: p2Back.value.hostDark, lang: p2Back.value.lang, vw: p2Back.value.vw });
+      }
+
       const sweepSrc = readFileSync(join(rootDir, 'payload', 'src', '01-core-runtime.js'), 'utf8');
       const unmountSrc = readFileSync(join(rootDir, 'daemon.mjs'), 'utf8');
       ok(sweepSrc.includes("'zprism-tpd-style'") && sweepSrc.includes("'zprism-tps-dash'"), 'zpSweepStale lists the new overlay ids');
