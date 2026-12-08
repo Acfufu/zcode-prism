@@ -564,7 +564,7 @@ node app/tools/retro-digest.mjs
 | 追加轴（语言重绘） | `11b83ba` | `06-hud.js` +1/−0、`08m-tps-dash.js` +7/−0、生成 `boot.js` +8/−0、`session-catalog-test.mjs` +19/−0 | 4 文件 |
 | 治理升格 | `f33e7dc` | `LESSONS.md` +2/−2、`app/payload/AGENTS.md` +1/−0、`docs/DECISIONS.md` +2/−1 | 3 文件 |
 | 记账 | `1f2efdf` | `CHANGELOG.md` +6/−0、`HANDOFF.md` +2/−1 | 2 文件 |
-| 本计划文档 | 随批最后一个提交 | `docs/plan-pr4-mainline-remediation.md`（新文件） | 1 文件 |
+| 本计划文档 | `ee96088` + `ad12312` | `docs/plan-pr4-mainline-remediation.md`（新文件，`ad12312` 只校正 rebase 后的哈希与计数） | 1 文件 |
 
 > 早先记录过的工作区旁支改动 `.github/release.yml`（删掉 `feature` 标签行）在本轮收尾复查时已不在 `git status` 中（`feature` 回到 `:19`，非我所改、也未由我还原）；本轮提交范围不含它。
 
