@@ -5,7 +5,7 @@
 // upstream paths, and the packager must stage exactly one flat tree per
 // platform whose archives verify against SHA256SUMS.
 // Usage: node app/tools/user-artifact-test.mjs
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -251,7 +251,10 @@ console.log('6. managed-copy install behaviour:');
   const require_dir = (d) => { if (!existsSync(d)) { mkdirSync(d, { recursive: true }); } };
 
   function exerciseWin() {
-    const root = mkdtempSync(join(tmpdir(), 'zprism-install-win-'));
+    // GitHub's %TEMP% is the 8.3 short path C:\Users\RUNNER~1\...; PowerShell
+    // 5.1's Expand-Archive fails on it with a NON-terminating error (exit 0,
+    // nothing extracted), so resolve the real long path first.
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'zprism-install-win-')));
     const cleanupFn = () => rmSync(root, { recursive: true, force: true });
     const ps = (mode, target, extra, env) =>
       run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', mode, target, ...extra], env);
@@ -262,17 +265,15 @@ console.log('6. managed-copy install behaviour:');
       const extract = join(root, 'artifact');
       require_dir(extract);
       const z = run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-        `Expand-Archive -LiteralPath '${join(pkg, 'zcode-prism-windows.zip')}' -DestinationPath '${extract}' -Force`], process.env);
+        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${join(pkg, 'zcode-prism-windows.zip')}' -DestinationPath '${extract}' -Force`], process.env);
       if (z.status !== 0) return ok(false, 'windows: artifact extracts', z.stderr);
       const artifact = join(extract, 'zcode-prism-windows');
       const topOk = existsSync(join(artifact, 'install-win.ps1'));
       let topDetail = artifact;
       if (!topOk) {
-        const listing = run('powershell', ['-NoProfile', '-Command',
-          `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-          `$z = [IO.Compression.ZipFile]::OpenRead('${join(pkg, 'zcode-prism-windows.zip')}'); ` +
-          `$z.Entries | Select-Object -First 12 | ForEach-Object FullName; $z.Dispose()`], process.env);
-        topDetail = `${artifact} — entries: ${((listing.stdout || listing.stderr) || '').trim().slice(0, 400)}`;
+        let tree = '';
+        try { tree = readdirSync(extract, { recursive: true }).slice(0, 20).join(', '); } catch {}
+        topDetail = `${artifact} — extracted: [${tree}]`;
       }
       ok(topOk, 'windows: zip carries the flat installer at the top folder', topDetail);
       if (!topOk) return;
