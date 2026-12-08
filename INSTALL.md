@@ -10,18 +10,20 @@
 
 ## 2. 安装（本产物已解压）
 
+产物是扁平树：以下命令都在解压出的顶层目录（`zcode-prism-<platform>/`）内执行。
+
 ```bash
-./app/install.sh                                              # macOS
-bash app/install-linux.sh                                     # Linux
-powershell -ExecutionPolicy Bypass -File app\install-win.ps1  # Windows
+./install.sh                                                 # macOS
+bash install-linux.sh                                        # Linux
+powershell -ExecutionPolicy Bypass -File install-win.ps1     # Windows
 ```
 
-安装器把运行时复制到**托管目录**（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`）并注册守护进程；默认 `paused`，不会触碰 ZCode。解压目录之后可以随意删除。
+安装器把运行时复制到**托管目录**（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`）并注册守护进程；默认 `paused`，不会触碰 ZCode。解压目录里的控制脚本会自动指向托管副本，安装器最后一行还会打印托管目录内的绝对路径；解压目录删除后也可继续使用该路径。
 
 ## 3. 自检
 
 ```bash
-./app/prismctl doctor          # 加 --json 输出机器可读结果
+./prismctl doctor          # 加 --json 输出机器可读结果（Linux: ./prismctl-linux；Windows: powershell -File prismctl-win.ps1 doctor）
 ```
 
 退出码：`0` 正常 / `1` 警告 / `2` 失败。`paused` 未激活与「ZCode 未运行」不是失败。
@@ -29,8 +31,8 @@ powershell -ExecutionPolicy Bypass -File app\install-win.ps1  # Windows
 ## 4. 激活（必须由人亲自执行）
 
 ```bash
-./app/prismctl resume          # Linux: ./app/prismctl-linux resume
-                               # Windows: powershell -File app\prismctl-win.ps1 resume
+./prismctl resume          # Linux: ./prismctl-linux resume
+                           # Windows: powershell -File prismctl-win.ps1 resume
 ```
 
 首次会弹一次确认框；同意后温和重启 ZCode 并注入。拒绝则进入 30 分钟冷却，不会打断进行中的对话。
@@ -38,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File app\install-win.ps1  # Windows
 ## 5. 升级
 
 ```bash
-./app/prismctl update --check  # 只读检查最新 Release（唯一联网命令，域 api.github.com）
+./prismctl update --check  # 只读检查最新 Release（唯一联网命令，域 api.github.com）
 ```
 
 有新版时：下载新产物 → `shasum -a 256 -c SHA256SUMS` → 运行新版 install 脚本。安装器原子替换运行时并重启守护进程，保留 `config.json` 与 `custom.css`。
@@ -46,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File app\install-win.ps1  # Windows
 ## 6. 卸载
 
 ```bash
-./app/uninstall.sh             # 默认保留 custom.css；--purge 全清
+./uninstall.sh             # 默认保留 custom.css；--purge 全清
 ```
 
 ## 7. 给 AI 助手

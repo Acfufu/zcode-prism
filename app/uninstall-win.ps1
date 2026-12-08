@@ -139,5 +139,6 @@ if ((Test-Path $StateDir) -and -not (Test-ReparsePoint $StateDir)) {
   }
 }
 
-Write-Host "residual config at $(Join-Path $Dir 'config.json') (delete manually)"
+$residualCfg = if (Test-Path (Join-Path $RuntimeDir 'config.json')) { Join-Path $RuntimeDir 'config.json' } else { Join-Path $Dir 'config.json' }
+Write-Host "residual config at $residualCfg (delete manually)"
 Write-Host 'If ZCode is running with a debug port right now: quit and reopen it once to fully detach.'

@@ -183,6 +183,7 @@ console.log('6. managed-copy install behaviour:');
         ...process.env,
         ZPRISM_RUNTIME_DIR: runtime,
         ZPRISM_STATE_DIR: join(root, 'state'),
+        ZPRISM_SESSION_DIR: join(root, 'session'),
         ZPRISM_NODE_BIN: process.execPath,
         ZPRISM_APP_PATH: join(root, 'no-such-app'),
         ZPRISM_LAUNCH_PLIST: join(root, 'plist', 'x.plist'),
@@ -206,6 +207,19 @@ console.log('6. managed-copy install behaviour:');
       const seeded = existsSync(join(runtime, 'config.json')) ? readCfg(join(runtime, 'config.json')) : {};
       ok(seeded.marker !== 'artifact-cfg' && seeded.paused === true,
         `${platform}: extract-side config.json is dropped, daemon starts paused`, seeded);
+
+      // Control scripts in the extract tree must drive the managed runtime —
+      // doctor on the extract tree used to WARN over a config.json that only
+      // exists in the runtime, and the documented `resume` died on ENOENT.
+      const ctl = platform === 'macos' ? 'prismctl' : 'prismctl-linux';
+      const cfgOut = run(shell, [join(artifact, ctl), 'config'], env);
+      ok(cfgOut.status === 0 && cfgOut.stdout.includes('"paused": true'),
+        `${platform}: extracted control CLI drives the managed runtime config`, cfgOut.stderr || cfgOut.stdout);
+      const docOut = run(shell, [join(artifact, ctl), 'doctor', '--json'], env);
+      let docJson = null;
+      try { docJson = JSON.parse(docOut.stdout); } catch {}
+      ok(docJson && docJson.runner && /(^|[\\/])runtime$/.test(docJson.runner.appDir),
+        `${platform}: doctor inspects the managed runtime tree`, docOut.stderr || (docOut.stdout || '').slice(0, 300));
 
       // second install: fresh code wins, the runtime's own config survives
       writeFileSync(join(artifact, 'NEW.txt'), 'v2');
@@ -258,6 +272,7 @@ console.log('6. managed-copy install behaviour:');
         ...process.env,
         ZPRISM_RUNTIME_DIR: runtime,
         ZPRISM_STATE_DIR: join(root, 'state'),
+        ZPRISM_SESSION_DIR: join(root, 'session'),
         ZPRISM_NODE_BIN: process.execPath,
         ZPRISM_APP_PATH: join(root, 'no-such-app.exe'),
         ZPRISM_SKIP_TASK: '1',
@@ -272,6 +287,17 @@ console.log('6. managed-copy install behaviour:');
       const seeded = existsSync(join(runtime, 'config.json')) ? readCfg(join(runtime, 'config.json')) : {};
       ok(seeded.marker !== 'artifact-cfg' && seeded.paused === true,
         'windows: extract-side config.json is dropped, daemon starts paused', seeded);
+
+      // Same managed-runtime delegation as macOS/Linux: the extract tree's CLI
+      // must read the runtime config and doctor must inspect the runtime tree.
+      const cfgOut = ps('-File', join(artifact, 'prismctl-win.ps1'), ['config'], env);
+      ok(cfgOut.status === 0 && cfgOut.stdout.includes('"paused": true'),
+        'windows: extracted control CLI drives the managed runtime config', cfgOut.stderr || cfgOut.stdout);
+      const docOut = ps('-File', join(artifact, 'prismctl-win.ps1'), ['doctor', '--json'], env);
+      let docJson = null;
+      try { docJson = JSON.parse(docOut.stdout); } catch {}
+      ok(docJson && docJson.runner && /(^|[\\/])runtime$/i.test(docJson.runner.appDir),
+        'windows: doctor inspects the managed runtime tree', docOut.stderr || (docOut.stdout || '').slice(0, 300));
 
       writeFileSync(join(artifact, 'NEW.txt'), 'v2');
       writeFileSync(join(runtime, 'config.json'), '{"marker":"keep-r2"}');

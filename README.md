@@ -149,14 +149,14 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 > **状态**：发布产物自 `v0.23.0` 起提供（CI 打包 `zcode-prism-{macos,linux,windows}` + `SHA256SUMS`）；在此之前请使用下方「方式二：git clone」。
 
 ```bash
-# macOS（Linux 同理：把 macos 换成 linux）
+# macOS（Linux 同理：把 macos 换成 linux，改跑 bash install-linux.sh）
 curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-macos.tar.gz
 curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
-tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
-./app/install.sh
-./app/prismctl doctor        # 自检：0 通过 / 1 警告 / 2 失败
-# 然后由你亲自运行：./app/prismctl resume
+tar xzf zcode-prism-macos.tar.gz && cd zcode-prism-macos
+./install.sh
+./prismctl doctor        # 自检：0 通过 / 1 警告 / 2 失败
+# 然后由你亲自运行：./prismctl resume
 ```
 
 ```powershell
@@ -164,13 +164,14 @@ tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
 curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-windows.zip
 curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
 Get-FileHash zcode-prism-windows.zip -Algorithm SHA256   # 与 SHA256SUMS 中对应行比对
-Expand-Archive zcode-prism-windows.zip -DestinationPath zcode-prism
-powershell -ExecutionPolicy Bypass -File zcode-prism\app\install-win.ps1
-powershell -File zcode-prism\app\prismctl-win.ps1 doctor
-# 然后由你亲自运行：powershell -File zcode-prism\app\prismctl-win.ps1 resume
+Expand-Archive zcode-prism-windows.zip -DestinationPath .
+cd zcode-prism-windows
+powershell -ExecutionPolicy Bypass -File install-win.ps1
+powershell -File prismctl-win.ps1 doctor
+# 然后由你亲自运行：powershell -File prismctl-win.ps1 resume
 ```
 
-产物安装会把运行时复制到**托管目录**（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`），下载与解压目录之后可随意删除。安装器默认 `paused`——在你自己运行 `resume` 之前不会触碰 ZCode。校验和取自同一发布服务器，只能防下载损坏、不能防篡改。
+产物是**扁平树**（`zcode-prism-<platform>/` 顶层直接是 `install.sh`、`daemon.mjs`、`payload/`）。安装会把运行时复制到**托管目录**（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`），解压目录内的控制脚本会自动指向托管副本；安装器最后一行还会打印托管目录里的绝对路径，解压目录删除后也可用它继续 `status` / `doctor` / `resume`。安装器默认 `paused`——在你自己运行 `resume` 之前不会触碰 ZCode。校验和取自同一发布服务器，只能防下载损坏、不能防篡改。
 
 ### 方式二：git clone（当前可用 / 贡献者）
 
@@ -239,7 +240,7 @@ Windows 端以计划任务（登录时触发）+ `run-daemon-watchdog.ps1` 自�
 请阅读仓库根目录的 AGENT-INSTALL.md，并严格按其执行安装；完成后停下，由我亲自运行激活命令。
 ```
 
-[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) 是唯一对助手生效的安装合同：自 `v0.23.0` 起它约束助手使用已发布产物（禁用 clone）、校验 `SHA256SUMS`、用 `./app/prismctl doctor --json` 自证结果，并**明确禁止代替你执行 `resume`**（激活会温和重启 ZCode，必须由你亲自确认）、禁止任何强制结束进程；产物内另附同名文件。
+[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) 是唯一对助手生效的安装合同：自 `v0.23.0` 起它约束助手使用已发布产物（禁用 clone）、校验 `SHA256SUMS`、用产物内 `./prismctl doctor --json` 自证结果（克隆版为 `./app/prismctl`），并**明确禁止代替你执行 `resume`**（激活会温和重启 ZCode，必须由你亲自确认）、禁止任何强制结束进程；产物内另附同名文件。
 
 ---
 

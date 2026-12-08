@@ -83,6 +83,31 @@ console.log('6. no pipe-to-shell:');
 const combined = [agent, install, readmeZh, readmeEn].join('\n');
 ok(!/curl[^\n|]*\|\s*(?:ba|z)?sh\b/.test(combined), 'no curl | sh pattern in any install document');
 
+/* ---- 6b. artifact guides speak artifact-relative paths ------------------ */
+// The shipped tree is flat (app/ prefix stripped), so `app/install.sh` in an
+// artifact guide is a dead path. This is what the first v0.23.0 draft shipped;
+// the packager was right and the docs were wrong.
+console.log('6b. artifact-relative commands:');
+{
+  const deadPath = /app[\\/](?:install|uninstall|prismctl)/;
+  ok(!deadPath.test(agent), 'AGENT-INSTALL.md never prefixes install/control commands with app/',
+    (agent.match(deadPath) || [])[0]);
+  ok(!deadPath.test(install), 'INSTALL.md never prefixes install/control commands with app/',
+    (install.match(deadPath) || [])[0]);
+  ok(/zcode-prism-<platform>/.test(agent) && /zcode-prism-<platform>/.test(install),
+    'both guides name the flat top folder zcode-prism-<platform>/');
+
+  const zhArtifact = (readmeZh.split('### 方式一')[1] || '').split('### 方式二')[0];
+  const enArtifact = (readmeEn.split('### Option 1')[1] || '').split('### Option 2')[0];
+  for (const [label, block, platform] of [['README.md', zhArtifact, 'macos'], ['README.en.md', enArtifact, 'macos']]) {
+    ok(block.includes(`cd zcode-prism-${platform}`) && block.includes('cd zcode-prism-windows') &&
+      block.includes('./install.sh') && block.includes('./prismctl doctor') &&
+      !deadPath.test(block) && !/zcode-prism[\\/]app[\\/]/.test(block),
+      `${label} artifact section uses the flat tree paths (cd zcode-prism-<platform>, ./install.sh, ./prismctl)`,
+      block.slice(0, 160));
+  }
+}
+
 /* ---- 7. artifact-local guide covers the lifecycle ---------------------- */
 console.log('7. INSTALL.md lifecycle:');
 ok(/托管目录/.test(install), 'explains the managed-copy install location');

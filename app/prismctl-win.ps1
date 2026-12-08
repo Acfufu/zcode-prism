@@ -31,6 +31,14 @@ $ErrorActionPreference = 'Stop'
 
 $Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = 'ZCodePrism'
+# An extracted release artifact carries INSTALL.md beside the script. Once the
+# installer has staged the managed copy, control it — not the throwaway extract
+# tree — or `resume` would edit a config.json the daemon never reads.
+$RuntimeDir = if ($env:ZPRISM_RUNTIME_DIR) { $env:ZPRISM_RUNTIME_DIR } else { Join-Path $env:LOCALAPPDATA 'zcode-prism\runtime' }
+if ((Test-Path (Join-Path $Dir 'INSTALL.md')) -and (Test-Path (Join-Path $RuntimeDir '.zprism-managed')) -and
+    ((Get-Item $Dir).FullName -ne (Get-Item $RuntimeDir).FullName)) {
+  $Dir = $RuntimeDir
+}
 $StateDir = if ($env:ZPRISM_STATE_DIR) { $env:ZPRISM_STATE_DIR } else { Join-Path $env:LOCALAPPDATA 'zcode-prism' }
 $LogFile = Join-Path $StateDir 'daemon.log'
 $ConfigPath = if ($env:ZPRISM_CONFIG) { $env:ZPRISM_CONFIG } else { Join-Path $Dir 'config.json' }

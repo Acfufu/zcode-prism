@@ -148,14 +148,14 @@ Configure all 6 settings tabs, presets, and font overrides directly inside ZCode
 > **Status**: release artifacts ship from `v0.23.0` (CI builds `zcode-prism-{macos,linux,windows}` + `SHA256SUMS`); until then use Option 2 below.
 
 ```bash
-# macOS (on Linux swap macos for linux)
+# macOS (on Linux swap macos for linux and run bash install-linux.sh)
 curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-macos.tar.gz
 curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
-tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
-./app/install.sh
-./app/prismctl doctor        # self-check: 0 pass / 1 warn / 2 fail
-# Then YOU run: ./app/prismctl resume
+tar xzf zcode-prism-macos.tar.gz && cd zcode-prism-macos
+./install.sh
+./prismctl doctor        # self-check: 0 pass / 1 warn / 2 fail
+# Then YOU run: ./prismctl resume
 ```
 
 ```powershell
@@ -163,13 +163,14 @@ tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
 curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-windows.zip
 curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
 Get-FileHash zcode-prism-windows.zip -Algorithm SHA256   # compare with the SHA256SUMS line
-Expand-Archive zcode-prism-windows.zip -DestinationPath zcode-prism
-powershell -ExecutionPolicy Bypass -File zcode-prism\app\install-win.ps1
-powershell -File zcode-prism\app\prismctl-win.ps1 doctor
-# Then YOU run: powershell -File zcode-prism\app\prismctl-win.ps1 resume
+Expand-Archive zcode-prism-windows.zip -DestinationPath .
+cd zcode-prism-windows
+powershell -ExecutionPolicy Bypass -File install-win.ps1
+powershell -File prismctl-win.ps1 doctor
+# Then YOU run: powershell -File prismctl-win.ps1 resume
 ```
 
-Artifact installs copy the runtime into a **managed directory** (macOS `~/Library/Application Support/zcode-prism/runtime`, Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`, Windows `%LOCALAPPDATA%\zcode-prism\runtime`), so the download/extract directory can be deleted freely. The installer stays `paused` — ZCode is untouched until you run `resume` yourself. Checksums come from the same release server: they guard against download corruption, not tampering.
+Artifacts are a **flat tree** (`zcode-prism-<platform>/` holds `install.sh`, `daemon.mjs` and `payload/` directly). Installs copy the runtime into a **managed directory** (macOS `~/Library/Application Support/zcode-prism/runtime`, Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`, Windows `%LOCALAPPDATA%\zcode-prism\runtime`); control scripts in the extract tree follow the managed copy, and the installer's last line prints the absolute path inside it, so `status` / `doctor` / `resume` keep working after you delete the extract directory. The installer stays `paused` — ZCode is untouched until you run `resume` yourself. Checksums come from the same release server: they guard against download corruption, not tampering.
 
 ### Option 2: git clone (available today / contributors)
 
@@ -238,7 +239,7 @@ Hand your AI assistant (ZCode, Claude Code, Antigravity, or Codex) the repositor
 Read AGENT-INSTALL.md at the repository root and follow it exactly to install; then stop and let me run the activation command myself.
 ```
 
-[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) is the only install contract that applies to assistants: from `v0.23.0` it requires published release artifacts (no clone), `SHA256SUMS` verification and acceptance via `./app/prismctl doctor --json`, and it **forbids running `resume` on your behalf** (activation gently restarts ZCode and needs your explicit confirmation) or force-killing any process. The same file ships inside the artifact.
+[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) is the only install contract that applies to assistants: from `v0.23.0` it requires published release artifacts (no clone), `SHA256SUMS` verification and acceptance via `./prismctl doctor --json` inside the artifact (clone: `./app/prismctl`), and it **forbids running `resume` on your behalf** (activation gently restarts ZCode and needs your explicit confirmation) or force-killing any process. The same file ships inside the artifact.
 
 ---
 

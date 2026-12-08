@@ -95,6 +95,11 @@ try {
     );
     ok(readFileSync(marker, 'utf8').includes('managed-by=zcode-prism'), 'writes managed ownership marker');
 
+    const bootVer = (/PRISM_VERSION = '([^']+)'/.exec(readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8')) || [])[1];
+    ok(plistText.includes(`<key>CFBundleShortVersionString</key><string>${bootVer}</string>`) &&
+      readFileSync(marker, 'utf8').includes(`version=${bootVer}`),
+      'launcher bundle version derives from boot.js PRISM_VERSION (no stale literal)', bootVer);
+
     const st1 = runScript(PRISMCTL, ['launcher', 'status'], baseEnv);
     ok(st1.status === 0 && st1.stdout.includes('installed (managed)'), 'status reports installed (managed)', st1.stdout);
 

@@ -74,5 +74,7 @@ else
   echo "plist removed."
 fi
 
-echo "残留 config/log 在 ${DIR}/config.json 与 ~/Library/Logs/zcode-prism.log(手动删)"
+residual_cfg="$DIR/config.json"
+[ -f "$RUNTIME_DIR/config.json" ] && residual_cfg="$RUNTIME_DIR/config.json"
+echo "残留 config 在 ${residual_cfg} 与 ~/Library/Logs/zcode-prism.log(手动删)"
 echo "如 ZCode 当前带调试端口运行:退出重开一次即完全还原。"

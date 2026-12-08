@@ -6,6 +6,13 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 LABEL="dev.acfufu.zcode-prism"
 DOMAIN="gui/$(id -u)/${LABEL}"
 LOG="$HOME/Library/Logs/zcode-prism.log"
+RUNTIME_DIR="${ZPRISM_RUNTIME_DIR:-$HOME/Library/Application Support/zcode-prism/runtime}"
+# An extracted release artifact carries INSTALL.md beside the script. Once the
+# installer has staged the managed copy, control it — not the throwaway extract
+# tree — or `resume` would edit a config.json the daemon never reads.
+if [ -f "$DIR/INSTALL.md" ] && [ "$DIR" != "$RUNTIME_DIR" ] && [ -d "$RUNTIME_DIR" ] && [ -f "$RUNTIME_DIR/.zprism-managed" ]; then
+  DIR="$RUNTIME_DIR"
+fi
 CONFIG="${ZPRISM_CONFIG:-$DIR/config.json}"
 STATE_DIR="${ZPRISM_STATE_DIR:-$HOME/Library/Application Support/zcode-prism}"
 STATE="${STATE_DIR}/state.json"
@@ -73,6 +80,16 @@ launcher_install() {
 
   mkdir -p "$LAUNCHER_DIR" "$LAUNCHER_CONTENTS/MacOS" "$LAUNCHER_RES"
 
+  # Bundle metadata follows the payload actually shipped in this tree; a
+  # hardcoded literal went stale at 0.21.0 while releases kept moving.
+  require_node
+  local PRISM_VER
+  PRISM_VER="$("$NODE_BIN" -e '
+    const fs = require("node:fs");
+    const m = /PRISM_VERSION\s*=\s*.([^\x27"]+)/.exec(fs.readFileSync(process.argv[1], "utf8"));
+    process.stdout.write(m ? m[1] : "0.0.0");
+  ' "$DIR/payload/boot.js")"
+
   local icon_file=""
   if [ -d "$ZCODE_APP/Contents/Resources" ]; then
     local icns_list
@@ -107,8 +124,8 @@ launcher_install() {
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>ZCode (Prism)</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.21.0</string>
-  <key>CFBundleVersion</key><string>0.21.0</string>
+  <key>CFBundleShortVersionString</key><string>${PRISM_VER}</string>
+  <key>CFBundleVersion</key><string>${PRISM_VER}</string>
 ${icon_plist}
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
@@ -131,7 +148,7 @@ EOF
   cat >| "$LAUNCHER_MARKER" <<EOF
 managed-by=zcode-prism
 bundle-id=${LAUNCHER_BUNDLE_ID}
-version=0.21.0
+version=${PRISM_VER}
 EOF
 
   if [ "${ZPRISM_SKIP_LSREGISTER:-0}" != "1" ]; then

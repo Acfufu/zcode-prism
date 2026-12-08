@@ -6,6 +6,7 @@
 // Usage: node app/tools/doctor-test.mjs
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +50,17 @@ const level = (json, id) => (json?.checks || []).find((c) => c.id === id)?.level
 
 console.log('doctor judgement contract:');
 
+// A port that is guaranteed free right now: bind :0, read the assignment,
+// close it. A hardcoded 9222 goes green only when nothing else listens there.
+const closedPort = await new Promise((resolve, reject) => {
+  const srv = createServer();
+  srv.on('error', reject);
+  srv.listen(0, '127.0.0.1', () => {
+    const { port } = srv.address();
+    srv.close(() => resolve(port));
+  });
+});
+
 try {
   /* 1. healthy layout + factory-paused: INFO only where promised */
   {
@@ -77,9 +89,11 @@ try {
   /* 3. stale pid file and a dead CDP port are WARN, not FAIL */
   {
     writeFileSync(join(stateDir, 'daemon.pid'), '999999');
-    writeFileSync(join(sessionDir, 'DevToolsActivePort'), '9222\n');
+    writeFileSync(join(sessionDir, 'DevToolsActivePort'), `${closedPort}\n`);
     const r = doctor(['--json']);
-    ok(r.status === 1 && level(r.json, 'daemon') === 'warn' && level(r.json, 'cdp') === 'warn',
+    const cdpMsg = (r.json?.checks || []).find((c) => c.id === 'cdp')?.message || '';
+    ok(r.status === 1 && level(r.json, 'daemon') === 'warn' && level(r.json, 'cdp') === 'warn' &&
+      cdpMsg.includes(`port ${closedPort} `),
       'stale pid and unanswered loopback port WARN (exit 1), never FAIL', r.json?.checks);
     rmSync(join(stateDir, 'daemon.pid'));
     rmSync(join(sessionDir, 'DevToolsActivePort'));
