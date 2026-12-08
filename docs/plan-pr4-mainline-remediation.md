@@ -469,11 +469,11 @@ node app/tools/retro-digest.mjs
 以下条目按 2026-12-09 实施轮的实际执行结果打勾；未打勾项写明阻塞原因，不因本文存在而自动完成：
 
 - [x] R1：最新 pinned 主干旧 CSS 精准红（不红则停止并记录）、修后矩阵绿、真实宿主边界与截图通过；记录所选布局。→ 离线 Red 16 态精准红 + 真实宿主 baseline 6/8 窄态复现（worst 49.4px），B 案落地后离线 475/475、活体 candidate 16/16 零溢出；布局选定 B，见「轴 1 选定 B 后的收口」。
-- [x] R2：独立 SQL 夹具不污染旧 8-lane 基线；均值/峰值/最近速率/TTFT/段数/总账/recent 经真实数据到 DOM 链路通过，定向误绑能红；旧 UI 夹具恢复后旧断言仍绿。→ `810f37b`，见下文 P3 段。
-- [x] R3：空 catalog、缺首/后续 lane、缺卡不再异常截断；行为 FAIL、依赖 not-evaluated、完整汇总和非零退出均有证据。→ `b9b4401`。
+- [x] R2：独立 SQL 夹具不污染旧 8-lane 基线；均值/峰值/最近速率/TTFT/段数/总账/recent 经真实数据到 DOM 链路通过，定向误绑能红；旧 UI 夹具恢复后旧断言仍绿。→ `0bcbf8c`，见下文 P3 段。
+- [x] R3：空 catalog、缺首/后续 lane、缺卡不再异常截断；行为 FAIL、依赖 not-evaluated、完整汇总和非零退出均有证据。→ `64c413a`。
 - [ ] R3-PR：PR 缺桶负向链完整 FAIL 与非零退出由 PR 修订线交付；主干不代签。**主干侧证据已补齐**（缺桶负向探针：1 exception 截断下游约 245 条断言），修复仍归 PR 作者。
-- [x] R4：维护者确认文案后，中英 TPS/试管 tooltip 与取样语义一致，数值不变。→ 轴 2 = `改`，`2db8752`；数值零改动由 `session-catalog` 面值断言守住。
-- [x] R5：明确记录 `提示` 或 `保持`。→ 轴 3 = `提示`，`2db8752` 四处入口挂 `dashChipGenTip`；判定算法未改，「无 presence 的新鲜完成仍判非生成中」记为**已接受边界**，不写成修复。
+- [x] R4：维护者确认文案后，中英 TPS/试管 tooltip 与取样语义一致，数值不变。→ 轴 2 = `改`，`a924c52`；数值零改动由 `session-catalog` 面值断言守住。
+- [x] R5：明确记录 `提示` 或 `保持`。→ 轴 3 = `提示`，`a924c52` 四处入口挂 `dashChipGenTip`；判定算法未改，「无 presence 的新鲜完成仍判非生成中」记为**已接受边界**，不写成修复。
 - [x] R6：baseline/candidate 各 16 态台账、退出码、截图归属及完整恢复核对一致；明确是否固化。→ 两套各 16/16 实测态、32 张 `captureBeyondViewport:false` 位图（每行带该态读回的 `__zprism.hash` 归属），恢复核对 `ok=true`；轴 4 = `本轮`，不新增 `uitest-v23.mjs`，取证留在 `/private/tmp/zprism-pr4-e2e/p6-{baseline,candidate}.json`。
 - [x] R7：重新查询 PR head（`e43339c`，与首轮审查一致，无需重审），pinned 干净组合树从 `src/` 重建并执行双方断言；SHA、载荷 hash 与 Ran/Not run 见下文组合树段。
 - [x] 离线 24 态/版本及真实宿主各 16 态满足计数恒等式。→ 离线布局矩阵 `all 24 planned layout states measured`（含 `ran === 24` 跨态恒等断言）；活体两套各 `statesMeasured: 16`，退出码与三桶计数一致。
@@ -481,7 +481,7 @@ node app/tools/retro-digest.mjs
 - [x] 构建、定向、全量、跨平台、组合树与活体结果各自列账；未跑面逐项列出。见「本轮 Ran / Not run」。
 - [x] 记录实际变更文件数、增删行、载荷体积与命令耗时，不沿用计划估计。见「变更面实测」。
 - [x] 检查 LESSONS #2 的实际发生日期与是否已计数，按已有升格规则处理，不新增伪静态门禁。→ 三日期独立核实，`D=3` 触慢性线，升格落 `app/payload/AGENTS.md` §5（无新门禁）。
-- [x] 提交/推送/发布状态与真实执行结果一致：10 个本地提交（见「变更面实测」），未推送、未打 tag、未发版、未改 PR 评论。
+- [x] 提交/推送/发布状态与真实执行结果一致：11 个未推送提交（见「变更面实测」，rebase 后哈希见 `git log --oneline origin/main..HEAD`），未推送、未打 tag、未发版、未改 PR 评论。
 - [x] 追加轴（活体先发现的「打开态浮层不随语言重绘」）已完成离线断言 + 活体直证 + 同族横扫记账，取舍与两处已知债落 DECISIONS。→ 见「追加轴：打开态浮层随语言重绘」。
 
 ### 本轮执行记录（2026-12-09，实施轮）
@@ -506,11 +506,11 @@ node app/tools/retro-digest.mjs
 
 - 选 B 的唯二理由：① 只有它在 360px 归零同时保持 1710px 轨道不变；② 改动面最小（1 个文件、CSS 一处、复用既有 `@media (max-width:440px)`），符合 DECISIONS「可信度信息预算」的不新增常驻项。
 - C 的 3+1 是否可接受是审美判断，归你；D 需要先放宽验收口径（现条款要求关键数值不被 ellipsis 覆盖），我不擅自改断言。
-- B 实施后的实际增删行与是否触发 CI 见下文「轴 1 选定 B 后的收口」（+6/−1 产品、+417 B 载荷、已落 `708a645`，未推送 → 未触发 CI）；C/D 若日后启用，仍需判 660/661px 断点带是否随之移动。
+- B 实施后的实际增删行与是否触发 CI 见下文「轴 1 选定 B 后的收口」（+6/−1 产品、+417 B 载荷、已落 `3f7e10c`，未推送 → 未触发 CI）；C/D 若日后启用，仍需判 660/661px 断点带是否随之移动。
 
 #### 轴 1 选定 B 后的收口（P2 + P6，2026-12-09 同日续）
 
-**产品改动面**：`app/payload/src/08m-tps-dash.js` +6/−1——只在既有 `@media (max-width:440px)` 里追加 `#zprism-tps-dash .zp-tpd-chips,#zprism-tps-dash .zp-tpd-stat4{grid-template-columns:repeat(2,minmax(0,1fr))}`（含 4 行归因注释）；`node app/payload/build.mjs` 重建 `boot.js` 908,283 → **908,700 B（+417 B）**，`5371fcf857dd37ac` → **`7bd95017f6307374`**（未 bump `PRISM_VERSION`）；测试侧 `session-catalog-test.mjs` 阶段 7 +174/−1。宽窗基线 `repeat(4,1fr)`（`08m-tps-dash.js:357`、`:418`）刻意保留，故 1710px 轨道不变。已落 `708a645` → 未推送 → 未触发 CI。
+**产品改动面**：`app/payload/src/08m-tps-dash.js` +6/−1——只在既有 `@media (max-width:440px)` 里追加 `#zprism-tps-dash .zp-tpd-chips,#zprism-tps-dash .zp-tpd-stat4{grid-template-columns:repeat(2,minmax(0,1fr))}`（含 4 行归因注释）；`node app/payload/build.mjs` 重建 `boot.js` 908,283 → **908,700 B（+417 B）**，`5371fcf857dd37ac` → **`7bd95017f6307374`**（未 bump `PRISM_VERSION`）；测试侧 `session-catalog-test.mjs` 阶段 7 +174/−1。宽窗基线 `repeat(4,1fr)`（`08m-tps-dash.js:357`、`:418`）刻意保留，故 1710px 轨道不变。已落 `3f7e10c` → 未推送 → 未触发 CI。
 
 **离线 24 态矩阵**（`node app/tools/check.mjs --suite session-catalog`）：
 
@@ -524,7 +524,7 @@ node app/tools/retro-digest.mjs
 
 | 代际 | `__zprism.hash` | 窄窗 worst 上界 | 窄窗溢出态 | 宽窗 worst | 轨道 窄 / 宽 | as-found 恢复 |
 | --- | --- | --- | --- | --- | --- | --- |
-| baseline（主干 `810f37b` 产物） | `5371fcf857dd37ac` | **+49.4px** | 6/8 | −1 | 4 × 63.7…83.8 / 4 × 145.5 | `ok=true` |
+| baseline（主干 `0bcbf8c` 产物） | `5371fcf857dd37ac` | **+49.4px** | 6/8 | −1 | 4 × 63.7…83.8 / 4 × 145.5 | `ok=true` |
 | candidate（B） | `7bd95017f6307374` | −12px | **0/8** | −1 | 2 × 145.5 / 4 × 145.5 | `ok=true` |
 
 - 代际钉住与热升级：baseline 侧开场即断言 `hash == 5371fcf857dd37ac`；`./app/prismctl resume` 后 daemon 日志 `injected payload v0.23.0#7bd95017 … (upgrade from 0.23.0#5371fcf8)`（`~/Library/Logs/zcode-prism.log:20001`），同一 target `FC68…`、宿主零重启；candidate 侧重新钉 hash 后才采集。
@@ -555,20 +555,20 @@ node app/tools/retro-digest.mjs
 
 | 提交 | 阶段 | 文件 | 增/删 |
 | --- | --- | --- | --- |
-| `b9b4401` | P1 | `app/tools/session-catalog-test.mjs` | +356 / −200（1 文件） |
-| `2db8752` | P4+P5 | `04-i18n-format.js` +4/−2、`08m-tps-dash.js` +5/−4、`08l-hud-lanes.js` +2/−1、`session-catalog-test.mjs` +63/−4、`hud-i18n-quota-test.mjs` +8/−1、`subagent-telemetry-test.mjs` +18/−1、生成 `boot.js` +11/−7 | 7 文件 |
-| `810f37b` | P3 | `app/tools/session-catalog-test.mjs` | +296 / −3（1 文件） |
-| `708a645` | P2 | `08m-tps-dash.js` +6/−1、生成 `boot.js` +6/−1、`session-catalog-test.mjs` +174/−1 | 3 文件（186/3） |
-| `94f4226` | P7 治理 | `LESSONS.md` +2/−2、`app/payload/AGENTS.md` +1/−0 | 2 文件 |
-| `598f8d0` | P7 拍板 | `docs/DECISIONS.md` +3/−0 | 1 文件 |
-| 追加轴（语言重绘） | `4797e9f` | `06-hud.js` +1/−0、`08m-tps-dash.js` +7/−0、生成 `boot.js` +8/−0、`session-catalog-test.mjs` +19/−0 | 4 文件 |
-| 治理升格 | `c0841c0` | `LESSONS.md` +2/−2、`app/payload/AGENTS.md` +1/−0、`docs/DECISIONS.md` +2/−1 | 3 文件 |
-| 记账 | `8257b6d` | `CHANGELOG.md` +6/−0、`HANDOFF.md` +2/−1 | 2 文件 |
+| `64c413a` | P1 | `app/tools/session-catalog-test.mjs` | +356 / −200（1 文件） |
+| `a924c52` | P4+P5 | `04-i18n-format.js` +4/−2、`08m-tps-dash.js` +5/−4、`08l-hud-lanes.js` +2/−1、`session-catalog-test.mjs` +63/−4、`hud-i18n-quota-test.mjs` +8/−1、`subagent-telemetry-test.mjs` +18/−1、生成 `boot.js` +11/−7 | 7 文件 |
+| `0bcbf8c` | P3 | `app/tools/session-catalog-test.mjs` | +296 / −3（1 文件） |
+| `3f7e10c` | P2 | `08m-tps-dash.js` +6/−1、生成 `boot.js` +6/−1、`session-catalog-test.mjs` +174/−1 | 3 文件（186/3） |
+| `d01fb9f` | P7 治理 | `LESSONS.md` +2/−2、`app/payload/AGENTS.md` +1/−0 | 2 文件 |
+| `263ec0a` | P7 拍板 | `docs/DECISIONS.md` +3/−0 | 1 文件 |
+| 追加轴（语言重绘） | `11b83ba` | `06-hud.js` +1/−0、`08m-tps-dash.js` +7/−0、生成 `boot.js` +8/−0、`session-catalog-test.mjs` +19/−0 | 4 文件 |
+| 治理升格 | `f33e7dc` | `LESSONS.md` +2/−2、`app/payload/AGENTS.md` +1/−0、`docs/DECISIONS.md` +2/−1 | 3 文件 |
+| 记账 | `1f2efdf` | `CHANGELOG.md` +6/−0、`HANDOFF.md` +2/−1 | 2 文件 |
 | 本计划文档 | 随批最后一个提交 | `docs/plan-pr4-mainline-remediation.md`（新文件） | 1 文件 |
 
 > 早先记录过的工作区旁支改动 `.github/release.yml`（删掉 `feature` 标签行）在本轮收尾复查时已不在 `git status` 中（`feature` 回到 `:19`，非我所改、也未由我还原）；本轮提交范围不含它。
 
-- 载荷：主干提交产物 `app/payload/boot.js` 908,283 B / `5371fcf857dd37ac`（P1–P4/P5/P3）→ `708a645` 窄窗 908,700 B（+417 B）/ `7bd95017f6307374` → 追加轴后 909,126 B（+426 B）/ `462fb00c508f6fab`（18,873 行）；`PRISM_VERSION = 0.23.0`（未 bump）。
+- 载荷：主干提交产物 `app/payload/boot.js` 908,283 B / `5371fcf857dd37ac`（P1–P4/P5/P3）→ `3f7e10c` 窄窗 908,700 B（+417 B）/ `7bd95017f6307374` → 追加轴后 909,126 B（+426 B）/ `462fb00c508f6fab`（18,873 行）；`PRISM_VERSION = 0.23.0`（未 bump）。
 - 断言计数：`session-catalog` 152 → 260（P1/P3/P4/P5）→ 475（P2 布局矩阵）→ **478 passed / 0 failed / 0 not evaluated / 0 exceptions**（追加轴语言重绘断言）；`hud-i18n-quota`、`subagent-telemetry` 增断言后仍全绿。
 - 耗时：`check.mjs --fast` 9.88s → 2.65s（11/11，改后复跑）；`check.mjs` 全量 257.94s → 252.44s（44/44，exit 0，P2 轮）→ **248.98s（44/44，exit 0，追加轴轮）**；`session-catalog` 单套 1296ms；组合树全量 301.29s（43/44）；活体两套 16 态台账各约 15s 采集 + 还原。
 
@@ -587,7 +587,7 @@ node app/tools/retro-digest.mjs
 
 账本与逐刀原始输出：`/private/tmp/zprism-pr4-e2e/red-p3-report.txt`、`red-p3/ledger.json`、`red-p45/ledger.json`（每把刀的 `mutated ≠ repo` 与 `restored == repo` 均已记录）。
 
-#### 组合树（主干 `810f37b` × PR `e43339c`）
+#### 组合树（主干 `0bcbf8c` × PR `e43339c`）
 
 - 合并树 `3027efbc858f25b83cf4331f7a40b9ffe3ce90f3`；与 `origin/main` 对比仅 1 处冲突（`session-catalog-test.mjs` 夹具插入点双方各自新增，保留两侧）。`08m`、`data.mjs`、`boot.js` 自动合并。
 - 从合并后 `src/` 重建 `boot.js` = `c1d02e3159fb4c0f`（909,871 B），不使用任一方旧产物。
@@ -612,7 +612,7 @@ node app/tools/retro-digest.mjs
 4. 追加轴只收口 TPS 详情卡一层：`08j-compact-submit.js` 的 open 态语言重绘、以及 `ctxData` 为空时 `vialRefreshOpenPop()` 整族被跳过（`06-hud.js:32-37` 的 `else` 分支只走 `vialDockSync`）——按「一层收口 + 一层记录」留作已知债，未混入本批。
 5. 按轴 4 = `本轮`：未新增 `uitest-v23.mjs` 常驻活体套件，活体取证留在 `/private/tmp/zprism-pr4-e2e/`。
 6. 关闭态面板的悬停出泡眼验：只证明 DOM 携带字符串，未证明 tooltip 弹出外观。
-7. 未推送、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本轮共 10 个本地提交（`b9b4401` `2db8752` `810f37b` `708a645` `94f4226` `598f8d0` `4797e9f` `c0841c0` `8257b6d` + 本计划文档），推送前需维护者对最终 commit 列表单独授权。
+7. 未推送、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本批 11 个本地提交经 `git rebase origin/main`（远端仅 `c9bbe44` 动 `.github/**`，零重叠）重写，**哈希以 `git log --oneline origin/main..HEAD` 为真源**，本文与提交说明里出现的早期短哈希是 rebase 前旧值；推送前需维护者对最终 commit 列表单独授权。
 
 #### 本轮新暴露事实
 
