@@ -450,6 +450,10 @@ setInterval(() => {}, 60000);
   });
 
   server.on('upgrade', (req, socket) => {
+    /* Teardown SIGKILLs the daemon under test; the peer's RST (ECONNRESET on
+     * Windows) must not surface as an unhandled 'error' event and crash the
+     * suite after every assertion passed (seen on the v0.22.0 tagged commit). */
+    socket.on('error', () => {});
     const key = req.headers['sec-websocket-key'];
     const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(
