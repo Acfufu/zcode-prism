@@ -481,7 +481,7 @@ node app/tools/retro-digest.mjs
 - [x] 构建、定向、全量、跨平台、组合树与活体结果各自列账；未跑面逐项列出。见「本轮 Ran / Not run」。
 - [x] 记录实际变更文件数、增删行、载荷体积与命令耗时，不沿用计划估计。见「变更面实测」。
 - [x] 检查 LESSONS #2 的实际发生日期与是否已计数，按已有升格规则处理，不新增伪静态门禁。→ 三日期独立核实，`D=3` 触慢性线，升格落 `app/payload/AGENTS.md` §5（无新门禁）。
-- [x] 提交/推送/发布状态与真实执行结果一致：11 个未推送提交（见「变更面实测」，rebase 后哈希见 `git log --oneline origin/main..HEAD`），未推送、未打 tag、未发版、未改 PR 评论。
+- [x] 提交/推送/发布状态与真实执行结果一致：一批未推送提交，条数不写死（rebase 会漂移），哈希清单以 `git log --oneline origin/main..HEAD` 为真源，逐提交变更面见「变更面实测」，未推送、未打 tag、未发版、未改 PR 评论。
 - [x] 追加轴（活体先发现的「打开态浮层不随语言重绘」）已完成离线断言 + 活体直证 + 同族横扫记账，取舍与两处已知债落 DECISIONS。→ 见「追加轴：打开态浮层随语言重绘」。
 
 ### 本轮执行记录（2026-12-09，实施轮）
@@ -612,7 +612,7 @@ node app/tools/retro-digest.mjs
 4. 追加轴只收口 TPS 详情卡一层：`08j-compact-submit.js` 的 open 态语言重绘、以及 `ctxData` 为空时 `vialRefreshOpenPop()` 整族被跳过（`06-hud.js:32-37` 的 `else` 分支只走 `vialDockSync`）——按「一层收口 + 一层记录」留作已知债，未混入本批。
 5. 按轴 4 = `本轮`：未新增 `uitest-v23.mjs` 常驻活体套件，活体取证留在 `/private/tmp/zprism-pr4-e2e/`。
 6. 关闭态面板的悬停出泡眼验：只证明 DOM 携带字符串，未证明 tooltip 弹出外观。
-7. 未推送、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本批 11 个本地提交经 `git rebase origin/main`（远端仅 `c9bbe44` 动 `.github/**`，零重叠）重写，**哈希以 `git log --oneline origin/main..HEAD` 为真源**，本文与提交说明里出现的早期短哈希是 rebase 前旧值；推送前需维护者对最终 commit 列表单独授权。
+7. 未推送、未打 tag、未发版、未创建公开 issue、未改已发布 PR 评论；本批本地提交经 `git rebase origin/main`（远端仅 `c9bbe44` 动 `.github/**`，零重叠）重写，**哈希以 `git log --oneline origin/main..HEAD` 为真源**，本文与提交说明里出现的早期短哈希是 rebase 前旧值；推送前需维护者对最终 commit 列表单独授权。
 
 #### 本轮新暴露事实
 
