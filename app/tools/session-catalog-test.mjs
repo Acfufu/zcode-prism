@@ -165,12 +165,23 @@ for (let i = 0; i < 4; i++) {
 // alone — the time_deleted IS NULL filter is what excludes it.
 insertUsage({ session_id: 'sess_gone', started_at: BASE_NOW - 3000, completed_at: BASE_NOW - 2000, output_tokens: 10 });
 
+// Model-bucketed speed stats (byModel): one session that switched models —
+// blended avg/peak describe nothing, so the lane must carry per-model buckets.
+// Completions stay older than sess_recent's so lane order and the sessions[0]
+// assertions are untouched.
+insertSession('sess_mixed', null, 'mixed lane', BASE_NOW - 20_000, { directory: '/tmp/mixed' });
+insertUsage({ session_id: 'sess_mixed', model_id: 'model-slow', started_at: BASE_NOW - 51_000, first_token_at: BASE_NOW - 50_000, completed_at: BASE_NOW - 40_000, time_to_first_token_ms: 1000, input_tokens: 10_000, output_tokens: 300 });
+insertUsage({ session_id: 'sess_mixed', model_id: 'model-slow', started_at: BASE_NOW - 40_000, first_token_at: BASE_NOW - 39_000, completed_at: BASE_NOW - 19_000, time_to_first_token_ms: 1000, input_tokens: 10_000, output_tokens: 600 });
+insertUsage({ session_id: 'sess_mixed', model_id: 'model-fast', started_at: BASE_NOW - 19_000, first_token_at: BASE_NOW - 18_800, completed_at: BASE_NOW - 16_800, time_to_first_token_ms: 200, input_tokens: 10_000, output_tokens: 500 });
+insertUsage({ session_id: 'sess_mixed', model_id: 'model-fast', started_at: BASE_NOW - 16_000, first_token_at: BASE_NOW - 15_800, completed_at: BASE_NOW - 14_800, time_to_first_token_ms: 200, input_tokens: 10_000, output_tokens: 300 });
+insertUsage({ session_id: 'sess_mixed', model_id: 'model-fast', started_at: BASE_NOW - 14_000, first_token_at: BASE_NOW - 13_800, completed_at: BASE_NOW - 11_800, time_to_first_token_ms: 200, input_tokens: 10_000, output_tokens: 400 });
+
 try {
   /* ---- 1. window / main-only / deleted-excluded ------------------------- */
   console.log('1. catalog window & lane selection:');
   resetDataPlaneForTest();
   const cat = fetchSessionCatalog();
-  ok(cat.sessions.length === 8, '24h window keeps fresh + usage-recent + 2 generating sessions + fillers', cat.sessions.map((s) => s.sessionId));
+  ok(cat.sessions.length === 9, '24h window keeps fresh + usage-recent + 2 generating sessions + fillers + mixed-model lane', cat.sessions.map((s) => s.sessionId));
   const lane = cat.sessions[0];
   ok(lane.sessionId === 'sess_recent', 'newest lane is the fresh main session');
   ok(lane.title === 'recent lane', 'lane carries the session title');
@@ -196,6 +207,19 @@ try {
   // left the older lanes with a bare "— tok/s" (review 2026-12-06)
   ok(cat.sessions.every((s) => s.speed), 'every listed lane gets a speed pass, not just the newest few',
     cat.sessions.filter((s) => !s.speed).map((s) => s.sessionId));
+
+  /* ---- 2b. byModel lane buckets (model-switch session) -------------------- */
+  console.log('2b. byModel lane buckets:');
+  // Null-safe reads: on pre-bucket code every line here must FAIL, not throw.
+  const mixedLane = cat.sessions.find((s) => s.sessionId === 'sess_mixed');
+  const mixedBuckets = mixedLane && mixedLane.speed && Array.isArray(mixedLane.speed.byModel) ? mixedLane.speed.byModel : [];
+  ok(mixedLane && mixedLane.speed && mixedBuckets.length === 2 &&
+     mixedBuckets[0].model === 'model-fast' && mixedBuckets[1].model === 'model-slow' &&
+     mixedLane.speed.lastModel === 'model-fast',
+    'lane whitelist carries byModel buckets newest-first + lastModel', mixedLane && mixedLane.speed);
+  ok(mixedBuckets[0].count === 3 && mixedBuckets[0].avgTps === 240 && mixedBuckets[0].peakTps === 300 &&
+     mixedBuckets[0].lastTps === 200 && mixedBuckets[1].avgTps === 30,
+    'mixed lane buckets: model-fast 240 avg / 300 peak / 200 last, model-slow 30 avg', mixedBuckets);
 
   /* ---- 3. swarm counters (running/total semantics) ----------------------- */
   console.log('3. swarm counters:');
