@@ -51,6 +51,28 @@ async function waitForDocument(c, hrefPart, sel) {
   return null;
 }
 
+/* A second face of the same race: Edge on the Windows runner can hand back a
+ * first `type:page` target that is not the CLI-URL tab, so a guard assertion
+ * would then evaluate against a document whose location.search is legitimately
+ * empty and report a false product red (windows-fast run 48178349156, §3).
+ * Prefer the target that really carries the fixture URL; fall back to the first
+ * page target so the commit gate below still names the cause. */
+async function waitForUrlTarget(port, needle, { ms = 12_000, every = 100 } = {}) {
+  const end = Date.now() + ms;
+  let first = null;
+  for (;;) {
+    try {
+      const list = await listTargets(port);
+      const pages = Array.isArray(list) ? list.filter((t) => t.type === 'page') : [];
+      const hit = pages.find((t) => String(t.url || '').includes(needle));
+      if (hit) return hit;
+      if (!first) first = pages[0] || null;
+    } catch { /* endpoint still warming up */ }
+    if (Date.now() >= end) return first;
+    await sleep(every);
+  }
+}
+
 /* ---- 1. URL & target filtering ------------------------------------------- */
 console.log('1. CDP URL & target filtering:');
 {
@@ -326,23 +348,35 @@ console.log('3. headless Chrome boot.js windowKind guard:');
       if (m) { cdpPort = Number(m[1]); return true; }
       return false;
     }, 25_000, 100);
-    const t = await waitForPageTarget(listTargets, cdpPort);
+    const t = await waitForUrlTarget(cdpPort, 'windowKind=update-status');
+    ok(Boolean(t), 'page target attached for the served URL', `port=${cdpPort}`);
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
-    await waitFor(async () => String((await c.evalJson('location.href')).value || '').includes('windowKind=update-status'), 5_000, 50);
-    await c.evalJson(BOOT_SRC);
-    const updState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
-    ok(updState.value && updState.value.api === false && updState.value.hud === false && updState.value.attr === null,
-      'boot.js refuses to mount in ?windowKind=update-status page', JSON.stringify(updState.value));
+    const updDoc = await waitForDocument(c, 'windowKind=update-status', '#root');
+    ok(Boolean(updDoc), 'update-status document committed before boot injection',
+      `attached=${JSON.stringify(t.url)} seen=${JSON.stringify(updDoc ? updDoc.href : null)}`);
+    if (updDoc) {
+      await c.evalJson(BOOT_SRC);
+      const updState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
+      ok(updState.value && updState.value.api === false && updState.value.hud === false && updState.value.attr === null,
+        'boot.js refuses to mount in ?windowKind=update-status page', JSON.stringify(updState.value));
+    } else {
+      console.log('  not evaluated — boot.js refuses to mount in ?windowKind=update-status page (document never committed)');
+    }
 
     await c.send('Page.enable');
     const mainUrl = `http://127.0.0.1:${portHttp}/index.html?restoreSession=true&supportsSettings=true`;
     await c.send('Page.navigate', { url: mainUrl });
-    ok(Boolean(await waitForDocument(c, 'restoreSession=true', '#root')), 'main document committed before boot injection');
-    await c.evalJson(BOOT_SRC);
-    const mainState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
-    ok(mainState.value && mainState.value.api === true && mainState.value.hud === true && mainState.value.attr === 'on',
-      'boot.js mounts normally on main index.html URL', mainState.value);
+    const mainDoc = await waitForDocument(c, 'restoreSession=true', '#root');
+    ok(Boolean(mainDoc), 'main document committed before boot injection', `seen=${JSON.stringify(mainDoc ? mainDoc.href : null)}`);
+    if (!mainDoc) {
+      console.log('  not evaluated — boot.js mounts normally on main index.html URL (document never committed)');
+    } else {
+      await c.evalJson(BOOT_SRC);
+      const mainState = await c.evalJson('({ api: !!window.__zprism, hud: !!document.getElementById("zprism-hud"), attr: document.documentElement.getAttribute("data-zprism") })');
+      ok(mainState.value && mainState.value.api === true && mainState.value.hud === true && mainState.value.attr === 'on',
+        'boot.js mounts normally on main index.html URL', JSON.stringify(mainState.value));
+    }
     c.close();
   } finally {
     try { process.kill(chrome.pid, 'SIGKILL'); } catch {}
