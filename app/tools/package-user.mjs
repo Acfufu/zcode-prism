@@ -70,8 +70,12 @@ function archive(kind, outDir, dirName) {
     const zip = join(outDir, `${dirName}.zip`);
     let r = spawnSync('zip', ['-qr', `${dirName}.zip`, dirName], { cwd: outDir, encoding: 'utf8' });
     if (r.error && r.error.code === 'ENOENT') {
+      // Compress-Archive dropped the base folder on the GitHub Windows runner
+      // (extraction lost zcode-prism-windows/), so pin .NET's explicit
+      // includeBaseDirectory=true semantics instead.
       r = spawnSync('powershell', ['-NoProfile', '-Command',
-        `Compress-Archive -Path '${join(outDir, dirName)}' -DestinationPath '${zip}' -Force`], { encoding: 'utf8' });
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
+        `[IO.Compression.ZipFile]::CreateFromDirectory('${join(outDir, dirName)}', '${zip}', 'Optimal', $true)`], { encoding: 'utf8' });
     }
     if (r.status !== 0) die(`zip failed: ${r.stderr || r.error}`);
     return zip;

@@ -265,7 +265,17 @@ console.log('6. managed-copy install behaviour:');
         `Expand-Archive -LiteralPath '${join(pkg, 'zcode-prism-windows.zip')}' -DestinationPath '${extract}' -Force`], process.env);
       if (z.status !== 0) return ok(false, 'windows: artifact extracts', z.stderr);
       const artifact = join(extract, 'zcode-prism-windows');
-      ok(existsSync(join(artifact, 'install-win.ps1')), 'windows: zip carries the flat installer at the top folder', artifact);
+      const topOk = existsSync(join(artifact, 'install-win.ps1'));
+      let topDetail = artifact;
+      if (!topOk) {
+        const listing = run('powershell', ['-NoProfile', '-Command',
+          `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
+          `$z = [IO.Compression.ZipFile]::OpenRead('${join(pkg, 'zcode-prism-windows.zip')}'); ` +
+          `$z.Entries | Select-Object -First 12 | ForEach-Object FullName; $z.Dispose()`], process.env);
+        topDetail = `${artifact} — entries: ${((listing.stdout || listing.stderr) || '').trim().slice(0, 400)}`;
+      }
+      ok(topOk, 'windows: zip carries the flat installer at the top folder', topDetail);
+      if (!topOk) return;
 
       const runtime = join(root, 'runtime');
       const env = {
