@@ -122,6 +122,9 @@ const closePopJs = `(function(){
 
 try {
   await ev(leaseJs());
+  // idempotent pre-sweep: a crashed earlier run can leave the synthetic stop
+  // behind (poisons isWorking for every live suite until reload)
+  await ev(`(function(){ var f = document.getElementById('zp-v21-stop-fixture'); if (f) f.remove(); return !!f; })()`);
 
   // 0. Version + module presence
   {
@@ -451,6 +454,7 @@ try {
       if (!stop) {
         made = true;
         stop = document.createElement('button');
+        stop.id = 'zp-v21-stop-fixture';
         stop.setAttribute('data-testid', 'v4-stop');
         stop.style.display = 'none';
         document.documentElement.appendChild(stop);
@@ -484,7 +488,11 @@ try {
     check('submit refuses with busy error while v4-stop exists (never silent)',
       gate && !gate.skipped && gateState.open && /生成回复|being generated/.test(gateState.errText),
       JSON.stringify({ gate, gateState }));
-    /* clean up: close card via outside probe */
+    /* clean up: drop OUR synthetic stop (a hidden fixture must never outlive
+     * the section — isWorking() is presence-only, so a leftover would keep
+     * beam/unread/other live suites reading "busy" on an idle host), then
+     * close the card via outside probe */
+    await ev(`(function(){ var f = document.getElementById('zp-v21-stop-fixture'); if (f) f.remove(); return !!f; })()`);
     await ev(`(function(){
       var probe = document.createElement('div');
       probe.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0';
@@ -532,6 +540,7 @@ try {
   check('suite crashed', false, String((e && e.stack) || e));
 } finally {
   try {
+    await ev(`(function(){ var f = document.getElementById('zp-v21-stop-fixture'); if (f) f.remove(); return !!f; })()`);
     await ev(`window.__zprism.setCompaction(${fixtureCp()})`);
     await ev(`(function(){
       document.documentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, view: window }));
