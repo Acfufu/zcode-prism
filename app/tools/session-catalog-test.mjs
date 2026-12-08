@@ -69,8 +69,7 @@ const data = await import('../data.mjs');
 const { fetchSessionCatalog, setNowFn, resetDataPlaneForTest, closeUsageDb, getDataPlaneStats } = data;
 
 // WAL fixture matching ZCode's real schema (columns the catalog touches)
-const writer = new DatabaseSync(dbPath);
-writer.exec(`
+const SCHEMA_SQL = `
   PRAGMA journal_mode = WAL;
   CREATE TABLE session (
     id TEXT PRIMARY KEY,
@@ -101,7 +100,9 @@ writer.exec(`
     cache_creation_input_tokens INTEGER,
     cache_read_input_tokens INTEGER
   );
-`);
+`;
+const writer = new DatabaseSync(dbPath);
+writer.exec(SCHEMA_SQL);
 
 const BASE_NOW = new Date('2026-12-01T12:00:00Z').getTime();
 setNowFn(() => BASE_NOW);
@@ -187,6 +188,71 @@ for (let i = 0; i < 4; i++) {
 // The deleted session's rows would keep its lane alive through usage recency
 // alone — the time_deleted IS NULL filter is what excludes it.
 insertUsage({ session_id: 'sess_gone', started_at: BASE_NOW - 3000, completed_at: BASE_NOW - 2000, output_tokens: 10 });
+
+/* ---- P3 contract fixture: a SEPARATE db for the real-data → DOM chain -----
+ * Kept out of the 8-lane fixture above on purpose: its lane count, first-lane
+ * and 200-tok/s asserts read specific values, and appending samples here would
+ * silently redefine them. Every row spells out all 16 columns (status,
+ * query_source, reasoning_tokens, millisecond stamps) so no default in
+ * insertUsage can decide sample validity for us. Sessions, models and rows all
+ * carry the needle so no other assert can hit them by accident. Anchored to
+ * BASE_NOW (the pinned data-plane clock), 4 lanes inside the 24h window. */
+const NEEDLE = 'zprism-p3-contract';
+const C_MAIN = `${NEEDLE}-main`; // the plan's 3-row sample table
+const C_NOFT = `${NEEDLE}-no-first-token`; // reasoning 0, no first_token_at
+const C_REASON = `${NEEDLE}-reasoning`; // reasoning > 0, non-immediate provider
+const C_ALLBAD = `${NEEDLE}-all-invalid`; // every sample below the 200ms floor
+const T0 = BASE_NOW - 120_000;
+const cdbPath = join(workDir, 'contract.sqlite');
+const cwriter = new DatabaseSync(cdbPath);
+cwriter.exec(SCHEMA_SQL);
+// needle-first titles: laneShortTitle caps at 40 chars, so the exact string has
+// to reach the DOM for the name assert to be a binding rather than a coincidence
+for (const [sid, tail] of [
+  [C_MAIN, 'main'],
+  [C_NOFT, 'noft'],
+  [C_REASON, 'reason'],
+  [C_ALLBAD, 'allbad'],
+]) {
+  cwriter.prepare(
+    'INSERT INTO session (id, parent_id, title, directory, time_updated, time_deleted) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(sid, null, `${NEEDLE} ${tail}`, '/tmp/p3', BASE_NOW - 60_000, null);
+}
+function crow(r) {
+  cwriter.prepare(`
+    INSERT INTO model_usage (
+      id, session_id, turn_id, query_source, provider_id, model_id, status,
+      started_at, first_token_at, completed_at, time_to_first_token_ms,
+      input_tokens, output_tokens, reasoning_tokens,
+      cache_creation_input_tokens, cache_read_input_tokens
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    r.id, r.sid, r.turn, 'main_turn',
+    r.provider === undefined ? 'prov-plain' : r.provider,
+    r.model, 'completed',
+    r.started, r.first === undefined ? null : r.first, r.completed,
+    r.ttft === undefined ? null : r.ttft,
+    r.input === undefined ? 1000 : r.input, r.out,
+    r.reasoning === undefined ? 0 : r.reasoning,
+    r.cacheRead === undefined ? 0 : r.cacheRead, 0,
+  );
+}
+// 1: 200 tok / 1000ms = 200 t/s (peak) · 2: 100 tok / 2000ms = 50 t/s (last
+// valid) · 3: 2 tok / 14ms = excluded by the 200ms floor but still real output
+// → avg 300/3s = 100.0, peak 200.0, last 50.0, TTFT 1200ms, 2 segments,
+// 302 tok and 3 requests (the two chips that must NOT share a denominator).
+crow({ id: 'p3_r1', sid: C_MAIN, turn: 'p3_t1', model: `${NEEDLE}-model-a`, started: T0 + 1000, first: T0 + 1800, completed: T0 + 2800, out: 200 });
+crow({ id: 'p3_r2', sid: C_MAIN, turn: 'p3_t2', model: `${NEEDLE}-model-b`, started: T0 + 4000, first: T0 + 5200, completed: T0 + 7200, out: 100 });
+crow({ id: 'p3_r3', sid: C_MAIN, turn: 'p3_t3', model: `${NEEDLE}-model-a`, started: T0 + 8000, first: T0 + 8100, completed: T0 + 8114, out: 2 });
+// unsampled turn: no TPS, but its 77 tok / 1 request stay in the ledger
+crow({ id: 'p3_r4', sid: C_NOFT, turn: 'p3_t4', model: `${NEEDLE}-model-a`, started: T0 + 10000, completed: T0 + 11000, out: 77 });
+// reasoning on a provider with no immediate-first-chunk evidence (provider_id
+// NULL): genMs rides started→completed, so the segment scores 50 t/s with NO
+// first-token time. The earlier 500ms sample must not be reused as its TTFT.
+crow({ id: 'p3_r5', sid: C_REASON, turn: 'p3_t5', model: `${NEEDLE}-model-a`, started: T0 + 30000, first: T0 + 30500, completed: T0 + 31500, out: 50 });
+crow({ id: 'p3_r6', sid: C_REASON, turn: 'p3_t6', model: `${NEEDLE}-model-b`, provider: null, started: T0 + 40000, completed: T0 + 42000, out: 100, reasoning: 120 });
+crow({ id: 'p3_r7', sid: C_ALLBAD, turn: 'p3_t7', model: `${NEEDLE}-model-a`, started: T0 + 50000, first: T0 + 50100, completed: T0 + 50114, out: 8 });
+cwriter.close();
 
 try {
   /* ---- 1. window / main-only / deleted-excluded ------------------------- */
@@ -910,6 +976,233 @@ try {
         } else skip(1, 'TTFT surfaces incomplete - identity not evaluated');
       } else skip(2, 'ttft tooltip probe missing - identity not evaluated');
       await c.send('Emulation.clearDeviceMetricsOverride');
+
+      /* ---- 6. 真实数据函数 → DOM 契约链（P3）------------------------------
+       * 手写 catalog 夹具只能证明「载荷会这样画」，证明不了「数据面哪个字段绑到页面
+       * 哪个数字」。本阶段换上文件头那份独立 SQLite 夹具，调用真 fetchSessionCatalog()，
+       * 返回值交给 setData，再按唯一 SID 点选 lane 逐值断言。
+       * 时钟对齐：行戳锚在数据面固定时钟 BASE_NOW，页面 Date.now() 是真实墙上时钟，
+       * 所以只把 lane.updated 平移（BASE_NOW→pageNow 的同一个偏移量），相对新旧不变；
+       * 数值断言读的是 token/毫秒，与平移无关。期望值两两互异（100.0 / 200.0 / 50.0 /
+       * 1.2s / 2 段 / 302 tok / 3 次），任何交叉误绑都必须打红。 */
+      const P3_PROBE = `(function(){
+        var d = document.getElementById('zprism-tps-dash');
+        if (!d) return JSON.stringify({ err: 'no-dash' });
+        function txt(sel) { var e = d.querySelector(sel); return e ? String(e.textContent || '').trim() : null; }
+        function head(e) { if (!e) return null; var n = e.firstChild; return String(n && n.nodeType === 3 ? n.textContent : (e.textContent || '')).trim(); }
+        var chips = [], cs = d.querySelectorAll('.zp-tpd-stat4 .zp-tpd-chip');
+        for (var i = 0; i < cs.length; i++) chips.push(head(cs[i].querySelector('.zp-tpd-chip-n')));
+        var spans = [], ss = d.querySelectorAll('.zp-tpd-meta > span');
+        for (var j = 0; j < ss.length; j++) { var b = ss[j].querySelector('b'); spans.push({ v: b ? String(b.textContent).trim() : null, title: String(ss[j].getAttribute('title') || '') }); }
+        var sel = d.querySelector('.zp-tpd-pool-item.sel');
+        var bd = d.querySelector('.zp-tpd-badge');
+        return JSON.stringify({
+          name: txt('.zp-tpd-dname'), badge: txt('.zp-tpd-badge'),
+          badgeTitle: bd ? String(bd.getAttribute('title') || '') : null,
+          big: txt('.zp-tpd-big-n'), spans: spans, segs: head(d.querySelector('.zp-tpd-meta > b')),
+          chips: chips, curveInfo: (function(){ var e = document.getElementById('zp-tpd-curve-info'); return e ? String(e.textContent || '').trim() : null; })(),
+          curveSvg: d.querySelectorAll('svg.zp-tpd-curve').length, noCurve: d.querySelectorAll('.zp-tpd-nocurve').length,
+          selRow: sel ? String(sel.getAttribute('data-zp-tpd-pool')) : null,
+          poolRows: d.querySelectorAll('[data-zp-tpd-pool]').length,
+          empty: d.querySelectorAll('.zp-tpd-empty').length,
+        });
+      })()`;
+      // select a pool lane by its unique sid and read the detail pane back; the
+      // .sel row is checked first so "auto-picked the first lane" can never pass
+      async function p3Select(sid, label) {
+        const clicked = await pg('act', `#zprism-tps-dash [data-zp-tpd-pool="${sid}"]`, `${label}: pool row ${sid} clickable`, 'click');
+        if (!clicked.done) { skip(1, `${label} dependents`); return null; }
+        const sel = await pg('attr', '#zprism-tps-dash .zp-tpd-pool-item.sel', `${label}: selected pool row`, 'data-zp-tpd-pool');
+        if (sel.miss) return null;
+        if (!need(sel.v === sid, `${label}: selection landed on ${sid}`, sel.v)) return null;
+        const probe = await pgJson(P3_PROBE, `${label}: dashboard detail readout`);
+        if (probe.miss) return null;
+        if (!need(probe.v.err === undefined, `${label}: detail pane rendered a lane`, probe.v)) return null;
+        return probe.v;
+      }
+      try {
+        console.log('6. real fetchSessionCatalog() -> payload DOM chain:');
+        const isOpen = await pg('clsId', 'zprism-tps-dash', 'dashboard open for the real-chain stage', 'open');
+        if (!isOpen.miss && isOpen.v === 0) {
+          const reopen = await pg('act', '#zp-lanes .zp-lane', 'reopen the dashboard by lane click', 'click');
+          if (reopen.done) ok((await pg('clsId', 'zprism-tps-dash', 'dashboard reopened')).v === 1, 'dashboard is open for the real-chain stage');
+        }
+        // remember the handwritten db's lane set as it stands, so the restore leg
+        // proves "nothing changed" without hard-coding a count another branch's
+        // fixture may move
+        const beforeIds = fetchSessionCatalog().sessions.map((s) => s.sessionId).join('|');
+        closeUsageDb();
+        process.env.ZPRISM_USAGE_DB = cdbPath;
+        resetDataPlaneForTest();
+        setNowFn(() => BASE_NOW); // the pin survives a reset; state it, do not assume it
+        const cat3 = fetchSessionCatalog();
+        const lane3 = (sid) => cat3.sessions.find((s) => s.sessionId === sid) || null;
+        const P3_TITLES = { [C_MAIN]: 'main', [C_NOFT]: 'noft', [C_REASON]: 'reason', [C_ALLBAD]: 'allbad' };
+        const m3 = need(lane3(C_MAIN), 'real catalog exposes the contract lane', cat3.sessions.map((s) => s.sessionId));
+        if (m3) {
+          const sp = lane3(C_MAIN).speed;
+          if (need(sp, 'contract lane carries a speed pass', lane3(C_MAIN))) {
+            ok(sp.sessionAvgTps === 100, 'data: weighted average over sampled segments (300 tok / 3s = 100.0)', sp.sessionAvgTps);
+            ok(sp.peakTps === 200, 'data: peak comes from the fastest segment (200.0)', sp.peakTps);
+            ok(sp.lastTps === 50, 'data: last valid segment wins, not the newest row (50.0)', sp.lastTps);
+            ok(sp.lastTtftMs === 1200, 'data: TTFT is that last valid sample\'s own first token (1200ms)', sp.lastTtftMs);
+            ok(sp.sampleCount === 2, 'data: the sub-200ms row is excluded from the segment count', sp.sampleCount);
+            ok(sp.mainOutTokens === 302, 'data: ledger output includes the unsampled 2-tok row (302)', sp.mainOutTokens);
+            ok(sp.mainReqCount === 3, 'data: ledger requests count every completed turn (3)', sp.mainReqCount);
+            ok(Array.isArray(sp.recent) && sp.recent.length === 2, 'data: curve input holds the valid segments only', sp.recent);
+            if (Array.isArray(sp.recent) && sp.recent.length === 2) {
+              ok(sp.recent.map((p) => p.tps).join(',') === '200,50', 'data: curve points keep per-segment rates', sp.recent.map((p) => p.tps));
+              ok(sp.recent.map((p) => p.ttftMs).join(',') === '800,1200', 'data: curve points keep per-segment TTFTs', sp.recent.map((p) => p.ttftMs));
+              ok(sp.mainOutTokens - sp.recent.reduce((a, p) => a + p.out, 0) === 2, 'data: ledger minus curve tokens is exactly the excluded row', { ledger: sp.mainOutTokens, curve: sp.recent.map((p) => p.out) });
+            } else skip(3, 'curve input incomplete - point-level bindings not evaluated');
+          } else skip(9, 'contract lane has no speed object - per-value data asserts not evaluated');
+          // boundary lanes: same chain, different sample validity
+          const n3 = lane3(C_NOFT);
+          if (need(n3, 'no-first-token lane appears in the real catalog')) {
+            ok(n3.speed.sampleCount === 0 && n3.speed.lastTps === null, 'data: reasoning 0 without first_token_at yields no TPS sample', n3.speed);
+            ok(n3.speed.mainOutTokens === 77 && n3.speed.mainReqCount === 1, 'data: an unsampled turn still counts in output and requests', { out: n3.speed.mainOutTokens, reqs: n3.speed.mainReqCount });
+          } else skip(2, 'noft lane absent');
+          const r3 = lane3(C_REASON);
+          if (need(r3, 'reasoning lane appears in the real catalog')) {
+            ok(r3.speed.sampleCount === 2 && r3.speed.lastTps === 50, 'data: reasoning with a started->completed window still samples (50.0)', r3.speed);
+            ok(r3.speed.lastTtftMs === null, 'data: no first-token time means NO TTFT - the earlier 500ms sample is not reused', r3.speed.lastTtftMs);
+          } else skip(2, 'reasoning lane absent');
+          const a3 = lane3(C_ALLBAD);
+          if (need(a3, 'sub-floor lane appears in the real catalog')) {
+            ok(a3.speed.sampleCount === 0 && a3.speed.peakTps === null, 'data: a lane whose only row is under the floor has no rate at all', a3.speed);
+            ok(a3.speed.mainOutTokens === 8 && a3.speed.mainReqCount === 1, 'data: even an all-invalid lane keeps its ledger (8 tok / 1 req)', { out: a3.speed.mainOutTokens, reqs: a3.speed.mainReqCount });
+          } else skip(2, 'all-invalid lane absent');
+          // return-value isolation: the cached snapshot must survive a caller mutation
+          const iso = fetchSessionCatalog();
+          const isoLane = lane3(C_MAIN) && iso.sessions.find((s) => s.sessionId === C_MAIN);
+          if (need(isoLane && isoLane.speed.recent[0], 'isolated re-read exposes the contract lane')) {
+            isoLane.speed.recent[0].tps = 99999;
+            isoLane.speed.recent[0].out = -1;
+            const hits0 = getDataPlaneStats().catalogCacheHits;
+            const iso2 = fetchSessionCatalog();
+            ok(getDataPlaneStats().catalogCacheHits === hits0 + 1, 're-read without any db write is a cache hit (so the next assert tests the copy, not a recompute)');
+            const iso2Lane = iso2.sessions.find((s) => s.sessionId === C_MAIN);
+            ok(!!iso2Lane && iso2Lane.speed.recent[0].tps === 200 && iso2Lane.speed.recent[0].out === 200,
+              'mutating a returned catalog cannot rewrite the cached recent series',
+              iso2Lane ? iso2Lane.speed.recent[0] : null);
+          } else skip(2, 'isolation re-read unavailable');
+        } else skip(20, 'contract lane missing - real-chain data asserts not evaluated');
+
+        // push the REAL catalog into the page (only lane.updated rides the clock offset)
+        const pageCat = JSON.parse(JSON.stringify(cat3));
+        for (const s of pageCat.sessions) s.updated = pageNow - Math.max(1000, BASE_NOW - Number(s.updated || BASE_NOW));
+        await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+          quota: null, reset: null, usage: null, speed: null, catalog: pageCat, ts: Date.now(),
+        })})`);
+        const poolN = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool]', 'pool lists the real catalog');
+        if (!poolN.miss) ok(poolN.v === cat3.sessions.length, 'pool rows equal the lanes the data function returned', { dom: poolN.v, data: cat3.sessions.length });
+
+        const EXP = {
+          [C_MAIN]: { name: `${NEEDLE} main`, big: '≈50.0', ttft: '1.2s', peak: '200.0', segs: '2', chips: ['100.0', '200.0', '302', '3'], svg: 1 },
+          [C_NOFT]: { name: `${NEEDLE} noft`, big: '≈—', ttft: null, peak: null, segs: '0', chips: ['—', '—', '77', '1'], svg: 0 },
+          [C_REASON]: { name: `${NEEDLE} reason`, big: '≈50.0', ttft: null, peak: '50.0', segs: '2', chips: ['50.0', '50.0', '150', '2'], svg: 1 },
+          [C_ALLBAD]: { name: `${NEEDLE} allbad`, big: '≈—', ttft: null, peak: null, segs: '0', chips: ['—', '—', '8', '1'], svg: 0 },
+        };
+        for (const sid of Object.keys(EXP)) {
+          const e = EXP[sid];
+          const dom = await p3Select(sid, `lane ${sid}`);
+          if (!dom) { skip(6, `lane ${sid} detail not readable`); continue; }
+          ok(dom.name === e.name, `DOM: ${sid} draws the title of the lane it selected`, dom.name);
+          ok(dom.big === e.big, `DOM: ${sid} big rate is the last valid segment`, dom.big);
+          const vals = (dom.spans || []).map((s) => s.v);
+          if (e.ttft === null) {
+            // the TTFT span is conditional, so a fallback to an earlier sample
+            // would show up as an extra span - counted, never text-matched
+            const want = e.peak === null ? 0 : 1;
+            if (need(dom.spans.length === want, `DOM: ${sid} prints ${want} meta span(s) without a TTFT`, dom.spans)) {
+              if (want === 1) ok(dom.spans[0].v === e.peak, `DOM: the one span left on ${sid} is the peak ${e.peak}`, dom.spans);
+            } else skip(1, `lane ${sid} span shape wrong`);
+          } else {
+            ok(vals.indexOf(e.ttft) === 0, `DOM: ${sid} TTFT reads ${e.ttft} from the last valid sample`, dom.spans);
+            ok(vals.indexOf(e.peak) === 1, `DOM: ${sid} peak reads ${e.peak} as the second meta value`, dom.spans);
+          }
+          ok(dom.segs === e.segs, `DOM: ${sid} segment counter is the sample count`, dom.segs);
+          ok((dom.chips || []).join('|') === e.chips.join('|'), `DOM: ${sid} stat4 = avg|peak|ledger tok|requests`, dom.chips);
+          ok(dom.curveSvg === e.svg, `DOM: ${sid} curve draws only from valid segments`, { svg: dom.curveSvg, info: dom.curveInfo });
+          ok(String(dom.curveInfo || '').indexOf(e.segs) >= 0, `DOM: ${sid} curve label counts the same segments`, dom.curveInfo);
+        }
+        // per-point curve readout: each segment prints its OWN rate/tokens/TTFT
+        const curveMain = await p3Select(C_MAIN, 'curve binding');
+        if (curveMain) {
+          const mvL = await pg('move', '#zprism-tps-dash .zp-tpd-curve', 'hover curve left point', { fx: 0.05, fy: 0.5 });
+          const rdL = mvL.done ? await pg('txtId', 'zp-tpd-curve-info', 'curve readout (left)') : { miss: true };
+          if (!rdL.miss) {
+            ok(/^#1 · 200\.0 t\/s · 200 tok/.test(rdL.v), 'curve point 1 prints its own segment (200.0 t/s, 200 tok)', rdL.v);
+            ok(/800ms$/.test(rdL.v), 'curve point 1 prints its own 800ms TTFT, not the session one', rdL.v);
+          } else skip(2, 'curve readout not reachable');
+          const mvR = await pg('move', '#zprism-tps-dash .zp-tpd-curve', 'hover curve right point', { fx: 0.95, fy: 0.5 });
+          const rdR = mvR.done ? await pg('txtId', 'zp-tpd-curve-info', 'curve readout (right)') : { miss: true };
+          if (!rdR.miss) {
+            ok(/^#2 · 50\.0 t\/s · 100 tok/.test(rdR.v), 'curve point 2 prints its own segment (50.0 t/s, 100 tok)', rdR.v);
+            ok(/1\.2s$/.test(rdR.v), 'curve point 2 is the segment the meta TTFT comes from', rdR.v);
+          } else skip(2, 'curve readout not reachable');
+          const lv = await pg('leave', '#zprism-tps-dash .zp-tpd-curve', 'leave the curve');
+          if (lv.done) {
+            const back = await pg('txtId', 'zp-tpd-curve-info', 'curve label after leave');
+            if (!back.miss) ok(/2/.test(back.v) && !/#\d/.test(back.v), 'leaving restores the segment-count label', back.v);
+          } else skip(1, 'curve leave not reachable');
+        } else skip(5, 'curve lane not selectable');
+        // 生成中 badge off the real chain: no presence row means no lit badge
+        const badge3 = await p3Select(C_MAIN, 'badge binding');
+        if (badge3) {
+          ok(badge3.badge === '—' && badge3.badgeTitle === '', 'real catalog lanes without a presence row show no generating badge or tip', badge3);
+        } else skip(1, 'badge lane not readable');
+
+        // empty catalog straight from the data function (missing db path)
+        closeUsageDb();
+        process.env.ZPRISM_USAGE_DB = join(workDir, 'contract-missing.sqlite');
+        resetDataPlaneForTest();
+        const emptyCat = fetchSessionCatalog();
+        const emptyOk = need(Array.isArray(emptyCat.sessions) && emptyCat.sessions.length === 0,
+          'data: empty contract db returns empty lanes (never throws)', emptyCat);
+        if (emptyOk) {
+          await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+            quota: null, reset: null, usage: null, speed: null,
+            catalog: { sessions: [], truncated: false, windowMs: 24 * 3600 * 1000 }, ts: Date.now(),
+          })})`);
+          const emptyDom = await pgJson(P3_PROBE, 'dashboard with an empty real catalog');
+          if (!emptyDom.miss) ok(emptyDom.v.empty === 1 && emptyDom.v.poolRows === 0,
+            'DOM: an empty catalog shows the empty state, never a stale pool', emptyDom.v);
+          else skip(1, 'empty-state probe missing');
+        } else skip(1, 'empty catalog not produced');
+
+        // restore the hand-written db + fixture, then re-run the baseline reads
+        closeUsageDb();
+        process.env.ZPRISM_USAGE_DB = dbPath;
+        resetDataPlaneForTest();
+        setNowFn(() => BASE_NOW);
+        const back3 = fetchSessionCatalog();
+        const restored = need(beforeIds.split('|').length >= 8
+            && back3.sessions.map((s) => s.sessionId).join('|') === beforeIds
+            && back3.sessions[0] && back3.sessions[0].sessionId === 'sess_recent',
+          'data: hand-written db restored with the pinned clock and the identical lane set',
+          { before: beforeIds, after: back3.sessions.map((s) => s.sessionId).join('|') });
+        if (restored) {
+          await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+            quota: null, reset: null, usage: null, speed: laneSpeed, catalog: catalogPayload, ts: Date.now(),
+          })})`);
+          const leak = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool^="zprism-p3-contract"]', 'contract lanes removed from the pool');
+          if (!leak.miss) ok(leak.v === 0, 'the real-chain fixture leaves no lane behind in the pool', leak.v);
+          const lanesBack = await pg('n', '#zp-lanes .zp-lane', 'HUD lane count after the restore');
+          if (!lanesBack.miss) ok(lanesBack.v === 2, 'restored handwritten catalog renders the same 2 generating lanes', lanesBack.v);
+          const firstBack = await pg('attr', '#zp-lanes .zp-lane', 'first HUD lane after the restore', 'data-zp-lane');
+          if (!firstBack.miss) ok(firstBack.v === SID, 'first HUD lane is sess_recent again', firstBack.v);
+          const backDom = await p3Select(SID, 'handwritten baseline');
+          if (backDom) {
+            ok(backDom.big === '≈200.0' && backDom.segs === '2', 'the handwritten baseline numbers (200.0 / 2 segs) render again', backDom);
+          } else skip(1, 'baseline lane not selectable after the restore');
+        } else skip(4, 'data-plane restore unproven - baseline DOM not re-run');
+      } catch (e) {
+        noteException('real-chain stage (remaining cases not evaluated)', e);
+        closeUsageDb();
+        process.env.ZPRISM_USAGE_DB = dbPath;
+        resetDataPlaneForTest();
+      }
 
       // unmount symmetry (static): new ids listed in both cleanup manifests
       const sweepSrc = readFileSync(join(rootDir, 'payload', 'src', '01-core-runtime.js'), 'utf8');
