@@ -10,6 +10,10 @@
    - `8f3c489` 按 DB 写入水位缓存 `generating`，静默库超 90s 仍卡死 138s。**规则**：含「距今 ≤N 秒」衰减语义的状态，缓存键剥离墙钟态、读时轻算；Done right：`6f97686` 仅缓存重结构，读时补 presence + 单次窄索引复核。
    - Seen 1× / 1d (2026-12-06).
 
+4. **Headless Chrome 离线套件禁赌固定延迟与「首张页」假设：注入前须按 URL 命中选 target，并把等待本身断言出来**
+   - `ambient=0` rAF 竞态（`5901220`）、慢 runner reload 晚于 until 首轮致旧文档提前蒸发（`c9d49ae`）、`window-filter §4` 停在 `about:blank` 的注入被真实导航冲掉（`8599cd3`，已升格进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2「把该等待本身断言出来」）。**升格后仍复发**：`8599cd3` 只补了 §4 与 §3 后半段，§3 前半段留着丢弃返回值的 `waitFor(location.href, 5_000)`，而 `waitForPageTarget` 按 `find(t => t.type === 'page')` 取首张页——Edge 首张页未必是 CLI URL 那张，boot 于是注进 `location.search` 为空的文档并照常挂载，产出**假产品红**（`windows-fast` run `48178349156`）。**规则**：① 注入前既等文档提交（href + 夹具 DOM）也按 **URL 命中选 target**，首张页只能作兜底；② 同类横扫**按断言极性排序**——否定式断言（「拒绝挂载 / 不应存在」）在同款竞态下假红、必须最先补门禁，正向断言只会凑绿所以长期潜伏；③ 门禁不过输出 `not evaluated — document never committed`，禁止让下游断言级联成第二条假红。Done right：`a0c47b4` 新增 `waitForUrlTarget()` + §3 双门禁 + Break check（摘掉 `00-header.js` 守卫 → 门禁仍绿、refuses-to-mount 精准红）。
+   - Seen 4× / 4d (2026-12-04, 2026-12-07, 2026-12-08, 2026-12-09). 附注：`8599cd3` 移出时 Seen 行仍停在 `2× / 2d`，漏记当日第三次命中——**升格动作本身也要回写计数**，否则慢性线判定依据失真。
+
 5. **安全过滤、路径归属与竞态测试须用对抗夹具做 Red check，防同构假阴性**
    - 12-05 审计暴露 `lsof` 子串误判 `ZCode-dev`、`SENSITIVE_NAMES` 漏 `.env.local/.env.production`、TOCTOU 响应按旧 `st.size` 截断致尾部检测假阴性。**规则**：安全/路径/竞态测试必含兄弟前缀、变体后缀、头部探针等对抗用例，且在未修代码精准打穿（Red check）。
    - Seen 1× / 1d (2026-12-05).
