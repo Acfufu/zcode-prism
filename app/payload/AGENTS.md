@@ -28,6 +28,7 @@
 1. **代际哨兵 `zpStale()`**：`ZP_GEN` 在 `zpStart()` 挂载期（而非 eval 顶层）递增写入 `window.__zpGen`。所有长生命周期监听、定时回调、异步回写都必须检查 `zpStale()`，旧代闭包自动变哑。
 2. **统一回收 `window.__zpCleanup`**：凡挂载在宿主上的定时器、Observer、全局事件监听、rAF、WebGL2 上下文（`deleteBuffer`/`deleteProgram`/`WEBGL_lose_context`）等，必须通过 `01-core-runtime.js` 提供的 `zpAddObserver` / `zpAddInterval` / `zpAddEvent` / `zpAddDisposer` 注册，确保热升级与卸载 100% 释放，稳态零空转。
 3. **重入查重**：各子模块 `*Build()` 必须幂等（先清理同名 `<style>` 或已有节点再建，避免重复堆叠）。
+4. **偏好变更要走重绘闭包（LESSONS #3 升格，2026-12-04 / 05 / 09 三度同源）**：`setUiLang()` 这类偏好入口必须列举并重绘**所有 open 态覆盖层**（`*RefreshIfOpen()` 家族 + `vialRefreshOpenPop()`），或显式声明「延后到下一次数据推送」并在推送路径补齐。只在打开时一次性渲染本地化字符串的浮层（如 `tpsDashOpen()` → `tpdRender()`）若不在入口重绘就会留旧语言。对应断言必须**先开层、再只调偏好、中间不得 `setData`**——推送路径本身会重绘，带着推送的矩阵测不到这个缺口。已知未收口：`08j-compact-submit.js` 无 `RefreshIfOpen` 入口；`ctxData` 为空时 `*RefreshIfOpen` 家族被 `if (ctxData)` 整段跳过。
 
 ## 4. 卸载闭合对称门禁
 
