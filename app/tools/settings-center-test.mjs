@@ -17,6 +17,9 @@ import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmR
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
+/* The card prints PRISM_VERSION straight from the payload; pin the assertion
+ * to the source of truth instead of a release-literal that rots on every bump. */
+const PRISM_VER = (BOOT_SRC.match(/var PRISM_VERSION = '([^']+)'/) || [])[1] || '';
 
 let pass = 0;
 let fail = 0;
@@ -1060,7 +1063,7 @@ try {
       return { payload: t(0), gen: t(1), daemon: t(2), sandbox: t(3), gateway: t(4),
         all: card.querySelector('[data-mdiag="root"]').textContent };
     })()`)).value;
-    ok(mdEv0.payload.indexOf('PRISM v0.21.0') !== -1 && mdEv0.payload.indexOf('unknown') !== -1 &&
+    ok(mdEv0.payload.indexOf('PRISM v' + PRISM_VER) !== -1 && mdEv0.payload.indexOf('unknown') !== -1 &&
       /not stamped by the daemon|direct eval/i.test(mdEv0.payload),
       'payload row names the running version and admits an unstamped hash rather than guessing', mdEv0.payload);
     ok(/unknown/.test(mdEv0.daemon) && /unknown/.test(mdEv0.gateway) &&
@@ -1140,7 +1143,7 @@ try {
       return id;
     })()`)).value;
     await ev(`window.__mdFetches = [];
-      window.__mdHealth = { ok: true, version: '0.20.0', build: { prism: '0.21.0', boot: 'ffffffffffffffff', sandbox: '0.20.1', sandboxBoot: 'eeeeeeeeeeeeeeee' } };
+      window.__mdHealth = { ok: true, version: '0.20.0', build: { prism: '${PRISM_VER}', boot: 'ffffffffffffffff', sandbox: '0.20.1', sandboxBoot: 'eeeeeeeeeeeeeeee' } };
       window.__zprism.settings.modDiag.probe();`);
     const hop = await waitFor(async () => (await ev(`(function(){
       var l = document.querySelectorAll('#zprism-settings-card [data-mdiag-ev]');

@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### 计划中
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。
+- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
+- 活体未覆盖分支：`uitest-v09` 的 OOPIF 主题链需真实 Gen-UI / MCP App 面板；`uitest-v043` §8/§9 真回合分支需非空会话。
+
+## [0.22.0] - 2026-12-08
+
+### 测试 — 活体套件验收与离线导航竞态基座加固（2026-12-08）
+- **六套活体回归按范本收口**：`uitest-v02`（设置页快照/还原、离页阻断、HUD 位置快照）· `v03` · `v043`（§8/§9 自适应：真回合 vs 显式 `SKIP` 并披露 `outlineSkipped`）· `v07` · `v15`（`busyProbeJs` 证据守卫、载荷镜像 `compRect`、设置快照）· `v21`（独立夹具 `zp-v21-stop-fixture` 与三层幂等清扫）；全部遵守测试租约 + `localStorage` 无损还原。
+- **离线基座修掉一个真实竞态（`window-filter`）**：`--ci-linux` 36/37，§4 六条断言级联假红而后续「破坏性挂载」断言反而通过——根因是新开目标先在 `about:blank` 应答，`boot.js` 注入被随后提交的真实导航冲毁，`modulesDigest` 等待超时被静默吞掉。新增 `waitForDocument()` 门控（文档 + 夹具 DOM 就绪后才注入）并把等待本身断言出来；§3 一并替换旧 `sleep(500)`（同类横扫）。**Red check**：选择器改为不存在的 `#no-such-node-red-check` 后恰一条断言变红（43/1），还原后 44/44 ×3；`--ci-linux` **37/37**、`--ci-windows` **37/37**、`--ci-macos` **5/5**。
+- **治理升格（L2）**：`LESSONS #4` 跨第 3 个不同日期命中，按慢性线升格进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1 规则 2，并补「把该等待本身断言出来」子句后移出错题本（当前 22 条活跃、慢性 0 · 急性 0）。
+- **浅色模式眼验**：经宿主自身通道 `Emulation.setEmulatedMedia(prefers-color-scheme: light)` 制造（非手写 token），宿主 `--color-background` `#161616`→`#f8f8f8`、载荷 `--color-brand` `#2dd4bf`→`#0d9488`、位图互异，清除模拟后逐项回到基线；已知假阴性 `data-zprism-theme` 两态恒为 `"prism"` 复核通过。截图仅供眼验、未入库。
+- **验证**：`Ran:` `build.mjs --check` · `check.mjs --fast` 10/10 · `--ci-linux` 37/37 · `--ci-windows` 37/37 · `--ci-macos` 5/5 · `window-filter` 44/44 ×3 + Red check · 六套活体回归（真实登录态）· 浅色眼验。**`Not run:`** `uitest-v09` OOPIF 主题链活体直证（合成 `zcode-sandbox://` iframe 不产生目标，需真实 Gen-UI / MCP App 面板；离线 `sandbox-test` 29/29 覆盖机制）· `uitest-v043` §8/§9 真回合分支（当前会话 0 回合）· 宿主自动化页 testid 取数（需导航维护者界面）· `omni-viewer-test`（本轮改动面外）。
+
 ### 治理 — 防遗忘与容量收口（2026-12-08 拍板，零 payload / 零宿主代码改动）
 - **跨 Agent 上下文与复盘触发**：[AGENTS.md](AGENTS.md) 顶部将 `LESSONS.md` / `docs/DECISIONS.md` 读取升级为「改代码/验收前必须 `read_file`」硬动作并新增 7 条按域触发速查索引；收尾纪律明确连续 `fix` 返工或批量改 `app/` 后主动跑 `node app/tools/retro-digest.mjs`。[CLAUDE.md](CLAUDE.md) 维持 `@AGENTS.md` + `@LESSONS.md` 不增绑 `DECISIONS.md`；本地继续不加拦截性 commit hook。
 - **行预算预警与 `#22` 收口**：[app/tools/static-ratchet-test.mjs](app/tools/static-ratchet-test.mjs) §7 新增 `LESSONS.md ≥ 135 / 150` 行非阻塞预警 `HINT`（提醒余量与运行 `retro-digest`）；`#22` 剩余三条现场经验（`captureBeyondViewport` 旧位图 / 忠实性 no-op 门禁 / 无头几何自报口径）合并升格进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §2.7 并移出 `LESSONS.md`（清掉常驻急性提示）；其余条目在不改历史编号与 rules/正例的前提下压缩至 **95 / 150 行**（22 条活跃条目，慢性 0 · 急性 0 · `/ 2d` 观察 5）。
@@ -86,11 +101,6 @@
 - **V1 卡体真机直证（同日，维护者自行打开原生设置页后，只读 CDP 断言）**：`[data-mdiag]` 子卡真实 DOM 断言 **53/53** 通过。折叠语义按源码纠正后锁定——`mdHtml()` 恒发射 body wrapper，真不变量是「`hidden` + `innerHTML` 为空 + 零行构建」（`19g-module-diag.js:439` / `:449`，离线同口径已锁在 `settings-center-test.mjs:807`），本人第一轮把「折叠」误断成「节点不存在」属错断言而非产品缺陷；`mdReset` + `settings.mount()` 重建后再次证明折叠零构建。展开态读出 23 行模块清单与 5 行版本证据（载荷自证 `0.21.0#5b18862c86e782c4`、daemon 声称、网关协议 `0.10.0` 明确标注非载荷版本、沙盒 `data-state="claim"`），能力路由随设置页挂载由 `ready 19 · not-applicable 1` 翻为 `ready 20 · not-applicable 0`，与卡片自述一致。`modDiag.summary()` 隐私面：单次解析（该 API 已返回字符串，二次 `JSON.stringify` 会把 JSON 转义反斜杠误数成路径分隔符）实测 3,373 字符、`/` 与 `\` **0 次**、无空格、无凭据字段。三态眼验改用**宿主自身声明的 token**制造（本载荷 `prefers-color-scheme` 规则为 0 条，浅色真源是 `03-themes.js:237 hostIsDark()` 读 `html.dark`；`Emulation.setEmulatedMedia` 与 `captureBeyondViewport` 组合会返回逐字节相同的旧位图）：浅色 map 落地由 `rgb(43,43,43)`→`rgb(255,255,255)` 与截图 md5 互异双门禁证明，对比度最小值深色 6.02:1 / 浅色 15.91:1；360px 与 375px 窄窗 `scrollW === innerW`、23 行全显、无文字裁切；EN 切换下卡片文案随 `spSync` 重建。静态扫描 58 条 `zp-sc-*` 色值声明，0 例 `var()` 之外的字面量，印证 [docs/DECISIONS.md](docs/DECISIONS.md)「零新色值」。全状态还原（折叠 / zh / prism 主题 / 动效 / 环境音 / `style` 残留归位），`zprism*` 顶层 id 漂移 0、`[data-zprism-owned]` 计数 1。**两处文案口径只记录未擅改**（属维护者主权）：23 行的原因列在无异常时统一显示「未记录原因」而非留空，与顶部状态提示重复的一份错误文本落在 `.zp-sc-diag-errtxt`。
 - **验证（V1）**：`Ran:` `build.mjs --check` · `check.mjs --fast` 10/10 · `check.mjs` 本机全量 **41/41**（247.25s，时钟收口后的最终状态）· `--ci-macos` **5/5**（含 `relaunch-guard` 73.86s）· `hud-i18n-quota` 82/0 与 `third-party-provider` 42/0 定向复跑 · 时钟夹具两组 Break check（去 `Date.now` 包装 / 还原改空操作）精准变红后 `cmp` 确认还原字节一致 · 一致性核对（无新增 config 桥接键、payload 无 TODO/调试开关、tracked 文档不引用未入库工件）· 活体 `[data-mdiag]` 卡体 53/53 与浅色 / 360px / EN 三态眼验（见上一条）· 色值字面量静态审计 58/0。**`Not run:`** `--ci-linux` / `--ci-windows`（本机无 systemd、无 `powershell`/`pwsh`）· 真实浅色账号下的原生浅色作用域（本轮浅色态由宿主自身 token 制造，光学试管 DAY 配色眼验仍挂技术债 #4）· `uitest-v*` 全量活体回归 · 真实上游与 `zai` 账号家族。
 - **验证**：`Ran:` `build.mjs --check`（boot.js 与 45 模块逐字节一致，18,604 行 `#5b18862c86e782c4`）· `check.mjs --fast` 10/10 · `check.mjs` 全量本机 **41/41** · `settings-center` 74/0 · `static-ratchet` 127/0 · `view-gate` 36/0 · `persist-orphan` 72/0 · `omni-gateway` 155/0 · Red check 在 `a093c89` 的独立 worktree 上精准变红 · 13 组 Break check（含折叠残留、点击路径、`j.build` 读取、摘要脱敏）恢复后复验全绿。**`Not run:`** 活体 `uitest-v*` 全量回归（`modules()` / 三源版本证据读数同日已补，见下两条）· `--ci-linux` / `--ci-windows` / `--ci-macos` 三条平台任务 · 浅色 × 深色 × EN/中文 × 360px 窄窗眼验（同日已补，见「V1 卡体真机直证」条）· 真实上游（`zcode.z.ai` / `open.bigmodel.cn` / `api.z.ai`）连通性与 `zai` 账号家族。
-
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
-- 吸收计划 `github-zcode-landscape`：P0–D1 与 V1 已收口（含活体只读半：零宿主重启热升级、`modules()` 与三源版本真机读数，以及设置页 `[data-mdiag]` 卡体 53/53 DOM 断言 + 浅色 / 360px / EN 三态眼验）。剩余需授权或本机/runner 的项目：`--ci-linux` / `--ci-windows`、真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归；另有卡体两处文案口径待维护者拍板。
-- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——本轮浅色态由宿主自身声明的 token 制造，离线 mock 与人工制造态均不等于真机一致性已验（技术债 #4）。
 
 ## [0.21.0] - 2026-12-06
 
