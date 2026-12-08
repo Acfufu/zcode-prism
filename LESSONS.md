@@ -89,3 +89,11 @@
 23. **依赖字体/环境度量的溢出制造态，夹具必须平台无关地保证「宽过盒子」；断言消息声称的行为须有独立子句证据**
     - Linux 无 CJK 字库时 23 字纯 CJK 按 0.6em tofu 折算 ≈145px 装得下 153px 盒，溢出未落地；`nameClipped` 也证不了「非 JS 截断」；凭数 21 字实 23 险撞 `LANE_TITLE_MAX=40`。**规则**：① 等宽溢出夹具按「字符数 × 0.5em > 盒宽」保证落地；② 断言每个声称配专属子句（`textContent === 原文`）；③ CJK 字数用探针实测不凭印象数；Done right：`session-catalog` `23 CJK + 'glm-5.3-flash-cp'` + 2 刀 Red check。
     - Seen 1× / 1d (2026-12-08).
+
+24. **异构 CI 宿主的归档链先「仪表化让错误终止」，再修功能；PS 5.1 cmdlet 错误默认非终止可造假绿**
+    - windows-fast 5 红收敛（run `48027307496`→`48032529038`）：`.NET ZipFile.CreateFromDirectory` 写 `\` 条目（Expand-Archive 解成字面文件名）→ bsdtar 修包后 runner 的 `Expand-Archive` cmdlet 自身 3 参重载炸（与 `-Force` 无关）→ `%TEMP%` 8.3 短路径 + PS 5.1 非终止错误 exit 0 零解包假绿，前两刀功能猜测都在被吞的日志里盲修。**规则**：① PS 5.1 夹具顶层 `$ErrorActionPreference='Stop'`，产物落 terminating 证据；② runner 零依赖归档创建用 bsdtar `tar -a -cf`（写 `/` 条目、保留顶层目录），解包直调 2 参 `[IO.Compression.ZipFile]::ExtractToDirectory`；③ 外部环境连环红先提交一版纯仪表化改动让真实报错可见，不做第二刀功能猜测。Done right：`fcf51fe`/`0cbc577` EAP Stop → `a361941` 一刀绿 40/40。
+    - Seen 1× / 1d (2026-12-08).
+
+25. **「写后立刻读」的外部 API 是最终一致：单次读必须换成带截止的轮询**
+    - `release.yml` `createRelease` 后 17ms `listReleases` 看不到刚建的 draft，attach 失败并留下空壳 draft（run `48035690430`）。**规则**：外部系统 write→read 一律带截止轮询（本次 12×5s≈60s）且穷尽后显式 `setFailed`，禁止把单次读当同步保证。Done right：`1fc5bc2` attach 轮询。
+    - Seen 1× / 1d (2026-12-08).
