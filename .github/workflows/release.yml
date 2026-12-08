@@ -199,8 +199,17 @@ jobs:
 
             // The previous step is a no-op when a release for this tag already
             // exists; attaching must then find that draft and upload to it.
-            const rels = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 50 });
-            const draft = rels.find((r) => r.tag_name === tag && r.draft === true);
+            // listReleases is eventually consistent: right after createRelease
+            // the draft may not be visible yet (first run lost the 17ms race),
+            // so poll for up to a minute before failing.
+            let draft = null;
+            for (let attempt = 1; attempt <= 12; attempt++) {
+              const rels = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 50 });
+              draft = rels.find((r) => r.tag_name === tag && r.draft === true);
+              if (draft) break;
+              core.info(`no draft release for ${tag} yet (attempt ${attempt}/12); waiting 5s`);
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
             if (!draft) {
               core.setFailed(`no draft release for ${tag}; cannot attach artifacts`);
               return;
