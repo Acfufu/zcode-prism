@@ -12,6 +12,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it15';
@@ -77,7 +78,7 @@ const evAlive = async (expr, tries = 20) => {
 };
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
 
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 const daemonSrc = readFileSync(new URL('../daemon.mjs', import.meta.url), 'utf8');
 const umMatch = /const UNMOUNT_SNIPPET =([\s\S]*?);\s*const PORT_FILE/.exec(daemonSrc);

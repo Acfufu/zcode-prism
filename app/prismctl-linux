@@ -175,8 +175,26 @@ case "${1:-status}" in
     ;;
   logs) tail -n "${2:-50}" "$LOG" 2>/dev/null || echo "no log yet" ;;
   config) cat "$CONFIG" 2>/dev/null || echo "no config" ;;
+  doctor)
+    shift
+    exec "$NODE_BIN" "$DIR/doctor.mjs" "$@"
+    ;;
+  update)
+    if [ "${2:-}" != "--check" ]; then echo "usage: prismctl-linux update --check" >&2; exit 2; fi
+    latest="$(curl -fsSL --max-time 10 -H 'Accept: application/vnd.github+json' \
+      https://api.github.com/repos/Acfufu/zcode-prism/releases/latest 2>/dev/null |
+      sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)" || latest=""
+    case "$latest" in
+      ''|*[!0-9.]*) echo "update check failed (network, rate limit ~60/h, or no release yet)" >&2; exit 2 ;;
+    esac
+    current="$("$NODE_BIN" -e 'const fs=require("node:fs");const m=/PRISM_VERSION\s*=\s*.([^\x27"]+)/.exec(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(m?m[1]:"0.0.0")' "$DIR/payload/boot.js")"
+    if [ "$latest" = "$current" ]; then echo "zcode-prism v$current is current"; exit 0; fi
+    newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+    if [ "$newest" = "$latest" ]; then echo "update available: v$current -> v$latest (see INSTALL.md)"; exit 3; fi
+    echo "zcode-prism v$current is newer than the latest release v$latest"; exit 0
+    ;;
   *)
-    echo "usage: prismctl-linux status|pause|resume|suspend|logs [n]|config" >&2
+    echo "usage: prismctl-linux status|pause|resume|suspend|logs [n]|config|doctor [--json]|update --check" >&2
     exit 1
     ;;
 esac

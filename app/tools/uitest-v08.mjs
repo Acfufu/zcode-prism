@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { readFileSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 import { OmniGateway } from '../omni.mjs';
 import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 
@@ -57,7 +58,7 @@ const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
 const ev = (expr) => c.evalJson(expr);
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 // keep in sync with daemon.mjs UNMOUNT_SNIPPET (incl. the omni additions)
 const UNMOUNT =

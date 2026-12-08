@@ -39,3 +39,6 @@ zcodebox-research.html
 *.sqlite-*
 *.key
 *.pem
+
+# 发布产物（node app/tools/package-user.mjs 的本地输出，不入库）
+dist/

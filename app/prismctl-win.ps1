@@ -1,5 +1,6 @@
 # prismctl-win.ps1 — control the zcode-prism daemon on Windows.
-#   status | pause | resume | suspend | logs [n] | config | close [--force]
+#   status | pause | resume | suspend | logs [n] | config | doctor [--json]
+#   | update --check | close [--force]
 #
 # `resume` is the Windows consent path: it asks in the terminal, records optIn
 # in state.json, then restarts the daemon so the first relaunch needs no GUI
@@ -16,7 +17,14 @@ param(
   [string]$Command = 'status',
   [Parameter(Position = 1)]
   [string]$Argument,
-  [switch]$Force
+  [switch]$Force,
+  # PowerShell strips one leading dash before binding, so a documented
+  # `doctor --json` arrives as the parameter name `-json`: without a declared
+  # switch it throws NamedParameterNotFound before the body runs (measured on a
+  # Windows 11 arm64 guest, 2026-12-08 — the macOS/Linux shells forward $@ and
+  # never see this).
+  [switch]$Json,
+  [switch]$Check
 )
 
 $ErrorActionPreference = 'Stop'
@@ -303,8 +311,32 @@ switch ($Command) {
     if (Test-Path $ConfigPath) { Get-Content $ConfigPath -Raw } else { Write-Host 'no config' }
   }
   'close' { Close-App }
+  'doctor' {
+    $docArgs = @()
+    if ($Json) { $docArgs += '--json' }
+    elseif ($Argument) { $docArgs += $Argument }
+    & $NodeBin (Join-Path $Dir 'doctor.mjs') @docArgs
+    exit $LASTEXITCODE
+  }
+  'update' {
+    if ($Argument -ne '--check' -and -not $Check) { Write-Error 'usage: prismctl-win.ps1 update --check'; exit 2 }
+    try {
+      $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/Acfufu/zcode-prism/releases/latest' -Headers @{ Accept = 'application/vnd.github+json' } -TimeoutSec 10
+    } catch {
+      Write-Error 'update check failed (network, rate limit ~60/h, or no release yet)'
+      exit 2
+    }
+    $latest = ([string]$rel.tag_name) -replace '^v', ''
+    if ($latest -notmatch '^\d+\.\d+\.\d+$') { Write-Host 'could not parse the latest release tag; treating as unknown'; exit 0 }
+    $boot = Get-Content (Join-Path $Dir 'payload\boot.js') -Raw
+    $current = if ($boot -match "PRISM_VERSION\s*=\s*'([^']+)'") { $Matches[1] } else { '0.0.0' }
+    if ($latest -eq $current) { Write-Host "zcode-prism v$current is current"; exit 0 }
+    if ([version]$latest -gt [version]$current) { Write-Host "update available: v$current -> v$latest (see INSTALL.md)"; exit 3 }
+    Write-Host "zcode-prism v$current is newer than the latest release v$latest"
+    exit 0
+  }
   default {
-    Write-Error 'usage: prismctl-win.ps1 status|pause|resume|suspend|logs [n]|config|close [--force]'
+    Write-Error 'usage: prismctl-win.ps1 status|pause|resume|suspend|logs [n]|config|doctor [--json]|update --check|close [--force]'
     exit 1
   }
 }

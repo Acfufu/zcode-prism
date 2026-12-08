@@ -18,6 +18,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 import { OmniGateway } from '../omni.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
@@ -41,7 +42,7 @@ const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();
 const ev = (expr) => c.evalJson(expr);
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 
 // UNMOUNT extracted from daemon.mjs so the copy can never drift

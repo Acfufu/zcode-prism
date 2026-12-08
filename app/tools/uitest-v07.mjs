@@ -11,6 +11,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it7';
@@ -47,7 +48,7 @@ const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
 const ev = (expr) => c.evalJson(expr);
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 const UNMOUNT =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +
@@ -84,9 +85,11 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
 {
   const r = await evAlive('(function(){ var api = window.__zprism; var st = document.getElementById("zp-vc-stage");' +
     'if (!st || !api.getContext()) return null; var ctx = api.getContext();' +
-    'var expect = Math.max(2, Math.min(100, ctx.tokens / ctx.capacity * 100));' +
+    // mirrors 08b-vial-pop.js:986 — an empty draft paints the fallback at 0%,
+    // the max(2,…) floor only applies to a non-empty context
+    'var empty = !!ctx.empty; var expect = empty ? 0 : Math.max(2, Math.min(100, ctx.tokens / ctx.capacity * 100));' +
     'var f = st.querySelector(".zp-vc-fbfill"); var vis = getComputedStyle(st.querySelector(".zp-vc-fb")).visibility;' +
-    'return { fill: parseFloat(f.style.height), expect: expect, vis: vis }; })()');
+    'return { fill: parseFloat(f.style.height), expect: expect, empty: empty, vis: vis }; })()');
   const ok = r.value && near(r.value.fill, r.value.expect, 0.01) && r.value.vis === 'hidden';
   check('GL mode: .zp-vc-fbfill keeps exact fill, fallback visually hidden', ok, JSON.stringify(r.value ?? r.error));
 }

@@ -86,6 +86,25 @@ console.log('3. injection contract invariants (bundle):');
   const hashSlots = bundle.split("var PRISM_HASH = '';").length - 1;
   ok(hashSlots === 1, "`var PRISM_HASH = '';` occurs exactly once (daemon replace slot)", hashSlots);
 
+  /* A live suite that eval()s the un-stamped bundle leaves __zprism.hash null,
+   * so the running daemon sees a generation mismatch on every tick and re-mounts
+   * the payload around it (measured 2026-12-08: one re-injection every 3s while
+   * uitest-v07 ran, which wiped fixtures mid-assertion and tripped the v21/v22
+   * generation pin). The injection helper is named per suite (`ev`, `evAlive`,
+   * `evalJson`), so match any call that takes BOOT. */
+  {
+    const unstamped = readdirSync(TOOLS_DIR)
+      .filter((f) => /^uitest-.*\.mjs$/.test(f))
+      .filter((f) => {
+        const src = readFileSync(join(TOOLS_DIR, f), 'utf8');
+        // the injection helper is named per suite (`ev`, `sev`, `evAlive`,
+        // `evalJson`), so match any call that takes a bundle identifier
+        const rawInject = /\b\w*[eE]v\w*\(\s*(BOOT|SANDBOX)\b/.test(src);
+        return rawInject && !src.includes('boot-stamp.mjs');
+      });
+    ok(unstamped.length === 0, 'live suites inject a hash-stamped bundle (boot-stamp.mjs)', unstamped.join(', '));
+  }
+
   const semverRe = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
   const ver = (bundle.match(/var PRISM_VERSION = '([^']+)'/) || [])[1] || null;
   ok(Boolean(ver && semverRe.test(ver)), `PRISM_VERSION is valid SemVer (${ver})`);

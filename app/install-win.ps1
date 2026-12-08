@@ -46,6 +46,37 @@ if (-not (Test-Path $AppPath)) {
   Write-Warning "ZCode not found at $AppPath (install the ZCode desktop app or set ZPRISM_APP_PATH)"
 }
 
+# ---- managed install (release artifact) vs in-place (dev repo) ----
+# An artifact tree carries INSTALL.md next to daemon.mjs; it is copied into
+# %LOCALAPPDATA%\zcode-prism\runtime so the extract location may move or vanish.
+# Override: ZPRISM_INSTALL_MODE = auto | managed | inplace, ZPRISM_RUNTIME_DIR.
+$RuntimeDir = if ($env:ZPRISM_RUNTIME_DIR) { $env:ZPRISM_RUNTIME_DIR } else { Join-Path $env:LOCALAPPDATA 'zcode-prism\runtime' }
+$InstallMode = if ($env:ZPRISM_INSTALL_MODE) { $env:ZPRISM_INSTALL_MODE } else { 'auto' }
+if ($InstallMode -eq 'auto') {
+  $InstallMode = if (Test-Path (Join-Path $Dir 'INSTALL.md')) { 'managed' } else { 'inplace' }
+}
+$sameRuntimeDir = (Test-Path $RuntimeDir) -and ((Get-Item $Dir).FullName -eq (Get-Item $RuntimeDir).FullName)
+if ($InstallMode -eq 'managed' -and -not $sameRuntimeDir) {
+  $stage = "$RuntimeDir.new"
+  $old = "$RuntimeDir.old"
+  Remove-Item $stage, $old -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force -Path $stage | Out-Null
+  Copy-Item (Join-Path $Dir '*') $stage -Recurse -Force
+  Remove-Item (Join-Path $stage 'config.json') -Force -ErrorAction SilentlyContinue
+  if (Test-Path (Join-Path $RuntimeDir 'config.json')) {
+    Copy-Item (Join-Path $RuntimeDir 'config.json') $stage -Force
+  }
+  Set-Content -Path (Join-Path $stage '.zprism-managed') -Value 'managed' -Encoding ASCII
+  if (Test-Path $RuntimeDir) { Move-Item $RuntimeDir $old }
+  Move-Item $stage $RuntimeDir
+  Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+  $Dir = $RuntimeDir
+  Write-Host "runtime copied (atomic swap): $Dir"
+} elseif ($InstallMode -eq 'managed') {
+  Set-Content -Path (Join-Path $Dir '.zprism-managed') -Value 'managed' -Encoding ASCII
+}
+$ConfigPath = if ($env:ZPRISM_CONFIG) { $env:ZPRISM_CONFIG } else { Join-Path $Dir 'config.json' }
+
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 if (-not (Test-Path $ConfigPath)) {
   Copy-Item (Join-Path $Dir 'config.default.json') $ConfigPath
@@ -129,6 +160,12 @@ $daemonArgs = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy B
 # this install's fresh watchdog: clear it before starting.
 Remove-Item (Join-Path $StateDir 'daemon.stop') -Force -ErrorAction SilentlyContinue
 
+# Mirrors ZPRISM_SKIP_LAUNCHCTL / ZPRISM_SKIP_SYSTEMD: stage the runtime and
+# config, but register no supervisor and start no watchdog (offline behaviour
+# tests, CI). Everything before this block still happens.
+$SkipTask = [bool]$env:ZPRISM_SKIP_TASK
+
+if (-not $SkipTask) {
 try {
   New-PrismTask -Action $psExe -Arguments $daemonArgs
   Write-Host "installed (scheduled logon task): $TaskName"
@@ -156,19 +193,25 @@ try {
   ) | Set-Content -Path $cmdPath -Encoding ASCII
   Write-Host "installed (Startup folder fallback): $cmdPath"
 }
+} else {
+  Write-Host 'supervisor registration skipped (ZPRISM_SKIP_TASK=1): no scheduled task, no Startup entry, no watchdog start'
+}
 
 # Start it now as well — AtLogOn alone would leave the current session without
 # a daemon until the next sign-in.
 $running = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
   Where-Object { $_.CommandLine -and $_.CommandLine -like '*daemon.mjs*' }
-if (-not $running) {
+if (-not $SkipTask -and -not $running) {
   Start-Process -FilePath $psExe -ArgumentList $daemonArgs -WindowStyle Hidden
   Start-Sleep -Milliseconds 800
 }
 
 $nowRunning = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
   Where-Object { $_.CommandLine -and $_.CommandLine -like '*daemon.mjs*' }
-Write-Host ("daemon: {0} - log: {1}" -f ($(if ($nowRunning) { 'running' } else { 'not running (check ' + $LogFile + ')' })), $LogFile)
+$daemonNote = if ($SkipTask) { 'not started (ZPRISM_SKIP_TASK=1)' } `
+              elseif ($nowRunning) { 'running' } `
+              else { 'not running (check ' + $LogFile + ')' }
+Write-Host ("daemon: {0} - log: {1}" -f $daemonNote, $LogFile)
 
 Write-Host ''
 Write-Host '! daemon starts PAUSED (config.json paused=true) - ZCode is untouched.'

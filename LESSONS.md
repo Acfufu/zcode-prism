@@ -30,10 +30,6 @@
    - `perf-diag` 10s 窗口 16s 未收表：headless 只在有绘制损伤时派发 BeginFrame（静默页 1.2s 仅 4 个 rAF，加 1px 动画后 ~72）；遮挡/后台同理。**规则**：rAF 定时收表状态机须另挂 `setTimeout` 兜底并在 teardown 清理，切覆盖视图丢弃半程；Done right：`19f` `setTimeout(..., PD_MS+250)` + `pdOnCoverView()`。
    - Seen 1× / 1d (2026-12-06).
 
-8. **Break/Red check 收尾须还原源码并立即重链 `boot.js`，不得只看 `git status`**
-   - 反向变异后漏重建致变异留在 `boot.js`；12-07 再发：① 变异编排脚本中间抛错（ESM 误用 `require`）跳过 teardown 且 `build.mjs` 重链进 `boot.js`，使 `--check` 反向失明；② zsh `noclobber` 拒 `>` 致误读旧日志。**规则**：变异全程包 `try/finally { restore(); rebuild(); }`（当轮重拍备份），还原固定「源码 sha → `build.mjs` → `build.mjs --check`」；日志用 `>|` 并核 mtime/哨兵行，`?` 判 INCONCLUSIVE；删变量后必跑一遍该套件（`js-syntax` 抓不到 `ReferenceError`）。
-   - Seen 2× / 2d (2026-12-06, 2026-12-07).
-
 9. **依赖真实性能 API 的 UI，离线夹具必须能造出该 API 的真实条目，否则渲染分支与空态文案零覆盖**
    - Phase 2 103 条全绿却零真 LoAF 条目，「有长帧零脚本」分支在 12-06 实测才暴露谎称「PRISM 无长帧」。**规则**：读 `long-animation-frame` 等真实 API 时，先证夹具能产出真实条目（headless 只认 HTTP `<script src>` 具名函数，`//# sourceURL=` 不生效，见 HOST_FACTS #32），再对每个空态断言互异文案；Done right：`perf-diag-test` §4b。
    - Seen 1× / 1d (2026-12-06).
@@ -74,9 +70,9 @@
     - `access` 退避设好却提前 return 致按钮看着可用实则拒点（`08f`）；T4 pump 走出的 `exhausted` 未调 `thNotifyDiag()` 致卡面滞留旧态；`uiLang` 漏进重绘签名致切语言不变。**规则**：后台/事件/他窗写入可视态必即时重绘（带 `{ until, kind }` 语义）且重绘签名覆盖全输入；「一致」断言必钉住期望态而非空态等值；Done right：`08f` `vialRefCool` + `third-party-provider §7c` 双向 Break。
     - Seen 1× / 1d (2026-12-07).
 
-19. **反向验证（Break check）才能抓出的两类假绿：键盘事件夹具的 `text` 与「动作前快照」**
-    - `text: '\\r'` 发出反斜杠+r 两字符未进 Enter 激活；`focus()` 后未等重绘节拍直接按键吞不了焦点；副作用断言误取动作前快照恒真。**规则**：按键 `keyDown` 用真实字符 `'\r'` 并钉监听记录；时序类断言跨 ≥2 个真实节拍并钉节点身份、先 Break check 打红再保留；副作用快照必取于动作之后；Done right：`thought-diagnostics §5f/§5g` + 4 组 Break。
-    - Seen 1× / 1d (2026-12-07).
+19. **反向验证（Break check）才能抓出的假绿：键盘事件夹具的 `text`、「动作前/动作后快照」与「未归属的像素」**
+    - `text: '\\r'` 发出反斜杠+r 两字符未进 Enter 激活；`focus()` 后未等重绘节拍直接按键吞不了焦点；副作用断言误取动作前快照恒真。**新增同族两刀（12-08 `uitest-v09`）**：③ 收尾断言拿「恢复动作之后再读一次快照」当基线（`restored.sig === restSnap.sig`）——构造上自洽，宿主预设根本没还原也恒绿，基线必须是动作前的 as-found 值；④ 位图证据只比 digest 不比状态，把「别的状态的帧」记成本状态的证据（host clip 是纯色且会滞后，`ember` 帧字节等于 `prism` 帧）。**规则**：按键 `keyDown` 用真实字符 `'\r'` 并钉监听记录；时序类断言跨 ≥2 个真实节拍并钉节点身份、先 Break check 打红再保留；副作用与恢复类断言的基线取自动作之前并在收尾读回真实状态；任何位图证据必须先声明它承载的是谁的像素、并在采集时同页读回被测状态做归属（读不回即 `not evaluated`，不得记绿）；Done right：`thought-diagnostics §5f/§5g` + 4 组 Break、`uitest-v09` as-found 基线 + teardown 读回 + 三态 token 分离断言。
+    - Seen 2× / 2d (2026-12-07, 2026-12-08).
 
 20. **披露类文档断言与进度播报必须由本人 `grep` 到 `file:line`，委托审计的结论只能当候选清单**
     - D1 委托审计多条臆造（不存在的 `__zprism-config`、`open-with/apps` 动态枚举、无 `build`/`0600`），而真漏的是 GLM 携 Bearer 与 `__zprism-omni-meta` 缓存网关令牌；V1 我本人也凭记忆误报 4 处内联时钟（实为 2）。**规则**：披露与播报的每条数字/文件/行号必亲自 `grep` 核实，并防过度保守漏报。**LS 键集合 ↔ `SECURITY.md` 核对已升格为 `static-ratchet-test.mjs` L3 门禁**；Done right：D1 按代码实证改写双语文档并记录弃用臆造项。
@@ -85,6 +81,10 @@
 21. **活体断言前先钉住运行代际，且断言词汇以源码为准**
     - 活体常停在旧代（`build:null` / 缺新 API）致「未生效」误判；凭常理写 `status !== 'ok'` 过滤真值 `ready/waiting/not-applicable` 险出误报。**规则**：活体验收先比 `ps lstart` 与目标提交 → 核 `__zprism.hash` → 不等则 `prismctl resume` 并取日志 `upgrade from` + `targets=1` 证据；枚举词汇先 `grep` 源码；Done right：计划 §V1 活体证据 + `/tmp` 只读探针。
     - Seen 1× / 1d (2026-12-07).
+
+22. **跨平台控制脚本「正则验过」≠ 跑得通：真机行为 + 真解析器 + CLI 参数绑定三面都要落地**
+   - 12-08 首台 Win11 arm64 实测一次性暴露 4 处 macOS 全绿门禁零覆盖的缺陷：`uninstall-win.ps1` 函数声明晚于首次调用（PowerShell 运行时绑定）→ 托管副本永不删除；非交互账号 `GetFolderPath('Startup')` 返回 `''` → `Join-Path` 抛错杀掉整段收尾；`-PathType Link` 仅 PS7 有 → 5.1 下状态清理整段死代码；`prismctl-win.ps1` 未声明 `[switch]`，把 `--json` / `--check` 吞成位置参数。**规则**：① 平台脚本在真宿主跑「安装→重装→卸载→`--purge`」行为断言（用 `ZPRISM_SKIP_TASK` / `ZPRISM_SKIP_SYSTEMD` / `ZPRISM_SKIP_LAUNCHCTL` 隔离，不注册监督器、不碰宿主）；② 门禁在 win32 上改用 `[Parser]::ParseFile` 真解析器而非正则近似；③ 文档里每种 CLI 拼写（`--flag` 与 `-Flag`）都必须有断言。Done right：`user-artifact-test` §6（7 项行为）+ `windows-runtime-test` 真解析器块（210/210）。
+   - Seen 1× / 1d (2026-12-08).
 
 23. **依赖字体/环境度量的溢出制造态，夹具必须平台无关地保证「宽过盒子」；断言消息声称的行为须有独立子句证据**
     - Linux 无 CJK 字库时 23 字纯 CJK 按 0.6em tofu 折算 ≈145px 装得下 153px 盒，溢出未落地；`nameClipped` 也证不了「非 JS 截断」；凭数 21 字实 23 险撞 `LANE_TITLE_MAX=40`。**规则**：① 等宽溢出夹具按「字符数 × 0.5em > 盒宽」保证落地；② 断言每个声称配专属子句（`textContent === 原文`）；③ CJK 字数用探针实测不凭印象数；Done right：`session-catalog` `23 CJK + 'glm-5.3-flash-cp'` + 2 刀 Red check。

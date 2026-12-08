@@ -1,6 +1,6 @@
 # Windows 支持指南（Beta）
 
-> 适用版本：`zcode-prism v0.22.0+` · 实测环境：**Windows 11 arm64**（Parallels Desktop 27.1，Guest Tools）+ **ZCode Desktop 4.1.2 win-arm64**（NSIS 安装包）。
+> 适用版本：`zcode-prism v0.23.0+` · 实测环境：**Windows 11 arm64**（Parallels Desktop 27.1，Guest Tools）+ **ZCode Desktop 4.1.2 win-arm64**（NSIS 安装包）。
 > macOS 仍是主目标平台；Windows 与 Linux 走同一套 CDP 注入载荷与只读数据面，仅平台胶水层不同（[`app/platform.mjs`](../app/platform.mjs)）。
 
 ## 1. 支持范围

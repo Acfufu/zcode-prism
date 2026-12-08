@@ -160,6 +160,30 @@ check('HUD + hudWidth + scheme snapshotted for clean restore',
 const leaseJs = (ttlMs = 180_000) => `window.__zprismTestLease = { owner: 'uitest-v22', until: Date.now() + ${ttlMs} }; 'leased'`;
 const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
 
+/* ---- 1b. clone the page's own live data object BEFORE the lease.
+ * The lease is precisely what the daemon honours to stop pushing
+ * (daemon.mjs TEST_LEASE_EXPR), so a suite that leases first can never wait
+ * its way to `__zprism.data`: after a sibling's UNMOUNT + re-boot
+ * (uitest-v21) the fresh mount is data-null until the next `pushData` tick
+ * (≤ `dataPushMs`, 60s) — and the lease blocks exactly that tick. Poll
+ * unlocked, then lease. */
+let liveDataJson = null;
+let dataMiss = 'never-probed';
+const dataWait0 = Date.now();
+await waitFor(async () => {
+  const v = (await ev(`(function(){
+    var z = window.__zprism;
+    if (!z) return { ok: false, miss: 'no-api' };
+    if (!z.data) return { ok: false, miss: 'data-null' };
+    if (typeof z.setData !== 'function') return { ok: false, miss: 'no-setData' };
+    return { ok: true, json: JSON.stringify(z.data), keys: Object.keys(z.data).length };
+  })()`)).value;
+  if (!v || !v.ok) { dataMiss = (v && v.miss) || 'unreadable'; return false; }
+  liveDataJson = v.json;
+  return true;
+}, 75000);
+console.log(`precondition: live __zprism.data cloned in ${Date.now() - dataWait0}ms${liveDataJson ? ` (${liveDataJson.length}B)` : ` — last miss: ${dataMiss}`}`);
+
 try {
   await ev(leaseJs());
   // expand whatever the user left the HUD in for the duration of the probes
@@ -181,11 +205,15 @@ try {
     console.log('SKIP  model chips (declared): live usage has no model rows today, nothing to wrap');
   }
 
-  /* ---- 3. manufacture the generating-lane state (来源真: clone live data) */
-  const injected = (await ev(`(function(){
+  /* ---- 3. manufacture the generating-lane state (来源真: the page's own
+   * data object, cloned pre-lease in §1b — re-cloning under the lease is
+   * structurally impossible, since the lease is what pauses pushes). */
+  let laneFixture = null;
+  if (liveDataJson) {
+    laneFixture = (await ev(`(function(){
     var z = window.__zprism;
-    if (!z || !z.data || !z.setData) return { api: false };
-    var d = JSON.parse(JSON.stringify(z.data));
+    if (!z || typeof z.setData !== 'function') return { api: false, miss: 'api-lost-after-lease' };
+    var d = JSON.parse(${JSON.stringify(liveDataJson)});
     var now = Date.now();
     var mk = function (id, title, dir, run, tot, toks) {
       return { sessionId: id, title: title, directory: dir, updated: now - 1000, requests: 9,
@@ -202,7 +230,9 @@ try {
     z.setData(d);
     return { api: true, sessions: d.catalog.sessions.length, carriedUsage: !!d.usage };
   })()`)).value;
-  check('lane fixture injected from the page\'s own live data object', !!injected && injected.api === true, injected);
+  }
+  check('lane fixture injected from the page\'s own live data object',
+    !!(laneFixture && laneFixture.api === true), laneFixture || { miss: dataMiss });
   await sleep(400);
 
   const m1 = (await ev(MEASURE)).value;

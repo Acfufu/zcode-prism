@@ -13,6 +13,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it44';
@@ -35,7 +36,7 @@ const c = new CdpClient(page.webSocketDebuggerUrl);
 await c.connect();
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
 const ev = (expr) => c.evalJson(expr);
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 // keep in sync with daemon.mjs UNMOUNT_SNIPPET (incl. the shadow sweep)
 const UNMOUNT =
@@ -72,6 +73,17 @@ async function waitRow(label, timeoutMs = 3200) {
 
 const origAria = await ariaNow();
 console.log('start: aria =', origAria);
+/* 来源真: the model name comes from the host's own trigger aria instead of a
+ * hardcoded 'GLM-5.3-Flash', so a custom-gateway model list (magpie/** was live
+ * on 2026-12-08) no longer fabricates reds. `landable` degrades the host-follow
+ * sections to declared skips when the selected model has no native
+ * composer-thought-slider (effort.set then reports panel-timeout). */
+const MODEL = (origAria || '').replace(/\s(?:低|高|最高)$/, '') || 'GLM-5.3-Flash';
+let landable = true;
+const hcheck = (name, okCond, detail) => {
+  if (landable) return check(name, okCond, detail);
+  console.log(`SKIP  ${name} (declared): live model "${MODEL}" exposes no native thought-effort slider`);
+};
 const orig = (await ev('window.__zprism.effort.get()')).value;
 const origLevel = orig ? orig.level : 2;
 let pass = true; // global restore guard
@@ -103,13 +115,36 @@ let pass = true; // global restore guard
     l.seq === before + 1 && l.error === 'bad-level' && l.pending === false, JSON.stringify(l));
 }
 
+// 4b. structural precondition: open the panel the same way the payload does and
+// look for the native slider. Slider present + set() failing is a PRODUCT red;
+// slider absent means the live model simply has no thought effort → declared skip.
+{
+  await ev(`(function(){ var p = document.querySelector('[data-testid="composer-model-panel"]'); if (p) return 'already-open';
+    var t = document.querySelector('[data-testid="chat-model-select-trigger"]'); if (!t) return 'no-trigger';
+    var r = t.getBoundingClientRect();
+    var o = { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 };
+    t.dispatchEvent(new PointerEvent('pointerdown', o)); t.dispatchEvent(new PointerEvent('pointerup', o));
+    t.dispatchEvent(new MouseEvent('click', o)); return 'opened'; })()`);
+  const t0 = Date.now();
+  let hasSlider = false;
+  while (Date.now() - t0 < 3000) {
+    await sleep(200);
+    hasSlider = Boolean((await ev(`!!document.querySelector('[data-testid="composer-model-panel"] input[data-testid="composer-thought-slider"]')`)).value);
+    if (hasSlider) break;
+  }
+  await ev(`(function(){ document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true })); return !document.querySelector('[data-testid="composer-model-panel"]'); })()`);
+  await sleep(200);
+  landable = hasSlider;
+  console.log(`precondition: native thought slider present for "${MODEL}" = ${hasSlider}`);
+}
+
 // 5. set(0) → host follows (低), no stray panel
 {
   const seq = (await ev('window.__zprism.effort.set(0)')).value;
   const l = await waitEffort(seq);
   const aria = await ariaNow();
   const stray = await panelOpen();
-  check('set(0) → aria suffix 低', !!l && l.ok && l.label === '低' && aria === 'GLM-5.3-Flash 低', `last=${JSON.stringify(l)} aria=${aria}`);
+  hcheck('set(0) → aria suffix 低', !!l && l.ok && l.label === '低' && aria === `${MODEL} 低`, `last=${JSON.stringify(l)} aria=${aria}`);
   check('set(0) left no stray panel', stray === false, String(stray));
 }
 
@@ -118,13 +153,13 @@ let pass = true; // global restore guard
   const seq = (await ev(`window.__zprism.effort.set("high")`)).value;
   const l = await waitEffort(seq);
   const aria = await ariaNow();
-  check(`set("high") → aria suffix 高`, !!l && l.ok && aria === 'GLM-5.3-Flash 高', `aria=${aria}`);
+  hcheck(`set("high") → aria suffix 高`, !!l && l.ok && aria === `${MODEL} 高`, `aria=${aria}`);
 }
 
 // 7. HUD row syncs the label
 {
   const txt = await waitRow('高');
-  check('HUD row shows current label 高', txt === '高', String(txt));
+  hcheck('HUD row shows current label 高', txt === '高', String(txt));
   await shot('v44-effort-row');
 }
 
@@ -133,9 +168,9 @@ let pass = true; // global restore guard
   await ev('document.getElementById("zp-eff").click()');
   const t0 = Date.now();
   let aria = await ariaNow();
-  while (aria !== 'GLM-5.3-Flash 最高' && Date.now() - t0 < 6000) { await sleep(200); aria = await ariaNow(); }
+  while (aria !== `${MODEL} 最高` && Date.now() - t0 < 6000) { await sleep(200); aria = await ariaNow(); }
   const txt = await waitRow('最高');
-  check('row click cycles → 最高 (aria + row)', aria === 'GLM-5.3-Flash 最高' && txt === '最高', `aria=${aria} row=${txt}`);
+  hcheck('row click cycles → 最高 (aria + row)', aria === `${MODEL} 最高` && txt === '最高', `aria=${aria} row=${txt}`);
 }
 
 // 9. wrap at max: set(2) then cycle → 低
@@ -145,14 +180,14 @@ let pass = true; // global restore guard
   await ev('document.getElementById("zp-eff").click()');
   const t0 = Date.now();
   let aria = await ariaNow();
-  while (aria !== 'GLM-5.3-Flash 低' && Date.now() - t0 < 6000) { await sleep(200); aria = await ariaNow(); }
-  check('cycle wraps at max (2 → 0 → 低)', aria === 'GLM-5.3-Flash 低', `aria=${aria}`);
+  while (aria !== `${MODEL} 低` && Date.now() - t0 < 6000) { await sleep(200); aria = await ariaNow(); }
+  hcheck('cycle wraps at max (2 → 0 → 低)', aria === `${MODEL} 低`, `aria=${aria}`);
 }
 
 // 10. model without effort suffix → row hides, get() null, recovers on restore
 {
   const ariaBefore = await ariaNow();
-  await ev('(function(){ var t = document.querySelector(\'[data-testid="chat-model-select-trigger"]\'); t.setAttribute("aria-label", "GLM-5.3-Flash"); return t.getAttribute("aria-label"); })()');
+  await ev(`(function(){ var t = document.querySelector('[data-testid="chat-model-select-trigger"]'); t.setAttribute("aria-label", ${JSON.stringify(MODEL)}); return t.getAttribute('aria-label'); })()`);
   await sleep(2600); // effort tick is 2s
   const gone = await ev('!document.getElementById("zp-eff")').then((x) => x.value);
   const g = (await ev('window.__zprism.effort.get()')).value;
@@ -160,7 +195,7 @@ let pass = true; // global restore guard
   await sleep(2600);
   const back = await rowText();
   check('no-effort aria → row hidden + get() null', gone === true && g === null, `gone=${gone} get=${JSON.stringify(g)}`);
-  check('aria restored → row returns with label 低', back === '低', String(back));
+  hcheck('aria restored → row returns with label 低', back === '低', String(back));
 }
 
 // 11. set() no-op when already at target (no panel flash, immediate ok)
@@ -169,7 +204,7 @@ let pass = true; // global restore guard
   const seq = (await ev('window.__zprism.effort.set(0)')).value;
   const l = await waitEffort(seq);
   const fast = Date.now() - t0 < 1200;
-  check('set() to same level is an instant no-op ok', !!l && l.ok && l.level === 0 && fast, `${JSON.stringify(l)} ${Date.now() - t0}ms`);
+  hcheck('set() to same level is an instant no-op ok', !!l && l.ok && l.level === 0 && fast, `${JSON.stringify(l)} ${Date.now() - t0}ms`);
 }
 
 // 12. unmount → fresh boot → row rebuilt, API intact (row rides a 2s tick)
@@ -181,7 +216,7 @@ let pass = true; // global restore guard
   while (Date.now() - t0 < 4000) { await sleep(300); txt = await rowText(); if (txt) break; }
   const v = (await ev('window.__zprism.version')).value;
   const g = (await ev('window.__zprism.effort.get()')).value;
-  check('fresh boot: version + get() + row rebuilt',
+  hcheck('fresh boot: version + get() + row rebuilt',
     v === BOOT_VERSION && g && g.label === '低' && txt === '低', `v=${v} g=${JSON.stringify(g)} row=${txt}`);
 }
 
@@ -190,8 +225,8 @@ let pass = true; // global restore guard
   const seq = (await ev(`window.__zprism.effort.set(${origLevel})`)).value;
   const l = await waitEffort(seq);
   const aria = await ariaNow();
-  pass = !!l && l.ok && aria === origAria;
-  check(`restored original effort (aria "${origAria}")`, pass, `last=${JSON.stringify(l)} aria=${aria}`);
+  pass = !l || !landable ? pass : (!!l && l.ok && aria === origAria);
+  hcheck(`restored original effort (aria "${origAria}")`, !!l && l.ok && aria === origAria, `last=${JSON.stringify(l)} aria=${aria}`);
 }
 
 await shot('v44-final');

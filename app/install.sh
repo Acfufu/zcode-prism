@@ -4,7 +4,7 @@
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 LABEL="dev.acfufu.zcode-prism"
-PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
+PLIST="${ZPRISM_LAUNCH_PLIST:-$HOME/Library/LaunchAgents/${LABEL}.plist}"
 LOG="$HOME/Library/Logs/zcode-prism.log"
 
 # `|| true` keeps the friendly check below reachable under set -e (without it
@@ -21,7 +21,41 @@ fi
 [ -x "$NODE_BIN" ] || { echo "node not found" >&2; exit 1; }
 [ -f "$DIR/daemon.mjs" ] || { echo "daemon.mjs missing next to install.sh"; exit 1; }
 
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+NODE_VER="$("$NODE_BIN" -p 'process.versions.node')"
+if [ "${NODE_VER%%.*}" -lt 24 ] 2>/dev/null; then
+  echo "node >= 24 required (found $NODE_VER at $NODE_BIN)" >&2
+  exit 1
+fi
+[ -f "$DIR/payload/boot.js" ] || { echo "payload/boot.js missing — rebuild with: node app/payload/build.mjs" >&2; exit 1; }
+
+# ---- managed install (release artifact) vs in-place (dev repo) ----
+# An artifact tree carries INSTALL.md next to daemon.mjs; it is copied into a
+# stable runtime dir so the extract location (Downloads/…) may move or vanish.
+# Dev checkouts (no INSTALL.md) keep running in place. Override: ZPRISM_INSTALL_MODE
+# = auto | managed | inplace, ZPRISM_RUNTIME_DIR = target.
+RUNTIME_DIR="${ZPRISM_RUNTIME_DIR:-$HOME/Library/Application Support/zcode-prism/runtime}"
+INSTALL_MODE="${ZPRISM_INSTALL_MODE:-auto}"
+if [ "$INSTALL_MODE" = auto ]; then
+  if [ -f "$DIR/INSTALL.md" ]; then INSTALL_MODE=managed; else INSTALL_MODE=inplace; fi
+fi
+if [ "$INSTALL_MODE" = managed ] && [ "$DIR" != "$RUNTIME_DIR" ]; then
+  STAGE="$RUNTIME_DIR.new"; OLD="$RUNTIME_DIR.old"
+  rm -rf "$STAGE" "$OLD"
+  mkdir -p "$STAGE"
+  ( cd "$DIR" && cp -R . "$STAGE"/ )
+  rm -f "$STAGE/config.json"
+  if [ -f "$RUNTIME_DIR/config.json" ]; then cp "$RUNTIME_DIR/config.json" "$STAGE/config.json"; fi
+  : > "$STAGE/.zprism-managed"
+  if [ -d "$RUNTIME_DIR" ]; then mv "$RUNTIME_DIR" "$OLD"; fi
+  mv "$STAGE" "$RUNTIME_DIR"
+  rm -rf "$OLD"
+  DIR="$RUNTIME_DIR"
+  echo "runtime copied (atomic swap): $DIR"
+elif [ "$INSTALL_MODE" = managed ]; then
+  : > "$DIR/.zprism-managed"
+fi
+
+mkdir -p "$(dirname "$PLIST")" "$HOME/Library/Logs"
 [ -f "$DIR/config.json" ] || cp "$DIR/config.default.json" "$DIR/config.json"
 
 cat >| "$PLIST" <<EOF
@@ -48,13 +82,16 @@ cat >| "$PLIST" <<EOF
 </plist>
 EOF
 
-launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-sleep 1
-echo "installed. label=${LABEL}"
-echo "log: ${LOG}"
-prismctl_status() { launchctl print "gui/$(id -u)/${LABEL}" 2>/dev/null | grep -E 'state|pid' | head -3; }
-prismctl_status
+if [ "${ZPRISM_SKIP_LAUNCHCTL:-0}" != "1" ]; then
+  launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  sleep 1
+  echo "installed. label=${LABEL}"
+  echo "log: ${LOG}"
+  launchctl print "gui/$(id -u)/${LABEL}" 2>/dev/null | grep -E 'state|pid' | head -3 || true
+else
+  echo "installed (ZPRISM_SKIP_LAUNCHCTL=1: launchd registration skipped)"
+fi
 echo
 echo "⚠ daemon starts PAUSED (config.json paused=true) — 不动真实 ZCode。"
 echo "激活: ${DIR}/prismctl resume  (会弹一次确认框,然后温和重启 ZCode)"

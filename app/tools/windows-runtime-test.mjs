@@ -388,6 +388,28 @@ console.log('7. Windows control scripts:');
   for (const f of scripts) {
     ok(existsSync(join(APP_DIR, f)), `${f} exists`);
   }
+
+  /* Regex cannot see a PowerShell syntax error. Where PowerShell is actually
+   * present (the Windows CI job, a maintainer box), run the real 5.1 parser
+   * over every shipped script — the 2026-12-08 Windows 11 arm64 guest run is
+   * exactly how the uninstall-win function-ordering bug surfaced. */
+  {
+    const parseable = [...scripts, 'run-daemon-watchdog.ps1'];
+    if (process.platform === 'win32') {
+      const probe = spawnSync('powershell', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
+      ok(probe.status === 0, 'powershell.exe is resolvable on a Windows host', probe.error?.message || probe.stderr);
+      for (const f of parseable) {
+        const path = join(APP_DIR, f).replace(/'/g, "''");
+        const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+          `$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${path}',[ref]$t,[ref]$e);$e.Count`],
+          { encoding: 'utf8' });
+        ok(r.status === 0 && (r.stdout || '').trim() === '0',
+          `${f}: PowerShell parser reports zero syntax errors`, `${(r.stdout || '').trim()} ${(r.stderr || '').slice(0, 200)}`);
+      }
+    } else {
+      console.log(`  NOTE ${parseable.length} scripts checked statically here (no PowerShell on ${process.platform}); the Windows job runs the real parser`);
+    }
+  }
   const inst = read('install-win.ps1');
   ok(inst.includes('schtasks') || inst.includes('ScheduledTask'), 'install registers a logon task (schtasks/ScheduledTask)');
   ok(inst.includes('paused=true') || inst.includes('"paused": true') || inst.includes('paused = true'), 'install starts paused (no app touch before opt-in)');
@@ -409,9 +431,27 @@ console.log('7. Windows control scripts:');
     'install guards an unresolvable Startup folder instead of letting Join-Path throw');
   ok(/cannot resolve the Startup folder/.test(inst),
     'install fails loudly with a usable message when no Startup folder can be resolved');
+  /* The offline install/uninstall behaviour test (user-artifact) must be able to
+   * run the real PowerShell installer without touching the machine's logon
+   * supervision — the Windows twin of ZPRISM_SKIP_LAUNCHCTL / ZPRISM_SKIP_SYSTEMD. */
+  ok(/\$SkipTask = \[bool\]\$env:ZPRISM_SKIP_TASK/.test(inst) &&
+    /if \(-not \$SkipTask\) \{/.test(inst) &&
+    /if \(-not \$SkipTask -and -not \$running\)/.test(inst),
+    'install honours ZPRISM_SKIP_TASK for both registration and the watchdog start');
 
   const ctl = read('prismctl-win.ps1');
   ok(ctl.includes('optIn'), 'resume records the terminal opt-in');
+  /* PowerShell strips one leading dash before binding, so the documented
+   * `doctor --json` / `update --check` arrive as the parameter names `-json` /
+   * `-check`. They need declared switches or the call dies in parameter
+   * binding before the body runs (guest-measured 2026-12-08, while `logs 50`
+   * and `close --force` were already fine). */
+  ok(/\[switch\]\$Json/.test(ctl) && /\[switch\]\$Check/.test(ctl),
+    'prismctl declares switches for the dashed doctor/update flags');
+  ok(/if \(\$Json\) \{ \$docArgs \+= '--json' \}/.test(ctl),
+    'doctor forwards --json to doctor.mjs through the declared switch');
+  ok(/\$Argument -ne '--check' -and -not \$Check/.test(ctl),
+    'update --check is accepted through the declared switch as well as positionally');
   ok(ctl.includes('ZPRISM_ASSUME_YES'), 'non-interactive consent needs an explicit env');
   /* Two live hangs found on the VM: `set VAR=1 && ...` in cmd yields "1 "
    * (trailing space) so the opt-in silently degraded to a prompt, and
@@ -459,6 +499,35 @@ console.log('7. Windows control scripts:');
   ok(un.includes('--purge') || un.includes('-Purge'), 'uninstall supports --purge');
   ok(un.includes('custom.css'), 'uninstall preserves custom.css unless purged');
   ok(un.includes('schtasks') || un.includes('ScheduledTask') || un.includes('Unregister'), 'uninstall removes the logon task');
+
+  /* PowerShell binds functions at CALL time, so a helper declared below its
+   * first use throws CommandNotFoundException with ErrorActionPreference =
+   * Continue: the measured consequence on a real Windows 11 arm64 guest
+   * (2026-12-08) was that every managed-copy uninstall silently kept the whole
+   * runtime, and a non-interactive uninstall aborted the Startup cleanup on an
+   * empty GetFolderPath('Startup'). Both were invisible to the -File parse. */
+  ok(un.indexOf('function Test-ReparsePoint') < un.indexOf('(Test-ReparsePoint $RuntimeDir)'),
+    'uninstall declares Test-ReparsePoint before the managed-runtime cleanup uses it');
+  ok(/function Get-PrismStartupCmd/.test(un) &&
+    /if \(\$startupCmd -and \(Test-Path \$startupCmd\)/.test(un),
+    'uninstall resolves the Startup entry through a guard instead of Join-Path on an empty folder');
+
+  for (const f of ['install-win.ps1', 'uninstall-win.ps1', 'prismctl-win.ps1', 'run-daemon-watchdog.ps1']) {
+    // blank comment lines so prose about a helper never counts as a call site
+    const src = read(f).replace(/^\s*#.*$/gm, '');
+    const late = [];
+    for (const m of src.matchAll(/^function\s+([A-Za-z][\w-]*)/gm)) {
+      const name = m[1];
+      const re = new RegExp('\\b' + name + '\\b', 'g');
+      let c;
+      while ((c = re.exec(src))) {
+        if (c.index >= m.index && c.index < m.index + m[0].length) continue;
+        if (c.index < m.index) late.push(`${name} (line ${src.slice(0, c.index).split('\n').length})`);
+        break;
+      }
+    }
+    ok(late.length === 0, `${f}: no helper is called before its declaration`, late.join(', '));
+  }
 
   /* ---- 7b. daemon supervision (watchdog) --------------------------------
    * Live incident 2026-12-06: the logon task fires ONCE per sign-in, so a

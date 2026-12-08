@@ -15,6 +15,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it43';
@@ -81,7 +82,7 @@ const evAlive = async (expr, tries = 20) => {
   }
   return ev(expr); // last attempt: report whatever comes back
 };
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 // keep in sync with daemon.mjs UNMOUNT_SNIPPET (incl. the shadow sweep)
 const UNMOUNT =

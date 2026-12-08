@@ -39,6 +39,32 @@ fi
 [ -f "$DIR/payload/boot.js" ] || { echo "payload/boot.js missing — run: node app/payload/build.mjs" >&2; exit 1; }
 [ -x "$APP_PATH" ] || echo "⚠ ZCode binary not found at $APP_PATH (set ZPRISM_APP_PATH after installing the deb/rpm/AppImage)" >&2
 
+# ---- managed install (release artifact) vs in-place (dev repo) ----
+# An artifact tree carries INSTALL.md next to daemon.mjs; it is copied into the
+# XDG data dir so the extract location (Downloads/…) may move or vanish.
+# Override: ZPRISM_INSTALL_MODE = auto | managed | inplace, ZPRISM_RUNTIME_DIR.
+RUNTIME_DIR="${ZPRISM_RUNTIME_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zcode-prism/runtime}"
+INSTALL_MODE="${ZPRISM_INSTALL_MODE:-auto}"
+if [ "$INSTALL_MODE" = auto ]; then
+  if [ -f "$DIR/INSTALL.md" ]; then INSTALL_MODE=managed; else INSTALL_MODE=inplace; fi
+fi
+if [ "$INSTALL_MODE" = managed ] && [ "$DIR" != "$RUNTIME_DIR" ]; then
+  STAGE="$RUNTIME_DIR.new"; OLD="$RUNTIME_DIR.old"
+  rm -rf "$STAGE" "$OLD"
+  mkdir -p "$STAGE"
+  ( cd "$DIR" && cp -R . "$STAGE"/ )
+  rm -f "$STAGE/config.json"
+  if [ -f "$RUNTIME_DIR/config.json" ]; then cp "$RUNTIME_DIR/config.json" "$STAGE/config.json"; fi
+  : > "$STAGE/.zprism-managed"
+  if [ -d "$RUNTIME_DIR" ]; then mv "$RUNTIME_DIR" "$OLD"; fi
+  mv "$STAGE" "$RUNTIME_DIR"
+  rm -rf "$OLD"
+  DIR="$RUNTIME_DIR"
+  echo "runtime copied (atomic swap): $DIR"
+elif [ "$INSTALL_MODE" = managed ]; then
+  : > "$DIR/.zprism-managed"
+fi
+
 mkdir -p "$STATE_DIR"
 [ -f "$DIR/config.json" ] || cp "$DIR/config.default.json" "$DIR/config.json"
 

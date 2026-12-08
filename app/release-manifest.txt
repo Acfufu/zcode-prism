@@ -1,0 +1,49 @@
+# zcode-prism runtime closure — truth source for user release artifacts.
+# One entry per line: <group> <repo-relative path>   (# starts a comment)
+# Groups: common | docs | macos | linux | windows
+# An artifact for platform P ships: common + docs + P, flattened one level
+# (app/ prefix stripped) so scripts resolve APP_DIR from their own location.
+# Never list: config.json (per-machine), evidence/, reference/, app/tools/,
+# payload/src/ or build.mjs (dev-only; boot.js is the built artifact).
+
+# --- common runtime (Node ESM import closure of daemon.mjs) ---
+common app/daemon.mjs
+common app/doctor.mjs
+common app/platform.mjs
+common app/cdp.mjs
+common app/data.mjs
+common app/omni.mjs
+common app/omni-workbench.mjs
+common app/translate.mjs
+common app/custom-css.mjs
+common app/config-bridge.mjs
+common app/context-audit.mjs
+common app/context-ledger.mjs
+common app/context-events.mjs
+common app/context-page.mjs
+common app/config.default.json
+common app/payload/boot.js
+common app/payload/sandbox.js
+
+# --- shipped docs & license ---
+docs INSTALL.md
+docs AGENT-INSTALL.md
+docs LICENSE
+docs NOTICE
+
+# --- macOS runtime scripts ---
+macos app/install.sh
+macos app/uninstall.sh
+macos app/prismctl
+
+# --- Linux runtime scripts ---
+linux app/install-linux.sh
+linux app/uninstall-linux.sh
+linux app/daemon-linux.sh
+linux app/prismctl-linux
+
+# --- Windows runtime scripts ---
+windows app/install-win.ps1
+windows app/uninstall-win.ps1
+windows app/prismctl-win.ps1
+windows app/run-daemon-watchdog.ps1

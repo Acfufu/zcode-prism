@@ -20,6 +20,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it10';
@@ -43,7 +44,7 @@ await c.connect();
 const ev = (expr) => c.evalJson(expr);
 const shot = (name) => c.screenshot(join(rootDir, 'logs', `${name}.png`));
 
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 const daemonSrc = readFileSync(new URL('../daemon.mjs', import.meta.url), 'utf8');
 const umMatch = /const UNMOUNT_SNIPPET =([\s\S]*?);\s*const PORT_FILE/.exec(daemonSrc);
@@ -54,7 +55,7 @@ const leaseJs = (ttlMs = 90_000) => `window.__zprismTestLease = { owner: 'uitest
 const releaseLeaseJs = `try { delete window.__zprismTestLease; } catch (e) { window.__zprismTestLease = undefined; } 'released'`;
 
 // Snapshot live state BEFORE taking over so we restore cleanly
-const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, reset: a.getReset ? a.getReset() : null, scopes: a.getScopes ? a.getScopes() : null, lang: a.getLang ? a.getLang() : null, quotaMode: a.getQuotaMode ? a.getQuotaMode() : null, peak: a.peak && a.peak.state ? a.peak.state() : null, hidden: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-hidden")), collapsed: !!(document.getElementById("zprism-hud") && document.getElementById("zprism-hud").classList.contains("zp-collapsed")) }; })()')).value;
+const snap = (await ev('(function(){ var a = window.__zprism; if (!a) return null; var h = document.getElementById("zprism-hud"); return { data: a.data || null, ctx: a.getContext ? a.getContext() : null, speed: a.getSpeed ? a.getSpeed() : null, reset: a.getReset ? a.getReset() : null, scopes: a.getScopes ? a.getScopes() : null, lang: a.getLang ? a.getLang() : null, quotaMode: a.getQuotaMode ? a.getQuotaMode() : null, peak: a.peak && a.peak.state ? a.peak.state() : null, hidden: !!(h && h.classList.contains("zp-hidden")), collapsed: !!(h && h.classList.contains("zp-collapsed")), gone: !!(h && h.classList.contains("zp-gone")) }; })()')).value;
 
 try {
   await ev(leaseJs());
@@ -66,8 +67,10 @@ try {
     check(`payload v${BOOT_VERSION} exposes speed, reset & peak APIs`, !!ok, JSON.stringify(r.value ?? r.error));
   }
 
-  // Ensure HUD is visible, expanded & in default EN/used mode for v10 assertions
-  await ev('(function(){ var h = document.getElementById("zprism-hud"); if (h) { h.style.display = ""; h.classList.remove("zp-collapsed", "zp-hidden"); } var a = window.__zprism; if (a && a.setLang) a.setLang("en"); if (a && a.setQuotaMode) a.setQuotaMode("used"); })()');
+  // Ensure HUD is visible, expanded & in default EN/used mode for v10 assertions.
+  // zp-gone is the third axis (settings-center vanish → CSS display:none);
+  // clearing inline style cannot undo it, and a vanished HUD measures 0 height.
+  await ev('(function(){ var h = document.getElementById("zprism-hud"); if (h) { h.style.display = ""; h.classList.remove("zp-collapsed", "zp-hidden", "zp-gone"); } var a = window.__zprism; if (a && a.setLang) a.setLang("en"); if (a && a.setQuotaMode) a.setQuotaMode("used"); })()');
 
   // v0.11 session-following guard drops setData({ ctx/speed }) whose sessionId
   // disagrees with the live pane's data-session-id — scope synthetic fixtures
@@ -331,10 +334,21 @@ try {
     await ev(`window.__zprism.setTheme("prism")`);
     await ev(`window.__zprism.peak.configure({ enabled: true, limitType: "CREDIT_LIMIT", nowMs: ${tOffPeak} })`);
     await openModelPanel();
+    /* Declared precondition (same pattern as uitest-v22's model-chips skip):
+     * the pill fixture anchors on the native GLM-5.4 / GLM-5.3-Flash rows. When
+     * ZCode is routed through a custom gateway (e.g. magpie/**) the panel holds
+     * no such rows, so the pills are correctly absent — declare that instead of
+     * reporting a product red (measured 2026-12-08: 74 custom rows, zero native). */
+    const rowIds = (await ev(`(function(){ var p = document.querySelector('[data-testid="composer-model-panel"]'); if (!p) return []; return [].slice.call(p.querySelectorAll('[role="option"][data-testid^="chat-model-select-item-"]')).map(function (r) { return r.getAttribute('data-testid'); }); })()`)).value || [];
+    const hasAnchor = /GLM-5\.4/i.test(rowIds.join('|')) && /GLM-5\.3-Flash/i.test(rowIds.join('|'));
+    const pcheck = (name, okCond, detail) => {
+      if (hasAnchor) return check(name, okCond, detail);
+      console.log(`SKIP  ${name} (declared): live model list has no GLM-5.4/GLM-5.3-Flash row to anchor a pill`);
+    };
     const offRes = await readBadges();
     const has54Off = (offRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '2.3/8' && b.period === 'offpeak' && /参考消耗.*非高峰.*缓存 0\.55/.test(b.title || ''));
     const hasFlashOff = (offRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.58/2' && b.period === 'offpeak' && /限时5折/.test(b.title || ''));
-    check('model panel renders credit off-peak pills (2.3/8 / 0.58/2)', !!(offRes.value?.open && has54Off && hasFlashOff), JSON.stringify(offRes.value));
+    pcheck('model panel renders credit off-peak pills (2.3/8 / 0.58/2)', !!(offRes.value?.open && has54Off && hasFlashOff), JSON.stringify(offRes.value));
     await shot('v10-model-panel-offpeak');
 
     // Theme following: prism -> ember shifts off-peak badge color (--color-brand)
@@ -343,7 +357,7 @@ try {
     await sleep(150);
     const emberRes = await readBadges();
     const emberColor = emberRes.value?.badges?.[0]?.color || '';
-    check('off-peak badge color follows theme --color-brand (prism → ember)', Boolean(prismColor && emberColor && prismColor !== emberColor), JSON.stringify({ prismColor, emberColor }));
+    pcheck('off-peak badge color follows theme --color-brand (prism → ember)', Boolean(prismColor && emberColor && prismColor !== emberColor), JSON.stringify({ prismColor, emberColor }));
 
     // Flip to peak window while panel stays open
     await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: ${tPeak} })`);
@@ -351,7 +365,7 @@ try {
     const peakRes = await readBadges();
     const has54Peak = (peakRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '4.6/16' && b.period === 'peak' && /参考消耗.*高峰.*缓存 1\.1/.test(b.title || ''));
     const hasFlashPeak = (peakRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '1.15/4' && b.period === 'peak');
-    check('model panel flips to credit peak pills live (4.6/16 / 1.15/4)', !!(has54Peak && hasFlashPeak), JSON.stringify(peakRes.value));
+    pcheck('model panel flips to credit peak pills live (4.6/16 / 1.15/4)', !!(has54Peak && hasFlashPeak), JSON.stringify(peakRes.value));
     await shot('v10-model-panel-peak');
 
     // Legacy limitType fallback switches open panel live to V2 multipliers
@@ -360,7 +374,7 @@ try {
     const legRes = await readBadges();
     const has54Leg = (legRes.value?.badges || []).some((b) => /GLM-5\.4/i.test(b.testid || '') && b.text === '0.67×' && /历史套餐/.test(b.title || ''));
     const hasFlashLeg = (legRes.value?.badges || []).some((b) => /GLM-5\.3-Flash/i.test(b.testid || '') && b.text === '0.20×');
-    check('legacy limitType switches open panel to V2 multipliers (0.67× / 0.20×)', !!(has54Leg && hasFlashLeg), JSON.stringify(legRes.value));
+    pcheck('legacy limitType switches open panel to V2 multipliers (0.67× / 0.20×)', !!(has54Leg && hasFlashLeg), JSON.stringify(legRes.value));
     await ev(`window.__zprism.peak.configure({ limitType: "CREDIT_LIMIT" })`);
 
     // Disable peakBadge -> zero badges
@@ -373,7 +387,7 @@ try {
     await ev(`window.__zprism.peak.configure({ enabled: true, nowMs: null })`);
     await sleep(120);
     const beforeUm = await readBadges();
-    check('re-enabling peakBadge re-injects badges in open model panel', (beforeUm.value?.badges || []).length > 0, JSON.stringify(beforeUm.value?.badges?.length));
+    pcheck('re-enabling peakBadge re-injects badges in open model panel', (beforeUm.value?.badges || []).length > 0, JSON.stringify(beforeUm.value?.badges?.length));
 
     // 8. Unmount + re-boot leaves zero residue (including #zprism-peak-style & [data-zprism-peak])
     await ev(UNMOUNT);
@@ -405,6 +419,7 @@ try {
       if (snap.quotaMode) await ev(`window.__zprism && window.__zprism.setQuotaMode && window.__zprism.setQuotaMode(${JSON.stringify(snap.quotaMode)})`);
       if (snap.data) await ev(`window.__zprism && window.__zprism.setData(${JSON.stringify({ ...snap.data, speed: snap.speed, reset: snap.reset })})`);
       else if (snap.ctx) await ev(`window.__zprism && window.__zprism.setContext(${JSON.stringify(snap.ctx)})`);
+      if (snap.gone) await ev('var h = document.getElementById("zprism-hud"); if (h) h.classList.add("zp-gone");');
       if (snap.hidden) await ev('window.__zprism && window.__zprism.hide && window.__zprism.hide();');
       if (snap.collapsed) await ev('var h = document.getElementById("zprism-hud"); if (h) h.classList.add("zp-collapsed");');
     }

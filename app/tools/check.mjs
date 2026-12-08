@@ -34,6 +34,9 @@ const REPO_ROOT = dirname(APP_DIR);
 export const SUITES = [
   { id: 'payload-build',   file: 'payload-build-test.mjs',   platform: 'all',         fast: true,  label: 'Payload build freshness & modularity ratchet' },
   { id: 'static-ratchet',  file: 'static-ratchet-test.mjs',  platform: 'all',         fast: true,  label: 'Static architecture, color & version ratchet' },
+  { id: 'docs-contract',   file: 'docs-contract-test.mjs',   platform: 'all',         fast: true,  label: 'Install docs contract (AGENT-INSTALL / INSTALL / README links)' },
+  { id: 'user-artifact',   file: 'user-artifact-test.mjs',   platform: 'all',         fast: false, label: 'User artifact closure (manifest = import graph, packager archives + SHA256SUMS)' },
+  { id: 'doctor',          file: 'doctor-test.mjs',          platform: 'all',         fast: false, label: 'Install doctor judgement (exit 0/1/2, INFO vs WARN vs FAIL, CLI dispatch)' },
   { id: 'data-plane',      file: 'data-plane-test.mjs',      platform: 'all',         fast: false, label: 'Data plane (SQLite / WAL / speed / region)' },
   { id: 'session-catalog', file: 'session-catalog-test.mjs', platform: 'all',         fast: false, label: 'Session catalog lanes + swarm (3/5) + TPS dashboard' },
   { id: 'config-bridge',   file: 'config-bridge-test.mjs',   platform: 'all',         fast: true,  label: 'Settings ↔ config.json bridge validator (pure Node)' },

@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.22.0-0f172a?style=flat-square&logo=semver" alt="Version 0.22.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.23.0-0f172a?style=flat-square&logo=semver" alt="Version 0.23.0" /></a>
+  <img src="https://img.shields.io/badge/Checks-39%20Offline%20Suites-0d9488?style=flat-square" alt="39 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -37,7 +37,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.22.0) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.23.0) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
 </picture>
 
 <p align="center">
@@ -48,7 +48,7 @@
 
 ## What is zcode-prism?
 
-**zcode-prism (`v0.22.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) and a **Windows Beta** runtime (x64/arm64 installers; the CDP injection chain verified on Windows 11 arm64 + `ZCode 4.1.2`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
+**zcode-prism (`v0.23.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) and a **Windows Beta** runtime (x64/arm64 installers; the CDP injection chain verified on Windows 11 arm64 + `ZCode 4.1.2`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
 
 Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three strict invariants:
 
@@ -63,7 +63,7 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
 ### 1. Dual-Scope Optical Themes & Native Settings Center
 - **3 Optical Presets × Independent Dark/Light Scopes**: Built-in `Prism`, `Forest`, and `Ember` themes stored independently on `scopes.dark` and `scopes.light`, switched automatically via a root-class MutationObserver.
 - **OOPIF MCP Sandbox Sync**: Synchronizes theme tokens into `zcode-sandbox://plugin-*` iframes so embedded plugin surfaces match host aesthetics seamlessly.
-- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.22.0`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset; the `config` group also hosts a **default-folded render-perf checkup sub-card** — arm it, return to the chat, and it samples 10s of frame intervals, long tasks, and LoAF attribution buckets, measured at 0 rAF / 0 observers / 0 timers across all three folded, expanded, and armed states.
+- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.23.0`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset; the `config` group also hosts a **default-folded render-perf checkup sub-card** — arm it, return to the chat, and it samples 10s of frame intervals, long tasks, and LoAF attribution buckets, measured at 0 rAF / 0 observers / 0 timers across all three folded, expanded, and armed states.
 - **Per-Module Compatibility & Version Evidence**: The same `config` group hosts a **default-folded module capability check sub-card** — it reads the injected layer's own 23 modules at paint time (`ready` / `waiting` / `degraded` / `failed` / `not-applicable`), so a module that throws is isolated on its own row with a copyable redacted summary while everything else keeps working. Its three version rows stay separate on purpose: what the live document proves about itself (`PRISM_VERSION` + `#BOOT_HASH`), the build the daemon claims it will inject next, and the gateway protocol version — a mismatch is stated as a mismatch rather than quietly resolved. Folded state builds nothing: 0 timers, 0 observers.
 - **TOCTOU-Safe `custom.css` Hot Reload**: Loads `~/Library/Application Support/zcode-prism/custom.css` (max `256 KB`) with POSIX `O_NOFOLLOW` + `dev:ino` re-verification and preserves user stylesheets on uninstall.
 
@@ -143,7 +143,37 @@ Configure all 6 settings tabs, presets, and font overrides directly inside ZCode
 | **Node.js** | `>= 24.0.0` (native ESM) | Zero external npm packages (`v24.19.0` verified) |
 | **Optional Auth (GLM)** | `~/.zcode/v2/config.json` | Thought Subtitles default to `off`; when explicitly enabled with engine `GLM`, reads the local Coding Plan key from ZCode config (no extra env var needed) |
 
-### Four-Step Installation
+### Option 1: Release Artifact (from `v0.23.0`)
+
+> **Status**: release artifacts ship from `v0.23.0` (CI builds `zcode-prism-{macos,linux,windows}` + `SHA256SUMS`); until then use Option 2 below.
+
+```bash
+# macOS (on Linux swap macos for linux)
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-macos.tar.gz
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
+./app/install.sh
+./app/prismctl doctor        # self-check: 0 pass / 1 warn / 2 fail
+# Then YOU run: ./app/prismctl resume
+```
+
+```powershell
+# Windows
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-windows.zip
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+Get-FileHash zcode-prism-windows.zip -Algorithm SHA256   # compare with the SHA256SUMS line
+Expand-Archive zcode-prism-windows.zip -DestinationPath zcode-prism
+powershell -ExecutionPolicy Bypass -File zcode-prism\app\install-win.ps1
+powershell -File zcode-prism\app\prismctl-win.ps1 doctor
+# Then YOU run: powershell -File zcode-prism\app\prismctl-win.ps1 resume
+```
+
+Artifact installs copy the runtime into a **managed directory** (macOS `~/Library/Application Support/zcode-prism/runtime`, Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`, Windows `%LOCALAPPDATA%\zcode-prism\runtime`), so the download/extract directory can be deleted freely. The installer stays `paused` — ZCode is untouched until you run `resume` yourself. Checksums come from the same release server: they guard against download corruption, not tampering.
+
+### Option 2: git clone (available today / contributors)
+
+> A clone install runs in place from the repository directory (unlike the managed copy above); keep the clone at a stable path — moving or deleting it leaves the daemon pointing at a dead path.
 
 **macOS (primary)**
 
@@ -167,6 +197,17 @@ bash install-linux.sh      # Registers a systemd user unit (XDG autostart fallba
 
 Linux consent lives in the terminal (TTY prompt; non-interactive use requires `ZPRISM_ASSUME_YES=1`) and the daemon also starts paused. `KillMode=process` keeps ZCode alive across daemon restarts. Point `ZPRISM_APP_PATH` at AppImage/custom installs. See [docs/LINUX.md](./docs/LINUX.md) for differences, limits, and troubleshooting.
 
+**Windows (Beta)**
+
+```powershell
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism
+powershell -ExecutionPolicy Bypass -File app\install-win.ps1
+powershell -File app\prismctl-win.ps1 resume   # terminal confirm -> gentle CDP relaunch -> inject
+```
+
+Windows runs as a logon Scheduled Task plus the in-tree `run-daemon-watchdog.ps1`; opt-in also happens in the terminal. The daemon never force-kills (it sends `WM_QUERYENDSESSION`, measured at 1 second) — see [docs/WINDOWS.md](./docs/WINDOWS.md).
+
 <details>
 <summary>CLI Reference (<code>./app/prismctl</code> &amp; <code>./app/uninstall.sh</code>)</summary>
 
@@ -179,6 +220,8 @@ Linux consent lives in the terminal (TTY prompt; non-interactive use requires `Z
 | `./app/prismctl logs [n]` | Tail the last `n` lines of daemon and gateway logs |
 | `./app/prismctl config` | Print active config path and current JSON settings |
 | `./app/prismctl launcher install\|remove\|status` | Manage the optional `/Applications` macOS launcher wrapper for CDP persistence |
+| `./app/prismctl doctor [--json]` | Install self-check (from `v0.23.0`): Node / host app / daemon / CDP port ownership / live payload hash / artifact manifest; read-only and offline; exit codes `0/1/2` |
+| `./app/prismctl update --check` | Read-only latest-Release check (from `v0.23.0`); the project's only explicit network command (`api.github.com`) |
 | `./app/prismctl-linux status\|pause\|resume\|suspend\|logs\|config` | Linux control console (auto-detects systemd unit vs XDG autostart; `resume` confirms in the terminal) |
 | `./app/uninstall.sh` | Clean removal: unloads LaunchAgent, clears runtime state, preserves user `custom.css` |
 | `./app/uninstall-linux.sh [--purge]` | Linux removal: stops unit/autostart, clears runtime state, preserves `custom.css` unless `--purge` |
@@ -189,16 +232,13 @@ Linux consent lives in the terminal (TTY prompt; non-interactive use requires `Z
 
 ## AI-Assisted Setup Checklist
 
-Paste this prompt into ZCode, Claude Code, Antigravity, or Codex to run safe verification and installation steps automatically:
+Hand your AI assistant (ZCode, Claude Code, Antigravity, or Codex) the repository link plus one sentence:
 
 ```text
-Please verify prerequisites and set up zcode-prism safely on this machine:
-1. Check that we are on macOS or Linux, Node.js is >= v24, and ZCode Desktop is installed.
-2. Clone https://github.com/Acfufu/zcode-prism.git and enter the repository root.
-3. Run `node app/tools/check.mjs --fast` to verify static invariants and payload freshness.
-4. On macOS run `bash app/install.sh` to register the launchd daemon; on Linux run `bash app/install-linux.sh` to register the systemd user unit (paused mode either way, without restarting ZCode).
-5. Confirm installation succeeded and tell me to save any active chat work, then run `./app/prismctl resume` (Linux: `./app/prismctl-linux resume`) and complete the first-activation confirmation once.
+Read AGENT-INSTALL.md at the repository root and follow it exactly to install; then stop and let me run the activation command myself.
 ```
+
+[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) is the only install contract that applies to assistants: from `v0.23.0` it requires published release artifacts (no clone), `SHA256SUMS` verification and acceptance via `./app/prismctl doctor --json`, and it **forbids running `resume` on your behalf** (activation gently restarts ZCode and needs your explicit confirmation) or force-killing any process. The same file ships inside the artifact.
 
 ---
 
@@ -211,7 +251,8 @@ Please verify prerequisites and set up zcode-prism safely on this machine:
 | **Anti-DNS-Rebinding Auth** | Validates `32-byte` token (`X-ZPrism-Token`), pins `Host`, and filters non-loopback `Origin` headers (never `*`); vets file reads with `O_NOFOLLOW` + `dev:ino`, blocks `.ssh`/`.env*`/`.zcode`/histories, and root-jails `/sandbox/` previews | [`app/omni.mjs`](./app/omni.mjs) |
 | **TOCTOU Process Guard** | Verifies open files via `lsof` + re-checks PID & executable before `SIGTERM`; 25s graceful window, never `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **Read-Only Telemetry & Opt-In Subtitles** | Reads `~/.zcode/v2/config.json` & `db.sqlite` read-only; Thought Subtitles default to `off` (zero third-party egress on that path), `/api/translate` & `/health` never carry a URL query token, and account credentials are never sent down to the renderer (one stated exception: choosing the `GLM` engine makes the daemon assemble the host API key as `Authorization: Bearer` for that request to `api.z.ai`) | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
-| **Complete Egress List** | There is **no server of ours**. Outbound requests come in two kinds only: quota / reset-card reads against the host account's own `zcode.z.ai` and `open.bigmodel.cn` / `z.ai` (per region family, targets taken from the local `config.json` `quotaUrl[]`), and — once subtitles are enabled — `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
+| **Complete Egress List** | There is **no server of ours**. Outbound requests come in three kinds only: quota / reset-card reads against the host account's own `zcode.z.ai` and `open.bigmodel.cn` / `z.ai` (per region family, targets taken from the local `config.json` `quotaUrl[]`); `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai` once subtitles are enabled; and — only when you explicitly run `prismctl update --check` — a GitHub release-metadata lookup against `api.github.com` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
+| **Update Check Egress (from `v0.23.0`)** | Only an explicit `prismctl update --check` issues one read-only GET to `api.github.com` for the latest tag; no machine identifiers or local data are sent; the unauthenticated API is rate-limited per egress IP (~60 requests/hour). `doctor` and every other command stay offline | [`app/prismctl`](./app/prismctl) |
 | **Local Content At Rest** | Only two renderer caches ever hold content: composer drafts `__zprism-pending-drafts` (15-minute TTL, so a gentle restart can resume typing) and the reasoning source+translation FIFO cache `__zprism-thought-cache` (cap 300 pairs). Neither leaves the machine nor enters the daemon state files; the uninstallers deliberately do not touch host browser data. One inherent exception is stated explicitly: `__zprism-omni-meta` caches the loopback gateway's `{ baseUrl, token, wsRoot }` — the precondition for the injected layer calling its own gateway — and is deleted when gateway metadata is cleared; account API keys / JWTs are not part of it | [`app/payload/src/15-drafts.js`](./app/payload/src/15-drafts.js) · [`app/payload/src/11-omni.js`](./app/payload/src/11-omni.js) |
 | **Failure Backoff** | `2min / 5min` backoff across relaunch errors; auto-suspends with macOS notification after 3 failures | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **Symlink-Safe Stylesheet** | Reads user `custom.css` with POSIX `O_NOFOLLOW`, `dev:ino` re-check, and `256 KB` cap | [`app/custom-css.mjs`](./app/custom-css.mjs) |
@@ -289,6 +330,8 @@ zcode-prism/
 │   ├── vial-align-preview/         # Toolbar dock & vial alignment prototypes
 │   └── poc.mjs / racer.mjs / badge.mjs / run-poc.sh  # Minimal CDP injection repro scripts
 ├── docs/                           # Host quirks (HOST_FACTS.md), design specs & historical handoff logs
+├── AGENT-INSTALL.md                # Agent install contract (artifact-first / verify / never resume on the user's behalf)
+├── INSTALL.md                      # In-artifact install guide (ships with Release artifacts)
 ├── assets/                         # Logo and README WebP media assets
 ├── HANDOFF.md                      # Active engineering state & open technical debt
 └── CHANGELOG.md                    # Release history
@@ -314,6 +357,12 @@ Yes — Linux is a **Beta** target. The daemon, every frontend capability, the c
 
 Also **Beta**, and shipped in-tree: `install-win.ps1` / `prismctl-win.ps1` / `uninstall-win.ps1`, plus a `windows-fast` CI job. Two chains are verified on Windows 11 arm64 with `ZCode 4.1.2` (NSIS installer at `C:\Program Files\ZCode`): the **full offline suite** (`--ci-windows`, **36/36 green** — the first real run was 10/36, which is how four Windows-only defects got found and fixed: headless port discovery, POSIX-only assumptions, the payload's path recognition, and two dynamic `import()` calls), and the **end-to-end reopen path** `install → resume → quit ZCode → reopen from the Start menu → taken over and re-injected` (about 25 seconds). One behavioural difference worth knowing: ZCode hides to the tray on window close by default, so `taskkill`/WM_CLOSE does **not** quit it — the daemon sends `WM_QUERYENDSESSION + WM_ENDSESSION` (the pair Windows itself uses on logoff) instead, measured at 1 second, and it never escalates to a hard kill on its own. See [docs/WINDOWS.md](./docs/WINDOWS.md).
 
+### Where does the installer put files, and can I delete the download? (artifact installs, from `v0.23.0`)
+Artifact installs copy the runtime into a managed directory (macOS `~/Library/Application Support/zcode-prism/runtime`, Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`, Windows `%LOCALAPPDATA%\zcode-prism\runtime`), so the download/extract directory can be deleted freely. `git clone` installs run in place — keep the clone at a stable path; moving or deleting it leaves the daemon pointing at a dead path.
+
+### How do I update? (from `v0.23.0`)
+Run `./app/prismctl update --check` (platform variant) to see the latest version; when a new release exists, download the new artifact, verify with `shasum -a 256 -c SHA256SUMS`, and run the new install script. The installer atomically swaps the runtime and restarts the daemon, preserving `config.json` and `custom.css`.
+
 ### What happens if I decline relaunch or ZCode removes debugging flags?
 Declining enters a 30-minute cooldown without disturbing active chats. If relaunch checks fail three consecutive times (with `2min / 5min` backoff), the daemon automatically suspends itself and raises one macOS notification.
 
@@ -331,13 +380,13 @@ Run `./app/uninstall.sh`. It unloads the LaunchAgent, deletes runtime state file
 
 ## License & Citation
 
-Copyright (C) 2026 Acfufu. Released under **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** (see [`NOTICE`](./NOTICE) for additional notices). If you reference `zcode-prism` (`v0.22.0`), please cite:
+Copyright (C) 2026 Acfufu. Released under **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** (see [`NOTICE`](./NOTICE) for additional notices). If you reference `zcode-prism` (`v0.23.0`), please cite:
 
 ```bibtex
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.22.0},
+  version      = {0.23.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

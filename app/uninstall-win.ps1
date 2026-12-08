@@ -21,6 +21,33 @@ $StateDir = if ($env:ZPRISM_STATE_DIR) { $env:ZPRISM_STATE_DIR } else { Join-Pat
 $LogFile = Join-Path $StateDir 'daemon.log'
 $PidFile = Join-Path $StateDir 'daemon.pid'
 
+# ---- helpers (must be declared before first use) ---------------------------
+# PowerShell resolves functions at call time, not parse time: this used to sit
+# ~60 lines below its first call, so the managed-copy cleanup threw
+# CommandNotFoundException and every uninstall silently kept the whole runtime
+# (measured on a real Windows 11 arm64 guest, 2026-12-08).
+#
+# `-PathType Link` is PowerShell 7+ only (5.1 has Any/Container/Leaf and throws
+# ParameterBindingException — measured live: the whole state cleanup was dead
+# code and every uninstall silently kept state.json/cooldown). A reparse point
+# check is the 5.1-safe equivalent of "not a symlink/junction".
+function Test-ReparsePoint([string]$Path) {
+  $item = Get-Item $Path -Force -ErrorAction SilentlyContinue
+  return ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+}
+
+function Get-PrismStartupCmd {
+  # GetFolderPath('Startup') resolves to '' for a non-interactive account
+  # (SYSTEM / session 0, e.g. an agent-driven uninstall), and Join-Path then
+  # throws on the empty string. Same fallback chain as install-win.ps1.
+  $startupDir = [Environment]::GetFolderPath('Startup')
+  if (-not $startupDir -and $env:APPDATA) {
+    $startupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+  }
+  if (-not $startupDir) { return $null }
+  return Join-Path $startupDir 'zcode-prism.cmd'
+}
+
 Write-Host "uninstalling zcode-prism from $Dir"
 
 # ---- scheduled task --------------------------------------------------------
@@ -32,8 +59,8 @@ if ($task) {
 }
 
 # ---- startup-folder fallback ----------------------------------------------
-$startupCmd = Join-Path ([Environment]::GetFolderPath('Startup')) 'zcode-prism.cmd'
-if ((Test-Path $startupCmd) -and ((Get-Content $startupCmd -Raw) -match 'daemon\.mjs')) {
+$startupCmd = Get-PrismStartupCmd
+if ($startupCmd -and (Test-Path $startupCmd) -and ((Get-Content $startupCmd -Raw) -match 'daemon\.mjs')) {
   Remove-Item $startupCmd -Force
   Write-Host "startup entry removed: $startupCmd"
 }
@@ -61,15 +88,38 @@ foreach ($p in $watchdog) {
 }
 if (Test-Path $PidFile) { Remove-Item $PidFile -Force -ErrorAction SilentlyContinue }
 
-# ---- runtime state ---------------------------------------------------------
-# `-PathType Link` is PowerShell 7+ only (5.1 has Any/Container/Leaf and throws
-# ParameterBindingException — measured live: the whole state cleanup was dead
-# code and every uninstall silently kept state.json/cooldown). A reparse point
-# check is the 5.1-safe equivalent of "not a symlink/junction".
-function Test-ReparsePoint([string]$Path) {
-  $item = Get-Item $Path -Force -ErrorAction SilentlyContinue
-  return ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+# ---- managed runtime copy --------------------------------------------------
+$RuntimeDir = if ($env:ZPRISM_RUNTIME_DIR) { $env:ZPRISM_RUNTIME_DIR } else { Join-Path $env:LOCALAPPDATA 'zcode-prism\runtime' }
+if ((Test-Path (Join-Path $RuntimeDir '.zprism-managed')) -and (Test-Path $RuntimeDir) -and
+    ((Get-Item $Dir).FullName -eq (Get-Item $RuntimeDir).FullName)) {
+  # Running from inside the managed copy: Windows cannot delete a script file
+  # that is still open, so re-exec from %TEMP% and let that copy clean up.
+  $tmpScript = Join-Path ([IO.Path]::GetTempPath()) 'zprism-uninstall.ps1'
+  Copy-Item $PSCommandPath $tmpScript -Force
+  $reArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmpScript)
+  if ($doPurge) { $reArgs += '-Purge' }
+  $child = Start-Process -FilePath 'powershell' -ArgumentList $reArgs -Wait -PassThru
+  exit $child.ExitCode
 }
+if ((Test-Path (Join-Path $RuntimeDir '.zprism-managed')) -and (Test-Path $RuntimeDir) -and
+    -not (Test-ReparsePoint $RuntimeDir)) {
+  if ($doPurge) {
+    Remove-Item $RuntimeDir -Recurse -Force
+    Write-Host "managed runtime purged: $RuntimeDir"
+  } elseif (Test-Path (Join-Path $RuntimeDir 'config.json')) {
+    $cfgKeep = Join-Path ([IO.Path]::GetTempPath()) ('zprism-config-' + [guid]::NewGuid().ToString('N') + '.json')
+    Copy-Item (Join-Path $RuntimeDir 'config.json') $cfgKeep -Force
+    Remove-Item $RuntimeDir -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $RuntimeDir | Out-Null
+    Move-Item $cfgKeep (Join-Path $RuntimeDir 'config.json')
+    Write-Host "managed runtime removed; preserved config.json at $RuntimeDir\config.json (use -Purge to delete)."
+  } else {
+    Remove-Item $RuntimeDir -Recurse -Force
+    Write-Host "managed runtime removed: $RuntimeDir"
+  }
+}
+
+# ---- runtime state ---------------------------------------------------------
 if ((Test-Path $StateDir) -and -not (Test-ReparsePoint $StateDir)) {
   Remove-Item (Join-Path $StateDir 'state.json') -Force -ErrorAction SilentlyContinue
   Remove-Item (Join-Path $StateDir 'cooldown') -Force -ErrorAction SilentlyContinue

@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.22.0-0f172a?style=flat-square&logo=semver" alt="Version 0.22.0" /></a>
-  <img src="https://img.shields.io/badge/Checks-34%20Offline%20Suites-0d9488?style=flat-square" alt="34 Offline Checks" />
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.23.0-0f172a?style=flat-square&logo=semver" alt="Version 0.23.0" /></a>
+  <img src="https://img.shields.io/badge/Checks-39%20Offline%20Suites-0d9488?style=flat-square" alt="39 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
@@ -37,7 +37,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.22.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.23.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
 </picture>
 
 <p align="center">
@@ -48,7 +48,7 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.22.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta**（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`）与 **Windows Beta**（x64 / arm64 安装包，已在 Windows 11 arm64 + `ZCode 4.1.2` 实机验证 CDP 注入链）运行时，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
+**zcode-prism (`v0.23.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta**（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`）与 **Windows Beta**（x64 / arm64 安装包，已在 Windows 11 arm64 + `ZCode 4.1.2` 实机验证 CDP 注入链）运行时，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
@@ -63,7 +63,7 @@
 ### 1. 暗/亮独立双通道主题与原生设置中心
 - **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
 - **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
-- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.22.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
+- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.23.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
 - **模块级兼容性与版本证据**：同一 `config` 分组内另挂**默认折叠的「模块能力检查」子卡**——读取注入层自身的 23 个模块运行态（就绪 / 等待 / 降级 / 失败 / 不适用），某个模块抛错只隔离该模块并给出可复制的脱敏摘要，其余功能继续运行；卡内三行版本证据分别来自「活页自证」`PRISM_VERSION + #BOOT_HASH`、daemon 声称的下一次注入构建、以及网关协议版本，三者不一致时如实标注而不是择一冒充。折叠态零构建、零定时器、零观察者。
 - **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
@@ -144,7 +144,37 @@ WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势
 | **Node.js** | `>= 24.0.0`（支持 ESM） | 零第三方 npm 依赖，实测基线 `Node v24.19.0` |
 | **可选凭证（GLM 翻译）** | `~/.zcode/v2/config.json` | 思考字幕默认 `off`；仅当手动开启并切换 `GLM` 引擎时按需读取本地 Coding Plan API Key（无需额外环境变量） |
 
-### 四步安装与激活
+### 方式一：产物直装（自 `v0.23.0` 起）
+
+> **状态**：发布产物自 `v0.23.0` 起提供（CI 打包 `zcode-prism-{macos,linux,windows}` + `SHA256SUMS`）；在此之前请使用下方「方式二：git clone」。
+
+```bash
+# macOS（Linux 同理：把 macos 换成 linux）
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-macos.tar.gz
+curl -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+tar xzf zcode-prism-macos.tar.gz && cd zcode-prism
+./app/install.sh
+./app/prismctl doctor        # 自检：0 通过 / 1 警告 / 2 失败
+# 然后由你亲自运行：./app/prismctl resume
+```
+
+```powershell
+# Windows
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/zcode-prism-windows.zip
+curl.exe -fLO https://github.com/Acfufu/zcode-prism/releases/latest/download/SHA256SUMS
+Get-FileHash zcode-prism-windows.zip -Algorithm SHA256   # 与 SHA256SUMS 中对应行比对
+Expand-Archive zcode-prism-windows.zip -DestinationPath zcode-prism
+powershell -ExecutionPolicy Bypass -File zcode-prism\app\install-win.ps1
+powershell -File zcode-prism\app\prismctl-win.ps1 doctor
+# 然后由你亲自运行：powershell -File zcode-prism\app\prismctl-win.ps1 resume
+```
+
+产物安装会把运行时复制到**托管目录**（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`），下载与解压目录之后可随意删除。安装器默认 `paused`——在你自己运行 `resume` 之前不会触碰 ZCode。校验和取自同一发布服务器，只能防下载损坏、不能防篡改。
+
+### 方式二：git clone（当前可用 / 贡献者）
+
+> 克隆后安装脚本按原位模式从仓库目录运行（与产物方式的托管副本不同），请把克隆目录放在固定位置；移动或删除它会让守护进程指向失效路径。
 
 **macOS（主目标）**
 
@@ -168,6 +198,17 @@ bash install-linux.sh      # 注册 systemd user unit（无 systemd 时写 XDG a
 
 Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPRISM_ASSUME_YES=1`），默认同样 paused。`KillMode=process` 保证重启 daemon 不会带走 ZCode。AppImage / 自定义安装路径用 `ZPRISM_APP_PATH` 指定。完整差异、限制与排障见 [docs/LINUX.md](./docs/LINUX.md)。
 
+**Windows（Beta）**
+
+```powershell
+git clone https://github.com/Acfufu/zcode-prism.git
+cd zcode-prism
+powershell -ExecutionPolicy Bypass -File app\install-win.ps1
+powershell -File app\prismctl-win.ps1 resume   # 终端确认一次 -> 温和带 CDP 重启 -> 注入
+```
+
+Windows 端以计划任务（登录时触发）+ `run-daemon-watchdog.ps1` 自守护运行，opt-in 同样在终端确认。关闭策略绝不强杀（先发 `WM_QUERYENDSESSION`，实测 1 秒干净退出），详见 [docs/WINDOWS.md](./docs/WINDOWS.md)。
+
 <details>
 <summary>完整 CLI 管理命令速查（<code>./app/prismctl</code> / <code>./app/uninstall.sh</code>）</summary>
 
@@ -180,6 +221,8 @@ Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPR
 | `./app/prismctl logs [n]` | 查看最近 `n` 行 daemon / 网关日志 |
 | `./app/prismctl config` | 在终端打印当前活跃配置路径与内容 |
 | `./app/prismctl launcher install\|remove\|status` | 安装、移除或检查 macOS `/Applications` 直启包装器（避免后续手工开调试端口） |
+| `./app/prismctl doctor [--json]` | 安装自检（自 `v0.23.0` 起）：Node / 宿主 / 守护进程 / CDP 端口归属 / 活体载荷哈希 / 产物清单完整性，只读零联网；退出码 `0/1/2` |
+| `./app/prismctl update --check` | 只读检查最新 Release 版本（自 `v0.23.0` 起；本项目唯一显式联网命令，域 `api.github.com`） |
 | `./app/prismctl-linux status\|pause\|resume\|suspend\|logs\|config` | Linux 等价控制台（systemd unit / XDG autostart 双模式自动识别；`resume` 走终端确认） |
 | `./app/uninstall.sh` | 一键彻底卸载：停用 daemon、移除 LaunchAgent plist、清理运行态并默认保留用户 `custom.css` |
 | `./app/uninstall-linux.sh [--purge]` | Linux 卸载：停 unit/autostart、清运行态，默认保留 `custom.css`（`--purge` 全清） |
@@ -190,16 +233,13 @@ Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPR
 
 ## 让你的 AI 助手帮你安装与排障
 
-如果你正在使用 ZCode、Claude Code、Antigravity 或 Codex CLI，可以直接复制下方指令让助手在本地完成安全检查、安装、自检与验证（`node app/tools/check.mjs`）：
+把仓库链接 `https://github.com/Acfufu/zcode-prism` 交给你的 AI 助手（ZCode / Claude Code / Antigravity / Codex CLI），并附一句话即可：
 
 ```text
-请帮我按以下步骤在本机克隆并安装 zcode-prism，每一步执行前先确认环境路径：
-1. 检查当前系统是否为 macOS 或 Linux，确认 node -v >= 24，并确认已安装 ZCode 桌面端。
-2. 克隆 https://github.com/Acfufu/zcode-prism.git 到本地工程目录并进入仓库根目录。
-3. 运行 `node app/tools/check.mjs --fast` 确认全部静态契约与载荷构建门禁通过。
-4. macOS 运行 `bash app/install.sh` 注册 launchd 守护进程；Linux 运行 `bash app/install-linux.sh` 注册 systemd user unit（默认 paused 状态，不会重启 ZCode）。
-5. 告诉我已安装完成，并提示我在方便保存当前对话草稿后亲自运行 `./app/prismctl resume`（Linux 为 `./app/prismctl-linux resume`）并完成首次激活确认。
+请阅读仓库根目录的 AGENT-INSTALL.md，并严格按其执行安装；完成后停下，由我亲自运行激活命令。
 ```
+
+[`AGENT-INSTALL.md`](./AGENT-INSTALL.md) 是唯一对助手生效的安装合同：自 `v0.23.0` 起它约束助手使用已发布产物（禁用 clone）、校验 `SHA256SUMS`、用 `./app/prismctl doctor --json` 自证结果，并**明确禁止代替你执行 `resume`**（激活会温和重启 ZCode，必须由你亲自确认）、禁止任何强制结束进程；产物内另附同名文件。
 
 ---
 
@@ -212,7 +252,8 @@ Linux 端 opt-in 收敛在终端（TTY 内确认；非交互场景需显式 `ZPR
 | **防 DNS Rebinding & 鉴权** | 网关校验 `32-byte` 随机会话令牌（`X-ZPrism-Token`）、钉死 `Host` 并通过 `Origin` 门禁（拒绝对外站及 `*` 通配）；文件读取经 `vetFile()` + `O_NOFOLLOW` + `dev:ino` 复检并硬拦截 `.ssh` / `.env*` / `.zcode` / 历史记录；HTML 预览 `/sandbox/` 落入 root-jail | [`app/omni.mjs`](./app/omni.mjs) |
 | **实例归属 TOCTOU 防护** | 温和重启前通过 `lsof` 校验打开文件是否落在当前用户宿主辖区，发信号前二次校验 PID 与命令路径，25s 优雅等待绝不 `SIGKILL` | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **只读数据面与字幕开关** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考字幕出厂默认 `off`（此路径零第三方外联），`/api/translate` 与 `/health` 均不走 URL query token、不下发账号凭据至渲染层（GLM 引擎例外：仅在你显式切到 GLM 时，宿主 API Key 由 daemon 进程内组装为 `Authorization: Bearer` 发往 `api.z.ai`） | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
-| **出网面全清单** | 本项目**没有自己的服务端**。主动外联只有两类：配额/重置卡读取宿主账号自身的 `zcode.z.ai` 与 `open.bigmodel.cn` / `z.ai`（按区域家族，目标取自本地 `config.json` 的 `quotaUrl[]`），以及开启字幕后的 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
+| **出网面全清单** | 本项目**没有自己的服务端**。主动外联只有三类：配额/重置卡读取宿主账号自身的 `zcode.z.ai` 与 `open.bigmodel.cn` / `z.ai`（按区域家族，目标取自本地 `config.json` 的 `quotaUrl[]`）；开启字幕后的 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai`；以及（仅当你显式运行 `prismctl update --check` 时）GitHub Release 元数据查询 `api.github.com` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
+| **更新检查外联（自 `v0.23.0` 起）** | 仅显式 `prismctl update --check` 触发一次只读 GET 到 `api.github.com` 查询最新标签；不携带机器标识或任何本地数据；未认证接口按出口 IP 限流（约 60 次/小时）。`doctor` 与其余命令全程零联网 | [`app/prismctl`](./app/prismctl) |
 | **本地驻留内容与生命周期** | 与正文有关的渲染层缓存只有两件：输入框草稿 `__zprism-pending-drafts`（15 分钟 TTL，用于温和重启续写）与思考原文+译文 FIFO 缓存 `__zprism-thought-cache`（上限 300 对）；两者都不出网、不进 daemon 状态文件，卸载脚本不碰宿主浏览器数据。另需声明一处固有例外：`__zprism-omni-meta` 缓存回环网关的 `{ baseUrl, token, wsRoot }`（注入层调用本网关的前提），它在元数据清空时删除；账号 API Key / JWT 不在此列 | [`app/payload/src/15-drafts.js`](./app/payload/src/15-drafts.js) · [`app/payload/src/11-omni.js`](./app/payload/src/11-omni.js) |
 | **防死循环退避** | 连续重启失败按 `2min / 5min` 退避，3 连败自动 `suspend` 挂起并推送 macOS 通知 | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **防符号链接逃逸** | 读取用户 `custom.css` 使用 POSIX `O_NOFOLLOW` + 打开前后 `dev:ino` 一致性复检及 `256 KB` 上限 | [`app/custom-css.mjs`](./app/custom-css.mjs) |
@@ -290,6 +331,8 @@ zcode-prism/
 │   ├── vial-align-preview/         # 试管对位交互原型
 │   └── poc.mjs / racer.mjs / badge.mjs / run-poc.sh  # 最小化 CDP 注入原理复现脚本
 ├── docs/                           # 宿主行为实测（HOST_FACTS.md）、设计文档与归档交接记录
+├── AGENT-INSTALL.md                # AI 助手安装合同（产物优先 / 校验 / 禁止代替激活）
+├── INSTALL.md                      # 产物内安装说明（随 Release 分发）
 ├── assets/                         # 图标与 README 多分辨率 WebP 素材
 ├── HANDOFF.md                      # 当前工程状态、验收基线与技术债面板
 └── CHANGELOG.md                    # 逐版本发布记录
@@ -315,6 +358,12 @@ zcode-prism/
 
 可以，同样是 **Beta 级**，且已在树内维护：`install-win.ps1` / `prismctl-win.ps1` / `uninstall-win.ps1` 三个 PowerShell 脚本 + `windows-fast` CI job。Windows 11 arm64 + `ZCode 4.1.2`（NSIS 安装包，默认落 `C:\Program Files\ZCode`）实机已跑通两条链：**离线全量** `--ci-windows` **36/36 全绿**（首轮实机只有 10/36，由此修掉 headless 端口发现、POSIX 专有假设、payload 路径识别与两处动态 `import` 等四类只有该平台才暴露的缺陷），以及 **端到端** `install → resume → 退出 ZCode → 从开始菜单重开 → 自动接管并恢复注入`（约 25 秒）。需要预先知道的行为差异：Windows 版 ZCode 默认「关窗隐藏到托盘」，所以 `taskkill`/WM_CLOSE **关不掉**它——daemon 改用 `WM_QUERYENDSESSION + WM_ENDSESSION`（注销/关机时那对消息）让它干净退出，实测 1 秒；且**绝不自动升级为强杀**（那会丢掉进行中的一轮对话）。细节见 [docs/WINDOWS.md](./docs/WINDOWS.md)。
 
+### 安装后文件在哪里？删掉下载目录会坏吗？（产物方式，自 `v0.23.0` 起）
+产物安装会把运行时复制到托管目录（macOS `~/Library/Application Support/zcode-prism/runtime`、Linux `${XDG_DATA_HOME:-~/.local/share}/zcode-prism/runtime`、Windows `%LOCALAPPDATA%\zcode-prism\runtime`），下载与解压目录可以随意删除。git clone 方式是原位安装：请把克隆目录放在固定位置，移动或删除它会让守护进程指向失效路径。
+
+### 如何升级？（自 `v0.23.0` 起）
+先运行 `./app/prismctl update --check`（Linux / Windows 对应变体）查看最新版本；有新版时下载新产物 → `shasum -a 256 -c SHA256SUMS` → 运行新版 install 脚本。安装器原地原子替换运行时并重启守护进程，`config.json` 与 `custom.css` 保留。
+
 ### 首次弹框选择“暂不重启”，或未来官方彻底移除调试端口怎么办？
 拒绝重启确认框会立刻进入 30 分钟温和冷却，绝不抢焦点强关进程。即便强行接入失败（连续 3 次重试按 `2min / 5min` 退避后），daemon 也会自动切换到 `suspend` 挂起态并发送一条 macOS 系统通知停手。
 
@@ -332,13 +381,13 @@ zcode-prism/
 
 ## 许可证与引用
 
-Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源（附加声明见 [`NOTICE`](./NOTICE)）。如果在研究或工具链工作中参考了本项目（含 `v0.22.0` 架构），欢迎使用以下 BibTeX 引用：
+Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)** 开源（附加声明见 [`NOTICE`](./NOTICE)）。如果在研究或工具链工作中参考了本项目（含 `v0.23.0` 架构），欢迎使用以下 BibTeX 引用：
 
 ```bibtex
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.22.0},
+  version      = {0.23.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

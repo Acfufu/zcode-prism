@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { CdpClient, listTargets, mainRendererPages } from '../cdp.mjs';
+import { readStampedBoot } from './boot-stamp.mjs';
 
 const port = Number(process.env.ZPRISM_TEST_PORT);
 const rootDir = process.env.ZPRISM_TEST_ROOT || '/tmp/zprism-it3';
@@ -45,7 +46,7 @@ const ev = (expr) => c.evalJson(expr);
 // LS — snapshot before the settings section and restore before exiting.
 const settingsRaw = (await ev('(function(){try{return JSON.stringify({tab:localStorage.getItem("__zprism-settings-tab"),open:localStorage.getItem("__zprism-settings-open")});}catch(e){return null;}})()')).value;
 const settingsSnap = settingsRaw ? JSON.parse(settingsRaw) : null;
-const BOOT = readFileSync(new URL('../payload/boot.js', import.meta.url), 'utf8');
+const BOOT = readStampedBoot(new URL('../payload/boot.js', import.meta.url));
 const BOOT_VERSION = (BOOT.match(/PRISM_VERSION = '([^']+)'/) || [])[1];
 const UNMOUNT =
   '(function(){ try { if (typeof window.__zpCleanup === "function") window.__zpCleanup(); } catch (e) {}' +

@@ -106,6 +106,14 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      - name: Verify tag matches PRISM_VERSION
+        run: |
+          V="$(node -p "require('node:fs').readFileSync('app/payload/src/00-header.js','utf8').match(/PRISM_VERSION\s*=\s*'([^']+)'/)[1]")"
+          test "v$V" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match PRISM_VERSION v$V"; exit 1; }
+
+      - name: Package user release artifacts
+        run: node app/tools/package-user.mjs --platform all --out dist
+
       - name: Build Draft Release from CHANGELOG.md + auto contributor notes
         uses: actions/github-script@v9
         with:
@@ -177,3 +185,51 @@ jobs:
               prerelease: version.includes('-'),
             });
             core.info(`Created Draft Release for ${tag}.`);
+
+      - name: Attach user artifacts to the Draft Release
+        uses: actions/github-script@v9
+        env:
+          TAG: ${{ github.ref_name }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { owner, repo } = context.repo;
+            const tag = process.env.TAG;
+
+            // The previous step is a no-op when a release for this tag already
+            // exists; attaching must then find that draft and upload to it.
+            const rels = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 50 });
+            const draft = rels.find((r) => r.tag_name === tag && r.draft === true);
+            if (!draft) {
+              core.setFailed(`no draft release for ${tag}; cannot attach artifacts`);
+              return;
+            }
+
+            const expected = [
+              'dist/zcode-prism-macos.tar.gz',
+              'dist/zcode-prism-linux.tar.gz',
+              'dist/zcode-prism-windows.zip',
+              'dist/SHA256SUMS',
+            ];
+            const missing = expected.filter((f) => !fs.existsSync(f));
+            if (missing.length) {
+              core.setFailed(`missing packaged artifact(s): ${missing.join(', ')}`);
+              return;
+            }
+            const existing = new Set((draft.assets || []).map((a) => a.name));
+            for (const f of expected) {
+              const name = path.basename(f);
+              if (existing.has(name)) continue;
+              const data = fs.readFileSync(f);
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: draft.id,
+                name,
+                data,
+                headers: { 'content-type': 'application/octet-stream', 'content-length': data.length },
+              });
+              core.info(`attached ${name} (${data.length} bytes)`);
+            }
+            core.info(`Draft Release ${tag} now carries: ${expected.map((f) => path.basename(f)).join(', ')}`);

@@ -60,6 +60,24 @@ if [ -f "$AUTOSTART" ] && grep -q 'daemon-linux.sh' "$AUTOSTART" 2>/dev/null; th
   echo "autostart entry removed: $AUTOSTART"
 fi
 
+RUNTIME_DIR="${ZPRISM_RUNTIME_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zcode-prism/runtime}"
+if [ -f "$RUNTIME_DIR/.zprism-managed" ] && [ -d "$RUNTIME_DIR" ] && [ ! -L "$RUNTIME_DIR" ]; then
+  if [ "$PURGE" -eq 1 ]; then
+    rm -rf "$RUNTIME_DIR"
+    echo "managed runtime purged: $RUNTIME_DIR"
+  elif [ -f "$RUNTIME_DIR/config.json" ]; then
+    CFG_KEEP="$(mktemp)"
+    cp "$RUNTIME_DIR/config.json" "$CFG_KEEP"
+    rm -rf "$RUNTIME_DIR"
+    mkdir -p "$RUNTIME_DIR"
+    mv "$CFG_KEEP" "$RUNTIME_DIR/config.json"
+    echo "managed runtime removed; preserved config.json at $RUNTIME_DIR/config.json (use --purge to delete)."
+  else
+    rm -rf "$RUNTIME_DIR"
+    echo "managed runtime removed: $RUNTIME_DIR"
+  fi
+fi
+
 if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
   rm -f "$STATE_DIR/state.json" "$STATE_DIR/cooldown" "$STATE_DIR/daemon.pid"
   if [ "$PURGE" -eq 1 ]; then
