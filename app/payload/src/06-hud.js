@@ -37,6 +37,7 @@
     }
     if (typeof spSync === 'function') spSync(); // card follows the pref (auto included)
     if (typeof thLangRepaint === 'function') thLangRepaint(); // live caption is localized too
+    if (typeof tpsDashRefreshIfOpen === 'function') tpsDashRefreshIfOpen(); // open dashboard too
     return uiLang;
   }
 

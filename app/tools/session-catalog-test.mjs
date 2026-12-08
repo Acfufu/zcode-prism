@@ -1367,6 +1367,25 @@ try {
         ok(p2Seen.wideName >= 8, 'the adversarial content axis landed in every wide state', p2Seen.wideName);
         const p2Narrow = p2Ok.filter((v) => v.dashW > v.clientW);
         ok(p2Narrow.length === 0, 'no state lets the panel outgrow the visible client width', p2Narrow.map((v) => ({ dashW: v.dashW, clientW: v.clientW })));
+        /* Every state above pushes data AFTER setLang, and that push is itself a
+         * repaint path (19-api.js), so the matrix cannot see a missing pref hook.
+         * This is the state the live pass found broken: pref flips while the card
+         * is already open, with no push in between. */
+        const langOnly = await c.evalJson(`(function(){
+          var d = document.getElementById('zprism-tps-dash');
+          if (!d || !d.classList.contains('open')) return { err: 'dash-not-open' };
+          var lab = function () { return [].map.call(d.querySelectorAll('.zp-tpd-chip-k'), function (e) { return (e.textContent || '').trim(); }).join('|'); };
+          var l0 = window.__zprism.getLang(), before = lab();
+          window.__zprism.setLang(l0 === 'zh' ? 'en' : 'zh');
+          return { l0: l0, l1: window.__zprism.getLang(), before: before, after: lab() };
+        })()`);
+        if (need(!langOnly.error, 'language pref flip readable on the open dashboard', langOnly.error)) {
+          const lo = langOnly.value;
+          need(!lo.err, 'dashboard still open for the pref-only flip', lo);
+          ok(lo.l1 !== lo.l0 && lo.before.length > 0 && lo.after.length > 0 && lo.before !== lo.after,
+            'a language switch repaints the ALREADY-OPEN dashboard without a data push',
+            { from: lo.l0, to: lo.l1, before: lo.before.slice(0, 40), after: lo.after.slice(0, 40) });
+        }
         await c.evalJson(`(function(){ var cl = document.documentElement.classList; ${Number(p2Dark.value) ? "cl.add('dark')" : "cl.remove('dark')"}; window.__zprism.setLang(${JSON.stringify(String(p2Lang.value))}); return 1; })()`);
         await c.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
         await c.evalJson(`window.__zprism.setData({ quota: null, reset: null, usage: null, speed: ${JSON.stringify(laneSpeed)}, catalog: ${JSON.stringify(catalogPayload)}, ts: Date.now() })`);

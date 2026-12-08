@@ -330,6 +330,13 @@
     if (root) root.classList.remove('open');
   }
 
+  /* The dash is a one-shot render at open, so a language switch only reached it
+   * through the next daemon push (19-api.js) — setUiLang() calls this instead. */
+  function tpsDashRefreshIfOpen() {
+    var root = document.getElementById('zprism-tps-dash');
+    if (root && root.classList.contains('open')) tpdRender();
+  }
+
   function tpsDashEnsure() {
     var st = document.getElementById('zprism-tpd-style');
     if (!st) {
