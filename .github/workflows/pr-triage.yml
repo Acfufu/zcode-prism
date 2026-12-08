@@ -152,7 +152,8 @@ jobs:
               (f) =>
                 f.startsWith('app/payload/src/') ||
                 f === 'app/payload/sandbox.js' ||
-                f === 'app/omni-workbench.mjs'
+                f === 'app/omni-workbench.mjs' ||
+                f === 'app/context-page.mjs'
             );
             const hasImage =
               /!\[[^\]]*\]\([^)]+\)/.test(strippedBody) ||

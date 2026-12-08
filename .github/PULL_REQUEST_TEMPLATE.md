@@ -15,7 +15,7 @@
 
 ## UI / 视觉前后对比截图 / UI Before-After Screenshots
 
-<!-- 涉及 app/payload/src/、sandbox.js 或 omni-workbench.mjs 等界面/交互改动时必填：请附脱敏后的人类可审 Before / After 截图（打码个人会话、配额数值与本机路径）；纯逻辑/文档改动可填 N/A -->
+<!-- 涉及 app/payload/src/、sandbox.js、omni-workbench.mjs 或 context-page.mjs 等界面/交互改动时必填：请附脱敏后的人类可审 Before / After 截图（打码个人会话、配额数值与本机路径）；纯逻辑/文档改动可填 N/A -->
 
 ## 校验与测试结果 / Verification & Tests
 

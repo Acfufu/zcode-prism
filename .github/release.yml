@@ -16,7 +16,6 @@ changelog:
     - title: "✨ 新增功能 / Features"
       labels:
         - enhancement
-        - feature
     - title: "🐛 缺陷修复 / Bug Fixes"
       labels:
         - bug
