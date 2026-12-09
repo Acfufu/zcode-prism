@@ -94,6 +94,7 @@ node app/tools/retro-digest.mjs
   4. 更新 `HANDOFF.md` 顶部当前状态（历史验收细项按需追加到 `docs/archive/HANDOFF_LOG.md`）
   5. 运行 `node app/tools/retro-digest.mjs` 复盘近期提交并处理 `LESSONS.md` 中触发**慢性线**（`/ 3d` 及以上）的条目，并逐条判定**急性候选**（`N ≥ 3` 但 `D < 3`）
   6. 运行 `node app/tools/check.mjs` 全绿，按改动范围补跑对应活体回归；推 tag 后由 `.github/workflows/release.yml` 硬校验目标 commit 的 `linux-fast` + `macos-guard` 双绿再生成 Draft Release
+  7. 同步 `ROADMAP.md` 顶部基线版本/日期，并核对文中「开放技术债」举例仍在 `HANDOFF.md` 未清账列表中（`ROADMAP.md` 是对外摘要，不得领先或落后工程台账）
 
 ## 局部规则与深度文档导航（按需加载）
 

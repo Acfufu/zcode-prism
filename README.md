@@ -17,6 +17,7 @@
   <a href="./README.md"><b>简体中文</b></a> ·
   <a href="./README.en.md">English</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
+  <a href="./ROADMAP.md">路线图</a> ·
   <a href="./CONTRIBUTING.md">贡献指南</a> ·
   <a href="./SECURITY.md">安全策略</a> ·
   <a href="./HANDOFF.md">工程交接</a> ·
@@ -338,6 +339,7 @@ zcode-prism/
 ├── AGENT-INSTALL.md                # AI 助手安装合同（产物优先 / 校验 / 禁止代替激活）
 ├── INSTALL.md                      # 产物内安装说明（随 Release 分发）
 ├── assets/                         # 图标与 README 多分辨率 WebP 素材
+├── ROADMAP.md                      # 对外三桶路线图（方向摘要，工程真源见 HANDOFF.md）
 ├── HANDOFF.md                      # 当前工程状态、验收基线与技术债面板
 └── CHANGELOG.md                    # 逐版本发布记录
 ```

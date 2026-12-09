@@ -17,6 +17,7 @@
   <a href="./README.md">简体中文</a> ·
   <a href="./README.en.md"><b>English</b></a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./ROADMAP.md">Roadmap</a> ·
   <a href="./CONTRIBUTING.md">Contributing</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="./HANDOFF.md">Handoff</a> ·
@@ -337,6 +338,7 @@ zcode-prism/
 ├── AGENT-INSTALL.md                # Agent install contract (artifact-first / verify / never resume on the user's behalf)
 ├── INSTALL.md                      # In-artifact install guide (ships with Release artifacts)
 ├── assets/                         # Logo and README WebP media assets
+├── ROADMAP.md                      # Public three-bucket roadmap (direction summary; HANDOFF.md is the engineering source)
 ├── HANDOFF.md                      # Active engineering state & open technical debt
 └── CHANGELOG.md                    # Release history
 ```
