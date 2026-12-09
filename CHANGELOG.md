@@ -4,10 +4,15 @@
 
 ## [Unreleased]
 
+### 测试 — 夹具页面选择收口为唯一通道（技术债 #11 清账，2026-12-09）
+- `find-chrome.mjs` 新增纯函数 `pickPageTarget` 与 `waitForPageTarget({ urlIncludes })`、共享 `waitForFixtureDocument`（URL + 夹具标记 + 非 `loading` 三条件）；window-filter 两个本地副本（`waitForDocument` / `waitForUrlTarget`）删除，5 套手写内联 URL 轮询收敛到同一入口，19 套既有调用全部钉 needle（现测 24 套 / 23 套 26 处）。
+- 横扫补齐 5 处真缺陷：hud-layer reload 后 `sleep(400)` 赌时间、ctx-ledger 只等旧文档同样恒真的 `complete`、hud-i18n 跨文档哨兵结果未 `ok()`、phase-c-ui 两处 reload 零门禁、注入后只 `await` 挂载等待而不断言（最初 8 套，同批再补 6 套 7 处剩余同类等待）。
+- **验证**：`Ran:` 全量 `check.mjs` **44/44（247s / 252s，收口时与补挂载断言后各一次）** · `--fast` 11/11 · 四刀共享谓词 Break check（2/1/1/1 红，只落在目标断言）· 补挂载断言 Break check（cursor-rim / thought-trigger 各恰 1 红）· `--ci-linux` 40/40 / `--ci-windows` 40/40 / `--ci-macos` 5/5。**`Not run:`** 真 Windows/Edge 与 ARM64 宿主（本机 `--ci-*` 只切换套件清单）；活体 `uitest-v*`（payload/daemon 零改动）。
+
 ### 测试 — `window-filter` §3 目标选择与文档提交门禁（2026-12-09，windows-fast 假产品红复盘）
 - `windows-fast` run `48178349156` 唯一红：`boot.js refuses to mount in ?windowKind=update-status page` 报 `{"api":true,"hud":true,"attr":"on"}`。根因在夹具不在产品——§3 沿用丢弃返回值的 `waitFor(location.href, 5_000)`，而 `waitForPageTarget` 按首个 `type:page` 取目标，Edge 首张页未必是 CLI URL 那张，boot 于是注入进 `location.search` 为空的文档并照常挂载（守卫逻辑本身未改，`boot.js` 与 HEAD 逐字节一致）。
-- 修复：新增 `waitForUrlTarget()` 按 URL 命中优先（首张页仅作兜底）；§3 两条断言改为「先证文档已提交（href + 夹具 DOM）、再断挂载」，门禁不过输出 `not evaluated — document never committed`，不再级联假红（`a0c47b4`）。
-- **验证**：`Ran:` 本机全量 `check.mjs` 44/44 · Break check（临时摘掉 `00-header.js` 窗口守卫 → 门禁仍绿、refuses-to-mount 精准红且详情与 CI 日志逐字相同）· `a0c47b4` 推送后 `linux-fast` / `windows-fast` / `macos-guard` 全绿（run `48184709061`）。**`Not run:`** 真 Windows/Edge 本地复跑（本机无 Edge，以 CI 为证）。同类未修面（19 套共用该原语）见 [HANDOFF.md](HANDOFF.md) 技术债 #11。
+- 修复：新增 `waitForUrlTarget()` 按 URL 命中优先（首张页仅作兜底）；§3 两条断言改为「先证文档已提交（href + 夹具 DOM）、再断挂载」，门禁不过输出 `not evaluated — document never committed`，不再级联假红（`a0c47b4`）。该本地副本已在同日技术债 #11 收口中移除，统一改走 `waitForPageTarget({ urlIncludes })`。
+- **验证**：`Ran:` 本机全量 `check.mjs` 44/44 · Break check（临时摘掉 `00-header.js` 窗口守卫 → 门禁仍绿、refuses-to-mount 精准红且详情与 CI 日志逐字相同）· `a0c47b4` 推送后 `linux-fast` / `windows-fast` / `macos-guard` 全绿（run `48184709061`）。**`Not run:`** 真 Windows/Edge 本地复跑（本机无 Edge，以 CI 为证）。同类未修面已于同日技术债 #11 清账，见上一条与 [HANDOFF.md](HANDOFF.md)。
 
 ### 修复 — TPS 详情卡窄窗溢出与打开态语言重绘（2026-12-09，PR #4 主干整改）
 - 360–440px 下四列 `repeat(4,1fr)` 等价 `minmax(auto,1fr)`，芯片 min-content 地板让轨道永不收缩，统计区与筛选行越过面板内右边界（离线 15.9 / 53.0 / 67.8px，活体最坏 **49.4px**）。修复：复用既有 `@media (max-width:440px)` 把 `.zp-tpd-chips` / `.zp-tpd-stat4` 降到 `repeat(2,minmax(0,1fr))`——窄窗归零，宽窗轨道与列数一字不动（布局轴选定 B，`auto-fit` 留作后续备选）。
