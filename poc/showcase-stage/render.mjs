@@ -6,12 +6,12 @@
 //
 // Zero npm dependencies. Requires Headless Chrome + img2webp / cwebp.
 // Usage:
-//   node poc/showcase-stage/render.mjs [--only hero-dark|hero-light|static|all]
+//   node poc/showcase-stage/render.mjs [--only hero-dark|hero-light|static|speed|all]
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../../app/cdp.mjs';
 import { findChrome, chromeHeadlessArgs, rmRf } from '../../app/tools/find-chrome.mjs';
@@ -90,11 +90,89 @@ async function capturePng(client, outPath, clip = null) {
   return buf;
 }
 
+/* The lane fixtures must be self-consistent: the dashboard paints the peak
+ * chip, the stat chips and the curve from the SAME segment list, so every
+ * derived figure below is recomputed from it rather than hand-typed (a peak
+ * the curve cannot reach is exactly what a customer screenshots back). */
+const round1 = (v) => Math.round(v * 10) / 10;
+
+function seededRand(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function laneSpeedFixture(rand, cfg) {
+  const recent = [];
+  for (let i = 0; i < cfg.segs; i++) {
+    const tps = round1(cfg.tpsBase * (1 + (rand() - 0.5) * cfg.wobble));
+    const genSec = 6 + rand() * 8;
+    recent.push({
+      idx: cfg.idxStart + i,
+      tps,
+      out: Math.round(tps * genSec),
+      ttftMs: Math.round(cfg.ttftBase * (0.8 + rand() * 0.5)),
+      hit: Math.min(0.999, Math.max(0.001, cfg.hitBase + (rand() - 0.5) * 0.02)),
+      ts: cfg.nowMs - (cfg.segs - i) * cfg.stepMs,
+    });
+  }
+  const last = recent[recent.length - 1];
+  const outSum = recent.reduce((a, s) => a + s.out, 0);
+  const genMs = recent.reduce((a, s) => a + (s.out / s.tps) * 1000, 0);
+  return {
+    sessionId: cfg.sessionId,
+    sampleCount: recent.length,
+    recent,
+    sessionAvgTps: round1(outSum / (genMs / 1000)),
+    lastTps: last.tps,
+    lastTtftMs: last.ttftMs,
+    peakTps: round1(Math.max(...recent.map((s) => s.tps))),
+    mainOutTokens: cfg.mainOutTokens,
+    mainReqCount: cfg.mainReqCount,
+  };
+}
+
+/* Gate on the fixture before any pixels are written. The dashboard paints the
+ * peak chip, the curve axis and the hover readout from one segment list, so a
+ * hand-typed number the list cannot produce is a defect that ships straight to
+ * whoever reads the screenshot. Axis uses tpdCurveHtml's own rounding. */
+function assertSpeedCoherent(demo) {
+  const problems = [];
+  const lanes = demo.catalog.sessions;
+  if (new Set(lanes.map((s) => s.sessionId)).size !== lanes.length) {
+    problems.push('duplicate catalog sessionIds');
+  }
+  const generating = lanes.filter((s) => s.generating).length;
+  if (generating === 0 || generating > 2) problems.push(`HUD lanes are min(generating,2), got ${generating}`);
+  for (const lane of lanes) {
+    const sp = lane.speed;
+    if (!sp) continue;
+    const name = lane.sessionId.slice(-4);
+    const tpsList = sp.recent.map((s) => s.tps);
+    const max = Math.max(...tpsList);
+    const min = Math.min(...tpsList);
+    const axis = Math.max(1, Math.ceil(max / 50) * 50);
+    if (sp.sampleCount !== sp.recent.length) problems.push(`${name}: sampleCount ${sp.sampleCount} != ${sp.recent.length} segments`);
+    if (sp.lastTps !== sp.recent[sp.recent.length - 1].tps) problems.push(`${name}: lastTps disagrees with its last segment`);
+    if (sp.peakTps > max + 0.05) problems.push(`${name}: peak ${sp.peakTps} sits off-curve (segment max ${max})`);
+    if (sp.sessionAvgTps < min - 0.5 || sp.sessionAvgTps > max + 0.5) problems.push(`${name}: avg ${sp.sessionAvgTps} outside segment band ${min}–${max}`);
+    if (axis <= max) problems.push(`${name}: curve axis ${axis} clips segment max ${max}`);
+    for (const s of sp.recent) {
+      const genSec = s.out / s.tps;
+      if (!(genSec >= 3 && genSec <= 25)) problems.push(`${name}#${s.idx}: ${s.out} tok at ${s.tps} t/s implies ${genSec.toFixed(1)}s of generation`);
+      if (!(s.ttftMs > 0)) problems.push(`${name}#${s.idx}: ttft missing`);
+    }
+  }
+  if (problems.length) throw new Error(`speed fixture is not self-consistent:\n  - ${problems.join('\n  - ')}`);
+}
+
 function makeDemoData(nowMs = Date.now(), opts = {}) {
   const sid = 'sess_lumen-demo-0001';
   const fillTokens = opts.fillTokens ?? 464000;
   const capacity = opts.capacity ?? 1048576;
-  return {
+  const d = {
     quota: {
       fiveHour: {
         used: 380, limit: 2000, resetAt: nowMs + 162 * 60_000,
@@ -191,20 +269,20 @@ function makeDemoData(nowMs = Date.now(), opts = {}) {
       peakTps: 98.2,
       lastTtftMs: 920,
       recent: [
-        { idx: 1, tps: 66.2, ttftMs: 1120, hit: 0.986, ts: nowMs - 14 * 60_000 },
-        { idx: 2, tps: 71.4, ttftMs: 980, hit: 0.991, ts: nowMs - 13 * 60_000 },
-        { idx: 3, tps: 74.0, ttftMs: 940, hit: 0.988, ts: nowMs - 12 * 60_000 },
-        { idx: 4, tps: 81.2, ttftMs: 880, hit: 0.992, ts: nowMs - 11 * 60_000 },
-        { idx: 5, tps: 69.5, ttftMs: 1050, hit: 0.989, ts: nowMs - 10 * 60_000 },
-        { idx: 6, tps: 75.8, ttftMs: 920, hit: 0.993, ts: nowMs - 9 * 60_000 },
-        { idx: 7, tps: 72.1, ttftMs: 960, hit: 0.004, ts: nowMs - 8 * 60_000 },
-        { idx: 8, tps: 78.6, ttftMs: 900, hit: 0.987, ts: nowMs - 7 * 60_000 },
-        { idx: 9, tps: 84.3, ttftMs: 840, hit: 0.991, ts: nowMs - 6 * 60_000 },
-        { idx: 10, tps: 77.2, ttftMs: 910, hit: 0.989, ts: nowMs - 5 * 60_000 },
-        { idx: 11, tps: 73.9, ttftMs: 950, hit: 0.990, ts: nowMs - 4 * 60_000 },
-        { idx: 12, tps: 80.5, ttftMs: 890, hit: 0.992, ts: nowMs - 3 * 60_000 },
-        { idx: 13, tps: 76.4, ttftMs: 930, hit: 0.979, ts: nowMs - 2 * 60_000 },
-        { idx: 14, tps: 79.4, ttftMs: 920, hit: 0.942, ts: nowMs - 60_000 },
+        { idx: 1, tps: 66.2, out: 622, ttftMs: 1120, hit: 0.986, ts: nowMs - 14 * 60_000 },
+        { idx: 2, tps: 71.4, out: 628, ttftMs: 980, hit: 0.991, ts: nowMs - 13 * 60_000 },
+        { idx: 3, tps: 74.0, out: 829, ttftMs: 940, hit: 0.988, ts: nowMs - 12 * 60_000 },
+        { idx: 4, tps: 81.2, out: 617, ttftMs: 880, hit: 0.992, ts: nowMs - 11 * 60_000 },
+        { idx: 5, tps: 69.5, out: 723, ttftMs: 1050, hit: 0.989, ts: nowMs - 10 * 60_000 },
+        { idx: 6, tps: 75.8, out: 917, ttftMs: 920, hit: 0.993, ts: nowMs - 9 * 60_000 },
+        { idx: 7, tps: 72.1, out: 498, ttftMs: 960, hit: 0.004, ts: nowMs - 8 * 60_000 },
+        { idx: 8, tps: 78.6, out: 762, ttftMs: 900, hit: 0.987, ts: nowMs - 7 * 60_000 },
+        { idx: 9, tps: 84.3, out: 691, ttftMs: 840, hit: 0.991, ts: nowMs - 6 * 60_000 },
+        { idx: 10, tps: 77.2, out: 896, ttftMs: 910, hit: 0.989, ts: nowMs - 5 * 60_000 },
+        { idx: 11, tps: 73.9, out: 672, ttftMs: 950, hit: 0.990, ts: nowMs - 4 * 60_000 },
+        { idx: 12, tps: 80.5, out: 628, ttftMs: 890, hit: 0.992, ts: nowMs - 3 * 60_000 },
+        { idx: 13, tps: 76.4, out: 833, ttftMs: 930, hit: 0.979, ts: nowMs - 2 * 60_000 },
+        { idx: 14, tps: 79.4, out: 683, ttftMs: 920, hit: 0.942, ts: nowMs - 60_000 },
       ],
       cacheAnomaly: { kind: 'cleared', prevHit: 99, curHit: 0, gapSec: 7 },
       cacheEvents: {
@@ -253,6 +331,60 @@ function makeDemoData(nowMs = Date.now(), opts = {}) {
       wsRoot: '/Users/demo/Projects/lumen-atelier',
     },
   };
+  return d;
+}
+
+/* --- speed shot payload -----------------------------------------------------
+ * Kept out of makeDemoData on purpose: the six already-published hero/static
+ * assets were rendered from makeDemoData with no catalog and hand-typed
+ * headline stats, so any catalog- or derivation-shaped change would silently
+ * drift them. Only the speed storyboard asks for this payload. */
+function buildDemoCatalog(nowMs, focusedSpeed) {
+  const rand = seededRand(0x5eed1a7e);
+  const mk = (cfg) => Object.assign(
+    {
+      sessionId: cfg.sessionId,
+      title: cfg.title,
+      directory: cfg.directory,
+      updated: cfg.updated,
+      generating: cfg.generating,
+      subagentCount: cfg.subagentCount || 0,
+      subagentRunning: cfg.subagentRunning || 0,
+      subagentTokens: cfg.subagentTokens || 0,
+      subagentActive: Boolean(cfg.subagentActive),
+    },
+    cfg.segs ? { speed: laneSpeedFixture(rand, Object.assign({ nowMs, sessionId: cfg.sessionId }, cfg)) } : { speed: null },
+  );
+  return {
+    truncated: false,
+    sessions: [
+      /* the focused lane shares the dashboard snapshot verbatim, so the HUD
+       * row, the vial and the pane cannot disagree about one session's speed */
+      { sessionId: focusedSpeed.sessionId, title: '封面黑胶光环折射调参', directory: '/Users/demo/Projects/lumen-atelier', updated: nowMs - 4000, generating: true, subagentCount: 4, subagentRunning: 1, subagentTokens: 1_840_000, subagentActive: true, speed: focusedSpeed },
+      mk({ sessionId: 'sess_lumen-demo-0002', title: '导出预设时的宽色域抖动', directory: '/Users/demo/Projects/lumen-atelier', updated: nowMs - 25_000, generating: true, segs: 9, idxStart: 6, tpsBase: 58.4, wobble: 0.26, ttftBase: 1460, hitBase: 0.972, stepMs: 95_000, mainOutTokens: 74_800, mainReqCount: 9 }),
+      mk({ sessionId: 'sess_lumen-demo-0003', title: 'README 光学参数对照表', directory: '/Users/demo/Projects/lumen-docs', updated: nowMs - 6 * 60_000, generating: false, segs: 11, idxStart: 3, tpsBase: 83.1, wobble: 0.18, ttftBase: 720, hitBase: 0.988, stepMs: 210_000, mainOutTokens: 96_400, mainReqCount: 12 }),
+      mk({ sessionId: 'sess_lumen-demo-0004', title: '移动端预设同步丢失', directory: '/Users/demo/Projects/lumen-atelier-mobile', updated: nowMs - 3 * 3600_000, generating: false, segs: 7, idxStart: 1, tpsBase: 71.6, wobble: 0.3, ttftBase: 980, hitBase: 0.964, stepMs: 340_000, mainOutTokens: 41_200, mainReqCount: 7 }),
+      mk({ sessionId: 'sess_lumen-demo-0005', title: 'Batch 渲染队列取消', directory: '/Users/demo/Projects/lumen-atelier', updated: nowMs - 20 * 3600_000, generating: false }),
+    ],
+  };
+}
+
+function makeSpeedPayload(nowMs = Date.now()) {
+  const d = makeDemoData(nowMs);
+  const sp = d.speed;
+  /* every headline figure comes from the same 14 segments the curve draws
+   * (data.mjs formulas) — a peak the axis cannot reach is what the old
+   * hand-typed 98.2 was, and a screenshot would have shipped it */
+  const genMs = sp.recent.reduce((a, s) => a + (s.out / s.tps) * 1000, 0);
+  sp.sampleCount = sp.recent.length;
+  sp.sessionAvgTps = round1(sp.recent.reduce((a, s) => a + s.out, 0) / (genMs / 1000));
+  sp.lastTps = sp.recent[sp.recent.length - 1].tps;
+  sp.lastTtftMs = sp.recent[sp.recent.length - 1].ttftMs;
+  sp.peakTps = round1(Math.max(...sp.recent.map((s) => s.tps)));
+  sp.mainOutTokens = 268_400; // == ctx.sessionUsage.tokensOut == usage.tokensOut
+  sp.mainReqCount = 14;       // == ctx.sessionUsage.turns
+  d.catalog = buildDemoCatalog(nowMs, sp);
+  return d;
 }
 
 const workDir = mkdtempSync(join(tmpdir(), 'zprism-stage-'));
@@ -418,7 +550,7 @@ try {
   await comp.send('Page.enable');
   await until(async () => (await comp.evalJson(`document.readyState === 'complete' && Boolean(window.__comp)`)).value === true);
 
-  async function initDemoHostState({ dark = true, theme = 'prism', lang = 'zh' } = {}) {
+  async function initDemoHostState({ dark = true, theme = 'prism', lang = 'zh', payload = demoPayload } = {}) {
     await host.send('Page.bringToFront');
     await evalAsync(host, `(async () => {
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));
@@ -444,8 +576,8 @@ try {
         omniModule: 'on', mcpIframe: 'on', peakBadge: 'on',
         customCss: 'off', unreadBadge: 'on', quotaRefresh: 'on', thoughtModel: null
       });
-      window.__zprism.omni.setMeta(${JSON.stringify(demoPayload.omni)});
-      window.__zprism.setData(${JSON.stringify(demoPayload)});
+      window.__zprism.omni.setMeta(${JSON.stringify(payload.omni)});
+      window.__zprism.setData(${JSON.stringify(payload)});
       window.__stage.setWorking(true);
       window.__zprism.view.sync();
       window.__zprism.omni.scan();
@@ -945,9 +1077,144 @@ try {
     encodeWebp(optPng, 'settings-optics.webp');
   }
 
+  /* 5. speed-telemetry — the "我想看到模型速度" shot: HUD session lanes with the
+   * per-agent swarm drawer, plus the TPS dashboard (pool / stat chips / hover
+   * readout). Standalone PNGs land next to the composed sheet so the exact
+   * pixels sent to a customer are the pixels this stage asserted on. */
+  async function renderSpeedShot() {
+    console.log('Rendering speed-telemetry (HUD 泳道 + TPS 仪表盘, 4 shots from live boot.js)...');
+    const speedPayload = JSON.parse(JSON.stringify(makeSpeedPayload()).replace(/__GATEWAY_BASE__/g, gatewayBase));
+    assertSpeedCoherent(speedPayload);
+    await host.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280, height: 740, deviceScaleFactor: 1, mobile: false,
+    });
+    await comp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1600, height: 920, deviceScaleFactor: 1, mobile: false,
+    });
+
+    const saveShot = async (name, clip = null) => {
+      const p = join(staticSrcDir, `${name}.png`);
+      await capturePng(host, p, clip);
+      return { url: `${gatewayBase}/static_src/${name}.png`, file: p };
+    };
+
+    await initDemoHostState({ dark: true, theme: 'prism', lang: 'zh', payload: speedPayload });
+
+    // --- shot 1: HUD lanes, swarm drawer expanded -------------------------
+    const hudRect = await evalAsync(host, `(() => {
+      var lanes = document.getElementById('zp-lanes');
+      if (!lanes) throw new Error('#zp-lanes never rendered (catalog push missing)');
+      var rows = lanes.querySelectorAll('.zp-lane');
+      if (rows.length !== 2) throw new Error('expected 2 generating lanes, got ' + rows.length);
+      var pill = rows[0].querySelector('.zp-lane-swarm');
+      if (!pill) throw new Error('lane 1 has no swarm pill');
+      pill.click();
+      var drawer = rows[0].nextElementSibling;
+      if (!drawer || !drawer.classList.contains('on')) throw new Error('swarm drawer failed to open');
+      var agents = drawer.querySelectorAll('.zp-lane-swrow');
+      if (agents.length < 1) throw new Error('drawer has no per-agent rows (laneActive false?)');
+      var r = document.getElementById('zprism-hud').getBoundingClientRect();
+      return { x: Math.max(0, Math.floor(r.left - 12)), y: Math.max(0, Math.floor(r.top - 12)),
+               width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) };
+    })()`);
+    await sleep(90);
+    const hudShot = await saveShot('speed_hud', hudRect);
+
+    // --- shot 2: dashboard open, focused lane selected --------------------
+    const dashGate = await evalAsync(host, `(() => {
+      document.getElementById('zp-lanes-open').click();
+      var el = document.getElementById('zprism-tps-dash');
+      if (!el || !el.classList.contains('open')) throw new Error('#zprism-tps-dash did not open');
+      if (getComputedStyle(el).display === 'none') throw new Error('dash is open but display:none');
+      if (el.querySelectorAll('.zp-tpd-pool-item').length !== 5) throw new Error('pool lane count drifted');
+      var nm = el.querySelector('.zp-tpd-dname');
+      if (!nm || nm.textContent.indexOf('封面黑胶') < 0) throw new Error('detail pane is not the focused session: ' + (nm && nm.textContent));
+      var big = el.querySelector('.zp-tpd-big');
+      if (!big || !/\\d/.test(big.textContent)) throw new Error('big tps figure missing');
+      if (!el.querySelector('.zp-tpd-curve')) throw new Error('curve svg missing');
+      var info = document.getElementById('zp-tpd-curve-info');
+      if (!info) throw new Error('#zp-tpd-curve-info missing');
+      return { idleLabel: info.textContent, big: big.textContent.trim() };
+    })()`);
+    await sleep(120);
+
+    // --- shot 3: the same pane with the crosshair readout lit -------------
+    // 落地真: the label must actually change under the pointer, and the
+    // crosshair line must flip from display:none. A green here means the
+    // hover path really runs, not that a card was merely painted.
+    const hover = await evalAsync(host, `(() => {
+      var curve = document.querySelector('#zprism-tps-dash .zp-tpd-curve');
+      var r = curve.getBoundingClientRect();
+      curve.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, pointerType: 'mouse', isPrimary: true,
+        clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.5,
+      }));
+      var info = document.getElementById('zp-tpd-curve-info');
+      var hair = document.getElementById('zp-tpd-cxhair');
+      return { text: info.textContent, hair: getComputedStyle(hair).display };
+    })()`);
+    // the readout is '#idx · tps t/s · out tok · 首字 Xs' — the idle label is
+    // '近 N 段', so a match here proves the pointer path ran and rewrote it
+    if (hover.text === dashGate.idleLabel || !/#\d+\s*·\s*[\d.]+\s*t\/s/.test(hover.text) || hover.hair === 'none') {
+      throw new Error(`curve hover never landed: ${JSON.stringify(hover)} (idle: ${dashGate.idleLabel})`);
+    }
+    await sleep(60);
+    const dashRect = await evalAsync(host, `(() => {
+      var r = document.getElementById('zprism-tps-dash').getBoundingClientRect();
+      return { x: Math.max(0, Math.floor(r.left - 10)), y: Math.max(0, Math.floor(r.top - 10)),
+               width: Math.ceil(r.width + 20), height: Math.ceil(r.height + 20) };
+    })()`);
+    const dashShot = await saveShot('speed_dash', dashRect);
+
+    // --- shot 4: whole window, dashboard in context -----------------------
+    await evalAsync(host, `(() => {
+      var el = document.getElementById('zprism-tps-dash');
+      el.scrollTop = 0;
+      return true;
+    })()`);
+    await sleep(60);
+    const fullShot = await saveShot('speed_full');
+
+    // standalone shots: what gets pasted into a customer chat is the exact
+    // file the gates above asserted on, not a re-encode of the composed sheet
+    for (const s of [hudShot, dashShot, fullShot]) {
+      writeFileSync(join(OUT_DIR, basename(s.file)), readFileSync(s.file));
+    }
+
+    // Same card shape the existing static sheets use: #static-root is a fixed
+    // padded box, so a wrapper grid around .sc-duo overflows it and silently
+    // pushes the third tile off-canvas. The disclosure rides as a .sc-cap row
+    // inside the big card, which flexes without stealing the frame's height.
+    const speedHtml = `<div class="sc-duo">
+      <div class="sc-card-box">
+        <div class="sc-badge-top"><i></i><span>整窗上下文 · TPS 仪表盘的会话池与 4 枚统计胶囊</span></div>
+        <div class="sc-frame"><img src="${fullShot.url}" /></div>
+        <div class="sc-cap" style="flex:none;padding-top:8px"><b>画面由 poc/showcase-stage 运行本仓库真实前端源码渲染</b><span>工作区 lumen-atelier 与全部数值为虚构演示夹具</span></div>
+      </div>
+      <div class="sc-col sc-col-2">
+        <div class="sc-card-box">
+          <div class="sc-badge-top"><i></i><span>生成中会话泳道 · 末段 t/s + 子代理逐代理抽屉</span></div>
+          <div class="sc-frame contain"><img src="${hudShot.url}" /></div>
+        </div>
+        <div class="sc-card-box">
+          <div class="sc-badge-top"><i></i><span>分段曲线悬停读数（光标十字线实测已落地）</span></div>
+          <div class="sc-frame contain"><img src="${dashShot.url}" /></div>
+        </div>
+      </div>
+    </div>`;
+    await evalAsync(comp, `window.__comp.renderStaticLayout(${JSON.stringify(speedHtml)})`);
+    const speedPng = join(workDir, 'speed-telemetry.png');
+    await capturePng(comp, speedPng);
+    const outPath = join(OUT_DIR, 'speed-telemetry.webp');
+    const enc = spawnSync(CWEBP, ['-q', '90', '-sharp_yuv', speedPng, '-o', outPath], { stdio: 'inherit' });
+    if (enc.status !== 0) throw new Error('cwebp failed for speed-telemetry.webp');
+    console.log(`  ✓ wrote ${outPath} (hover readout: "${hover.text}")`);
+  }
+
   if (ONLY === 'all' || ONLY === 'hero-dark') await renderHero('dark');
   if (ONLY === 'all' || ONLY === 'hero-light') await renderHero('light');
   if (ONLY === 'all' || ONLY === 'static') await renderStaticScreenshots();
+  if (ONLY === 'all' || ONLY === 'speed') await renderSpeedShot();
 
   host.close();
   comp.close();

@@ -17,6 +17,8 @@ poc/evidence/
 
 # 本地交互原型与 QA 截图（HTML/脚本按需归档，生成截图与草稿原型不入库）
 poc/*/shots/*.png
+# 展示舞台的逐张 PNG 是可再生产物（node poc/showcase-stage/render.mjs）；入库的是合成 webp
+assets/screenshots/*.png
 poc/cache-hit-trend-preview/
 poc/compact-context-preview/
 poc/third-party-provider-preview/
