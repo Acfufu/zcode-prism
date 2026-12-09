@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf, devToolsPortMatch, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
-import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
+import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockHolds, virtualClockRestore, virtualClockRestored } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -654,7 +654,7 @@ try {
         if (trig) trig.click();
       })()`);
       const pin = await ev(virtualClockClean());
-      ok(pin.injected && pin.delta === 40000,
+      ok(virtualClockHolds(pin, 40000),
         'the pinned clock really runs 40s ahead — a leftover variable is not a wrapped Date.now', pin);
       await sleep(150);
 
@@ -721,7 +721,7 @@ try {
       await sleep(60);
     }
     const after = await ev(virtualClockClean());
-    ok(!after.injected && after.delta === 0,
+    ok(virtualClockRestored(after),
       'the disposition section leaves no injected clock behind', after);
   }
 
@@ -765,6 +765,12 @@ try {
         var trig = document.getElementById('zp-bgq-trigger');
         if (trig) trig.click();
       })()`);
+      /* Same section, same seam as §7c: the 300s pin used to be trusted blind, so
+       * a section whose clock silently failed to install would read real time and
+       * still see the cooldown hold for its own reasons. Prove it landed. */
+      const pinD = await ev(virtualClockClean());
+      ok(virtualClockHolds(pinD, 300000),
+        'the failed-disposition section pins its own clock 5min ahead before the beats start', pinD);
       await sleep(150);
       const idle = await read();
       ok(Boolean(idle.bg) && !idle.bg.fail && !idle.bg.ok,
@@ -834,7 +840,7 @@ try {
       await sleep(60);
     }
     const afterD = await ev(virtualClockClean());
-    ok(!afterD.injected && afterD.delta === 0,
+    ok(virtualClockRestored(afterD),
       'the failed-disposition section leaves no injected clock behind', afterD);
   }
 

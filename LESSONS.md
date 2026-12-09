@@ -89,3 +89,7 @@
 25. **「写后立刻读」的外部 API 是最终一致：单次读必须换成带截止的轮询**
     - `release.yml` `createRelease` 后 17ms `listReleases` 看不到刚建的 draft，attach 失败并留下空壳 draft（run `48035690430`）。**规则**：外部系统 write→read 一律带截止轮询（本次 12×5s≈60s）且穷尽后显式 `setFailed`，禁止把单次读当同步保证。Done right：`1fc5bc2` attach 轮询。
     - Seen 1× / 1d (2026-12-08).
+
+26. **夹具的墙钟断言不得拿「两次独立时钟读之差」与设定值做严格相等——要夹区间**
+    - `windows-fast` run `48315274695` 报 `{"offset":40000,"delta":39999}`：`virtualClockClean().delta` 是先读移位值、**再**读一次原生时钟，两次跨毫秒边界就必然少 1，而载荷侧完全正确（同日 09:42 同一断言在绿基线上刚过＝间歇假红）。**规则**：① 可控时钟用两次原生读把真实偏移夹在 `[delta, max]` 并暴露谓词（`virtualClockHolds` / `virtualClockRestored`），断言写谓词不写等式；② 区间类断言必须自带**宽度上界**，否则「区间够宽就恒真」造出新假绿；③ 还原断言除核包装已摘外还要核旋钮归零（`__zpOff` 残留会阻断下一次注入）；④ 一个文件多个注入段就多个落地断言，不得只证第一段。Done right：`virtual-clock.mjs` 夹逼 + `window-filter §1` 12 条无浏览器确定性断言（含 Windows 那一刀的实测形状与「旧等式必红」反证）+ 三刀 Break（接缝失效 3 红 / 退回单读 2 红 / 还原漏旋钮 1+2+1 红）。
+    - Seen 1× / 1d (2026-12-09).

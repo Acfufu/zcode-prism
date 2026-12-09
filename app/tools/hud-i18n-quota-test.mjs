@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
 import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
-import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
+import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockHolds, virtualClockRestore, virtualClockRestored } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -1310,7 +1310,7 @@ try {
     try {
       await ev(virtualClock(30000));
       const pin = (await ev(virtualClockClean())).value;
-      ok(pin && pin.injected && pin.delta === 30000,
+      ok(virtualClockHolds(pin, 30000),
         'the pinned clock really runs 30s ahead — a leftover variable is not a wrapped Date.now', pin);
       await ev(`window.__zprism.setLang('en')`);
       await ev(`window.__zprism.omni.setMeta(${JSON.stringify({ baseUrl: dispInfo.baseUrl, token: dispInfo.token })})`);
@@ -1361,7 +1361,7 @@ try {
       await gwDisp.stop();
     }
     const after = (await ev(virtualClockClean())).value;
-    ok(after && !after.injected && after.delta === 0,
+    ok(virtualClockRestored(after),
       'the virtual clock is withdrawn once the disposition block ends, so later sections read real time', after);
   }
 

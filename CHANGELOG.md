@@ -9,6 +9,12 @@
 - 头部速度数字改为由同一条分段列表反推（`peakTps` `98.2 → 84.3`、`sessionAvgTps` `74.8 → 75.6`），并把渲染前门禁 `assertSpeedCoherent` 的检查面从 catalog 泳道扩到素材实际渲染的 `demo.speed`——这正是手写 98.2 此前能在「已检查一致性」的套件下存活的原因。
 - **7 张对外素材同批全量重渲**（`hero-dark` / `hero-light` / `themes` / `vial-telemetry` / `workbench-omni-thought` / `settings-optics` / `speed-telemetry`）：README 画面随之更新，`settings-optics` 的 PRISM 版本徽标升到 `v0.23.1`，`themes` 六格 HUD 读 `75.6 t/s`，`vial-telemetry` 与 hero 首次真正呈现压缩历史面板。
 
+### 测试 — 可控时钟夹具改用区间夹逼（主干 `windows-fast` 假红收口，零运行时影响）
+- `a222c35` 推送后 `windows-fast` 的唯一红是 `third-party-provider`：`{"injected":true,"offset":40000,"delta":39999}`。**载荷侧无缺陷**——`virtualClockClean()` 先读移位后的 `Date.now()`、**再**读一次原生时钟作参照，两次读跨毫秒边界时差值必然少 1，而断言写的是严格相等；同一断言在当天 09:42 的 `v0.23.1` 绿基线上刚通过，属间歇假红，且只在墙钟更粗的 Windows runner 上翻脸（本地 macOS 复现不出）。已升格进 [LESSONS.md](LESSONS.md) #26。
+- 修法落在共享夹具而不是逐个调用点放宽：`app/tools/virtual-clock.mjs` 的探针改为用两次原生读把真实偏移夹在 `[delta, max]`，新增 Node 侧谓词 `virtualClockHolds(probe, offsetMs)`（旋钮一致 + 区间包含 + 宽度 ≤ `VIRTUAL_CLOCK_SPREAD_MS`，防「区间够宽就恒真」的新假绿）与 `virtualClockRestored(probe)`（包装已摘**且** `__zpOff` 归零——旧断言只看 `injected === false`，漏掉旋钮会静默阻断下一次注入）。
+- **同类横扫**：仓内仅 2 套借用该接缝，共 5 处断言全部改走谓词（`third-party-provider` §7c 针 / §7d 针 / 2 处还原、`hud-i18n-quota` 1 处针 + 1 处还原）；§7d 的 300s 针此前**完全没有落地断言**（盲信注入成功），一并补上。规则改写进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2 与 §3 索引。
+- **验证**：`Ran:` `check.mjs --fast` **11/11** · 本机全量 `check.mjs` **44/44（248.84s）** · CI 三清单本机实跑 `--ci-linux` **40/40（168.16s）** · `--ci-windows` **40/40（172.56s）** · `--ci-macos` **5/5（75.51s）** · `window-filter` 58 → **70**（§1 新增 12 条**无浏览器**确定性断言：把 CI 实测形状 `{delta:39999, max:40000}` 喂给脚本化时钟步进，证「新谓词绿 / 旧等式红」，另 4 类应拒状态与还原残留各自成句）· `third-party-provider` 51 → **52** · `hud-i18n-quota` **87/87**（计数不变，改的是谓词）· **三刀 Break check**——① 接缝失效（`Date.now` 不再被包装）→ §1 恰 3 红，且两套的针断言各自变红并带出下游冷却级联；② 探针退回单次读 → §1 恰 2 红（证 `max` 边承重）；③ 还原漏删 `__zpOff` → §1 1 红 + `third-party-provider` 2 红 + `hud-i18n-quota` 1 红，而**旧还原断言在这 4 处全绿**（`injected:false && delta:0` 依旧成立），即本刀是净增覆盖面 · 每次变异后 `shasum -a 256 -c` 逐字节还原复核（`app/tools/virtual-clock.mjs` = `7bb070b8…`）。**`Not run:`** Windows runner 上的真实再现——本地 macOS 造不出跨毫秒边界，改由伪造时钟步进的确定性夹具代证（与技术债 #11 中「URL 偏好本地单标签夹具不可观测 → 伪造 target 代证」同法）；宿主级实证随下一次 GitHub `windows-fast` 跑；活体 `uitest-v*` 未跑（`app/payload/**` 与 `app/daemon.mjs` 零改动，`boot.js` 未重建）。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。

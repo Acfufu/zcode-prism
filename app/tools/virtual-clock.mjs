@@ -43,14 +43,47 @@ export function virtualClockRestore() {
 })();`;
 }
 
-/** `{ injected, offset, delta }` — `injected: false` means the page tells the
- *  truth again; `delta` is what the wrapper really shifts by, so a leftover
- *  `__zpOff` variable that never reached `Date.now` cannot read as installed. */
+/** `{ injected, offset, delta, max }` — `injected: false` means the page tells
+ *  the truth again. The real shift is measured by **bracketing** it between two
+ *  native reads (`delta` = low edge, `max` = high edge) instead of comparing one
+ *  read to the requested offset: `delta` alone is taken *after* the shifted read,
+ *  so whenever the two straddle a millisecond boundary it lands one short. The
+ *  wrapper was correct and the exact-equality assertion still went red on the
+ *  `windows-fast` runner (`third-party-provider`, run `48315274695`, 2026-12-09) —
+ *  assert through `virtualClockHolds()`, never `probe.delta === N`. */
 export function virtualClockClean() {
   return `(function () {
-  var on = typeof window.__zpRealNow === 'function';
-  return { injected: on,
-           offset: Number(window.__zpOff || 0),
-           delta: on ? (Date.now() - window.__zpRealNow()) : 0 };
+  var off = Number(window.__zpOff || 0);
+  if (typeof window.__zpRealNow !== 'function') return { injected: false, offset: off, delta: 0, max: 0 };
+  var before = window.__zpRealNow();
+  var shifted = Date.now();
+  var after = window.__zpRealNow();
+  return { injected: true, offset: off, delta: shifted - after, max: shifted - before };
 })();`;
+}
+
+/** How far apart the two native reads may drift and still prove a tight bracket.
+ *  All three calls sit in one synchronous IIFE, so real work between them is
+ *  sub-millisecond; the bound only has to stay far below the smallest offset the
+ *  suites use (6s), while catching a probe whose bracket is too loose to mean
+ *  anything. */
+export const VIRTUAL_CLOCK_SPREAD_MS = 1_000;
+
+/** True only when the page's `Date.now` is really running `offsetMs` ahead: the
+ *  knob says so, the measured bracket contains it (a leftover `__zpOff` that never
+ *  reached `Date.now` has `max ≈ 0`, a doubled wrapper has `delta ≈ 2 × offsetMs`),
+ *  and the bracket is tight. */
+export function virtualClockHolds(probe, offsetMs = 0) {
+  const want = num(offsetMs);
+  if (!probe || probe.injected !== true) return false;
+  if (probe.offset !== want) return false;
+  if (probe.delta > want || probe.max < want) return false;
+  return probe.max - probe.delta <= VIRTUAL_CLOCK_SPREAD_MS;
+}
+
+/** True only when no clock is left behind: wrapper gone **and** the offset knob
+ *  gone, so a section that restores `Date.now` but leaks `window.__zpOff` cannot
+ *  read as clean to the next `virtualClock()` (which would refuse to install). */
+export function virtualClockRestored(probe) {
+  return Boolean(probe) && probe.injected === false && probe.offset === 0 && probe.delta === 0;
 }

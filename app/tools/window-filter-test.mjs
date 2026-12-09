@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
 import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, pickPageTarget, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
+import { virtualClock, virtualClockClean, virtualClockHolds, virtualClockRestore, virtualClockRestored } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -113,6 +114,47 @@ console.log('1. CDP URL & target filtering:');
   };
   ok(Boolean(await waitForFixtureDocument(flakyClient, '127.0.0.1:9/index.html', '#root', { ms: 1_500, every: 10 })),
     'a mid-navigation eval failure is retried, not treated as a timeout', probeTries);
+
+  /* ---- harness contract: the controllable clock really shifts Date.now ------
+   * `virtualClockClean()` used to compare ONE native read against the requested
+   * offset, so whenever the shifted read and that reference straddled a
+   * millisecond boundary the value landed one short and the exact-equality
+   * assertion went red while the wrapper was correct (`third-party-provider`,
+   * `windows-fast`, run `48315274695`). These drive the emitted source against a
+   * scripted clock, so both the old flake and every state the guard must refuse
+   * are decided deterministically instead of by a runner's clock luck. */
+  const runClock = (setup, realSteps) => {
+    let i = 0;
+    const clock = { now: () => realSteps[Math.min(i++, realSteps.length - 1)] };
+    const ctx = vm.createContext({ window: {}, Date: clock });
+    vm.runInContext(setup, ctx);
+    return vm.runInContext(virtualClockClean(), ctx);
+  };
+  const winMs = runClock(virtualClock(40000), [1000, 1000, 1001]);
+  ok(winMs.delta === 39999 && winMs.max === 40000,
+    'the probe brackets a 1ms straddle exactly as the Windows runner measured it', winMs);
+  ok(virtualClockHolds(winMs, 40000), 'a bracketed 1ms straddle still counts as pinned', winMs);
+  ok(!(winMs.delta === 40000),
+    'the old `delta === offset` form is what flaked — the same probe fails it', winMs);
+  ok(virtualClockHolds(runClock(virtualClock(40000), [1000, 1000, 1000]), 40000),
+    'a probe that lands dead-on still holds');
+  ok(!virtualClockHolds(runClock('window.__zpRealNow = Date.now; window.__zpOff = 40000;',
+    [1000, 1000, 1001]), 40000),
+    'a leftover __zpOff that never reached Date.now is refused (bracket sits at ~0)');
+  ok(!virtualClockHolds(runClock(virtualClock(80000), [1000, 1000, 1000]), 40000),
+    'a doubled shift is refused even though it is "more ahead" than requested');
+  ok(!virtualClockHolds(runClock(`${virtualClock(40000)} window.__zpOff = 0;`, [1000, 1000, 1000]), 40000),
+    'the knob and the measured shift must agree');
+  ok(!virtualClockHolds(runClock('window.__zpOff = 40000;', [1000, 1000, 1000]), 40000),
+    'no wrapper at all is refused (injected is false)');
+  ok(!virtualClockHolds({ injected: true, offset: 40000, delta: 0, max: 60000 }, 40000),
+    'a bracket loose enough to contain anything proves nothing (spread > VIRTUAL_CLOCK_SPREAD_MS)');
+  const restored = runClock(`${virtualClock(40000)} ${virtualClockRestore()}`, [1000, 1000, 1000]);
+  ok(virtualClockRestored(restored), 'restore really hands Date.now back to the page', restored);
+  ok(!virtualClockRestored({ injected: false, offset: 40000, delta: 0, max: 0 }),
+    'a leaked __zpOff after restore is refused — it would block the next install');
+  ok(!virtualClockRestored({ injected: true, offset: 0, delta: 0, max: 0 }),
+    'a live wrapper with a zero offset still counts as injected');
 }
 
 /* ---- 2. Minimal RFC-6455 mock CDP server + isolated daemon e2e ----------- */
