@@ -43,6 +43,7 @@ node app/tools/check.mjs --ci-linux   # Linux CI 任务（GitHub Actions linux-f
 
 ## 下一步（按需排期，当前无阻断项）
 
+> 对外三桶摘要见 [ROADMAP.md](ROADMAP.md)（方向摘要、不承诺版本；工程口径以本文件为准）。
 > 下列 1–11 若全量深化，体积/运行时预算、逐项落点与决策缺口见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md)（2026-12-09 快照，含 mermaid 三路线数值）。
 
 1. **Omni 检视台深化**（按需）：上游的表格深排（过滤/排序/分页）、mermaid 矢量镜、图片 pan-zoom/背景切换；逐帧步进当前按 30fps 假设，若未来有帧率元数据通道可对齐。
