@@ -44,7 +44,7 @@
 
 14. **异构 CI 宿主夹具纪律：路径比较基座必须「输入拼写 == realpath 展开」，浏览器媒体查询显式钉死**
     - Win CI 四套件红（`c9d49ae`→`1c74141`）：`%TEMP%` 含 8.3 短名且 `~` 越过路径正则，`realpathSync.native` 对短名基座也不展开；Edge 默认 `prefers-reduced-motion: reduce` 致动效早退。**规则**：① 参与 realpath 字符串比对的夹具树种在拼写==展开基座（win32=`USERPROFILE`）；② 活体/CI 先 `setEmulatedMedia` 钉 `no-preference`；③ CI 红先读 extra JSON，再用公开等价面推最小探针链；Done right：`hud-i18n`/`omni-gateway` win32 基座 + `motion-axis` 钉死。
-    - Seen 1× / 1d (2026-12-07).
+    - Seen 3× / 2d (2026-12-07, 2026-12-09 ×2). **同域连击记账**：12-07 本条（路径基座 + 媒体查询）→ 12-08 #24（PS 5.1 非终止错误吞日志）→ 12-09 #26（墙钟等式假红）+ #27（裸 timeout 零状态），三日四案同属「runner 上的夹具本身说谎或沉默」；升格落在规则面而非新条目——[app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2 的时钟谓词条 + 新「超时必须自带页面状态」条、§1.5 变异自证 ④（还原只许 `cp` 快照 + `shasum -c`，禁 `git checkout --`）。
 
 15. **同 z-index 叠挂浮层的「后开者在上」必须靠 open 时重挂顶，首次 appendChild 顺序作数不了**
     - 已建面板复用时不重排 DOM，后建的确认卡永久压住面板（12-07 实机截图暴露）。**规则**：同层浮层每次 open 必须 `zpFloatRaise(el)`（`appendChild` 移到 `<html>` 末）；断言叠序用 `document.elementFromPoint` 命中测试；Done right：`01-core zpFloatRaise` + 6 处接线 + `compact-stack-test`。
@@ -92,4 +92,8 @@
 
 26. **夹具的墙钟断言不得拿「两次独立时钟读之差」与设定值做严格相等——要夹区间**
     - `windows-fast` run `48315274695` 报 `{"offset":40000,"delta":39999}`：`virtualClockClean().delta` 是先读移位值、**再**读一次原生时钟，两次跨毫秒边界就必然少 1，而载荷侧完全正确（同日 09:42 同一断言在绿基线上刚过＝间歇假红）。**规则**：① 可控时钟用两次原生读把真实偏移夹在 `[delta, max]` 并暴露谓词（`virtualClockHolds` / `virtualClockRestored`），断言写谓词不写等式；② 区间类断言必须自带**宽度上界**，否则「区间够宽就恒真」造出新假绿；③ 还原断言除核包装已摘外还要核旋钮归零（`__zpOff` 残留会阻断下一次注入）；④ 一个文件多个注入段就多个落地断言，不得只证第一段。Done right：`virtual-clock.mjs` 夹逼 + `window-filter §1` 12 条无浏览器确定性断言（含 Windows 那一刀的实测形状与「旧等式必红」反证）+ 三刀 Break（接缝失效 3 红 / 退回单读 2 红 / 还原漏旋钮 1+2+1 红）。
+    - Seen 1× / 1d (2026-12-09).
+
+27. **夹具超时的报错必须自带页面状态——裸 `timeout waiting for X` 在同 commit 重跑即绿时无解**
+    - `linux-fast` run `48331437172` 唯一一次 `persist-orphan` 红：`Error: timeout waiting for settings card mounted on page J`（20.0s＝15s 预算烧尽），消息里零页面状态、无法区分「载荷没装上 / 装上了但 seam 未识别 / 后台标签被节流」，而重跑同一 commit 全绿＝永远拿不到第二次现场。**规则**：① 共享门禁 `waitForFixtureDocument` / `waitForPageTarget` 穷尽预算时各打一行 `console.warn`（最后探针 `href/ready/hit`、探针报错、或实际 page URL 列表），**返回值契约不动**，仪表化不可能转成假绿；② 套件本地 `until()` 一律开 `diag` 可选参数，挂载类等待必须挂（readyState / visibility / 代际 / 载荷身份 / cap 行 / interval 计数）；③ 断言极性照旧：成功路径零输出、绿灯自测必须 `captureWarn` 吞掉构造出的超时行，否则假超时长期漂在绿输出里；④ 一次 runner 红**不构成抬高预算的理由**——先让下一次红可归因（#24 同族：仪表化先于功能猜测）。Done right：`find-chrome.mjs` 两处 warn + `persist-orphan` 7 个挂载等待挂 `pageReport` + `sandbox-test` 4 处挂 `pageDiag`/target 列表；`window-filter §1` 新增 7 条契约断言（含「成功路径静默」与「无 `urlIncludes` 不算 miss」两条反向断言），Break check 摘掉两处 warn → 精准 5 红、还原 `shasum -c` 逐字节复核。
     - Seen 1× / 1d (2026-12-09).

@@ -233,15 +233,29 @@ export function pickPageTarget(list, urlIncludes = '') {
 export async function waitForPageTarget(listTargets, port, { ms = 25_000, every = 100, urlIncludes = '' } = {}) {
   const deadline = Date.now() + ms;
   let fallback = null;
+  let seen = [];
+  let lastErr = '';
   for (;;) {
     try {
       const list = await listTargets(port);
+      seen = (Array.isArray(list) ? list : []).filter((t) => t && t.type === 'page').map((t) => t.url || '?');
+      lastErr = '';
       const hit = pickPageTarget(list, urlIncludes);
       const matched = hit && (!urlIncludes || String(hit.url || '').includes(urlIncludes));
       if (matched) return hit;
       if (!fallback && hit) fallback = hit;
-    } catch { /* endpoint still warming up */ }
-    if (Date.now() >= deadline) return fallback;
+    } catch (e) { lastErr = (e && e.message) || String(e); }
+    if (Date.now() >= deadline) {
+      /* Same rule as the document gate below: only name the state when a URL was
+       * actually expected (without `urlIncludes`, handing back the first page is
+       * the documented behaviour, not a miss). */
+      if (urlIncludes) {
+        console.warn(`  · waitForPageTarget timeout (${ms}ms) for /${urlIncludes}/ — returning `
+          + (fallback ? 'first page as fallback' : 'null')
+          + (lastErr ? `, last listTargets error: ${lastErr}` : `, page urls: ${JSON.stringify(seen.slice(0, 4))}`));
+      }
+      return fallback;
+    }
     await new Promise((r) => setTimeout(r, every));
   }
 }
@@ -256,16 +270,29 @@ export async function waitForPageTarget(listTargets, port, { ms = 25_000, every 
  * result, or `null` on timeout — callers MUST assert the result rather than
  * `await`-ing it, so a recurrence of the race reports here instead of
  * cascading into every downstream assertion.
+ *
+ * A timeout prints ONE `console.warn` line carrying the last probe (or the last
+ * eval error) before returning `null`. The return contract is untouched — a
+ * caller cannot read the line as success — but a suite that goes red on a runner
+ * nobody can attach a debugger to now says whether the URL never committed, the
+ * document stayed `loading`, or the marker was simply absent (LESSONS #27).
  */
 export async function waitForFixtureDocument(c, hrefPart, sel, { ms = 15_000, every = 60 } = {}) {
   const probe = `({ href: location.href, ready: document.readyState, hit: !!document.querySelector(${JSON.stringify(sel)}) })`;
   const deadline = Date.now() + ms;
+  let last = null;
+  let lastErr = '';
   for (;;) {
     try {
-      const r = (await c.evalJson(probe)).value;
-      if (r && String(r.href || '').includes(hrefPart) && r.ready !== 'loading' && r.hit) return r;
-    } catch { /* mid-navigation eval failure: keep polling */ }
-    if (Date.now() >= deadline) return null;
+      last = (await c.evalJson(probe)).value;
+      lastErr = '';
+      if (last && String(last.href || '').includes(hrefPart) && last.ready !== 'loading' && last.hit) return last;
+    } catch (e) { last = null; lastErr = (e && e.message) || String(e); }
+    if (Date.now() >= deadline) {
+      console.warn(`  · waitForFixtureDocument timeout (${ms}ms) for ${JSON.stringify(sel)} on /${hrefPart}/ — last `
+        + (lastErr ? `eval error: ${lastErr}` : `probe: ${JSON.stringify(last)}`));
+      return null;
+    }
     await new Promise((r) => setTimeout(r, every));
   }
 }

@@ -80,12 +80,23 @@ console.log('1. CDP URL & target filtering:');
   ok(pickPageTarget([{ id: 'wv', type: 'webview', url: 'http://127.0.0.1:9/index.html' }], '127.0.0.1:9') === null,
     'a non-page target is never chosen even when its URL matches the needle');
 
+  /* Both shared waiters warn once on their failure path (see the contract block
+   * below). Every timeout exercised here is deliberate, so these tests swallow
+   * the line: a green suite must not train anyone to ignore a real timeout. */
+  const captureWarn = async (fn) => {
+    const real = console.warn;
+    const lines = [];
+    console.warn = (...a) => lines.push(a.join(' '));
+    try { return { out: await fn(), lines }; } finally { console.warn = real; }
+  };
+
   let listCalls = 0;
   const lateFixture = async () => (++listCalls < 3 ? [blankFirst[0]] : blankFirst);
   const polled = await waitForPageTarget(lateFixture, 0, { ms: 2_000, every: 10, urlIncludes: 'windowKind=update-status' });
   ok(polled?.id === 'fixture' && listCalls >= 3,
     'waitForPageTarget keeps polling for the URL match instead of returning the early blank page', { polled: polled?.id, listCalls });
-  const starved = await waitForPageTarget(async () => [blankFirst[0]], 0, { ms: 80, every: 10, urlIncludes: 'never-served' });
+  const starvedRun = await captureWarn(() => waitForPageTarget(async () => [blankFirst[0]], 0, { ms: 80, every: 10, urlIncludes: 'never-served' }));
+  const starved = starvedRun.out;
   ok(starved?.id === 'blank', 'a timed-out URL hunt still returns the first page rather than null', starved?.id);
   ok(await waitForPageTarget(async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }) === null,
     'a dead endpoint still resolves to null (callers keep their own hard failure)');
@@ -99,11 +110,11 @@ console.log('1. CDP URL & target filtering:');
     { href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: true },
   ]), '127.0.0.1:9/index.html', '#root', { ms: 1_500, every: 10 });
   ok(Boolean(committed), 'the commit gate waits out about:blank and reports the real document', committed);
-  ok(await waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'loading', hit: true }]),
-    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }) === null,
+  ok((await captureWarn(() => waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'loading', hit: true }]),
+    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }))).out === null,
     'a still-loading document never counts as committed (boot.js would defer to DOMContentLoaded)');
-  ok(await waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: false }]),
-    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }) === null,
+  ok((await captureWarn(() => waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: false }]),
+    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }))).out === null,
     'the fixture marker is required — URL alone would pass on a wiped document');
   let probeTries = 0;
   const flakyClient = {
@@ -114,6 +125,52 @@ console.log('1. CDP URL & target filtering:');
   };
   ok(Boolean(await waitForFixtureDocument(flakyClient, '127.0.0.1:9/index.html', '#root', { ms: 1_500, every: 10 })),
     'a mid-navigation eval failure is retried, not treated as a timeout', probeTries);
+
+  /* ---- harness contract: a waiter timeout must name the page state -----------
+   * Both shared waiters return `null`/fallback on exhaustion, so the caller's
+   * `ok(Boolean(x), …)` prints nothing about WHY — which is exactly why the
+   * `linux-fast` `persist-orphan` page-J timeout (`settings card mounted on page
+   * J`) could not be attributed from the log. The gate now warns once on the
+   * failure path; these pin the line's content AND that the return value stayed
+   * falsy, so instrumentation can never become a false green. */
+  const quiet = await captureWarn(() => waitForFixtureDocument(scripted([
+    { href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: true },
+  ]), '127.0.0.1:9/index.html', '#root', { ms: 200, every: 10 }));
+  ok(Boolean(quiet.out) && quiet.lines.length === 0,
+    'the success path stays silent — diagnostics ride the failure path only', quiet.lines);
+  const loadingDoc = await captureWarn(() => waitForFixtureDocument(scripted([
+    { href: 'http://127.0.0.1:9/index.html', ready: 'loading', hit: true },
+  ]), '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }));
+  ok(loadingDoc.out === null && loadingDoc.lines.length === 1
+    && loadingDoc.lines[0].includes('ready":"loading"'),
+    'a loading-document timeout still returns null and prints the last probe', loadingDoc.lines);
+  const noMarker = await captureWarn(() => waitForFixtureDocument(scripted([
+    { href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: false },
+  ]), '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }));
+  ok(noMarker.out === null && noMarker.lines.length === 1
+    && noMarker.lines[0].includes('hit":false') && noMarker.lines[0].includes('"#root"'),
+    'the line separates a missing marker from a wrong URL — it names the selector and the probe', noMarker.lines);
+  const wrongHref = await captureWarn(() => waitForFixtureDocument(scripted([
+    { href: 'about:blank', ready: 'complete', hit: true },
+  ]), '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }));
+  ok(wrongHref.out === null && wrongHref.lines.length === 1
+    && wrongHref.lines[0].includes('about:blank'),
+    'a never-committed URL is readable straight off the line', wrongHref.lines);
+  const deadEval = await captureWarn(() => waitForFixtureDocument(
+    { evalJson: async () => { throw new Error('Cannot find context with specified id'); } },
+    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }));
+  ok(deadEval.out === null && deadEval.lines.length === 1
+    && deadEval.lines[0].includes('Cannot find context') && !deadEval.lines[0].includes('probe: null'),
+    'a page that answers nothing prints the eval error instead of a bare null probe', deadEval.lines);
+  const starvedNamed = await captureWarn(() => waitForPageTarget(
+    async () => [blankFirst[0]], 0, { ms: 60, every: 10, urlIncludes: 'never-served' }));
+  ok(starvedNamed.out?.id === 'blank' && starvedNamed.lines.length === 1
+    && starvedNamed.lines[0].includes('first page as fallback') && starvedNamed.lines[0].includes('about:blank'),
+    'a starved URL hunt says it fell back and shows which urls it actually saw', starvedNamed.lines);
+  const noExpectation = await captureWarn(() => waitForPageTarget(
+    async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }));
+  ok(noExpectation.out === null && noExpectation.lines.length === 0,
+    'without urlIncludes the first-page fallback is documented behaviour, so it is not logged as a miss', noExpectation.lines);
 
   /* ---- harness contract: the controllable clock really shifts Date.now ------
    * `virtualClockClean()` used to compare ONE native read against the requested

@@ -37,7 +37,7 @@ function ok(cond, label, extra) {
   else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
 }
 
-async function until(fn, { ms = 15_000, every = 120, label = '' } = {}) {
+async function until(fn, { ms = 15_000, every = 120, label = '', diag = null } = {}) {
   const t0 = Date.now();
   let lastErr;
   while (Date.now() - t0 < ms) {
@@ -47,8 +47,41 @@ async function until(fn, { ms = 15_000, every = 120, label = '' } = {}) {
     } catch (e) { lastErr = e; }
     await new Promise((r) => setTimeout(r, every));
   }
-  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}`);
+  /* A mount timeout on a runner you cannot attach to is only worth the red if it
+   * names the page state (LESSONS #27, #24 同族：instrument before guessing). Best-effort:
+   * a dump that itself throws must never mask the original timeout. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
+
+/* One-shot self-report of a fixture page, used ONLY to decorate a timeout:
+ * document, generation stamp, payload identity, and the three capability rows
+ * this suite's mount waits actually depend on. */
+const pageReport = (c) => async () => (await c.evalJson(`(function () {
+  var z = window.__zprism, caps = null;
+  try {
+    if (z && typeof z.modules === 'function') {
+      var rows = {};
+      z.modules().mods.forEach(function (x) { rows[x.id] = x.status + ':' + (x.reason || '-'); });
+      caps = { settings: rows.settings, view: rows.view, hud: rows.hud };
+    }
+  } catch (e) { caps = 'modules() threw: ' + e.message; }
+  return {
+    ready: document.readyState, href: location.href.slice(-40),
+    vis: document.visibilityState || '?',
+    gen: (typeof window.__zpGen === 'number') ? window.__zpGen : null,
+    mounted: !!z, ver: z ? z.version : null, hash: z ? z.hash : null,
+    seam: !!document.getElementById('fixture-settings-page'),
+    card: !!document.getElementById('zprism-settings-card'),
+    res: !!window.__zpRes,
+    ivs: window.__zpRes ? window.__zpRes.intervals.size : null,
+    styles: document.querySelectorAll('style').length,
+    caps: caps
+  };
+})()`)).value;
 
 /* Stamp the live document before evalJson('location.reload()'), then wait for
  * the stamp to disappear plus readyState/body. A busy runner can defer the
@@ -304,7 +337,7 @@ if (!chromePath) {
     await until(async () => {
       const r = await cE.evalJson('window.__zprism && window.__zprism.version');
       return r.value === BOOT_VER;
-    }, { label: 'boot on page E' });
+    }, { label: 'boot on page E', diag: pageReport(cE) });
     const e = (await cE.evalJson(`(function () {
       return {
         errs: window.__zpErrs || [],
@@ -438,7 +471,7 @@ if (!chromePath) {
     })()`);
     // Mount gen 1 + open vial stage + workbench sync (binds timeline ResizeObserver)
     await cF.evalJson(BOOT_SRC);
-    await until(async () => (await cF.evalJson('Boolean(window.__zprism && window.__zpGen >= 1)')).value, { label: 'boot.js gen 1 mounted on page F' });
+    await until(async () => (await cF.evalJson('Boolean(window.__zprism && window.__zpGen >= 1)')).value, { label: 'boot.js gen 1 mounted on page F', diag: pageReport(cF) });
     await cF.evalJson('window.__zprism.setContext({ sessionId:"s1", model:"m", input:100, output:50, cacheRead:0, cacheWrite:0, tokens:150, capacity:1000, at:Date.now() }); window.__zprism.vial.open(); window.__zprism.wb.sync();');
     const f1 = (await snapF()).value;
     ok(f1.gen === 1 && f1.legacyKeys === 0, 'F1: first mount clears legacy __zprism-omni-open:* keys', f1);
@@ -561,7 +594,7 @@ if (!chromePath) {
     await until(async () => {
       const r = await cG.evalJson('window.__zprism && window.__zprism.hash');
       return r.value === 'cccc3333dddd4444';
-    }, { label: 'hash-stamped boot on page G' });
+    }, { label: 'hash-stamped boot on page G', diag: pageReport(cG) });
     const g1 = (await cG.evalJson(`({
       version: window.__zprism.version,
       hash: window.__zprism.hash,
@@ -608,7 +641,7 @@ if (!chromePath) {
       conv.appendChild(trig);
     })()`);
     await cH.evalJson(BOOT_SRC);
-    await until(async () => (await cH.evalJson('Boolean(window.__zprism && window.__zprism.thought && window.__zprism.omni)')).value, { label: 'boot.js mounted on page H' });
+    await until(async () => (await cH.evalJson('Boolean(window.__zprism && window.__zprism.thought && window.__zprism.omni)')).value, { label: 'boot.js mounted on page H', diag: pageReport(cH) });
     await new Promise((r) => setTimeout(r, 700)); // > TH_TICK_MS (350ms), while document.hidden === true
     const hHidden = (await cH.evalJson('({ thought: window.__zprism.thought.get(), omni: window.__zprism.omni.stats() })')).value;
     ok(hHidden && hHidden.thought.active === false && hHidden.omni.urls === 0,
@@ -678,7 +711,7 @@ if (!chromePath) {
     await cI.evalJson(RES_TRACK);
     await cI.evalJson(SETTINGS_ROUTE);
     await cI.evalJson(BOOT_SRC);
-    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page I' });
+    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page I', diag: pageReport(cI) });
     const i1 = (await cI.evalJson(SNAP_RES)).value;
     ok(i1.rows.settings === 'ready:-' && i1.style && i1.card,
       'I1: healthy mount on the Appearance route — settings seam ready with style + card', i1.rows.settings);
@@ -713,7 +746,7 @@ if (!chromePath) {
     // heal: remove the injection, new generation, same page — must land clean
     await cI.evalJson(`Object.defineProperty(Element.prototype, 'appendChild', { configurable: true, writable: true, value: window.__appendChildOrig });`);
     await cI.evalJson(HEAL_BOOT);
-    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card remounted after the heal' });
+    await until(async () => (await cI.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card remounted after the heal', diag: pageReport(cI) });
     const i4 = (await cI.evalJson(SNAP_RES)).value;
     ok(i4.rows.settings === 'ready:-' && i4.gen === 3 && i4.iv === i1.iv && i4.li === i1.li && i4.mo === i1.mo,
       'I7: healed generation is resource-identical to the healthy one — the failed mount leaked nothing', { i1, i4 });
@@ -742,7 +775,7 @@ if (!chromePath) {
     await cJ.evalJson(RES_TRACK);
     await cJ.evalJson(SETTINGS_ROUTE);
     await cJ.evalJson(BOOT_SRC);
-    await until(async () => (await cJ.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page J' });
+    await until(async () => (await cJ.evalJson(`Boolean(document.getElementById('zprism-settings-card'))`)).value, { label: 'settings card mounted on page J', diag: pageReport(cJ) });
     await new Promise((r) => setTimeout(r, 1_300)); // settle past a mount tick
     const j1 = (await cJ.evalJson(SNAP_MD)).value;
     ok(j1.card && j1.root > 0 && j1.rows === 0 && j1.ev === 0 && j1.top === 0,

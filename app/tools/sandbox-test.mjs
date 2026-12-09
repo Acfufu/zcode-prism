@@ -26,7 +26,7 @@ function ok(cond, label, extra) {
   else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
 }
 
-async function until(fn, { ms = 10_000, every = 120, label = '' } = {}) {
+async function until(fn, { ms = 10_000, every = 120, label = '', diag = null } = {}) {
   const t0 = Date.now();
   let lastErr;
   while (Date.now() - t0 < ms) {
@@ -36,8 +36,28 @@ async function until(fn, { ms = 10_000, every = 120, label = '' } = {}) {
     } catch (e) { lastErr = e; }
     await new Promise((r) => setTimeout(r, every));
   }
-  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}`);
+  /* A timeout on a runner nobody can attach to must name the state it timed out
+   * on (LESSONS #27, #24 同族). The dump is best-effort and can never mask the original
+   * error — same rule `persist-orphan-test.mjs` follows for its mount waits. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
+
+/* One-shot self-report of either side of the OOPIF pair, read on the failure
+   path only: document, payload identity on both host and sandbox channels. */
+const pageDiag = (c) => async () => (await c.evalJson(`(function () {
+  var z = window.__zprism, s = window.__zprismSandbox;
+  return {
+    ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+    root: Boolean(document.getElementById('root')), styles: document.querySelectorAll('style').length,
+    host: z ? { ver: z.version, sandboxTheme: typeof z.sandboxTheme } : null,
+    sandbox: s ? { ver: s.version, mounted: Boolean(document.getElementById('zprism-sandbox-style')) } : null,
+    gate: window.__zpReloadGate || null
+  };
+})()`)).value;
 
 /* ---- 1. Pure target filtering & config wiring ---------------------------- */
 console.log('1. target filter & static contracts:');
@@ -210,7 +230,7 @@ try {
     const hp = t.find((x) => x.type === 'page' && (x.url || '').includes(`127.0.0.1:${pHost}`));
     const cf = t.find((x) => x.type === 'iframe' && (x.url || '').includes(`localhost:${pChild}`));
     return hp && cf ? { hp, cf } : null;
-  }, { label: 'host page and OOPIF target' });
+  }, { label: 'host page and OOPIF target', diag: async () => (await listTargets(port)).map((x) => x.type + ':' + String(x.url || '').slice(-40)) });
 
   // Target.targetCreated arrives asynchronously over the browser WS and may trail
   // the HTTP /json/list poll above by a few ticks under CI CPU contention.
@@ -226,9 +246,9 @@ try {
   await childClient.connect();
 
   // Boot main payload in host page & install sandbox payload in OOPIF
-  await until(async () => (await hostClient.evalJson(`document.readyState !== 'loading' && Boolean(document.getElementById('root'))`)).value === true, { label: 'host page DOM ready' });
+  await until(async () => (await hostClient.evalJson(`document.readyState !== 'loading' && Boolean(document.getElementById('root'))`)).value === true, { label: 'host page DOM ready', diag: pageDiag(hostClient) });
   const bootRes = await hostClient.evalJson(BOOT_SRC);
-  await until(async () => (await hostClient.evalJson(`Boolean(window.__zprism && window.__zprism.sandboxTheme)`)).value === true, { label: 'boot.js mounted in host' });
+  await until(async () => (await hostClient.evalJson(`Boolean(window.__zprism && window.__zprism.sandboxTheme)`)).value === true, { label: 'boot.js mounted in host', diag: pageDiag(hostClient) });
   ok(!bootRes.error, 'boot.js runs cleanly in host', bootRes.error);
 
   // Attach MutationObserver on host style to prove --zprism-sync wakes ZCode's native Gen-UI/Extension observer
@@ -300,7 +320,7 @@ try {
   await until(async () => {
     const r = await childClient.evalJson(`(!window.__zpReloadGate) && Boolean(window.__zprismSandbox && window.__zprismSandbox.version)`);
     return r?.value === true;
-  }, { label: 'OOPIF reload persist script' });
+  }, { label: 'OOPIF reload persist script', diag: pageDiag(childClient) });
   ok(true, 'addScriptOnNewDocument persists across OOPIF reload');
 
   // Unmount cleanup
