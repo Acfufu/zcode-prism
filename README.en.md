@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://acfufu.github.io/zcode-prism/">Documentation</a> ·
   <a href="./README.md">简体中文</a> ·
   <a href="./README.en.md"><b>English</b></a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
@@ -29,6 +30,7 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="https://acfufu.github.io/zcode-prism/"><img src="https://img.shields.io/badge/Docs-Online-7c3aed?style=flat-square&logo=astro&logoColor=white" alt="Online Documentation" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
 </p>
 
@@ -331,6 +333,7 @@ zcode-prism/
 │   ├── vial-align-preview/         # Toolbar dock & vial alignment prototypes
 │   └── poc.mjs / racer.mjs / badge.mjs / run-poc.sh  # Minimal CDP injection repro scripts
 ├── docs/                           # Host quirks (HOST_FACTS.md), design specs & historical handoff logs
+├── website/                        # Astro Starlight docs site source (repo's only npm-managed dir; builds GitHub Pages, ships in no runtime or release artifact)
 ├── AGENT-INSTALL.md                # Agent install contract (artifact-first / verify / never resume on the user's behalf)
 ├── INSTALL.md                      # In-artifact install guide (ships with Release artifacts)
 ├── assets/                         # Logo and README WebP media assets

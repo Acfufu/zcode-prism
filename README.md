@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://acfufu.github.io/zcode-prism/">在线文档</a> ·
   <a href="./README.md"><b>简体中文</b></a> ·
   <a href="./README.en.md">English</a> ·
   <a href="./CHANGELOG.md">更新日志</a> ·
@@ -29,6 +30,7 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
   <a href="https://github.com/Acfufu/zcode-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/Acfufu/zcode-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="https://acfufu.github.io/zcode-prism/"><img src="https://img.shields.io/badge/Docs-Online-7c3aed?style=flat-square&logo=astro&logoColor=white" alt="Online Documentation" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1d4ed8?style=flat-square" alt="GPL-3.0 License" /></a>
 </p>
 
@@ -332,6 +334,7 @@ zcode-prism/
 │   ├── vial-align-preview/         # 试管对位交互原型
 │   └── poc.mjs / racer.mjs / badge.mjs / run-poc.sh  # 最小化 CDP 注入原理复现脚本
 ├── docs/                           # 宿主行为实测（HOST_FACTS.md）、设计文档与归档交接记录
+├── website/                        # Astro Starlight 在线文档站源码（全仓唯一持有 package.json，仅构建 GitHub Pages，不进入运行时与发布产物）
 ├── AGENT-INSTALL.md                # AI 助手安装合同（产物优先 / 校验 / 禁止代替激活）
 ├── INSTALL.md                      # 产物内安装说明（随 Release 分发）
 ├── assets/                         # 图标与 README 多分辨率 WebP 素材
