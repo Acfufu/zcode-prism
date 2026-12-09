@@ -17,6 +17,14 @@
   --sl-color-gray-5: #1e293b;
   --sl-color-gray-6: #111822;
   --sl-color-black: #0a0e13;
+
+  /* Brand trio for card icon chips */
+  --zp-teal: #2dd4bf;
+  --zp-teal-low: rgba(45, 212, 191, 0.14);
+  --zp-violet: #8b5cf6;
+  --zp-violet-low: rgba(139, 92, 246, 0.16);
+  --zp-amber: #f59e0b;
+  --zp-amber-low: rgba(245, 158, 11, 0.14);
 }
 
 :root[data-theme='light'] {
@@ -32,6 +40,31 @@
   --sl-color-gray-5: #e2e8f0;
   --sl-color-gray-6: #f1f5f9;
   --sl-color-black: #f8fafc;
+
+  --zp-teal: #0d9488;
+  --zp-teal-low: rgba(13, 148, 136, 0.12);
+  --zp-violet: #7c3aed;
+  --zp-violet-low: rgba(124, 58, 237, 0.1);
+  --zp-amber: #b45309;
+  --zp-amber-low: rgba(180, 83, 9, 0.1);
+}
+
+/* Card icon chips follow the brand trio instead of Starlight's orange/purple/green/red */
+.card {
+  --sl-card-border: var(--zp-violet);
+  --sl-card-bg: var(--zp-violet-low);
+}
+.card:nth-child(4n + 1) {
+  --sl-card-border: var(--zp-teal);
+  --sl-card-bg: var(--zp-teal-low);
+}
+.card:nth-child(4n + 3) {
+  --sl-card-border: var(--zp-amber);
+  --sl-card-bg: var(--zp-amber-low);
+}
+.card:nth-child(4n + 4) {
+  --sl-card-border: var(--zp-teal);
+  --sl-card-bg: var(--zp-teal-low);
 }
 
 /* Subtle diagonal prism beam on hero pages */
@@ -51,7 +84,93 @@
   letter-spacing: -0.02em;
 }
 
-.sl-markdown-content img {
+/* Hero keeps one centred column so the product shot below can carry the width */
+@media (min-width: 50rem) {
+  .hero {
+    grid-template-columns: 100%;
+    padding-block: clamp(2rem, calc(1rem + 5vmin), 4.5rem);
+  }
+
+  .hero .stack {
+    text-align: center;
+  }
+
+  .hero .copy {
+    align-items: center;
+  }
+
+  .hero .actions {
+    justify-content: center;
+  }
+}
+
+/* Homepage product shot, switched by the theme toggle rather than the OS media query */
+.zp-hero-shot {
+  margin: 1rem auto 0;
+  max-width: 60rem;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.9rem;
+  overflow: hidden;
+  background-color: var(--sl-color-black);
+}
+
+.zp-hero-shot__img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root[data-theme='dark'] .zp-hero-shot__img--light,
+:root[data-theme='light'] .zp-hero-shot__img--dark {
+  display: none;
+}
+
+.sl-markdown-content img:not(.zp-hero-shot__img) {
   border-radius: 10px;
   border: 1px solid var(--sl-color-gray-5);
+}
+
+/* Tables: boxed frame, header band, and labels that stay on one line */
+.sl-markdown-content table {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.6rem;
+}
+
+.sl-markdown-content :is(th, td) {
+  padding: 0.6rem 0.9rem;
+}
+
+.sl-markdown-content :is(th:first-child, td:first-child) {
+  padding-inline-start: 0.9rem;
+  word-break: keep-all;
+}
+
+.sl-markdown-content :is(th:last-child, td:last-child) {
+  padding-inline-end: 0.9rem;
+}
+
+.sl-markdown-content th {
+  background-color: var(--sl-color-gray-6);
+  color: var(--sl-color-gray-2);
+  font-size: var(--sl-text-xs);
+  letter-spacing: 0.02em;
+}
+
+.sl-markdown-content tbody tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+
+/* Asides, step bullets and inline code pick up the shared radius / accent */
+.starlight-aside {
+  border-radius: 0.5rem;
+}
+
+.sl-steps > li::before {
+  background-color: var(--sl-color-accent-low);
+  box-shadow: inset 0 0 0 1px var(--sl-color-accent);
+  color: var(--sl-color-accent-high);
+}
+
+.sl-markdown-content code {
+  border-radius: 0.25rem;
 }

@@ -1,0 +1,26 @@
+---
+import dark from '../assets/hero-dark.webp';
+import light from '../assets/hero-light.webp';
+
+const alt =
+  'zcode-prism 实机画面：PRISM 配额 HUD、上下文试管、缓存断崖诊断与双语思考字幕';
+---
+
+<figure class="zp-hero-shot">
+  <img
+    class="zp-hero-shot__img zp-hero-shot__img--dark"
+    src={dark.src}
+    width={dark.width}
+    height={dark.height}
+    alt={alt}
+    decoding="async"
+  />
+  <img
+    class="zp-hero-shot__img zp-hero-shot__img--light"
+    src={light.src}
+    width={light.width}
+    height={light.height}
+    alt={alt}
+    decoding="async"
+  />
+</figure>

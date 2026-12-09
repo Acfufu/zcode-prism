@@ -1,13 +1,10 @@
 ---
-title: zcode-prism
+title: ZCode 桌面端光学增强套件
 description: ZCode 桌面端（Electron）净室光学增强、只读配额与缓存遥测、Omni 文件检视与思考字幕套件。
 template: splash
 hero:
   title: 给 ZCode 桌面端加上一层光学棱镜
   tagline: 基于公开 Chrome DevTools Protocol（CDP）与本地 127.0.0.1 网关构建 · 零 npm 运行时依赖 · 零宿主磁盘篡改 · 支持无损卸载
-  image:
-    file: ../../../../assets/logo.svg
-    alt: zcode-prism 棱镜徽标
   actions:
     - text: 立即安装（v0.23.0+）
       link: /zcode-prism/start/install/
@@ -19,6 +16,9 @@ hero:
 ---
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import HeroShot from '../../components/HeroShot.astro';
+
+<HeroShot />
 
 ## 核心设计原则
 
