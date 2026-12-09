@@ -448,7 +448,7 @@ console.log('4. headless Chrome capability report when a seam really fails:');
     await c.send('Page.enable');
     ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}/index.html`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
     await c.evalJson(BOOT_SRC);
-    await waitFor(async () => Boolean((await c.evalJson('Boolean(window.__zprism && window.__zprism.modulesDigest)')).value), 8_000, 60);
+    ok(await waitFor(async () => Boolean((await c.evalJson('Boolean(window.__zprism && window.__zprism.modulesDigest)')).value), 8_000, 60), 'boot.js capability report is live before the report assertions');
     const h = (await c.evalJson(REPORT)).value;
 
     /* ---- healthy mount: nothing blocked, consumers honestly "waiting" ------ */

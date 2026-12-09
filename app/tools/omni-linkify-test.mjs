@@ -126,7 +126,7 @@ try {
   // also reports readyState complete, while 'loading' defers boot.js to DOMContentLoaded)
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-omni-case]')), 'fixture document committed before boot injection');
   await c.evalJson(BOOT_SRC);
-  await waitFor(async () => Boolean((await c.evalJson(`window.__zprism && window.__zprism.version`)).value), 10_000, 50);
+  ok(await waitFor(async () => Boolean((await c.evalJson(`window.__zprism && window.__zprism.version`)).value), 10_000, 50), 'boot.js mounts with a version before the linkify assertions');
   const mounted = await c.evalJson(`({ ver: window.__zprism && window.__zprism.version })`);
   ok(mounted.value?.ver === BOOT_VERSION, 'boot.js mounts', mounted.value);
 

@@ -101,7 +101,7 @@ try {
 
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true);
+  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true), 'boot.js mounts the rim API before the rim assertions');
 
   // host settings-page fixture for the native settings card (rim row lives here)
   const SETTINGS_FIXTURE = `(function(){
@@ -360,7 +360,7 @@ try {
     await c.send('Page.reload', { ignoreCache: true });
     ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed again after reload');
     await ev(BOOT_SRC);
-    await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true);
+    ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true), 'boot.js mounts the rim API again after reload');
     const persisted = (await ev(`({
       mode: window.__zprism.rim.get(),
       ls: localStorage.getItem('__zprism-rim')

@@ -172,7 +172,7 @@ try {
    * (about:blank reports readyState complete before the real page commits) */
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true);
+  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true), 'boot.js mounts view + rim APIs before the gate assertions');
 
   /* ---- 1. chat default --------------------------------------------------- */
   console.log('1. chat default state:');

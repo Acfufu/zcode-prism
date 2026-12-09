@@ -185,7 +185,7 @@ try {
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
 
   await ev(BOOT_SRC);
-  await waitFor(async () => (await ev(`Boolean(window.__zprism && window.__zprism.settings && window.__zprism.thought)`)).value === true, 5_000, 50);
+  ok(await waitFor(async () => (await ev(`Boolean(window.__zprism && window.__zprism.settings && window.__zprism.thought)`)).value === true, 5_000, 50), 'boot.js mounts the thought diagnostics APIs before the probe assertions');
 
   // clean LS + install deterministic fetch mock BEFORE any expand
   await ev(`(function(base, tok){

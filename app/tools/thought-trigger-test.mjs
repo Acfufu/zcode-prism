@@ -206,7 +206,7 @@ try {
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
 
   await ev(BOOT_SRC);
-  await waitFor(async () => (await ev(`Boolean(window.__zprism && window.__zprism.thought && window.__zprism.thought.flushExpand)`)).value === true, 5_000, 50);
+  ok(await waitFor(async () => (await ev(`Boolean(window.__zprism && window.__zprism.thought && window.__zprism.thought.flushExpand)`)).value === true, 5_000, 50), 'boot.js mounts the thought trigger API before the stream assertions');
 
   // clean LS + install the translate mock (per-call delay controllable)
   await ev(`(function(base, tok){
