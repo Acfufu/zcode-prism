@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 工具与素材 — 展示舞台收口（技术债 #12 / #13，零运行时影响）
+- 修好 `node poc/showcase-stage/render.mjs --only static` 在 HEAD 已断的 `/compact` 历史面板打开路径：旧代码点徽标，而徽标自 v0.21.1 C 案起在 `idle/warn` 态被改派去开确认卡，只有 4 秒完成闪光内才切换面板；现改走真实用户入口（缓存页签的压缩卡 → `cmpPanelOpen()`），并补「入口存在 / 面板 `.open` 且有历史行 / 盒子非零」三条落地断言。hero 第 96 帧同族的 `if (b) b.click()` 静默点击一并改为硬断言。
+- 头部速度数字改为由同一条分段列表反推（`peakTps` `98.2 → 84.3`、`sessionAvgTps` `74.8 → 75.6`），并把渲染前门禁 `assertSpeedCoherent` 的检查面从 catalog 泳道扩到素材实际渲染的 `demo.speed`——这正是手写 98.2 此前能在「已检查一致性」的套件下存活的原因。
+- **7 张对外素材同批全量重渲**（`hero-dark` / `hero-light` / `themes` / `vial-telemetry` / `workbench-omni-thought` / `settings-optics` / `speed-telemetry`）：README 画面随之更新，`settings-optics` 的 PRISM 版本徽标升到 `v0.23.1`，`themes` 六格 HUD 读 `75.6 t/s`，`vial-telemetry` 与 hero 首次真正呈现压缩历史面板。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。

@@ -134,35 +134,64 @@ function laneSpeedFixture(rand, cfg) {
   };
 }
 
+/* Headline speed stats are never hand-typed. They come from the same segments
+ * the curve draws (formulas mirrored from laneSpeedFixture / app/data.mjs), so
+ * a published asset cannot show a peak the axis is unable to reach — the old
+ * `peakTps: 98.2` above a 84.3 segment max was exactly that (HANDOFF debt #13). */
+function deriveSpeedHeadline(sp) {
+  const last = sp.recent[sp.recent.length - 1];
+  const outSum = sp.recent.reduce((a, s) => a + s.out, 0);
+  const genMs = sp.recent.reduce((a, s) => a + (s.out / s.tps) * 1000, 0);
+  sp.sampleCount = sp.recent.length;
+  sp.sessionAvgTps = round1(outSum / (genMs / 1000));
+  sp.lastTps = last.tps;
+  sp.lastTtftMs = last.ttftMs;
+  sp.peakTps = round1(Math.max(...sp.recent.map((s) => s.tps)));
+  return sp;
+}
+
 /* Gate on the fixture before any pixels are written. The dashboard paints the
  * peak chip, the curve axis and the hover readout from one segment list, so a
  * hand-typed number the list cannot produce is a defect that ships straight to
  * whoever reads the screenshot. Axis uses tpdCurveHtml's own rounding. */
+function checkSpeedBlock(sp, name, problems) {
+  const tpsList = sp.recent.map((s) => s.tps);
+  const max = Math.max(...tpsList);
+  const min = Math.min(...tpsList);
+  const axis = Math.max(1, Math.ceil(max / 50) * 50);
+  const last = sp.recent[sp.recent.length - 1];
+  const wantAvg = round1(sp.recent.reduce((a, s) => a + s.out, 0)
+    / (sp.recent.reduce((a, s) => a + (s.out / s.tps) * 1000, 0) / 1000));
+  if (sp.sampleCount !== sp.recent.length) problems.push(`${name}: sampleCount ${sp.sampleCount} != ${sp.recent.length} segments`);
+  if (sp.lastTps !== last.tps) problems.push(`${name}: lastTps ${sp.lastTps} disagrees with its last segment ${last.tps}`);
+  if (sp.lastTtftMs !== last.ttftMs) problems.push(`${name}: lastTtftMs ${sp.lastTtftMs} disagrees with its last segment ${last.ttftMs}`);
+  if (sp.peakTps !== round1(max)) problems.push(`${name}: peak ${sp.peakTps} != segment max ${round1(max)} (the capsule must sit on a point the curve can reach)`);
+  if (Math.abs(sp.sessionAvgTps - wantAvg) > 0.05) problems.push(`${name}: avg ${sp.sessionAvgTps} != weighted segment mean ${wantAvg}`);
+  if (sp.sessionAvgTps < min - 0.5 || sp.sessionAvgTps > max + 0.5) problems.push(`${name}: avg ${sp.sessionAvgTps} outside segment band ${min}–${max}`);
+  if (axis <= max) problems.push(`${name}: curve axis ${axis} clips segment max ${max}`);
+  for (const s of sp.recent) {
+    const genSec = s.out / s.tps;
+    if (!(genSec >= 3 && genSec <= 25)) problems.push(`${name}#${s.idx}: ${s.out} tok at ${s.tps} t/s implies ${genSec.toFixed(1)}s of generation`);
+    if (!(s.ttftMs > 0)) problems.push(`${name}#${s.idx}: ttft missing`);
+  }
+}
+
 function assertSpeedCoherent(demo) {
   const problems = [];
-  const lanes = demo.catalog.sessions;
-  if (new Set(lanes.map((s) => s.sessionId)).size !== lanes.length) {
-    problems.push('duplicate catalog sessionIds');
-  }
-  const generating = lanes.filter((s) => s.generating).length;
-  if (generating === 0 || generating > 2) problems.push(`HUD lanes are min(generating,2), got ${generating}`);
-  for (const lane of lanes) {
-    const sp = lane.speed;
-    if (!sp) continue;
-    const name = lane.sessionId.slice(-4);
-    const tpsList = sp.recent.map((s) => s.tps);
-    const max = Math.max(...tpsList);
-    const min = Math.min(...tpsList);
-    const axis = Math.max(1, Math.ceil(max / 50) * 50);
-    if (sp.sampleCount !== sp.recent.length) problems.push(`${name}: sampleCount ${sp.sampleCount} != ${sp.recent.length} segments`);
-    if (sp.lastTps !== sp.recent[sp.recent.length - 1].tps) problems.push(`${name}: lastTps disagrees with its last segment`);
-    if (sp.peakTps > max + 0.05) problems.push(`${name}: peak ${sp.peakTps} sits off-curve (segment max ${max})`);
-    if (sp.sessionAvgTps < min - 0.5 || sp.sessionAvgTps > max + 0.5) problems.push(`${name}: avg ${sp.sessionAvgTps} outside segment band ${min}–${max}`);
-    if (axis <= max) problems.push(`${name}: curve axis ${axis} clips segment max ${max}`);
-    for (const s of sp.recent) {
-      const genSec = s.out / s.tps;
-      if (!(genSec >= 3 && genSec <= 25)) problems.push(`${name}#${s.idx}: ${s.out} tok at ${s.tps} t/s implies ${genSec.toFixed(1)}s of generation`);
-      if (!(s.ttftMs > 0)) problems.push(`${name}#${s.idx}: ttft missing`);
+  /* the six published hero/static assets are rendered from demo.speed, NOT
+   * from a catalog lane — gating only the lanes is how the hand-typed 98.2
+   * survived a suite that claimed to check peak-vs-curve coherence */
+  if (demo.speed) checkSpeedBlock(demo.speed, 'headline', problems);
+  const lanes = demo.catalog && demo.catalog.sessions;
+  if (lanes) {
+    if (new Set(lanes.map((s) => s.sessionId)).size !== lanes.length) {
+      problems.push('duplicate catalog sessionIds');
+    }
+    const generating = lanes.filter((s) => s.generating).length;
+    if (generating === 0 || generating > 2) problems.push(`HUD lanes are min(generating,2), got ${generating}`);
+    for (const lane of lanes) {
+      if (!lane.speed) continue;
+      checkSpeedBlock(lane.speed, lane.sessionId.slice(-4), problems);
     }
   }
   if (problems.length) throw new Error(`speed fixture is not self-consistent:\n  - ${problems.join('\n  - ')}`);
@@ -263,11 +292,8 @@ function makeDemoData(nowMs = Date.now(), opts = {}) {
     },
     speed: {
       sessionId: sid,
-      sampleCount: 14,
-      sessionAvgTps: 74.8,
-      lastTps: 79.4,
-      peakTps: 98.2,
-      lastTtftMs: 920,
+      /* sampleCount / sessionAvgTps / lastTps / lastTtftMs / peakTps are
+       * filled by deriveSpeedHeadline() — never typed here */
       recent: [
         { idx: 1, tps: 66.2, out: 622, ttftMs: 1120, hit: 0.986, ts: nowMs - 14 * 60_000 },
         { idx: 2, tps: 71.4, out: 628, ttftMs: 980, hit: 0.991, ts: nowMs - 13 * 60_000 },
@@ -331,14 +357,16 @@ function makeDemoData(nowMs = Date.now(), opts = {}) {
       wsRoot: '/Users/demo/Projects/lumen-atelier',
     },
   };
+  deriveSpeedHeadline(d.speed);
+  assertSpeedCoherent(d);
   return d;
 }
 
 /* --- speed shot payload -----------------------------------------------------
- * Kept out of makeDemoData on purpose: the six already-published hero/static
- * assets were rendered from makeDemoData with no catalog and hand-typed
- * headline stats, so any catalog- or derivation-shaped change would silently
- * drift them. Only the speed storyboard asks for this payload. */
+ * The catalog exists only for the speed storyboard: the hero/static sheets have
+ * no lane pane, so they ride makeDemoData alone. Adding it to makeDemoData
+ * would change what the HUD renders in those six assets for reasons unrelated
+ * to the speed slice. */
 function buildDemoCatalog(nowMs, focusedSpeed) {
   const rand = seededRand(0x5eed1a7e);
   const mk = (cfg) => Object.assign(
@@ -372,18 +400,14 @@ function buildDemoCatalog(nowMs, focusedSpeed) {
 function makeSpeedPayload(nowMs = Date.now()) {
   const d = makeDemoData(nowMs);
   const sp = d.speed;
-  /* every headline figure comes from the same 14 segments the curve draws
-   * (data.mjs formulas) — a peak the axis cannot reach is what the old
-   * hand-typed 98.2 was, and a screenshot would have shipped it */
-  const genMs = sp.recent.reduce((a, s) => a + (s.out / s.tps) * 1000, 0);
-  sp.sampleCount = sp.recent.length;
-  sp.sessionAvgTps = round1(sp.recent.reduce((a, s) => a + s.out, 0) / (genMs / 1000));
-  sp.lastTps = sp.recent[sp.recent.length - 1].tps;
-  sp.lastTtftMs = sp.recent[sp.recent.length - 1].ttftMs;
-  sp.peakTps = round1(Math.max(...sp.recent.map((s) => s.tps)));
+  /* headline stats already come from deriveSpeedHeadline() inside makeDemoData,
+   * which is the same 14-segment reverse-derivation this slice used to do
+   * locally — kept here only for the two bookkeeping fields the curve has no
+   * opinion about. */
   sp.mainOutTokens = 268_400; // == ctx.sessionUsage.tokensOut == usage.tokensOut
   sp.mainReqCount = 14;       // == ctx.sessionUsage.turns
   d.catalog = buildDemoCatalog(nowMs, sp);
+  assertSpeedCoherent(d);
   return d;
 }
 
@@ -680,14 +704,21 @@ try {
           return true;
         })()`);
       } else if (f === 96) {
-        // Flip back to primary scheme + prism + show compaction panel / cache cliff
+        // Flip back to primary scheme + prism + show compaction panel / cache cliff.
+        // The badge no longer opens this panel from an idle/warn state (08j
+        // reroutes it to the confirm card), so the hero walks the cache-tab card
+        // too — and asserts it landed instead of clicking behind an `if (b)`.
         await evalAsync(host, `(() => {
           window.__stage.setScheme(${isLightHero ? 'false' : 'true'});
           window.__zprism.setScopeTheme(${isLightHero ? "'light'" : "'dark'"}, 'prism');
           var t = document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="cache"]');
           if (t) t.click();
-          var b = document.querySelector('#zprism-vial-pop [data-zp-cmp-badge]');
-          if (b) b.click();
+          var entry = document.querySelector('#zprism-vial-pop [data-zp-cmp-card]');
+          if (!entry) throw new Error('hero f96: cache-tab compaction card missing');
+          entry.click();
+          var card = document.getElementById('zprism-compact-card');
+          if (!card || !card.classList.contains('open')) throw new Error('hero f96: #zprism-compact-card failed to open');
+          if (!card.querySelectorAll('.zp-cp-list .zp-vc-cevt').length) throw new Error('hero f96: compaction panel has no history rows');
           window.__zprism.vial.poke(0.72);
           return true;
         })()`);
@@ -874,16 +905,29 @@ try {
     await sleep(60);
     const subUrl = await saveShot('vial_subcard', subRect);
 
-    // Clip /compact Compaction Panel
+    // Clip /compact Compaction Panel. Since the v0.21.1 C-case the badge is
+    // rerouted by 08j: an idle/warn badge click opens the CONFIRM card, and it
+    // only toggles this panel while busy/live (a 4 s done-flash). Typing the
+    // fixture's compaction inside that flash would be a fake state, so the
+    // sheet is shot through the cache-tab card instead (08h → cmpPanelOpen()),
+    // which is what a real user clicks when the last compaction is minutes old.
     const cmpRect = await evalAsync(host, `(() => {
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse' }));
       window.__zprism.vial.open();
-      var b = document.querySelector('#zprism-vial-pop [data-zp-cmp-badge]');
-      if (!b) throw new Error('compact badge missing');
-      b.click();
+      var tab = document.querySelector('#zprism-vial-pop .zp-vc-tab[data-vtab="cache"]');
+      if (!tab) throw new Error('cache tab missing');
+      tab.click();
+      var entry = document.querySelector('#zprism-vial-pop [data-zp-cmp-card]');
+      if (!entry) throw new Error('cache-tab compaction card missing — fixture needs a compaction inside the 4h recent window');
+      entry.click();
       var card = document.getElementById('zprism-compact-card');
       if (!card || !card.classList.contains('open')) throw new Error('#zprism-compact-card failed to open');
+      var rows = card.querySelectorAll('.zp-cp-list .zp-vc-cevt');
+      if (rows.length < 2 || card.querySelector('.zp-cp-empty')) {
+        throw new Error('#zprism-compact-card opened with no history (rows=' + rows.length + ')');
+      }
       var r = card.getBoundingClientRect();
+      if (!r.width || !r.height) throw new Error('#zprism-compact-card is open but paints nothing (' + r.width + '×' + r.height + ')');
       return { x: Math.ceil(r.left + 1), y: Math.ceil(r.top + 1), width: Math.floor(r.width - 2), height: Math.floor(r.height - 2) };
     })()`);
     await sleep(60);
