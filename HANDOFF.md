@@ -1,13 +1,14 @@
 # HANDOFF — zcode-prism
 
-> **活态交接卡**（最后更新：2026-12-09 · 基准版本：`v0.23.0`）。
+> **活态交接卡**（最后更新：2026-12-09 · 基准版本：`v0.23.1`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
-> - 36 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
+> - 38 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
 
 ## 当前生产与代码状态
 
-- **未发版增量（2026-12-09，PR #4 主干整改收尾）**：`v0.23.0` 之后主干的 PR #4 整改批次已推送至 `origin/main`（`7b78a9e`；清单以 GitHub 提交历史为真源，不写死条数）——会话目录三桶记账、TTFT/生成中文案、真实数据到 DOM 契约链、TPS 详情卡窄窗降两列（布局轴 B）、打开态浮层随语言重绘，以及 LESSONS #2/#3 的 AGENTS 升格；载荷 `boot.js` = `462fb00c508f6fab`（909,126 B，未 bump 版本，攒在 CHANGELOG `[Unreleased]`）。推送后 CI run `48158701911` 三平台任务全绿（2026-12-09：linux-fast / windows-fast / macos-guard）。已知债两处未收口：`08j-compact-submit.js` 无 `RefreshIfOpen` 入口、`ctxData` 为空时 `*RefreshIfOpen` 家族被 `if (ctxData)` 跳过（见 [docs/DECISIONS.md](docs/DECISIONS.md) 与 [app/payload/AGENTS.md](app/payload/AGENTS.md) §3 第 4 条）；PR #4 与本批在 `app/tools/session-catalog-test.mjs` 冲突，需其作者 rebase 后重建 `boot.js`。
+- **待发布基线 `v0.23.1`**（2026-12-09，未打 tag：tag 待三平台 CI 绿后触发，Draft Release 由维护者发布 · 修订号：`v0.23.0` 之后主干无新增能力面）：并入 **PR #4 主干整改批次**（会话目录三桶记账、TTFT/生成中文案、真实数据到 DOM 契约链、TPS 详情卡窄窗降两列（布局轴 B）、打开态浮层随语言重绘，以及 LESSONS #2/#3 的 AGENTS 升格）、**Astro Starlight 文档站 + Pages 部署**（`website/` 12 篇，不进产物、`release-manifest` 零引用）、**技术债 #11 清账**（`find-chrome.mjs` 夹具页面选择唯一通道 + 5 处真缺陷横扫）与**仓库卫生收口**（`static-ratchet` §6e/§6f 三条新门禁、公开文件本机绝对路径清除、空的 `.github/workflows-diag/` 移除）。载荷 `boot.js` = `00c766e02a0650ac`（18,873 行 / 909,126 B），三平台 Release 产物待 tag 后由 `release.yml` 挂载。**本批已知债两处未收口**：`08j-compact-submit.js` 无 `RefreshIfOpen` 入口、`ctxData` 为空时 `*RefreshIfOpen` 家族被 `if (ctxData)` 跳过（见 [docs/DECISIONS.md](docs/DECISIONS.md) 与 [app/payload/AGENTS.md](app/payload/AGENTS.md) §3 第 4 条）；PR #4 与本批在 `app/tools/session-catalog-test.mjs` 冲突，需其作者 rebase 后重建 `boot.js`。
+- **上一版增量（2026-12-09，PR #4 主干整改收尾）**：该批次已推送至 `origin/main`（`7b78a9e`；清单以 GitHub 提交历史为真源，不写死条数），推送后 CI run `48158701911` 三平台任务全绿（2026-12-09：linux-fast / windows-fast / macos-guard）。
 - **上一版基线 `v0.20.0`**（2026-12-04）：在 `v0.19.0` 设置中心 P3 四项基础上并入 **缓存命中率页签与断崖归因（`08h-cache-tab.js`）**、**`/compact` 自动压缩边界与历史面板（`08i-compact.js` + `fetchCompactions()`）**、**离线展示渲染舞台（`poc/showcase-stage/`）** 与 **转公开全面脱敏/法务安全加固**（[NOTICE](NOTICE)、[SECURITY.md](SECURITY.md) 外联与 `wsRoot` 口径对齐、纯合成测试夹具、7 键配置桥文案统一）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.20.0]`。
 - **已发布基线 `v0.21.0`**（2026-12-06）：并入 **上下文审计 P1–P3**（[`app/context-audit.mjs`](app/context-audit.mjs) / [`app/context-ledger.mjs`](app/context-ledger.mjs) / [`app/context-page.mjs`](app/context-page.mjs) / [`app/context-events.mjs`](app/context-events.mjs) + `08e` 四/五桶 + `08k` 堆叠浪费卡 + Omni `GET /context`）、**HUD 会话速率泳道与 TPS 仪表盘**（`08l` / `08m` + `fetchSessionCatalog()`）、**`/compact` 确认提交与叠挂共存**（`08j`）、**缓存冷启动事件族**、**草稿卡跟随模型选择与目录推送二期**、**`lagfix` Phase 1 热路径减负 + Phase 2 渲染性能按需体检子卡**（`19f`）、**daemon 经 LaunchServices 拉起以保 TCC 麦克风归属**，以及**工程治理基线**（LESSONS / DECISIONS / retro-digest / `Not run` 门禁 / 公开仓协作与 CI 安全门禁）；详见 [CHANGELOG.md](CHANGELOG.md) `[0.21.0]`。
 - **已发布基线 `v0.22.0`**（2026-12-08）：并入 **Linux Beta 运行时**（systemd user unit / XDG autostart，实机全生命周期 + 登录竞态恢复）与 **Windows Beta 运行时**（Task Scheduler + watchdog 自守护，`WM_QUERYENDSESSION` 干净退出、绝不自动 `/F`，`windows-runtime` 195 断言）、**吸收计划 P0–D1 与 V1**（数据时效归属、字幕共享有界恢复、模块能力状态 C1 / 折叠诊断 C2、D1 披露收口）、**体检卡文案口径 B + C**、**LESSONS `Seen` 双轴计数**与**防遗忘治理**，以及 **`window-filter` 导航竞态基座修复 + 六套活体套件收口**；发布前平台任务 `--ci-linux` **37/37** · `--ci-windows` **37/37** · `--ci-macos` **5/5**，浅色制造态三件套眼验通过；详见 [CHANGELOG.md](CHANGELOG.md) `[0.22.0]`。
@@ -85,7 +86,7 @@ node app/tools/check.mjs --ci-linux   # Linux CI 任务（GitHub Actions linux-f
 | [AGENTS.md](AGENTS.md) | Agent 唯一规则真源、红线与命令 |
 | [LESSONS.md](LESSONS.md) | 动态工程错题本（≤150 行，`Seen N× / Dd` 双轴三级升格） |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 已拍板产品/UI/架构决策账本（人类主权，不可擅自反转） |
-| [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 36 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
+| [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 38 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
 | [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md) | 用户 `custom.css` 稳定选择器、语义变量与配方 |
 | [docs/resource-usage-audit.md](docs/resource-usage-audit.md) | 资源占用审计与 `v0.13.1` 五项优化前后实测对照 |
 | [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) | 下一步 1–11 全量深化的体积/运行时预算、逐项落点与 mermaid 三路线决策缺口（2026-12-09 快照） |

@@ -4,6 +4,34 @@
 
 ## [Unreleased]
 
+### 计划中
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。
+- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
+- 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
+- 更新提醒（B 案：每日检查 + 通知）设计稿已入库 [docs/design-update-reminder.md](docs/design-update-reminder.md)，默认值待维护者拍板，本版本未实现。
+
+## [0.23.1] - 2026-12-09
+
+> 修订号版本：`v0.23.0` 之后主干没有新增能力面，全部是修复与加固（按 [AGENTS.md](AGENTS.md) 的 `0.x` 口径——次版本号 = 功能面扩展，修订号 = 修复与加固）。运行时净变化为 4 个载荷文件 `+25/−8` 行。
+
+### 新增 — 在线文档站（Astro Starlight + GitHub Pages）
+- `website/` 文档站源码入库并部署到 `https://acfufu.github.io/zcode-prism/`：**12 篇页面**（`start` 安装/升级卸载 · `guides` 主题设置/遥测试管/思考字幕/Omni 检视台/自定义 CSS · `reference` CLI 与配置/隐私边界 · `troubleshooting` · `404`），配分享卡 og 元信息（`c8b8d2e` / `7aa24d2`）。两份 README 挂上导航行、徽章与目录树入口（`f9aed41`）。
+- **零运行时影响**：`website/` 是全仓唯一允许持有 `package.json` / `package-lock.json` 的目录，且 [app/release-manifest.txt](app/release-manifest.txt) 零引用该目录——文档站不进任何发布产物；`.github/workflows/pages.yml` 只在 `website/**`、`assets/logo.svg`、`assets/screenshots/**` 与本文件变化时重建。
+
+### 修复 — TPS 详情卡窄窗溢出与打开态语言重绘（`3f7e10c` / `11b83ba` / `a924c52`）
+- 360–440px 窄窗四列网格降两列（布局轴 B，活体最坏 49.4px 溢出归零）、仪表盘开着切语言立即重绘（`tpsDashRefreshIfOpen()`）、TTFT 改说样本口径并在生成中入口加判定窗口说明——细目见下方同名小节。
+- **载荷代际**：`PRISM_VERSION` `0.23.0` → `0.23.1`，`boot.js` `#462fb00c508f6fab` → `#00c766e02a0650ac`（18,873 行 / 909,126 B，本次 bump 只改版本字面量）。
+
+### 治理 — 仓库卫生收口（三条新机械门禁）
+- 新增 `static-ratchet-test.mjs` §6e/§6f 三条断言：分享卡 HTML 源存在、`assets/` 与 `website/public/` 两份 PNG 逐字节相同、HANDOFF 文档索引声明的宿主事实条数 == `docs/HOST_FACTS.md` 实数且编号连续。后两类计数漂移已发生两次（33→34、36→38），按 L3 口径机械锁死而非再手改一次数字。
+- 清掉一处公开文件的本机绝对路径泄漏（`docs/research/github-zcode-landscape-2026-12-06.html` 两条 `file:///Users/...` 改为 GitHub blob 链接，并按实测把引用的行号从 `11-omni.js:200-206` / `01-core-runtime.js:83` 校正为 `206-213` / `345`），删除空的 `.github/workflows-diag/` 残留目录。
+- **验证**：`Ran:` `check.mjs --fast` 11/11 · 全量 `check.mjs` **44/44 / 0 失败（274.46s）** · `build.mjs --check` 载荷新鲜 · **三刀 Red check**（HANDOFF 计数改错 → 恰 1 红；站点 PNG 追加 1 字节 → 恰逐字节相同断言红；HOST_FACTS 编号制造空洞 → 恰连续性断言红），变异后 `shasum -a 256 -c` 逐字节还原复核 · `retro-digest.mjs`。**`Not run:`** 活体 `uitest-v*`（本轮 `app/payload/src/` 仅版本字面量）；真机 Windows/Linux 宿主。
+
+### 展示舞台 — 速度分镜与自洽夹具（仅仓内素材，零运行时改动）
+- `poc/showcase-stage/` 新增速度分镜与 `makeSpeedPayload` + `assertSpeedCoherent` 渲染前锁死（`4c14151`），会话目录载荷收敛为 speed 专属；`assets/screenshots/speed-telemetry.webp`（92,968 B）入库。
+- 两处既有债按实测定量记入 [HANDOFF.md](HANDOFF.md) 开放技术债 **#12**（`--only static` 在 HEAD 已断，`vial-telemetry` / `workbench-omni-thought` / `settings-optics` 三张当前无法重渲）与 **#13**（已发布 `hero-*.webp` / `themes.webp` 里手写 `peakTps: 98.2` 高于曲线 14 段最大 84.3，胶囊与曲线对不上），本版本刻意未重渲已发布素材以免 README 画面漂移。
+
 ### 测试 — 夹具页面选择收口为唯一通道（技术债 #11 清账，2026-12-09）
 - `find-chrome.mjs` 新增纯函数 `pickPageTarget` 与 `waitForPageTarget({ urlIncludes })`、共享 `waitForFixtureDocument`（URL + 夹具标记 + 非 `loading` 三条件）；window-filter 两个本地副本（`waitForDocument` / `waitForUrlTarget`）删除，5 套手写内联 URL 轮询收敛到同一入口，19 套既有调用全部钉 needle（现测 24 套 / 23 套 26 处）。
 - 横扫补齐 5 处真缺陷：hud-layer reload 后 `sleep(400)` 赌时间、ctx-ledger 只等旧文档同样恒真的 `complete`、hud-i18n 跨文档哨兵结果未 `ok()`、phase-c-ui 两处 reload 零门禁、注入后只 `await` 挂载等待而不断言（最初 8 套，同批再补 6 套 7 处剩余同类等待）。
@@ -24,12 +52,6 @@
 - `v0.22.0` 发版门禁首轮在 `windows-fast` 唯一红：`session-follow` 全部断言通过后，teardown 期间未处理的 `read ECONNRESET` 让进程以 1 退出（release 门禁据此拒绝建 Draft）。根因是 `session-follow` 与 `window-filter` 的裸 `upgrade` socket 没有 `'error'` 监听，daemon 被 `SIGKILL` 后的对端 RST 成为未处理事件。
 - 修复：两处同族一并补 `socket.on('error', () => {})`。最小复现 Red check（`resetAndDestroy` 制造 RST）无监听退出码 1、有监听 0，堆栈与 CI 日志同形。重跑 `windows-fast` **37/37**，release 门禁通过并生成 Draft。
 - **验证**：`Ran:` `session-follow` 12.43s · `window-filter` 8.76s · `check.mjs --fast` 10/10 · CI `windows-fast` 重跑 37/37。**`Not run:`** Windows 本地复跑（本机 macOS，以 CI 重跑为证）。
-
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
-- 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。
-- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
-- 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
 
 ## [0.23.0] - 2026-12-08
 

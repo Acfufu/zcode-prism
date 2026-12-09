@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.23.0-0f172a?style=flat-square&logo=semver" alt="Version 0.23.0" /></a>
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.23.1-0f172a?style=flat-square&logo=semver" alt="Version 0.23.1" /></a>
   <img src="https://img.shields.io/badge/Checks-39%20Offline%20Suites-0d9488?style=flat-square" alt="39 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
@@ -40,7 +40,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.23.0) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.23.1) — 暗/亮双通道主题、WebGL2 上下文试管、缓存断崖诊断、双语思考字幕与光学输入框动态演示" />
 </picture>
 
 <p align="center">
@@ -51,7 +51,7 @@
 
 ## zcode-prism 是什么？
 
-**zcode-prism (`v0.23.0`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta**（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`）与 **Windows Beta**（x64 / arm64 安装包，已在 Windows 11 arm64 + `ZCode 4.1.2` 实机验证 CDP 注入链）运行时，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
+**zcode-prism (`v0.23.1`)** 是一套专为 **ZCode 桌面端（Electron）** 设计的净室（Clean-Room）前端与遥测增强套件，主目标为 **macOS（Apple Silicon）**，并提供 **Linux Beta**（deb 已随 `ZCode Linux Beta 4.1.2` 实机验证；rpm 同路径，AppImage 需设 `ZPRISM_APP_PATH`）与 **Windows Beta**（x64 / arm64 安装包，已在 Windows 11 arm64 + `ZCode 4.1.2` 实机验证 CDP 注入链）运行时，涵盖暗/亮双通道主题与原生设置控制中心、双轴字体覆写、WebGL2 上下文试管、**缓存命中率页签与断崖归因**、**`/compact` 自动压缩边界与历史面板**、**子代理明细抽屉**、**第三方 API Key 悬浮配额卡**、**上下文审计与 `/context` 检视台**、**会话速率泳道与 TPS 仪表盘**、思考字幕（含通道诊断与触发双档）以及 Omni 沙盒检视台。
 
 与传统通过解包 `app.asar` 或 Hook 二进制的破解补丁不同，`zcode-prism` 始终遵守 **零 npm 依赖、零磁盘篡改、最小只读权限** 三项硬约束：
 
@@ -66,7 +66,7 @@
 ### 1. 暗/亮独立双通道主题与原生设置中心
 - **3 套光学主题 × 暗/亮双作用域**：内置 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，通过 `scopes.dark` 与 `scopes.light` 独立指定，监听宿主根节点类切换自动跟随，无需手动切换。
 - **MCP 沙盒全同调**：向 `zcode-sandbox://plugin-*` OOPIF 隔离 iframe 同步注入轻量主题样式，消除内置插件弹窗主题撕裂。
-- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.23.0`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
+- **原生外观设置中心**：直接寄生于 ZCode 原生设置页外观卡片上方（`PRISM v0.23.1`），提供 **6 个页签**（外观 / 光效 / 功能模块 / 思考字幕 / 配置与关于 / 全部）、**3 个一键场景预设**（完整光效 / 专注编码 / 静默省电）、**25 项即时控制**（含 7 键类型白名单桥接 `config.json` 与 24 键导出/导入白名单）、正文与代码双轴字体覆写（自动保留 KaTeX 公式排版），以及 JSON 导入/导出/恢复默认；`config` 分组内另挂**默认折叠的「渲染性能按需体检」子卡**——武装后切回对话自动采 10 秒帧间隔、长帧与 LoAF 归因三桶，折叠 / 展开 / 已武装三态实测 0 rAF、0 观察器、0 定时器。
 - **模块级兼容性与版本证据**：同一 `config` 分组内另挂**默认折叠的「模块能力检查」子卡**——读取注入层自身的 23 个模块运行态（就绪 / 等待 / 降级 / 失败 / 不适用），某个模块抛错只隔离该模块并给出可复制的脱敏摘要，其余功能继续运行；卡内三行版本证据分别来自「活页自证」`PRISM_VERSION + #BOOT_HASH`、daemon 声称的下一次注入构建、以及网关协议版本，三者不一致时如实标注而不是择一冒充。折叠态零构建、零定时器、零观察者。
 - **`custom.css` TOCTOU 安全热重载**：通过 `O_NOFOLLOW` + `dev:ino` 双重校验读取用户 `~/Library/Application Support/zcode-prism/custom.css`（上限 `256 KB`），秒级热注入宿主与沙盒且在卸载时默认保留。
 
@@ -393,7 +393,7 @@ Copyright (C) 2026 Acfufu。本项目基于 **[GNU General Public License v3.0 (
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.23.0},
+  version      = {0.23.1},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

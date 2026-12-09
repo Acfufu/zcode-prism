@@ -4,11 +4,12 @@
 >
 > 本页是**对外方向摘要，不是交付承诺**：除「进行中」外，其余条目可能长期停留在观望状态或直接取消。
 > 工程真源仍是 [HANDOFF.md](HANDOFF.md) 的「下一步」与「开放技术债」；本页在每次发版时从那里同步，不反过来充当施工台账。
-> 基线：`v0.23.0`（2026-12-08）。
+> 基线：`v0.23.1`（2026-12-09）。
 
 ## 已发布 (Shipped)
 
 - **安装、自检与升级（v0.23.0，三平台同深度）**：精选 Release 产物 + `SHA256SUMS`、托管安装与原子替换、只读零外联 `doctor`（0/1/2）、`update --check`（唯一显式外联）、[AGENT-INSTALL.md](AGENT-INSTALL.md) 代理安装合同。
+- **在线文档站（v0.23.1）**：Astro Starlight 站点部署到 GitHub Pages，简体中文 12 篇页面，与 `app/` 运行时和发布产物完全隔离（`website/` 是全仓唯一允许持有 `package.json` 的目录）。
 - **运行时**：macOS（launchd，主目标）、Linux Beta（systemd user unit / XDG autostart）、Windows Beta（Task Scheduler 登录任务）。
 - **光学主题与遥测**：主题/字体/光效、配额 HUD（双池 + 重置卡 + 峰谷倍率）、WebGL2 光学试管；子代理遥测 C 案与配额手动刷新（v0.18.0）。
 - **思考字幕**：双语流式翻译、断流恢复、展开后全文翻译（v0.19.0）。
