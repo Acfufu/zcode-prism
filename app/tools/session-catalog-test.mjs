@@ -381,7 +381,7 @@ try {
         if (m) { cdpPort = Number(m[1]); return true; }
         return false;
       }, 25_000, 100), 'chrome devtools endpoint up');
-      const t = await waitForPageTarget(listTargets, cdpPort);
+      const t = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${portHttp}` });
       ok(Boolean(t), 'page target present');
       const c = new CdpClient(t.webSocketDebuggerUrl);
       await c.connect();

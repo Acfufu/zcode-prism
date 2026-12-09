@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -184,15 +184,8 @@ try {
   }, 25_000, 100);
   ok(ready && portCdp > 0, 'headless Chrome DevTools port discovered');
 
-  let page = null;
-  await waitFor(async () => {
-    try {
-      const list = await listTargets(portCdp);
-      page = list.find((t) => t.type === 'page' && t.url.includes(`127.0.0.1:${portHttp}`));
-      return Boolean(page);
-    } catch { return false; }
-  }, 10_000, 100);
-  ok(Boolean(page), 'page target attached');
+  const page = await waitForPageTarget(listTargets, portCdp, { ms: 10_000, urlIncludes: `127.0.0.1:${portHttp}` });
+  ok(Boolean(page), 'page target attached', page ? String(page.url).slice(0, 90) : `no page target on cdp ${portCdp}`);
 
   cdp = new CdpClient(page.webSocketDebuggerUrl);
   await cdp.connect();
@@ -205,7 +198,7 @@ try {
   };
   const evObj = async (expr) => JSON.parse(await ev(`JSON.stringify(${expr})`));
 
-  await waitFor(() => ev(`location.href.includes('127.0.0.1') && !!document.querySelector('[data-testid="v4-composer"]')`), 10_000, 80);
+  ok(Boolean(await waitForFixtureDocument(cdp, `127.0.0.1:${portHttp}`, '[data-testid="v4-composer"]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
   const booted = await waitFor(() => ev('Boolean(window.__zprism && window.__zprism.setData)'), 10_000, 80);
   ok(booted, 'boot.js mounted cleanly');

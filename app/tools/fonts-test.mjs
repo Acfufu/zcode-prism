@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { readModules } from '../payload/build.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -260,17 +260,18 @@ try {
   }, 25_000, 100);
   ok(ready, 'headless Chrome booted with synthetic fixture page', ready ? '' : stderr.slice(-200));
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
   if (!target) throw new Error(`no page target on cdp ${cdpPort}`);
   c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
   const ev = (expr) => c.evalJson(expr);
-  await until(async () => (await ev(`!!document.querySelector('[data-session-id]')`)).value === true, 10_000, 50);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-session-id]')), 'fixture document committed before boot injection');
 
   /* clean preference slate for deterministic defaults */
   await ev(`['__zprism-font-body','__zprism-font-code','__zprism-settings-open','__zprism-settings-tab'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); 'slate-clean'`);
 
   await ev(BOOT_SRC);
+  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.settings)')).value === true), 'boot.js mounts the settings API before the fixture rows');
   await sleep(80);
   await ev(SETTINGS_FIXTURE);
   await ev('window.__zprism.settings.mount()');

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -96,7 +96,7 @@ try {
   }, 25_000);
   ok(booted, 'headless Chrome booted');
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
 
   if (!target) throw new Error(`no page target on cdp ${cdpPort} (waited 15s)`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
@@ -104,8 +104,9 @@ try {
   await c.send('Page.enable');
   const ev = (expr) => c.evalJson(expr);
 
-  await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
+  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.beam)')).value === true), 'boot.js mounts the beam API before the draft assertions');
 
   // host settings-page fixture for the native settings card (BEAM row lives here)
   const SETTINGS_FIXTURE = `(function(){
@@ -172,7 +173,7 @@ try {
 
     // Reload page (simulates gentle app restart: new window / empty input)
     await c.send('Page.reload', { ignoreCache: true });
-    await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
+    ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed again after reload');
     await ev(BOOT_SRC);
     const afterRestore = (await ev(`({
       text: document.querySelector('[data-testid="v4-composer-input"]').textContent,
@@ -188,7 +189,7 @@ try {
     })()`);
     await sleep(100);
     await c.send('Page.reload', { ignoreCache: true });
-    await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
+    ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed again after reload');
     await ev(BOOT_SRC);
     const afterClear = (await ev(`document.querySelector('[data-testid="v4-composer-input"]').textContent`)).value;
     ok(afterClear === '', 'normal input clear deletes draft and prevents false restore');

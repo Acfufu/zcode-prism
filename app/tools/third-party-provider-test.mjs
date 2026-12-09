@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf, devToolsPortMatch } from './find-chrome.mjs';
+import { findChrome, chromeHeadlessArgs, isCiEnvironment, rmRf, devToolsPortMatch, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -152,15 +152,8 @@ try {
   }, 25_000, 100);
   if (!ready) throw new Error(`Chrome CDP failed to start: ${stderr.slice(0, 300)}`);
 
-  let page = null;
-  await waitFor(async () => {
-    try {
-      const list = await listTargets(cdpPort);
-      page = list.find((t) => t.type === 'page' && t.url.includes(`127.0.0.1:${portHttp}`));
-      return Boolean(page);
-    } catch { return false; }
-  }, 10_000, 100);
-  if (!page) throw new Error('page target not found');
+  const page = await waitForPageTarget(listTargets, cdpPort, { ms: 10_000, urlIncludes: `127.0.0.1:${portHttp}` });
+  if (!page) throw new Error(`page target not found on cdp ${cdpPort}`);
 
   cdp = new CdpClient(page.webSocketDebuggerUrl);
   await cdp.connect();
@@ -170,7 +163,7 @@ try {
     return r?.value;
   };
 
-  await waitFor(() => ev(`document.readyState === 'complete' && Boolean(document.querySelector('[data-session-id="${SID}"]'))`), 10_000, 80);
+  ok(Boolean(await waitForFixtureDocument(cdp, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
   const booted = await waitFor(() => ev(`Boolean(window.__zprism && window.__zprism.setContext)`), 10_000, 80);
   ok(booted, 'boot.js mounted cleanly');

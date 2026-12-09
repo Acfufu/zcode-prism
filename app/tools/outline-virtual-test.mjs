@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -310,12 +310,13 @@ try {
 
   // the port file lands BEFORE the first page target on Windows, so a single
   // listTargets() snapshot races the navigation and comes back empty
-  const page = await waitForPageTarget(listTargets, m);
+  const page = await waitForPageTarget(listTargets, m, { urlIncludes: `127.0.0.1:${portHttp}` });
   if (!page) throw new Error('fixture page target not found');
 
   c = new CdpClient(page.webSocketDebuggerUrl);
   await c.connect();
-  await waitFor(async () => (await c.evalJson('document.readyState === "complete" && !!window.__testHarness')).value, 10_000, 50);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
+  ok(await waitFor(async () => (await c.evalJson('!!window.__testHarness')).value, 10_000, 50), 'test harness present on the committed fixture document');
   await c.evalJson(BOOT_SRC);
   const booted = await waitFor(async () => (await c.evalJson('!!(window.__zprism && window.__zprism.wb)')).value);
   ok(Boolean(booted), 'boot.js mounted workbench API');

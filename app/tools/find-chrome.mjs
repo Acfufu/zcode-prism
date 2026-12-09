@@ -192,6 +192,23 @@ export function devToolsPortMatch(profileDir, stderrText) {
 }
 
 /**
+ * Pick which `type: "page"` target a fixture suite should attach to.
+ *
+ * Pure so the contract is assertable with fabricated target lists instead of
+ * depending on a browser that happens to open a second tab: with `urlIncludes`
+ * the URL-carrying page wins even when it is not first; without it the first
+ * page wins (the historical behaviour).
+ */
+export function pickPageTarget(list, urlIncludes = '') {
+  const pages = Array.isArray(list) ? list.filter((t) => t && t.type === 'page') : [];
+  if (urlIncludes) {
+    const hit = pages.find((t) => String(t.url || '').includes(urlIncludes));
+    if (hit) return hit;
+  }
+  return pages[0] || null;
+}
+
+/**
  * Wait for the first `type: "page"` target on a freshly discovered port.
  *
  * `DevToolsActivePort` is written the moment the browser process starts
@@ -203,15 +220,51 @@ export function devToolsPortMatch(profileDir, stderrText) {
  *
  * `listTargets` is injected so callers keep using the cdp.mjs implementation
  * (no second CDP client to keep in sync).
+ *
+ * `urlIncludes` prefers the target that really serves the fixture URL. Without
+ * it, a browser that opens a landing tab (or commits `about:blank` first) hands
+ * back a page whose `location.search` is legitimately empty — which reads as a
+ * product red to a negative mount assertion and as a green to a positive one
+ * (windows-fast run 48178349156). Omitting the option keeps the old behaviour
+ * byte-for-byte: first page target, no URL preference. On timeout the caller
+ * still receives the plain first page so the document gate below can name the
+ * attached URL instead of reporting a bare `null`.
  */
-export async function waitForPageTarget(listTargets, port, { ms = 25_000, every = 100 } = {}) {
+export async function waitForPageTarget(listTargets, port, { ms = 25_000, every = 100, urlIncludes = '' } = {}) {
   const deadline = Date.now() + ms;
+  let fallback = null;
   for (;;) {
     try {
       const list = await listTargets(port);
-      const page = Array.isArray(list) ? list.find((t) => t.type === 'page') : null;
-      if (page) return page;
+      const hit = pickPageTarget(list, urlIncludes);
+      const matched = hit && (!urlIncludes || String(hit.url || '').includes(urlIncludes));
+      if (matched) return hit;
+      if (!fallback && hit) fallback = hit;
     } catch { /* endpoint still warming up */ }
+    if (Date.now() >= deadline) return fallback;
+    await new Promise((r) => setTimeout(r, every));
+  }
+}
+
+/**
+ * Gate a boot injection on the fixture document actually being live in the
+ * attached target: the URL committed, the fixture marker exists, and the parser
+ * is past `loading` (a `loading` document defers boot.js to `DOMContentLoaded`,
+ * so an immediate mount probe races it).
+ *
+ * `c` is any client exposing `evalJson` (cdp.mjs shape). Returns the probe
+ * result, or `null` on timeout — callers MUST assert the result rather than
+ * `await`-ing it, so a recurrence of the race reports here instead of
+ * cascading into every downstream assertion.
+ */
+export async function waitForFixtureDocument(c, hrefPart, sel, { ms = 15_000, every = 60 } = {}) {
+  const probe = `({ href: location.href, ready: document.readyState, hit: !!document.querySelector(${JSON.stringify(sel)}) })`;
+  const deadline = Date.now() + ms;
+  for (;;) {
+    try {
+      const r = (await c.evalJson(probe)).value;
+      if (r && String(r.href || '').includes(hrefPart) && r.ready !== 'loading' && r.hit) return r;
+    } catch { /* mid-navigation eval failure: keep polling */ }
     if (Date.now() >= deadline) return null;
     await new Promise((r) => setTimeout(r, every));
   }

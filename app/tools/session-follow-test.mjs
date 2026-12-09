@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -127,7 +127,7 @@ if (chromePath) {
       if (m) { cdpPort = Number(m[1]); return true; }
       return false;
     }, 25_000, 100);
-    const t = await waitForPageTarget(listTargets, cdpPort);
+    const t = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${portHttp}` });
     if (!t) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
@@ -135,7 +135,7 @@ if (chromePath) {
     // it alone raced the real navigation and mounted boot.js into a document
     // the imminent page load then replaced (11/11 silent FAILs, 2026-12-02).
     // Gate on the served page's own marker instead.
-    await waitFor(async () => (await c.evalJson(`!!document.querySelector('[data-session-id]')`)).value === true, 10_000, 50);
+    ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
     await c.evalJson(BOOT_SRC);
 
     const mounted = await c.evalJson(`({ ver: window.__zprism && window.__zprism.version, sid: window.__zprism && window.__zprism.getSessionId && window.__zprism.getSessionId() })`);

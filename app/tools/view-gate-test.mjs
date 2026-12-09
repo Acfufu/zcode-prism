@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -160,7 +160,7 @@ try {
   }, 25_000);
   ok(booted, 'headless Chrome booted');
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
 
   if (!target) throw new Error(`no page target on cdp ${cdpPort} (waited 15s)`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
@@ -170,7 +170,7 @@ try {
 
   /* wait until navigation left about:blank AND the fixture DOM is real
    * (about:blank reports readyState complete before the real page commits) */
-  await until(async () => (await ev(`location.href.indexOf('/index.html') !== -1 && !!document.getElementById('form-card')`)).value === true);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
   await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true);
 

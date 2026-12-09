@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
 import { OmniGateway } from '../omni.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 import { virtualClock, virtualClockAdvance, virtualClockClean, virtualClockRestore } from './virtual-clock.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -132,14 +132,15 @@ try {
   }, 25_000, 100);
   ok(ready, 'headless Chrome booted with synthetic page', ready ? '' : stderr.slice(-200));
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${portHttp}` });
   if (!target) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
   const ev = (expr) => c.evalJson(expr);
-  await waitFor(async () => (await ev(`!!document.querySelector('[data-session-id]')`)).value === true, 10_000, 50);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-session-id]')), 'fixture document committed before boot injection');
 
   await ev(BOOT_SRC);
+  ok(await waitFor(async () => (await ev('Boolean(window.__zprism && window.__zprism.setLang && window.__zprism.setData)')).value === true), 'boot.js mounts the HUD API before the first data push');
   await ev(`window.__zprism.setData(${JSON.stringify(SAMPLE_DATA)})`);
   await sleep(100);
 
@@ -475,7 +476,7 @@ try {
   {
     await ev('window.__zpReloadGate = (Date.now() + Math.random()).toString(); null');
     await c.send('Page.reload');
-    await waitFor(async () => ((await ev('!window.__zpReloadGate && document.readyState !== "loading" && Boolean(document.body)')).value === true), 10_000, 60);
+    ok(await waitFor(async () => ((await ev('!window.__zpReloadGate && document.readyState !== "loading" && Boolean(document.body)')).value === true), 10_000, 60), 'reload landed on a fresh document before boot re-injection');
     await ev(BOOT_SRC);
     await ev(`window.__zprism.setData(${JSON.stringify(SAMPLE_DATA)})`);
     const persisted = (await ev(`({

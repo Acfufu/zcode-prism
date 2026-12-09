@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { isMainRendererUrl, mainRendererPages, auxiliaryRendererPages, CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, makeMockZCodeApp, pickPageTarget, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const DAEMON = join(APP_DIR, 'daemon.mjs');
@@ -34,43 +34,6 @@ async function waitFor(fn, timeoutMs = 15_000, stepMs = 200) {
     await sleep(stepMs);
   }
   return false;
-}
-
-/* A freshly spawned Chrome target answers at about:blank before the served URL
- * commits; boot.js evaluated there is wiped by the navigation, so the capability
- * report reads {missing:true} while the later broken-mount assertions still pass
- * (false red under CPU contention, seen in --ci-linux 2026-12-08). Gate every
- * boot injection on the real document + fixture DOM, per tools/AGENTS.md rule 2. */
-async function waitForDocument(c, hrefPart, sel) {
-  const end = Date.now() + 10_000;
-  while (Date.now() < end) {
-    const r = (await c.evalJson(`({ href: location.href, hit: !!document.querySelector(${JSON.stringify(sel)}) })`)).value;
-    if (r && r.href.includes(hrefPart) && r.hit) return r;
-    await sleep(60);
-  }
-  return null;
-}
-
-/* A second face of the same race: Edge on the Windows runner can hand back a
- * first `type:page` target that is not the CLI-URL tab, so a guard assertion
- * would then evaluate against a document whose location.search is legitimately
- * empty and report a false product red (windows-fast run 48178349156, §3).
- * Prefer the target that really carries the fixture URL; fall back to the first
- * page target so the commit gate below still names the cause. */
-async function waitForUrlTarget(port, needle, { ms = 12_000, every = 100 } = {}) {
-  const end = Date.now() + ms;
-  let first = null;
-  for (;;) {
-    try {
-      const list = await listTargets(port);
-      const pages = Array.isArray(list) ? list.filter((t) => t.type === 'page') : [];
-      const hit = pages.find((t) => String(t.url || '').includes(needle));
-      if (hit) return hit;
-      if (!first) first = pages[0] || null;
-    } catch { /* endpoint still warming up */ }
-    if (Date.now() >= end) return first;
-    await sleep(every);
-  }
 }
 
 /* ---- 1. URL & target filtering ------------------------------------------- */
@@ -98,6 +61,58 @@ console.log('1. CDP URL & target filtering:');
   const aux = auxiliaryRendererPages(targets);
   ok(mains.length === 1 && mains[0].id === 'main-1', 'mainRendererPages returns only main-1', mains);
   ok(aux.length === 1 && aux[0].id === 'upd-1', 'auxiliaryRendererPages returns only upd-1', aux);
+
+  /* ---- harness contract: which tab a fixture suite attaches to ------------
+   * A browser may answer with a landing/about:blank page before the served URL
+   * appears, and Edge on the Windows runner has been measured returning a first
+   * page that is not the fixture tab. These run on fabricated target lists so
+   * the contract holds even when the local browser only ever opens one tab. */
+  const blankFirst = [
+    { id: 'blank', type: 'page', url: 'about:blank' },
+    { id: 'fixture', type: 'page', url: 'http://127.0.0.1:9/index.html?windowKind=update-status' },
+  ];
+  ok(pickPageTarget(blankFirst, 'windowKind=update-status').id === 'fixture',
+    'urlIncludes prefers the URL-carrying page over the first page', pickPageTarget(blankFirst, 'windowKind=update-status').id);
+  ok(pickPageTarget(blankFirst).id === 'blank', 'without urlIncludes the first page still wins (default unchanged)');
+  ok(pickPageTarget(blankFirst, 'never-served').id === 'blank',
+    'a stale needle degrades to the first page so the commit gate can still name the URL');
+  ok(pickPageTarget([{ id: 'wv', type: 'webview', url: 'http://127.0.0.1:9/index.html' }], '127.0.0.1:9') === null,
+    'a non-page target is never chosen even when its URL matches the needle');
+
+  let listCalls = 0;
+  const lateFixture = async () => (++listCalls < 3 ? [blankFirst[0]] : blankFirst);
+  const polled = await waitForPageTarget(lateFixture, 0, { ms: 2_000, every: 10, urlIncludes: 'windowKind=update-status' });
+  ok(polled?.id === 'fixture' && listCalls >= 3,
+    'waitForPageTarget keeps polling for the URL match instead of returning the early blank page', { polled: polled?.id, listCalls });
+  const starved = await waitForPageTarget(async () => [blankFirst[0]], 0, { ms: 80, every: 10, urlIncludes: 'never-served' });
+  ok(starved?.id === 'blank', 'a timed-out URL hunt still returns the first page rather than null', starved?.id);
+  ok(await waitForPageTarget(async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }) === null,
+    'a dead endpoint still resolves to null (callers keep their own hard failure)');
+
+  const scripted = (rows) => {
+    let i = 0;
+    return { evalJson: async () => ({ value: rows[Math.min(i++, rows.length - 1)] }) };
+  };
+  const committed = await waitForFixtureDocument(scripted([
+    { href: 'about:blank', ready: 'complete', hit: false },
+    { href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: true },
+  ]), '127.0.0.1:9/index.html', '#root', { ms: 1_500, every: 10 });
+  ok(Boolean(committed), 'the commit gate waits out about:blank and reports the real document', committed);
+  ok(await waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'loading', hit: true }]),
+    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }) === null,
+    'a still-loading document never counts as committed (boot.js would defer to DOMContentLoaded)');
+  ok(await waitForFixtureDocument(scripted([{ href: 'http://127.0.0.1:9/index.html', ready: 'complete', hit: false }]),
+    '127.0.0.1:9/index.html', '#root', { ms: 80, every: 10 }) === null,
+    'the fixture marker is required — URL alone would pass on a wiped document');
+  let probeTries = 0;
+  const flakyClient = {
+    evalJson: async () => {
+      if (++probeTries < 2) throw new Error('Cannot find context with specified id');
+      return { value: { href: 'http://127.0.0.1:9/index.html', ready: 'interactive', hit: true } };
+    },
+  };
+  ok(Boolean(await waitForFixtureDocument(flakyClient, '127.0.0.1:9/index.html', '#root', { ms: 1_500, every: 10 })),
+    'a mid-navigation eval failure is retried, not treated as a timeout', probeTries);
 }
 
 /* ---- 2. Minimal RFC-6455 mock CDP server + isolated daemon e2e ----------- */
@@ -348,11 +363,11 @@ console.log('3. headless Chrome boot.js windowKind guard:');
       if (m) { cdpPort = Number(m[1]); return true; }
       return false;
     }, 25_000, 100);
-    const t = await waitForUrlTarget(cdpPort, 'windowKind=update-status');
+    const t = await waitForPageTarget(listTargets, cdpPort, { ms: 12_000, urlIncludes: 'windowKind=update-status' });
     ok(Boolean(t), 'page target attached for the served URL', `port=${cdpPort}`);
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
-    const updDoc = await waitForDocument(c, 'windowKind=update-status', '#root');
+    const updDoc = await waitForFixtureDocument(c, 'windowKind=update-status', '#root');
     ok(Boolean(updDoc), 'update-status document committed before boot injection',
       `attached=${JSON.stringify(t.url)} seen=${JSON.stringify(updDoc ? updDoc.href : null)}`);
     if (updDoc) {
@@ -367,7 +382,7 @@ console.log('3. headless Chrome boot.js windowKind guard:');
     await c.send('Page.enable');
     const mainUrl = `http://127.0.0.1:${portHttp}/index.html?restoreSession=true&supportsSettings=true`;
     await c.send('Page.navigate', { url: mainUrl });
-    const mainDoc = await waitForDocument(c, 'restoreSession=true', '#root');
+    const mainDoc = await waitForFixtureDocument(c, 'restoreSession=true', '#root');
     ok(Boolean(mainDoc), 'main document committed before boot injection', `seen=${JSON.stringify(mainDoc ? mainDoc.href : null)}`);
     if (!mainDoc) {
       console.log('  not evaluated — boot.js mounts normally on main index.html URL (document never committed)');
@@ -427,11 +442,11 @@ console.log('4. headless Chrome capability report when a seam really fails:');
       if (mm) { cdpPort = Number(mm[1]); return true; }
       return false;
     }, 25_000, 100);
-    const t = await waitForPageTarget(listTargets, cdpPort);
+    const t = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${portHttp}/index.html` });
     const c = new CdpClient(t.webSocketDebuggerUrl);
     await c.connect();
     await c.send('Page.enable');
-    ok(Boolean(await waitForDocument(c, `127.0.0.1:${portHttp}/index.html`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
+    ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}/index.html`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
     await c.evalJson(BOOT_SRC);
     await waitFor(async () => Boolean((await c.evalJson('Boolean(window.__zprism && window.__zprism.modulesDigest)')).value), 8_000, 60);
     const h = (await c.evalJson(REPORT)).value;

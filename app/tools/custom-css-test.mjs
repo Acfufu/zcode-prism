@@ -204,7 +204,7 @@ try {
   }, 25_000);
   ok(booted, 'headless Chrome booted');
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
 
   if (!target) throw new Error(`no page target on cdp ${cdpPort} (waited 15s)`);
   const c = new CdpClient(target.webSocketDebuggerUrl);

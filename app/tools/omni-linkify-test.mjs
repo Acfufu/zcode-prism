@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -118,18 +118,13 @@ try {
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
   }, 25_000, 100);
-  let t = null;
-  await waitFor(async () => {
-    if (!cdpPort) return false;
-    t = (await listTargets(cdpPort)).find((x) => x.type === 'page') || null;
-    return Boolean(t && t.webSocketDebuggerUrl);
-  }, 25_000, 100);
+  const t = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${portHttp}` });
   if (!t) throw new Error(`no page target on cdp ${cdpPort} (stderr tail: ${stderr.slice(-200)})`);
   const c = new CdpClient(t.webSocketDebuggerUrl);
   await c.connect();
   // wait for the served page's own marker + non-loading readyState (about:blank
   // also reports readyState complete, while 'loading' defers boot.js to DOMContentLoaded)
-  await waitFor(async () => (await c.evalJson(`document.readyState !== 'loading' && !!document.querySelector('[data-omni-case]')`)).value === true, 15_000, 50);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${portHttp}`, '[data-omni-case]')), 'fixture document committed before boot injection');
   await c.evalJson(BOOT_SRC);
   await waitFor(async () => Boolean((await c.evalJson(`window.__zprism && window.__zprism.version`)).value), 10_000, 50);
   const mounted = await c.evalJson(`({ ver: window.__zprism && window.__zprism.version })`);

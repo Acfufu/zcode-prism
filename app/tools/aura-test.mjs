@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, devToolsPortMatch, findChrome, isCiEnvironment, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -153,15 +153,16 @@ try {
   }, 25_000);
   ok(booted, 'headless Chrome booted', booted ? '' : stderr.slice(-200));
 
-  const target = await waitForPageTarget(listTargets, cdpPort);
+  const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
   if (!target) throw new Error(`no page target on cdp ${cdpPort}`);
   const c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
   await c.send('Page.enable');
   const ev = (expr) => c.evalJson(expr);
 
-  await until(async () => (await ev(`document.readyState === 'complete' && !!document.querySelector('[data-testid="v4-composer-input"]')`)).value === true);
+  ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
+  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.aura && window.__zprism.beam)')).value === true), 'boot.js mounts aura + beam APIs (documented contract)');
   await sleep(100);
 
   // deterministic slate: aura + fx axes + beam/rim factory state

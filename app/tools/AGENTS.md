@@ -12,7 +12,7 @@
    - 凡断言依赖 `Date.now()` 派生时序（配额陈旧、刷新冷却、字幕退避/租约），必须复用 `virtual-clock.mjs` 的浏览器侧可控时钟而非 `sleep` 赌时间：注入后断言 `virtualClockClean().delta` 等于设定偏移，`finally` 还原后再断言 `injected === false && delta === 0`（`performance.now` / rAF 不受影响，帧成本类断言不得借用）。
    - 在 `CI=true` 环境下**禁止静默 SKIP**（缺浏览器直接 fail）。
    - **真机 VM 跑不了浏览器夹具族**：Parallels `prlctl exec` 以 `NT AUTHORITY\SYSTEM`（session 0）执行，Edge 在该上下文无论 `--headless=new`/`old`、加不加 `--no-sandbox`/`--no-zygote`/`--in-process-gpu`/`--enable-logging=stderr` 都是**秒退且零 stderr**、不生成 `DevToolsActivePort`（实测 2026-12-08，Win11 arm64 + `C:\Program Files (x86)\Microsoft\Edge`，`findChrome()` 解析正常）。因此 36 套 `--ci-windows` 中 25 套浏览器夹具在 VM 内必然红——VM 只用于证控制脚本/安装行为/真解析器门禁，浏览器面仍以 GitHub `windows-fast`（有交互会话 + Edge）为证；汇报时把两者分开写，不得把 VM 红计为产品红、也不得声称「VM 无浏览器」。
-   - 凡经 `evalJson` 注入 `boot.js` 到刚打开的 Headless Chrome 页面，须先等待导航离开 `about:blank` 且夹具 DOM 就绪再 `ev(BOOT_SRC)`（避免注入落进 `about:blank` 后被随即提交的真实页面冲毁），随后等待 `window.__zprism` 挂载完成（`DOMContentLoaded` defer 契约）；**并把该等待本身断言出来**——竞态复发时在门禁处直报，避免健康基线级联假红掩盖根因（慢性线 `LESSONS#4` 三次命中后升格，`window-filter §4` 2026-12-08）。**2026-12-09 第四次命中补两条子规则**：① target 选择同样要按 URL 命中（`waitForPageTarget` 取首张页的假设在 Edge 上不成立）；② 同类横扫按**断言极性**排序——否定式断言（「拒绝挂载 / 不应存在」）在同款竞态下会假红、必须最先补门禁，正向断言只会凑绿因而长期潜伏。规则本体升格于此、`LESSONS #4` 再次移出（命中谱系 `5901220` / `c9d49ae` / `8599cd3` / `48178349156`）。
+   - 凡向刚打开的 Headless Chrome 页面注入 `boot.js`，一律走 `find-chrome.mjs` 的**唯一通道**（2026-12-09 技术债 #11 收口：套件里不得再写本地副本，也不得 `sleep` 赌时间）：先 `waitForPageTarget(listTargets, port, { urlIncludes })` 按夹具 URL 命中选目标（省略该选项时行为逐字节照旧，单标签且起始为 `about:blank` 的夹具可不传），再 `ok(Boolean(await waitForFixtureDocument(c, needle, sel)), …)` 断言「URL 已提交 + 夹具标记 DOM 在场 + `readyState !== 'loading'`」，然后才 `ev(BOOT_SRC)`，随后等 `window.__zprism` 挂载。**门禁只 `await` 不 `ok` 视为未收口**——复发时必须在门禁处直报，避免健康基线级联假红掩盖根因（慢性线 `LESSONS#4` 三次命中后升格，`window-filter §4` 2026-12-08）。**`Page.reload` / `Page.navigate` 之后的重注同样要过门禁**（那是新文档；跨文档证明可用「预置哨兵全局消失 + 非 loading」）。**同类横扫按断言极性排序**——否定式断言（「拒绝挂载 / 不应存在」）在同款竞态下会假红、必须最先补门禁，正向断言只会凑绿因而长期潜伏。**单标签本地夹具证不了 URL 偏好**：选择逻辑提为纯函数 `pickPageTarget`，由 `window-filter §1` 用伪造 target 列表与脚本化探针做确定性断言（四刀 Break check 各自单红）。
 3. **活体 UI 回归（`uitest-v*.mjs`，逐个文件独立入口，不登记进 `check.mjs` 的离线 `SUITES`）**：依赖本机已登录的真实 ZCode 实例，永不进 CI。
 4. **只读/维护探针（`probe*.mjs`，15 套）**：用于探查宿主 DOM/CSS/窗口/工作态或做幂等清理，除显式说明的清理/交互探针外默认不改动宿主状态。
 
@@ -46,7 +46,7 @@
 ### 编排器与公共设施
 - `check.mjs` — 统一离线校验编排器（`--fast` / `--ci` / `--ci-linux` / `--ci-macos` / 默认全量 / `--list` / `--suite`）
 - `retro-digest.mjs` — 只读复盘信号采集器（自动标出同 scope `fix` 返工簇、改 `app/` 但缺少验证/`Not run` 说明的提交，以及 `LESSONS.md` 中的待升格条目——按双轴 `Seen N× / Dd` 分**慢性**（`D ≥ 3`，强制升格）与**急性**（`N ≥ 3` 且 `D < 3`，仅提醒）两条线，并标出缺该行或 D 与日期列表不符的条目）
-- `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf` + 夹具 `makeMockZCodeApp` / `writeNodeFixture`
+- `find-chrome.mjs` — 跨平台 Headless Chrome/Chromium 探测 + Linux 容器启动参数 + 共享 `rmRf` + 夹具 `makeMockZCodeApp` / `writeNodeFixture` + **页面挂载唯一通道** `pickPageTarget` / `waitForPageTarget({ urlIncludes })` / `waitForFixtureDocument`
 - `virtual-clock.mjs` — 浏览器侧可控时钟注入源码（`virtualClock` / `virtualClockAdvance` / `virtualClockRestore` / `virtualClockClean`）：凡断言依赖 `Date.now()` 派生状态（配额陈旧、刷新退避、字幕恢复等待）一律用它推进，不用 `sleep` 猜时间；`finally` 必还原并以 `virtualClockClean()` 的 `delta === 0` 证明已摘除
 - `ratchet-baseline.json` — `static-ratchet-test.mjs` 硬编码色值基线
 

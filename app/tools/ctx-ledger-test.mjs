@@ -30,7 +30,7 @@ import {
 } from '../data.mjs';
 import { OmniGateway } from '../omni.mjs';
 import { CdpClient, listTargets } from '../cdp.mjs';
-import { chromeHeadlessArgs, findChrome, isCiEnvironment, readDevToolsPort, rmRf, waitForPageTarget } from './find-chrome.mjs';
+import { chromeHeadlessArgs, findChrome, isCiEnvironment, readDevToolsPort, rmRf, waitForFixtureDocument, waitForPageTarget } from './find-chrome.mjs';
 
 const APP_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const BOOT_SRC = readFileSync(join(APP_DIR, 'payload', 'boot.js'), 'utf8');
@@ -440,7 +440,7 @@ try {
     }, 25_000, 80);
     ok(portOk, 'Chrome DevToolsActivePort appeared');
 
-    const pageTarget = await waitForPageTarget(listTargets, devtoolsPort);
+    const pageTarget = await waitForPageTarget(listTargets, devtoolsPort, { urlIncludes: '/context?' });
     ok(Boolean(pageTarget), 'found headless page target');
 
     cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
@@ -535,7 +535,7 @@ try {
 
     try {
       await cdp.send('Page.navigate', { url: `http://127.0.0.1:${mockPort}/index.html` });
-      await waitFor(() => ev(`document.readyState === 'complete'`), 5_000, 50);
+      ok(Boolean(await waitForFixtureDocument(cdp, `127.0.0.1:${mockPort}/index.html`, '[data-testid="v4-composer"]')), 'mock host document committed before boot injection');
       await cdp.send('Runtime.evaluate', { expression: BOOT_SRC });
       await waitFor(() => ev(`Boolean(window.__zprism && window.__zprism.omni && document.getElementById('zprism-hud'))`), 5_000, 60);
 
