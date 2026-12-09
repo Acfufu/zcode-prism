@@ -1,4 +1,11 @@
 <!DOCTYPE html>
+<!--
+  Share-card source of truth (1280x640). Re-render by screenshotting this page at
+  exactly that viewport, then copy the PNG over BOTH:
+    assets/social-preview.png          (repo-local copy)
+    website/public/social-preview.png  (served as og:image / twitter:image)
+  static-ratchet-test.mjs §6e fails if the two PNGs stop being byte-identical.
+-->
 <html>
 <head>
 <meta charset="utf-8">

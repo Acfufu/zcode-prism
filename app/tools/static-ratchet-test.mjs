@@ -22,7 +22,8 @@
 //   6. Public-repo, clean-room, license & workflow security guard: enforces
 //      forbidden/zero-dep tracked paths in CI (mirroring .githooks/pre-commit),
 //      GPL-3.0-only consistency across NOTICE/CITATION/README/CONTRIBUTING,
-//      community health files, and pull_request_target safety invariants.
+//      community health files, share-card asset sync, the HANDOFF host-fact
+//      count, and pull_request_target safety invariants.
 //   7. Engineering governance ratchet: enforces LESSONS.md <= 150 lines hard
 //      cap (with non-blocking early HINT at >= 135 lines), parses the dual-axis
 //      "Seen N× / Dd (dates)" metadata (every active entry must carry one;
@@ -848,6 +849,37 @@ console.log('6. public-repo, clean-room, license & workflow security guard:');
     );
     ok(/\bdraft:\s*true\b/.test(relCode), 'release.yml creates Draft Releases only (requires maintainer publish)');
   }
+
+  // 6e. Share-card provenance: the HTML is the source, and the repo-side and site-side PNG must not drift apart
+  const cardHtml = join(REPO_ROOT, 'assets', 'social-preview.html');
+  const cardRepoPng = join(REPO_ROOT, 'assets', 'social-preview.png');
+  const cardSitePng = join(REPO_ROOT, 'website', 'public', 'social-preview.png');
+  ok(existsSync(cardHtml), 'assets/social-preview.html is the declared share-card source');
+  ok(
+    existsSync(cardRepoPng)
+      && existsSync(cardSitePng)
+      && readFileSync(cardRepoPng).equals(readFileSync(cardSitePng)),
+    'assets/social-preview.png and website/public/social-preview.png are byte-identical',
+  );
+
+  // 6f. HOST_FACTS count in the HANDOFF index must equal the enumerated facts (drifted twice: 33→34, then 36→38)
+  const hostFacts = readFileSync(join(REPO_ROOT, 'docs', 'HOST_FACTS.md'), 'utf8');
+  const factsEnd = hostFacts.search(/^## .*事故记录/m);
+  const factNums = [...hostFacts
+    .slice(0, factsEnd < 0 ? hostFacts.length : factsEnd)
+    .matchAll(/^(\d+)\.\s/gm)]
+    .map((m) => Number(m[1]));
+  const factCount = factNums.length;
+  ok(
+    factCount > 0 && factNums.every((n, i) => n === i + 1),
+    `HOST_FACTS.md enumerates ${factCount} contiguous numbered facts`,
+  );
+  const handoffSrc = readFileSync(join(REPO_ROOT, 'HANDOFF.md'), 'utf8');
+  const factClaims = [...handoffSrc.matchAll(/(\d+)\s*条(?:\s*ZCode)?\s*宿主实测事实/g)].map((m) => Number(m[1]));
+  ok(
+    factClaims.length > 0 && factClaims.every((n) => n === factCount),
+    `every HANDOFF host-fact count claim equals ${factCount} (found: ${factClaims.join(', ') || 'none'})`,
+  );
 }
 
 /* ==== 7. Engineering governance ratchet (LESSONS / DECISIONS / CI gate) === */

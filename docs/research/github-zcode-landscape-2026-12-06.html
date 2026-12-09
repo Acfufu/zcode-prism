@@ -649,7 +649,7 @@
   <h4>落到 zcode-prism 代码面的三条具体结论</h4>
   <ul class="tight">
     <li><b>源码形状不能证明性能热点</b>：<a href="../../app/payload/src/08m-tps-dash.js">08m-tps-dash.js / tpdCurveHtml 与 tpdCurveMove</a> 区分详情构建和 hover 更新；后者只更新游标、圆点和文字。近期点数由 <code>RECENT_SPEED_LIMIT = 14</code> 封顶。现阶段不据此改二分、Path2D 或 overlay，先取得同负载性能证据；rect 仅在 resize 失效的方案不采用。</li>
-    <li><b>CSS Highlights 路线已被同行验证</b>：<a href="file:///Users/acfufu/Codehub/zcode-prism/app/payload/src/11-omni.js">11-omni.js:200-206</a> 特性探测后注册两个具名 Highlight，<a href="file:///Users/acfufu/Codehub/zcode-prism/app/payload/src/01-core-runtime.js">01-core-runtime.js:83</a> 对称 delete 清扫——与 <code>quill-cursors</code> / <code>syntax-highlight-element</code> 同一惯用法，且比 mark.js 路线对宿主 DOM 礼貌得多（同行报告 DOM 节点减少 80–90%）。</li>
+    <li><b>CSS Highlights 路线已被同行验证</b>：<a href="https://github.com/Acfufu/zcode-prism/blob/main/app/payload/src/11-omni.js#L206-L213">app/payload/src/11-omni.js:206-213</a> 特性探测后注册两个具名 Highlight，<a href="https://github.com/Acfufu/zcode-prism/blob/main/app/payload/src/01-core-runtime.js#L345">app/payload/src/01-core-runtime.js:345</a> 对称 delete 清扫——与 <code>quill-cursors</code> / <code>syntax-highlight-element</code> 同一惯用法，且比 mark.js 路线对宿主 DOM 礼貌得多（同行报告 DOM 节点减少 80–90%）。</li>
     <li><b>开销披露先补方法</b>：原材料中的 agent-hud-open ~7%、uPlot 特定 60fps 负载 ~10%、AirStats 0.046% 与 Prism ~0.55% 不在同机同负载下测得，不能排名。即使仅做算术，7/0.55 也约为 13，而非两个数量级。本次未复测；未来披露须注明环境、负载和采样窗口，不能把历史值当当前版本承诺。</li>
   </ul>
 </div>
