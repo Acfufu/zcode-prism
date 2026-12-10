@@ -391,32 +391,37 @@ export async function openVettedReadFile(realPath, expectedSt = null) {
 
 async function readHeadSlice(absPath, offset, maxBytes) {
   const { real, st } = await vetFile(absPath);
+  const ext = path.extname(real).toLowerCase();
+  const kind = detectKind(real, lookupMime(real, false));
+  // Skip discarded media bytes without bypassing realpath/open/fstat authorization.
+  const forcedBinary = kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'font'
+    || (kind === 'image' && ext !== '.svg');
   const { fh, fst } = await openVettedReadFile(real, st);
-  const off = Math.min(Math.max(Math.floor(Number(offset) || 0), 0), Math.max(fst.size - 1, 0));
-  const cap = Math.min(Math.max(Math.floor(Number(maxBytes) || DEFAULT_HEAD_BYTES), 1), MAX_TEXT_SLICE_BYTES);
-  const avail = Math.max(fst.size - off, 0);
-  const want = Math.min(avail, cap);
-  const buf = Buffer.alloc(want);
-  let got = 0;
   try {
-    if (want > 0) got = (await fh.read(buf, 0, want, off)).bytesRead;
+    if (forcedBinary) return { real, st: fst, kind, binary: true };
+    const off = Math.min(Math.max(Math.floor(Number(offset) || 0), 0), Math.max(fst.size - 1, 0));
+    const cap = Math.min(Math.max(Math.floor(Number(maxBytes) || DEFAULT_HEAD_BYTES), 1), MAX_TEXT_SLICE_BYTES);
+    const avail = Math.max(fst.size - off, 0);
+    const want = Math.min(avail, cap);
+    const buf = Buffer.alloc(want);
+    const got = want > 0 ? (await fh.read(buf, 0, want, off)).bytesRead : 0;
+    const slice = buf.subarray(0, got);
+    // Unlisted extensions still need sniffing: kind 'binary' can contain text.
+    let hasNul = false;
+    const probe = Math.min(slice.length, BINARY_PROBE_BYTES);
+    for (let i = 0; i < probe; i++) if (slice[i] === 0) { hasNul = true; break; }
+    const moreLeft = off + got < fst.size;
+    let textLen = got;
+    if (!hasNul && moreLeft) textLen = trimBrokenUtf8Tail(slice);
+    const clean = slice.subarray(0, textLen);
+    return {
+      real, st: fst, kind, buffer: clean, binary: hasNul, offset: off,
+      truncated: off + textLen < fst.size,
+      nextOffset: off + textLen < fst.size ? off + textLen : null,
+    };
   } finally {
     await fh.close();
   }
-  const slice = buf.subarray(0, got);
-  // binary sniff: a NUL in the probed head says "don't hand this to a <pre>"
-  let hasNul = false;
-  const probe = Math.min(slice.length, BINARY_PROBE_BYTES);
-  for (let i = 0; i < probe; i++) if (slice[i] === 0) { hasNul = true; break; }
-  const moreLeft = off + got < fst.size;
-  let textLen = got;
-  if (!hasNul && moreLeft) textLen = trimBrokenUtf8Tail(slice);
-  const clean = slice.subarray(0, textLen);
-  return {
-    real, st: fst, buffer: clean, hasNul, offset: off,
-    truncated: off + textLen < fst.size,
-    nextOffset: off + textLen < fst.size ? off + textLen : null,
-  };
 }
 
 /* Single-range `bytes=` parsing (suffix / start-end / open-end); multi-range
@@ -1223,12 +1228,7 @@ export class OmniGateway {
       return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
     }
     const ext = path.extname(slice.real).toLowerCase();
-    const kind = detectKind(slice.real, lookupMime(slice.real, false));
-    // binary-ness: forced for stream-style kinds, else sniffed (NUL probe) —
-    // a text file with an unlisted extension must NOT flip to binary
-    const forcedBinary = kind === 'video' || kind === 'audio' || kind === 'pdf' || kind === 'font'
-      || (kind === 'image' && ext !== '.svg');
-    const isBinary = forcedBinary || slice.hasNul;
+    const { kind, binary: isBinary } = slice;
     const payload = {
       ok: true,
       path: slice.real,
@@ -1313,6 +1313,11 @@ export class OmniGateway {
       return this._json(res, err.statusCode || 400, { ok: false, error: err.message });
     }
     const { fh, fst } = opened;
+    // Response close can precede listener registration while open/fstat is pending.
+    if (res.destroyed || res.writableEnded) {
+      await fh.close().catch(() => {});
+      return;
+    }
     const ext = path.extname(real).toLowerCase();
     const mime = lookupMime(real, true);
     const base = {

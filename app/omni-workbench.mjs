@@ -658,9 +658,10 @@ function mountMedia(isAudio, meta) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) throw new Error('no AudioContext');
         var ac = new AC();
-        return ac.decodeAudioData(buf).then(function (audio) {
-          try { if (ac.close) ac.close(); } catch (e) {}
-          return audio;
+        return Promise.resolve().then(function () {
+          return ac.decodeAudioData(buf);
+        }).finally(function () {
+          try { if (ac.close) ac.close().catch(function () {}); } catch (e) {}
         });
       })
       .then(function (audio) {
@@ -744,7 +745,13 @@ function mountMedia(isAudio, meta) {
           src.connect(analyser);
           analyser.connect(audioCtx.destination);
           liveWired = true;
-        } catch (e) { liveWired = false; }
+        } catch (e) {
+          try { if (audioCtx && audioCtx.close) audioCtx.close().catch(function () {}); } catch (err) {}
+          audioCtx = null;
+          analyser = null;
+          timeBuf = null;
+          liveWired = false;
+        }
       }
     }
     if (audioCtx && audioCtx.state === 'suspended' && audioCtx.resume) {

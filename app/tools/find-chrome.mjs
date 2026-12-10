@@ -246,12 +246,14 @@ export async function waitForPageTarget(listTargets, port, { ms = 25_000, every 
       if (!fallback && hit) fallback = hit;
     } catch (e) { lastErr = (e && e.message) || String(e); }
     if (Date.now() >= deadline) {
-      /* Same rule as the document gate below: only name the state when a URL was
-       * actually expected (without `urlIncludes`, handing back the first page is
-       * the documented behaviour, not a miss). */
-      if (urlIncludes) {
-        console.warn(`  · waitForPageTarget timeout (${ms}ms) for /${urlIncludes}/ — returning `
-          + (fallback ? 'first page as fallback' : 'null')
+      /* Two miss shapes, one line each: a `urlIncludes` that never matched, and a
+       * budget in which no page target was ever listed (that caller gets `null`,
+       * so it cannot describe the state either). Handing back the first page
+       * without a URL expectation is the documented behaviour, so it stays quiet. */
+      if (urlIncludes || !fallback) {
+        console.warn(`  · waitForPageTarget timeout (${ms}ms)`
+          + (urlIncludes ? ` for /${urlIncludes}/` : ' (no urlIncludes)')
+          + ' — returning ' + (fallback ? 'first page as fallback' : 'null')
           + (lastErr ? `, last listTargets error: ${lastErr}` : `, page urls: ${JSON.stringify(seen.slice(0, 4))}`));
       }
       return fallback;

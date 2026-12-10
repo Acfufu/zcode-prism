@@ -295,6 +295,15 @@ try {
   ok(cat.sessions.every((s) => s.speed), 'every listed lane gets a speed pass, not just the newest few',
     cat.sessions.filter((s) => !s.speed).map((s) => s.sessionId));
 
+  const catalogSpeedHits = getDataPlaneStats().speedCacheHits;
+  const catalogSpeedReads = cat.sessions.map((s) => data.fetchSpeed(s.sessionId));
+  ok(getDataPlaneStats().speedCacheHits === catalogSpeedHits + cat.sessions.length,
+    'catalog-warmed speed snapshots are reusable for every focused session');
+  ok(catalogSpeedReads.length > 0 && catalogSpeedReads.every((sp, i) =>
+    sp.sessionId === cat.sessions[i].sessionId && cat.sessions[i].speed &&
+    Object.entries(cat.sessions[i].speed).every(([key, value]) => JSON.stringify(sp[key]) === JSON.stringify(value))),
+    'catalog and focused-session speed projections remain exactly equal');
+
   /* ---- 3. swarm counters (running/total semantics) ----------------------- */
   console.log('3. swarm counters:');
   // sess_old is already in-window via usage recency; just read its lane

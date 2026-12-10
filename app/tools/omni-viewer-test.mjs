@@ -25,7 +25,7 @@ function ok(cond, label, extra) {
   else { fail++; console.log(`  FAIL ${label}${extra !== undefined ? ' :: ' + JSON.stringify(extra) : ''}`); }
 }
 
-async function until(fn, { ms = 10_000, every = 150, label = '' } = {}) {
+async function until(fn, { ms = 10_000, every = 150, label = '', diag = null } = {}) {
   const t0 = Date.now();
   let last;
   let err = null;
@@ -34,7 +34,14 @@ async function until(fn, { ms = 10_000, every = 150, label = '' } = {}) {
     if (last) return last;
     await new Promise((r) => setTimeout(r, every));
   }
-  throw new Error(`timeout waiting for ${label}${err ? ' :: ' + err.message : ''}`);
+  /* A timeout here can no longer be a bare sentence (LESSONS #27, app/tools
+   * AGENTS §1.2): the mount waits below carry a page self-report. It runs on the
+   * failure path only and cannot mask the original error. */
+  let extra = err ? ' :: ' + err.message : '';
+  if (diag) {
+    try { extra += ' :: ' + JSON.stringify(await diag()); } catch (e) { extra += ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${extra}`);
 }
 
 /* ---- fixtures ------------------------------------------------------------ */
@@ -104,7 +111,17 @@ const wsPort = await until(() => {
 }, { ms: 25_000, label: 'chrome DevTools port' });
 const cdpPort = wsPort;
 
-const gw = new OmniGateway({ workbenchRenderer: renderWorkbenchHtml });
+const gw = new OmniGateway({ workbenchRenderer: (ctx) => {
+  const html = renderWorkbenchHtml(ctx);
+  // Observe closure references without replacing native WebAudio or media behavior.
+  const anchor = '  var timeBuf = null;';
+  if (html.split(anchor).length !== 2) throw new Error('audio graph probe anchor is not unique');
+  return html.replace(anchor, anchor + `
+  window.__audioGraph = function () {
+    return { context: audioCtx !== null, analyser: analyser !== null,
+      buffer: timeBuf !== null, wired: liveWired, raf: rafId !== 0 };
+  };`);
+} });
 const info = await gw.start();
 const base = info.baseUrl;
 const tok = info.token;
@@ -134,12 +151,38 @@ async function ev(expr, label) {
   if (res.error) throw new Error(`eval ${label || ''}: ${res.error}`);
   return res.value == null ? null : JSON.parse(res.value);
 }
+/* One-shot self-report of the viewer page, read only after a wait gives up: which
+ * document is attached, which media surface really mounted, what the fallback
+ * chrome says, how far the WebAudio probe got, and how many gateway requests the
+ * page made — the four shapes a bare `timeout waiting for …` cannot tell apart.
+ * Selectors are the workbench's own (no invented tokens, LESSONS #23). */
+const pageDiag = () => async () => ({
+  hits: gw.hits,
+  page: await ev(`({
+    u: location.href.slice(-72),
+    ready: document.readyState,
+    vis: document.visibilityState || '?',
+    title: (document.getElementById('wb-title') || {}).textContent || null,
+    badge: (document.getElementById('wb-badge') || {}).textContent || null,
+    stage: (document.getElementById('wb-stage') || {}).childElementCount ?? null,
+    surface: ['audio.wb-audio-ctl', '.wb-wave-canvas', 'video', '.wb-img', '.wb-frame',
+      '.wb-font-scroll', '.wb-html-frame', '.wb-binary-meta'].filter(function (s) {
+        return Boolean(document.querySelector(s));
+      }).join('|'),
+    toast: (document.getElementById('wb-toast') || {}).textContent || null,
+    note: (document.querySelector('.wb-hint') || document.querySelector('.wb-note') || {}).textContent || null,
+    graph: window.__audioGraph ? window.__audioGraph() : null,
+    res: window.__audioResources ? { mode: window.__audioResources.mode,
+      frames: window.__audioResources.frames, plays: window.__audioResources.plays,
+      errors: window.__audioResources.errors.length } : null
+  })`, 'page diag'),
+});
 async function navigate(url) {
   await c.evalJson(`location.href=${JSON.stringify(url)};'navigating'`);
   await until(async () => {
     const st = await ev('({u:location.href,r:document.readyState})');
-    return st && st.r === 'complete' && st.u.startsWith(url.slice(0, 40));
-  }, { label: 'navigation' });
+    return st && st.r === 'complete' && st.u === url;
+  }, { label: 'navigation', diag: pageDiag() });
 }
 async function viewerUrl(path, extra = '') {
   return `${base}/viewer?token=${tok}&path=${encodeURIComponent(path)}&kind=auto&theme=dark${extra}`;
@@ -152,6 +195,112 @@ async function shot(name) {
 function btnByLabel(label) {
   return `[...document.querySelectorAll('.wb-media-row .wb-btn,.wb-toolbar .wb-btn')].find(function(b){return b.textContent.indexOf(${JSON.stringify(label)})===0})`;
 }
+
+// Wrap native APIs before navigation to count temporary contexts as well as playback.
+function installAudioResourceProbe() {
+  const NativeAC = window.AudioContext || window.webkitAudioContext;
+  const mode = new URL(location.href).searchParams.get('audioFault') || 'none';
+  const contexts = [];
+  const state = { mode, frames: 0, plays: 0, playError: '', errors: [] };
+  const request = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (fn) => request((t) => { state.frames++; fn(t); });
+  document.addEventListener('play', () => state.plays++, true);
+  window.addEventListener('error', (e) => state.errors.push(e.message));
+  window.addEventListener('unhandledrejection', (e) => state.errors.push(String(e.reason)));
+  function TrackedAC() {
+    const ac = new NativeAC();
+    const record = { kind: '', native: ac instanceof NativeAC, decodeCalls: 0, decoded: 0,
+      closeCalls: 0, closed: 0, sourceCalls: 0, analyserReads: 0, injected: '', sourceError: '' };
+    contexts.push({ ac, record });
+    const fault = (step) => {
+      if (mode !== step) return;
+      record.injected = step;
+      throw new Error('audio fixture: ' + step);
+    };
+    const close = ac.close.bind(ac);
+    ac.close = () => { record.closeCalls++; return close().then(() => { record.closed++; }); };
+    const decode = ac.decodeAudioData.bind(ac);
+    ac.decodeAudioData = (buf) => {
+      record.kind = 'decode'; record.decodeCalls++;
+      fault('decode-throw');
+      if (mode !== 'none') {
+        record.injected = 'decode-reject';
+        return Promise.reject(new Error('audio fixture: decode-reject'));
+      }
+      return decode(buf).then((audio) => { record.decoded++; return audio; });
+    };
+    const source = ac.createMediaElementSource.bind(ac);
+    ac.createMediaElementSource = (media) => {
+      record.kind = 'play'; record.sourceCalls++;
+      fault('source');
+      let node;
+      try { node = source(media); }
+      catch (e) { record.sourceError = e.name; throw e; }
+      const connect = node.connect.bind(node);
+      node.connect = (...args) => { fault('source-connect'); return connect(...args); };
+      return node;
+    };
+    const analyser = ac.createAnalyser.bind(ac);
+    ac.createAnalyser = () => {
+      fault('analyser');
+      const node = analyser();
+      const connect = node.connect.bind(node);
+      node.connect = (...args) => { fault('analyser-connect'); return connect(...args); };
+      const read = node.getByteTimeDomainData.bind(node);
+      node.getByteTimeDomainData = (buf) => { record.analyserReads++; return read(buf); };
+      return node;
+    };
+    return ac;
+  }
+  window.AudioContext = window.webkitAudioContext = TrackedAC;
+  state.snapshot = () => {
+    const audio = document.querySelector('audio.wb-audio-ctl');
+    return { mode, frames: state.frames, plays: state.plays, playError: state.playError, errors: state.errors,
+      records: contexts.map(({ ac, record }) => ({ ...record, state: ac.state })),
+      graph: window.__audioGraph && window.__audioGraph(),
+      mounted: Boolean(audio && document.querySelector('.wb-wave-canvas')),
+      paused: audio ? audio.paused : null, time: audio ? audio.currentTime : null,
+      toast: (document.getElementById('wb-toast') || {}).textContent };
+  };
+  window.__audioResources = state;
+}
+async function audioResources() {
+  return ev('window.__audioResources && window.__audioResources.snapshot()', 'audio resources');
+}
+async function settledAudioResources() {
+  // Missing closes must fail the pairing assertion rather than time out.
+  return until(async () => {
+    const p = await audioResources();
+    return p && p.records.every((r) => r.closeCalls === r.closed) ? p : null;
+  }, { label: 'requested AudioContext closes settled', diag: pageDiag() });
+}
+async function playAudio(label) {
+  const before = await audioResources();
+  await ev(`(function () {
+    var a = document.querySelector('audio.wb-audio-ctl');
+    a.loop = true; a.currentTime = 0;
+    a.play().catch(function (e) { window.__audioResources.playError = String(e); });
+    return true;
+  })()`, label);
+  const p = await until(async () => {
+    const s = await audioResources();
+    return s && (s.playError || (!s.paused && s.plays > before.plays && s.frames >= before.frames + 2)) ? s : null;
+  }, { label: label + ' native play + two rAF ticks', diag: pageDiag() });
+  ok(!p.playError && !p.paused && p.graph.raf, label + ': native play starts rAF', p);
+  return settledAudioResources();
+}
+async function pauseAudio(label) {
+  await ev('(function () { document.querySelector("audio.wb-audio-ctl").pause(); return true; })()');
+  const p = await until(async () => {
+    const s = await audioResources();
+    return s && s.paused && !s.graph.raf ? s : null;
+  }, { label: label + ' pause stops rAF', diag: pageDiag() });
+  ok(p.paused && !p.graph.raf && p.errors.length === 0, label + ': pause stops rAF, no uncaught errors', p);
+  return p;
+}
+const closedOnce = (r) => r.native && r.closeCalls === 1 && r.closed === 1 && r.state === 'closed';
+const graphCleared = (p) => !p.graph.context && !p.graph.analyser && !p.graph.buffer && !p.graph.wired;
+let audioProbeScript = null;
 
 try {
   /* ---- video webm fixture: record one inside this chrome ---------------- */
@@ -192,12 +341,14 @@ try {
   const rec = await until(async () => {
     const r = await ev('window.__rec', 'rec poll');
     return r && (r.done || r.err) ? r : null;
-  }, { ms: 15_000, label: 'webm recording' });
+  }, { ms: 15_000, label: 'webm recording', diag: pageDiag() });
   ok(recState === 'recording' && rec.done && rec.b64.length > 1000, 'webm fixture recorded', { recState, err: rec.err, b64: rec.b64.length });
   writeFileSync(join(root, 'clip.webm'), Buffer.from(rec.b64, 'base64'));
 
   /* ---- audio stage ------------------------------------------------------- */
   console.log('audio stage:');
+  audioProbeScript = await c.addScriptOnNewDocument(`(${installAudioResourceProbe.toString()})()`);
+  ok(Boolean(audioProbeScript), 'native AudioContext resource probe installed before navigation');
   const hitsBeforeAudio = gw.hits;
   await navigate(await viewerUrl(join(root, 'sample.wav')));
   const audioProbe = await until(async () => {
@@ -216,11 +367,18 @@ try {
       })()
     })`, 'audio probe');
     return p && p.canvas && p.colored > 120 ? p : null;
-  }, { label: 'audio canvas painted' });
+  }, { label: 'audio canvas painted', diag: pageDiag() });
   ok(audioProbe.badge === 'AUDIO' && audioProbe.ctl, 'audio stage mounted (badge + element)');
   ok(audioProbe.colored > 120, 'waveform canvas painted', audioProbe.colored);
-  await until(async () => gw.hits > hitsBeforeAudio + 1, { label: 'whole-file wav fetch' });
+  await until(async () => gw.hits > hitsBeforeAudio + 1, { label: 'whole-file wav fetch', diag: pageDiag() });
   ok(true, 'offline peaks pipeline ran (whole-file fetch observed)');
+  await until(async () => {
+    const p = await audioResources();
+    return p && p.records.some((r) => r.decoded === 1) ? p : null;
+  }, { label: 'native WAV decode completed', diag: pageDiag() });
+  const decoded = await settledAudioResources();
+  ok(decoded.records.length === 1 && closedOnce(decoded.records[0]) && graphCleared(decoded),
+    'successful WAV decode creates/closes exactly one temporary context', decoded);
 
   // A/B buttons on the audio deck
   const abSet = await ev(`(function(){
@@ -268,7 +426,7 @@ try {
       return au ? { dur: au.duration, rs: au.readyState } : null;
     })()`, 'audio meta');
     return p && isFinite(p.dur) && p.dur > 1 ? p : null;
-  }, { label: 'audio metadata loaded' });
+  }, { label: 'audio metadata loaded', diag: pageDiag() });
   const scrubProbe = await ev(`(function(){
     var cv = document.querySelector('.wb-wave-canvas');
     var au = document.querySelector('audio.wb-audio-ctl');
@@ -281,6 +439,59 @@ try {
   ok(scrubProbe && scrubProbe.dur > 1 && Math.abs(scrubProbe.t - scrubProbe.dur / 2) < scrubProbe.dur * 0.06,
     'waveform scrub seeks to click point', scrubProbe);
   await shot('v08-audio-wave.png');
+  for (let i = 1; i <= 2; i++) {
+    const p = await playAudio(`WAV peaks play #${i}`);
+    ok(p.time > 0 && p.records.length === 1 && closedOnce(p.records[0]) && graphCleared(p),
+      `WAV peaks play #${i}: clock advances without rerouting/allocating a playback graph`, p);
+    await pauseAudio(`WAV peaks play #${i}`);
+  }
+
+  /* ---- audio failure exits: real DOM + native contexts, no fake clocks ---- */
+  console.log('audio resource failure exits:');
+  async function failedDecode(mode) {
+    await navigate(await viewerUrl(join(root, 'sample.wav'), '&audioFault=' + mode));
+    const p = await until(async () => {
+      const s = await audioResources();
+      return s && s.mode === mode && s.mounted && s.records.length === 1 && s.records[0].injected
+        && s.toast === '波形解码失败——播放时显示实时波形' ? s : null;
+    }, { label: mode + ' injected decode failure reached existing fallback UI', diag: pageDiag() });
+    ok(p.records[0].decodeCalls === 1 && p.records[0].decoded === 0 && graphCleared(p),
+      mode + ': failure manufactured, audio/canvas mounted and fallback text unchanged', p);
+    return settledAudioResources();
+  }
+  for (const mode of ['decode-reject', 'decode-throw']) {
+    const p = await failedDecode(mode);
+    ok(p.records[0].injected === mode && closedOnce(p.records[0]),
+      mode + ': temporary context created=1, closed=1', p.records);
+    for (let i = 1; i <= 2; i++) {
+      const live = await playAudio(`${mode} fallback play #${i}`);
+      const playback = live.records.filter((r) => r.kind === 'play');
+      ok(live.time > 0 && live.records.length === 2 && playback.length === 1
+        && playback[0].sourceCalls === 1 && playback[0].closeCalls === 0 && playback[0].state === 'running'
+        && playback[0].analyserReads > 0 && live.graph.context && live.graph.analyser && live.graph.buffer && live.graph.wired,
+      `${mode} fallback play #${i}: native analyser works and successful graph is reused`, live);
+      await pauseAudio(`${mode} fallback play #${i}`);
+    }
+  }
+  // Chrome rejects re-binding a MediaElementSource; failed retries must still close contexts.
+  for (const mode of ['source', 'analyser', 'source-connect', 'analyser-connect']) {
+    await failedDecode(mode);
+    for (let i = 1; i <= 3; i++) {
+      const p = await playAudio(`${mode} failure play #${i}`);
+      const playback = p.records.filter((r) => r.kind === 'play');
+      const last = playback[playback.length - 1];
+      ok(playback.length === i && (i === 1 || mode === 'source'
+        ? last.injected === mode : last.sourceError === 'InvalidStateError'),
+      `${mode} play #${i}: graph failure landed at the expected native boundary`, playback);
+      ok(playback.length === i && playback.every(closedOnce),
+        `${mode} play #${i}: playback contexts created=${i}, closed=${i}`, playback);
+      ok(graphCleared(p) && playback.every((r) => r.analyserReads === 0),
+        `${mode} play #${i}: failed context/analyser/buffer references cleared`, p);
+      await pauseAudio(`${mode} failure play #${i}`);
+    }
+  }
+  await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: audioProbeScript });
+  audioProbeScript = null;
 
   /* ---- video stage -------------------------------------------------------- */
   console.log('video stage:');
@@ -291,7 +502,7 @@ try {
       return { ready: v.readyState, w: v.videoWidth, h: v.videoHeight, dur: v.duration };
     })()`, 'video meta');
     return p && p.ready >= 2 && p.w > 0 && p.dur > 0.5 ? p : null;
-  }, { label: 'video metadata' });
+  }, { label: 'video metadata', diag: pageDiag() });
   ok(true, `video decodes (webm ${vMeta.w}×${vMeta.h}, ${vMeta.dur.toFixed(2)}s)`);
   const frameBtns = await ev(`({
     prev: Boolean(${btnByLabel('-1帧'.replace('-','−'))}),
@@ -362,7 +573,7 @@ try {
       liga: (function(){ var b=[].slice.call(document.querySelectorAll('.wb-toolbar .wb-btn')).filter(function(x){return x.textContent.indexOf('连字')===0;})[0]; return b?b.textContent:''; })()
     })`, 'font probe');
     return p && p.rows >= 6 && p.loaded ? p : null;
-  }, { label: 'font face loaded' });
+  }, { label: 'font face loaded', diag: pageDiag() });
   ok(fontProbe.badge === 'FONT' && fontProbe.samples === 5 && fontProbe.glyphs > 90,
     'specimen waterfall + glyph grid mounted', { rows: fontProbe.rows, glyphs: fontProbe.glyphs });
   ok(fontProbe.loaded, 'FontFace loaded from stream URL');
@@ -392,7 +603,7 @@ try {
       };
     })()`, 'html probe');
     return p && p.sandbox ? p : null;
-  }, { label: 'html stage mounted' });
+  }, { label: 'html stage mounted', diag: pageDiag() });
   ok(htmlProbe.sandbox === 'allow-scripts allow-forms allow-modals allow-popups'
     && !htmlProbe.sandbox.includes('allow-same-origin'),
     'preview iframe sandboxed without same-origin', htmlProbe.sandbox);

@@ -9,6 +9,9 @@ import { renderWorkbenchHtml } from '../omni-workbench.mjs';
 import { resetMtRecovery, setTranslateClock, cacheClear, resetTranslateSticky } from '../translate.mjs';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync, symlinkSync, chmodSync, realpathSync, statSync, readFileSync } from 'node:fs';
 import http from 'node:http';
+import fs from 'node:fs';
+import { once } from 'node:events';
+import { Writable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +80,70 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
     rq.on('error', () => resolve({ status: 0, body: Buffer.alloc(0), res: null }));
     rq.end();
   });
+}
+
+// Keep native handles so close-call counts cannot masquerade as released OS fds.
+async function withOpenProbe(real, run, { beforeOpen, onOpen } = {}) {
+  const nativeOpen = fs.promises.open;
+  const probe = { attempts: [], handles: [] };
+  fs.promises.open = async (p, flags, ...args) => {
+    if (p !== real) return nativeOpen(p, flags, ...args);
+    probe.attempts.push(flags);
+    if (beforeOpen) await beforeOpen();
+    const fh = await nativeOpen(p, flags, ...args);
+    const rec = { fh, fd: fh.fd, stats: 0, reads: 0, bytes: 0, streams: [], closes: [] };
+    // FileHandle emits close before native closure settles; the event alone is not an OS-fd barrier.
+    rec.closed = once(fh, 'close').then(() => Promise.all(rec.closes));
+    probe.handles.push(rec);
+    const nativeClose = fh.close.bind(fh);
+    fh.close = (...a) => {
+      const closing = nativeClose(...a);
+      rec.closes.push(closing);
+      return closing;
+    };
+    const nativeStat = fh.stat.bind(fh);
+    const nativeRead = fh.read.bind(fh);
+    const nativeStream = fh.createReadStream.bind(fh);
+    fh.stat = (...a) => { rec.stats++; return nativeStat(...a); };
+    fh.read = async (...a) => {
+      rec.reads++;
+      const result = await nativeRead(...a);
+      rec.bytes += result.bytesRead;
+      return result;
+    };
+    fh.createReadStream = (...a) => {
+      const stream = nativeStream(...a);
+      rec.streams.push(stream);
+      return stream;
+    };
+    if (onOpen) await onOpen(rec);
+    return fh;
+  };
+  try {
+    return await run(probe);
+  } finally {
+    fs.promises.open = nativeOpen;
+    // Cleanup is AFTER assertions, including on Red/Break runs with leaked fds.
+    for (const rec of probe.handles) {
+      for (const stream of rec.streams) stream.destroy();
+      await rec.fh.close().catch(() => {});
+    }
+  }
+}
+
+function fdReleased(rec) {
+  if (!rec || rec.fh.fd !== -1) return false;
+  try { fs.fstatSync(rec.fd); return false; } catch (e) { return e.code === 'EBADF'; }
+}
+
+// Deadlines only fail a stalled gate/event; they never manufacture test state.
+async function bounded(promise) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('file lifecycle gate stalled')), 5000);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 
 /* ---- auth & surface ------------------------------------------------------ */
@@ -242,7 +309,7 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(!m.text.endsWith('\uFFFD'), 'broken UTF-8 tail trimmed', JSON.stringify(m.text.slice(-8)));
   r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'tiny.png'))}`));
   m = JSON.parse(r.body);
-  ok(m.binary === true && m.text === undefined && m.kind === 'image', 'PNG sniffed binary (NUL probe)', { binary: m.binary, kind: m.kind });
+  ok(m.binary === true && m.text === undefined && m.kind === 'image', 'PNG metadata stays binary without source text', { binary: m.binary, kind: m.kind });
   r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'nul.dat'))}`));
   m = JSON.parse(r.body);
   ok(m.binary === true, 'NUL byte → binary');
@@ -252,6 +319,115 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   r = await hit(g(`/meta?path=${encodeURIComponent(join(root, 'page.html'))}`));
   m = JSON.parse(r.body);
   ok(m.kind === 'html' && m.text.includes('<script>'), 'html meta keeps source text');
+}
+
+/* ---- metadata I/O budget & unchanged vetting -------------------------------- */
+{
+  console.log('metadata I/O budget & guards:');
+  const realRoot = realpathSync.native(root);
+  const mediaKinds = {
+    video: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv'],
+    audio: ['mp3', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'flac'],
+    image: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico', 'avif', 'bmp'],
+    pdf: ['pdf'], font: ['ttf', 'otf', 'woff', 'woff2'],
+  };
+  // Deliberately textual bytes: forced-binary metadata must not depend on NULs.
+  const content = Buffer.alloc(4096, 65);
+  const meta = (p, query = '') => hit(g(`/meta?path=${encodeURIComponent(p)}${query}`));
+  const binaryKeys = 'binary,ext,kind,mime,mtimeMs,name,ok,path,size';
+  for (const [kind, exts] of Object.entries(mediaKinds)) {
+    for (const ext of exts) {
+      const real = join(realRoot, 'budget.' + ext);
+      writeFileSync(real, content);
+      await withOpenProbe(real, async (probe) => {
+        const r = await meta(real, '&max=2097152&offset=17');
+        const m = JSON.parse(r.body);
+        const rec = probe.handles[0];
+        ok(r.res.status === 200 && m.kind === kind && m.binary === true &&
+          m.path === real && m.size === content.length && m.mtimeMs === statSync(real).mtimeMs &&
+          Object.keys(m).sort().join(',') === binaryKeys, `media .${ext} retains metadata shape`, m);
+        ok(probe.attempts.length === 1 && rec?.stats === 1 && fdReleased(rec) &&
+          (probe.attempts[0] & (fs.constants.O_NOFOLLOW || 0)) === (fs.constants.O_NOFOLLOW || 0),
+          `media .${ext} still opens, fstats and closes the vetted file`);
+        ok(rec?.reads === 0 && rec?.bytes === 0, `media .${ext} reads 0B`, { reads: rec?.reads, bytes: rec?.bytes });
+      });
+    }
+  }
+
+  const svg = join(realRoot, 'budget.svg');
+  const unknown = join(realRoot, 'budget.unknown');
+  writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg"><text>hello</text></svg>');
+  writeFileSync(unknown, 'unknown extension still has text');
+  const largeText = join(realRoot, 'budget.txt');
+  writeFileSync(largeText, Buffer.alloc(2 * 1024 * 1024 + 37, 65));
+  const upper = join(realRoot, 'budget-upper.MP4');
+  writeFileSync(upper, content);
+  const mediaAlias = join(realRoot, 'media-alias.txt');
+  const textAlias = join(realRoot, 'text-alias.mp4');
+  const svgAlias = join(realRoot, 'svg-alias.png');
+  symlinkSync(join(realRoot, 'budget.mp4'), mediaAlias);
+  symlinkSync(unknown, textAlias);
+  symlinkSync(svg, svgAlias);
+  for (const [p, binary, kind] of [
+    [join(realRoot, 'plain.txt'), false, 'text'], [svg, false, 'svg'],
+    [unknown, false, 'binary'], [join(realRoot, 'nul.dat'), true, 'binary'],
+    [mediaAlias, true, 'video'], [textAlias, false, 'binary'],
+    [svgAlias, false, 'svg'], [upper, true, 'video'], [largeText, false, 'text'],
+  ]) {
+    const real = realpathSync.native(p);
+    await withOpenProbe(real, async (probe) => {
+      const r = await meta(p, '&max=9999999');
+      const m = JSON.parse(r.body);
+      const rec = probe.handles[0];
+      const forced = kind === 'video';
+      const want = Math.min(statSync(real).size, 2 * 1024 * 1024);
+      ok(r.res.status === 200 && m.path === real && m.binary === binary && m.kind === kind &&
+        (binary ? !('text' in m) : m.text === readFileSync(real).subarray(0, want).toString('utf8')) &&
+        rec?.reads === (forced ? 0 : 1) && rec?.bytes === (forced ? 0 : want) && fdReleased(rec),
+        `vetted realpath controls read budget (${p.slice(realRoot.length + 1)})`,
+        { kind: m.kind, binary: m.binary, reads: rec?.reads, bytes: rec?.bytes });
+      if (p === largeText) ok(m.truncated === true && m.nextOffset === want, 'text read cap remains 2MiB');
+    });
+  }
+
+  const guarded = join(realRoot, 'guarded.mp4');
+  const secret = join(realRoot, '.ssh', 'hidden.mp4');
+  writeFileSync(secret, content);
+  symlinkSync(secret, guarded);
+  mkdirSync(join(realRoot, 'directory.mp4'));
+  writeFileSync(join(realRoot, '.env.mp4'), content);
+  for (const [p, status] of [
+    [guarded, 403], [secret, 403], [join(realRoot, '.env.mp4'), 403],
+    [join(realRoot, 'missing.mp4'), 404], [join(realRoot, 'directory.mp4'), 400],
+    ['\\\\server\\share\\movie.mp4', 403], [join(realRoot, 'nul\0.mp4'), 403], ['', 400],
+  ]) {
+    const r = await meta(p);
+    ok(r.res.status === status, `media vetting still rejects ${JSON.stringify(p.slice(realRoot.length + 1) || p)}`, r.res.status);
+  }
+
+  // Swap precisely between vetFile's stat and native open, never on a timer.
+  for (const mutation of ['inode', 'symlink', 'directory', 'denied', 'grow']) {
+    const real = join(realRoot, `race-${mutation}.mp4`);
+    writeFileSync(real, 'old');
+    const replacement = real + '.replacement';
+    writeFileSync(replacement, 'replacement');
+    await withOpenProbe(real, async (probe) => {
+      const r = await meta(real);
+      const m = JSON.parse(r.body);
+      const expected = mutation === 'grow' ? 200 : mutation === 'inode' || mutation === 'symlink' ? 403 : 400;
+      ok(probe.attempts.length === 1 && r.res.status === expected &&
+        (mutation !== 'grow' || m.size === content.length + 3),
+        `media ${mutation} during open preserves guard/fstat size`, { status: r.res.status, size: m.size });
+      ok(probe.handles.every((rec) => rec.reads === 0 && fdReleased(rec)),
+        `media ${mutation} releases any opened fd without reading`);
+    }, { beforeOpen: () => {
+      if (mutation === 'inode') renameSync(replacement, real);
+      if (mutation === 'symlink') { rmSync(real); symlinkSync(secret, real); }
+      if (mutation === 'directory') { rmSync(real); mkdirSync(real); }
+      if (mutation === 'denied') throw Object.assign(new Error('fixture denied'), { code: 'EACCES' });
+      if (mutation === 'grow') writeFileSync(real, Buffer.alloc(content.length + 3, 65));
+    } });
+  }
 }
 
 /* ---- streaming --------------------------------------------------------------- */
@@ -274,6 +450,125 @@ function rawHit(path, { method = 'GET', headers = {} } = {}) {
   ok(csp.includes('sandbox'), 'raw html stream carries inert CSP', csp);
   r = await hit(g(`/stream?path=${encodeURIComponent(join(root, '.ssh', 'id_rsa'))}`));
   ok(r.res.status === 403, 'stream blocked for sensitive path', r.res.status);
+}
+
+/* ---- stream fd ownership across open/response races -------------------------- */
+{
+  console.log('stream fd ownership:');
+  const realRoot = realpathSync.native(root);
+  const large = join(realRoot, 'lifecycle.bin');
+  const empty = join(realRoot, 'empty.bin');
+  writeFileSync(large, Buffer.alloc(256 * 1024, 7));
+  writeFileSync(empty, '');
+  const viewer = await hit(g(`/viewer?path=${encodeURIComponent(join(root, 'page.html'))}`));
+  const sandboxUrl = /"sandboxUrl":"([^"]+)\/page\.html"/.exec(viewer.body.toString('utf8'))?.[1];
+  ok(Boolean(sandboxUrl), 'fd lifecycle fixture has a real sandbox mount');
+  const urls = (real) => [g(`/stream?path=${encodeURIComponent(real)}`), sandboxUrl + '/' + real.slice(realRoot.length + 1)];
+
+  // All successful branches must release the real fd, including no-body exits.
+  for (const [real, method, range, status, length] of [
+    [large, 'GET', null, 200, 256 * 1024], [large, 'GET', 'bytes=4-19', 206, 16],
+    [large, 'HEAD', null, 200, 256 * 1024], [large, 'HEAD', 'bytes=4-19', 206, 16],
+    [large, 'GET', 'bytes=999999-', 416, 0], [empty, 'GET', null, 200, 0],
+    [empty, 'HEAD', null, 200, 0], [empty, 'GET', 'bytes=0-', 416, 0],
+  ]) {
+    for (const url of urls(real)) await withOpenProbe(real, async (probe) => {
+      const r = await hit(url, { method, headers: range ? { Range: range } : {} });
+      const rec = probe.handles[0];
+      if (rec) await bounded(rec.closed);
+      ok(r.res.status === status && Number(r.res.headers.get('content-length')) === length &&
+        r.body.length === (method === 'HEAD' ? 0 : length) && r.body.every((v) => v === 7) &&
+        probe.handles.length === 1 && fdReleased(rec),
+        `${new URL(url).pathname} ${method} ${range || 'full'} keeps bytes/headers and releases fd`, r.res.status);
+    });
+  }
+
+  for (const range of [null, 'bytes=1-200000']) {
+    for (const url of urls(large)) {
+      const ready = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const finished = Promise.withResolvers();
+      const originalServe = gw._serveFile;
+      let serverRes;
+      let client;
+      gw._serveFile = async function (req, res, ...args) {
+        serverRes = res;
+        try { return await originalServe.call(this, req, res, ...args); }
+        finally { finished.resolve(); }
+      };
+      try {
+        await withOpenProbe(large, async (probe) => {
+          client = http.get(url, { headers: range ? { Range: range } : {} });
+          client.on('error', () => {}); // deliberate client abort below
+          const rec = await bounded(ready.promise);
+          ok(serverRes && !serverRes.destroyed && !serverRes.writableEnded && rec.fh.fd >= 0,
+            'response and native fd are live while open is gated');
+          const closed = once(serverRes, 'close');
+          client.destroy();
+          await bounded(closed);
+          ok(serverRes.destroyed && rec.stats === 0, 'response close is observed before open/fstat resumes');
+          release.resolve();
+          await bounded(finished.promise);
+          ok(probe.handles.length === 1 && fdReleased(rec) && rec.streams.every((s) => s.destroyed),
+            `${new URL(url).pathname} ${range || 'full'} abort during open releases fd/source`,
+            { fd: rec.fh.fd, streams: rec.streams.map((s) => ({ destroyed: s.destroyed, closed: s.closed })) });
+        }, { onOpen: async (rec) => { ready.resolve(rec); await release.promise; } });
+      } finally {
+        release.resolve();
+        client?.destroy();
+        gw._serveFile = originalServe;
+      }
+    }
+  }
+
+  // A socketless response isolates writableEnded=true from destroyed=false.
+  const endedRes = new http.ServerResponse({ method: 'GET' });
+  const endedReady = Promise.withResolvers();
+  const endedRelease = Promise.withResolvers();
+  await withOpenProbe(large, async (probe) => {
+    const res = endedRes;
+    let error;
+    try {
+      const serving = gw._serveFile({ method: 'GET', headers: {} }, res, large, statSync(large), { livePreview: false })
+        .catch((e) => { error = e; });
+      await bounded(endedReady.promise);
+      res.end();
+      ok(res.writableEnded && !res.destroyed, 'ended-only response state manufactured while open is gated');
+      endedRelease.resolve();
+      await bounded(serving);
+      ok(!error && fdReleased(probe.handles[0]) && probe.handles[0].streams.every((s) => s.destroyed),
+        'ended response releases fd without writing headers or creating a live source', { error: error?.code, fd: probe.handles[0]?.fh.fd });
+    } finally { endedRelease.resolve(); res.destroy(); }
+  }, { onOpen: async () => { endedReady.resolve(); await endedRelease.promise; } });
+
+  await withOpenProbe(large, async (probe) => {
+    const { fh } = await openVettedReadFile(large, statSync(large));
+    const rec = probe.handles[0];
+    let nativeSettled = false;
+    const closing = fh.close().then(() => { nativeSettled = true; });
+    await bounded(rec.closed);
+    ok(nativeSettled, 'fd-release barrier waits for the native close promise, not only its early event');
+    await closing;
+    ok(fdReleased(rec), 'settled native close releases the original fd');
+  });
+
+  // A blocked native sink exposes backpressure without timers or fake streams.
+  await withOpenProbe(large, async (probe) => {
+    const { fh } = await openVettedReadFile(large, statSync(large));
+    const wrote = Promise.withResolvers();
+    const sink = new Writable({ highWaterMark: 1, write(_chunk, _enc, cb) { wrote.resolve(cb); } });
+    gw._pipe(sink, fh, {});
+    const unblock = await bounded(wrote.promise);
+    const rec = probe.handles[0];
+    ok(sink.writableNeedDrain && rec.streams[0].isPaused(), 'normal pipe preserves native backpressure');
+    const sourceClosed = once(rec.streams[0], 'close');
+    sink.destroy();
+    unblock();
+    await bounded(Promise.all([sourceClosed, rec.closed]));
+    ok(rec.streams[0].destroyed && rec.streams[0].closed && fdReleased(rec),
+      'future response close releases stream and native fd',
+      { destroyed: rec.streams[0].destroyed, closed: rec.streams[0].closed, fd: rec.fh.fd });
+  });
 }
 
 /* ---- workbench page ------------------------------------------------------------ */

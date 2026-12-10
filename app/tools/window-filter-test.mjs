@@ -92,14 +92,19 @@ console.log('1. CDP URL & target filtering:');
 
   let listCalls = 0;
   const lateFixture = async () => (++listCalls < 3 ? [blankFirst[0]] : blankFirst);
-  const polled = await waitForPageTarget(lateFixture, 0, { ms: 2_000, every: 10, urlIncludes: 'windowKind=update-status' });
+  const polledRun = await captureWarn(() => waitForPageTarget(lateFixture, 0, { ms: 2_000, every: 10, urlIncludes: 'windowKind=update-status' }));
+  const polled = polledRun.out;
   ok(polled?.id === 'fixture' && listCalls >= 3,
     'waitForPageTarget keeps polling for the URL match instead of returning the early blank page', { polled: polled?.id, listCalls });
+  ok(polledRun.lines.length === 0,
+    'the URL hunt that found its match stays silent — the warn line belongs to misses only', polledRun.lines);
   const starvedRun = await captureWarn(() => waitForPageTarget(async () => [blankFirst[0]], 0, { ms: 80, every: 10, urlIncludes: 'never-served' }));
   const starved = starvedRun.out;
   ok(starved?.id === 'blank', 'a timed-out URL hunt still returns the first page rather than null', starved?.id);
-  ok(await waitForPageTarget(async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }) === null,
-    'a dead endpoint still resolves to null (callers keep their own hard failure)');
+  const deadEndpoint = await captureWarn(() => waitForPageTarget(
+    async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }));
+  ok(deadEndpoint.out === null,
+    'a dead endpoint still resolves to null (callers keep their own hard failure)', deadEndpoint.out);
 
   const scripted = (rows) => {
     let i = 0;
@@ -167,10 +172,16 @@ console.log('1. CDP URL & target filtering:');
   ok(starvedNamed.out?.id === 'blank' && starvedNamed.lines.length === 1
     && starvedNamed.lines[0].includes('first page as fallback') && starvedNamed.lines[0].includes('about:blank'),
     'a starved URL hunt says it fell back and shows which urls it actually saw', starvedNamed.lines);
-  const noExpectation = await captureWarn(() => waitForPageTarget(
+  const foundNoExpect = await captureWarn(() => waitForPageTarget(
+    async () => [blankFirst[0]], 0, { ms: 60, every: 10 }));
+  ok(foundNoExpect.out?.id === 'blank' && foundNoExpect.lines.length === 0,
+    'without urlIncludes, handing back the first page is documented behaviour — not logged as a miss', foundNoExpect.lines);
+  const blindNoExpect = await captureWarn(() => waitForPageTarget(
     async () => { throw new Error('endpoint down'); }, 0, { ms: 40, every: 10 }));
-  ok(noExpectation.out === null && noExpectation.lines.length === 0,
-    'without urlIncludes the first-page fallback is documented behaviour, so it is not logged as a miss', noExpectation.lines);
+  ok(blindNoExpect.out === null && blindNoExpect.lines.length === 1
+    && blindNoExpect.lines[0].includes('no urlIncludes') && blindNoExpect.lines[0].includes('returning null')
+    && blindNoExpect.lines[0].includes('endpoint down'),
+    'zero page targets is a miss even without a URL expectation, so no caller is left with a bare timeout', blindNoExpect.lines);
 
   /* ---- harness contract: the controllable clock really shifts Date.now ------
    * `virtualClockClean()` used to compare ONE native read against the requested

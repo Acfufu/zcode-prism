@@ -154,7 +154,6 @@ export function resetDataPlaneForTest() {
   _resetCache = { fp: null, items5h: null, itemsWeek: null, at: 0, failCount: 0, retryAt: 0 };
   _wmState = { dbPath: null, lastMaxRowid: 0, fullCompletedAt: 0, lastFullAt: 0 };
   _usageCache = null;
-  _speedCache = null;
   _catalogCache = null;
   _providerSlopeCache = { dbPath: null, map: new Map() };
   _wsCache = { at: 0, sid: null, root: null };
@@ -1190,6 +1189,7 @@ export function closeUsageDb() {
   }
   _dbPath = null;
   _dbLastUsed = 0;
+  _speedCache.clear();
 }
 
 export function isUsageDbOpen() {
@@ -2024,7 +2024,8 @@ function fetchUsageQuery(opts = null) {
 
 /* ---- speed / TTFT / subagent telemetry ------------------------------- */
 
-let _speedCache = null; // { dbPath, sessionId, watermark, value, lastSubagentAt, runningCount }
+const SPEED_CACHE_MAX_SESSIONS = 32;
+const _speedCache = new Map();
 let _providerSlopeCache = { dbPath: null, map: new Map() }; // providerId -> { immediate, settled, watermark, at }
 /* PRAGMA table_info per open connection: offline fixtures and older hosts may
  * lack session.title / model_usage.agent, so those columns are read only when
@@ -2588,15 +2589,13 @@ function fetchSpeedQuery(sessionId, opts = null) {
   // explicit session id (UI-focused pane) wins; else legacy presence/global pick
   const sid = sessionId || resolveActiveSessionId(db);
   if (!sid) return emptySpeedSnapshot(null);
-  if (
-    _speedCache &&
-    _speedCache.dbPath === dbPath &&
-    _speedCache.sessionId === sid &&
-    _speedCache.watermark === watermark
-  ) {
+  const cached = _speedCache.get(sid);
+  if (cached && cached.dbPath === dbPath && cached.watermark === watermark) {
     _stats.speedCacheHits++;
-    const subagentActive = computeSubagentActive(_speedCache.lastSubagentAt, _speedCache.runningCount, now);
-    return cloneSpeedValue(_speedCache.value, subagentActive);
+    _speedCache.delete(sid);
+    _speedCache.set(sid, cached);
+    const subagentActive = computeSubagentActive(cached.lastSubagentAt, cached.runningCount, now);
+    return cloneSpeedValue(cached.value, subagentActive);
   }
 
   const rows = db.prepare(
@@ -2711,7 +2710,11 @@ function fetchSpeedQuery(sessionId, opts = null) {
     subPeakTps: sub.peakTps,
     subCtxMaxPct: sub.ctxMaxPct,
   };
-  _speedCache = { dbPath, sessionId: sid, watermark, value, lastSubagentAt: sub.lastAt, runningCount: sub.runningCount };
+  _speedCache.delete(sid);
+  if (_speedCache.size >= SPEED_CACHE_MAX_SESSIONS) {
+    _speedCache.delete(_speedCache.keys().next().value);
+  }
+  _speedCache.set(sid, { dbPath, watermark, value, lastSubagentAt: sub.lastAt, runningCount: sub.runningCount });
   return cloneSpeedValue(value, subagentActive);
 }
 

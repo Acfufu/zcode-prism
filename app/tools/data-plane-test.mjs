@@ -10,7 +10,7 @@
 // credential-fingerprint freeze/unfreeze.
 // Pure Node (temp dir only; zero touch on live ~/.zcode).
 // Usage: node app/tools/data-plane-test.mjs
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, backup } from 'node:sqlite';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -2232,6 +2232,92 @@ try {
     'the reset-card predicate fails closed on null obs, unknown owner, and mid-round swap', null);
   ok(data.quotaRoundKeepsResetCard({}) === true,
     'an obs with no owner fields at all (legacy payload) keeps the old behaviour', null);
+
+  console.log('Bounded multi-session speed cache:');
+  resetDataPlaneForTest();
+  fakeNow = BASE_NOW;
+  writer.exec('DELETE FROM model_usage; DELETE FROM session; DELETE FROM session_runtime_presence;');
+  const speedIds = Array.from({ length: 33 }, (_, i) => `sess_speed_cache_${i}`);
+  for (const [i, sid] of speedIds.entries()) {
+    writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)')
+      .run(sid, null, '/tmp/speed-cache', fakeNow);
+    insertUsage({ id: `speed_cache_${i}`, session_id: sid, started_at: fakeNow - 4000,
+      first_token_at: fakeNow - 3000, completed_at: fakeNow - 1000, output_tokens: 100 + i });
+  }
+  writer.prepare('INSERT INTO session (id, parent_id, directory, time_updated) VALUES (?, ?, ?, ?)')
+    .run('sess_speed_child', speedIds[0], '/tmp/speed-cache', fakeNow);
+  insertUsage({ session_id: 'sess_speed_child', query_source: 'subagent', started_at: fakeNow - 4000,
+    first_token_at: fakeNow - 3000, completed_at: fakeNow - 1000, output_tokens: 300 });
+  const speedWm = readUsageWatermark();
+  const speedCold = speedIds.slice(0, 12).map((sid) => fetchSpeed(sid, speedWm));
+  const speedColdJson = JSON.stringify(speedCold);
+  const speedHitsBefore = getDataPlaneStats().speedCacheHits;
+  const speedWarm = speedIds.slice(0, 12).map((sid) => fetchSpeed(sid, speedWm));
+  ok(getDataPlaneStats().speedCacheHits - speedHitsBefore === 12,
+    'all 12 interleaved sessions reuse speed snapshots at the same watermark', getDataPlaneStats());
+  ok(JSON.stringify(speedWarm) === speedColdJson && speedWarm.every((v, i) =>
+    v.sessionId === speedIds[i] && v.mainOutTokens === 100 + i),
+    'multi-session cache preserves each session exact snapshot');
+  speedCold[0].recent[0].out = -1;
+  speedCold[0].subagents[0].ctx.tokens = -1;
+  const speedClone = fetchSpeed(speedIds[0], speedWm);
+  ok(JSON.stringify(speedClone) === JSON.stringify(speedWarm[0]),
+    'interleaved cache returns independent recent points and nested subagent context');
+  fakeNow += 31_000;
+  const speedAgeHits = getDataPlaneStats().speedCacheHits;
+  const speedAged = fetchSpeed(speedIds[0], speedWm);
+  ok(speedWarm[0].subagentActive === true && speedAged.subagentActive === false &&
+    speedAged.subagentTokens === speedWarm[0].subagentTokens &&
+    getDataPlaneStats().speedCacheHits === speedAgeHits + 1,
+    'cached subagent activity decays with the clock without changing token totals');
+  writer.prepare('UPDATE model_usage SET completed_at = ?, output_tokens = ? WHERE id = ?')
+    .run(fakeNow, 777, 'speed_cache_0');
+  const speedNextWm = readUsageWatermark();
+  const speedWriteHits = getDataPlaneStats().speedCacheHits;
+  const speedUpdated = fetchSpeed(speedIds[0], speedNextWm);
+  const speedSibling = fetchSpeed(speedIds[1], speedNextWm);
+  ok(speedNextWm !== speedWm && speedUpdated.mainOutTokens === 777 &&
+    speedSibling.mainOutTokens === 101 && getDataPlaneStats().speedCacheHits === speedWriteHits,
+    'in-place completion invalidates every cached session at the new watermark');
+
+  resetDataPlaneForTest();
+  for (const sid of speedIds.slice(0, 32)) fetchSpeed(sid, speedNextWm);
+  const speedLruHits = getDataPlaneStats().speedCacheHits;
+  fetchSpeed(speedIds[0], speedNextWm);
+  ok(getDataPlaneStats().speedCacheHits === speedLruHits + 1, 'speed cache retains 32 sessions');
+  fetchSpeed(speedIds[32], speedNextWm);
+  const speedHotHits = getDataPlaneStats().speedCacheHits;
+  fetchSpeed(speedIds[0], speedNextWm);
+  ok(getDataPlaneStats().speedCacheHits === speedHotHits + 1,
+    'cache hits refresh recency so the hot session survives eviction');
+  const speedEvictedHits = getDataPlaneStats().speedCacheHits;
+  fetchSpeed(speedIds[1], speedNextWm);
+  ok(getDataPlaneStats().speedCacheHits === speedEvictedHits,
+    'the 33rd session evicts the least recently used snapshot');
+
+  const otherSpeedDb = join(workDir, 'speed-other.sqlite');
+  await backup(writer, otherSpeedDb);
+  const otherSpeedWriter = new DatabaseSync(otherSpeedDb);
+  try {
+    otherSpeedWriter.prepare('UPDATE model_usage SET output_tokens = 888 WHERE id = ?').run('speed_cache_0');
+    process.env.ZPRISM_USAGE_DB = otherSpeedDb;
+    const speedPathHits = getDataPlaneStats().speedCacheHits;
+    ok(readUsageWatermark() === speedNextWm, 'different databases deliberately share the same watermark');
+    const speedOther = fetchSpeed(speedIds[0], speedNextWm);
+    ok(speedOther.mainOutTokens === 888 && getDataPlaneStats().speedCacheHits === speedPathHits,
+      'database switch cannot serve another database snapshot with the same sid and watermark');
+  } finally {
+    closeUsageDb();
+    otherSpeedWriter.close();
+    process.env.ZPRISM_USAGE_DB = dbPath;
+  }
+  const speedBack = fetchSpeed(speedIds[0], speedNextWm);
+  ok(speedBack.mainOutTokens === 777, 'switching back restores the original database values');
+  closeUsageDb();
+  const speedCloseHits = getDataPlaneStats().speedCacheHits;
+  const speedReopened = fetchSpeed(speedIds[0], speedNextWm);
+  ok(speedReopened.mainOutTokens === 777 && getDataPlaneStats().speedCacheHits === speedCloseHits,
+    'closing the database releases speed snapshots before lazy reopen');
 
   resetDataPlaneForTest();
   setFetchImpl(null);
