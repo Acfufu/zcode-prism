@@ -19,6 +19,7 @@
 - 修好 `node poc/showcase-stage/render.mjs --only static` 在 HEAD 已断的 `/compact` 历史面板打开路径：旧代码点徽标，而徽标自 v0.21.1 C 案起在 `idle/warn` 态被改派去开确认卡，只有 4 秒完成闪光内才切换面板；现改走真实用户入口（缓存页签的压缩卡 → `cmpPanelOpen()`），并补「入口存在 / 面板 `.open` 且有历史行 / 盒子非零」三条落地断言。hero 第 96 帧同族的 `if (b) b.click()` 静默点击一并改为硬断言。
 - 头部速度数字改为由同一条分段列表反推（`peakTps` `98.2 → 84.3`、`sessionAvgTps` `74.8 → 75.6`），并把渲染前门禁 `assertSpeedCoherent` 的检查面从 catalog 泳道扩到素材实际渲染的 `demo.speed`——这正是手写 98.2 此前能在「已检查一致性」的套件下存活的原因。
 - **7 张对外素材同批全量重渲**（`hero-dark` / `hero-light` / `themes` / `vial-telemetry` / `workbench-omni-thought` / `settings-optics` / `speed-telemetry`）：README 画面随之更新，`settings-optics` 的 PRISM 版本徽标升到 `v0.23.1`，`themes` 六格 HUD 读 `75.6 t/s`，`vial-telemetry` 与 hero 首次真正呈现压缩历史面板。
+- **随 `v0.23.2` 再渲一次**：上述批次渲染于版本 bump 之前，卡片徽标曾滞后停在 `v0.23.1`（已在交付汇报中披露）。`render.mjs` 不含版本字面量、徽标由注入的真实 `app/payload/boot.js` 自行渲染，故重渲即闭合——像素实证 `PRISM v0.23.2`，7 张素材字节变化均在 ±0.1% 内（无版式漂移）。
 
 ### 测试 — 可控时钟夹具改用区间夹逼（主干 `windows-fast` 假红收口，零运行时影响）
 - `a222c35` 推送后 `windows-fast` 的唯一红是 `third-party-provider`：`{"injected":true,"offset":40000,"delta":39999}`。**载荷侧无缺陷**——`virtualClockClean()` 先读移位后的 `Date.now()`、**再**读一次原生时钟作参照，两次读跨毫秒边界时差值必然少 1，而断言写的是严格相等；同一断言在当天 09:42 的 `v0.23.1` 绿基线上刚通过，属间歇假红，且只在墙钟更粗的 Windows runner 上翻脸（本地 macOS 复现不出）。已升格进 [LESSONS.md](LESSONS.md) #26。
