@@ -61,7 +61,7 @@
     '#zprism-subagent-card .zp-sc-stitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '#zprism-subagent-card .zp-sc-num{text-align:right;font-variant-numeric:tabular-nums}' +
     '#zprism-subagent-card .zp-sc-num.best{color:var(--color-brand,#2dd4bf);font-weight:700}' +
-    '#zprism-subagent-card .zp-sc-num.hot{color:var(--color-error,#ef4444);font-weight:700}' +
+    '#zprism-subagent-card .zp-sc-num.hot{color:var(--color-destructive,#ef4444);font-weight:700}' +
     '#zprism-subagent-card .zp-sc-foot{font-size:10.5px;text-align:center;padding-top:4px;' +
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 55%,transparent);' +
     'border-top:1px dashed color-mix(in srgb,var(--color-foreground,#e5e5e5) 12%,transparent)}' +

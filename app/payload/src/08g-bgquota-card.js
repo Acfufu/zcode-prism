@@ -95,7 +95,7 @@
     'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 38%,transparent);' +
     'background:color-mix(in srgb,var(--color-destructive,#ef4444) 13%,transparent)}' +
     '#zprism-bgquota-card .zp-vc-quota{display:grid;gap:9px}' +
-    '#zprism-bgquota-card .zp-vc-qrow{display:grid;grid-template-columns:78px 1fr auto;align-items:center;gap:9px}' +
+    '#zprism-bgquota-card .zp-vc-qrow{display:grid;grid-template-columns:78px minmax(0,1fr) auto;align-items:center;gap:9px}' +
     '#zprism-bgquota-card .zp-vc-qlab{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
     'white-space:nowrap;display:inline-flex;align-items:center;gap:4px}' +
     '#zprism-bgquota-card .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:999px;' +

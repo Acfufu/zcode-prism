@@ -373,7 +373,7 @@
         '#zprism-tps-dash .zp-tpd-chip-n{font-size:16px;font-weight:800;margin-top:1px;font-variant-numeric:tabular-nums}' +
         '#zprism-tps-dash .zp-tpd-chip-n small{font-size:9px;opacity:.55;font-weight:400;margin-left:2px}' +
         '#zprism-tps-dash .zp-tpd-chip-n.g{color:var(--color-success,#22c55e)}' +
-        '#zprism-tps-dash .zp-tpd-chip-n.a{color:var(--color-warning-toast,#e2b34b)}' +
+        '#zprism-tps-dash .zp-tpd-chip-n.a{color:var(--color-warning,#f59e0b)}' +
         '#zprism-tps-dash .zp-tpd-grid{display:grid;grid-template-columns:216px minmax(0,1fr);gap:10px;align-items:stretch}' +
         '#zprism-tps-dash .zp-tpd-poolcell{min-width:0}' +
         /* two columns: the poolcell keeps no height of its own, so the row is

@@ -201,7 +201,8 @@
       '#zprism-hud .zp-val{font-variant-numeric:tabular-nums}' +
       '#zprism-hud .zp-lab>.zp-val{min-width:0;flex:0 1 auto;text-align:right;' +
       'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-      '#zprism-hud .zp-bar{height:3px;border-radius:2px;background:rgba(255,255,255,.1);overflow:hidden}' +
+      '#zprism-hud .zp-bar{height:3px;border-radius:2px;overflow:hidden;' +
+      'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 10%,transparent)}' +
       '#zprism-hud .zp-fill{height:100%;background:var(--color-brand,#2dd4bf);border-radius:2px}' +
       '#zprism-hud .zp-sub{opacity:.6;font-size:10px}' +
       /* 今日模型: one span per model so wrapping is atomic — a name that does
@@ -247,7 +248,8 @@
       '#zprism-hud .zp-speed{border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);padding-top:3px}' +
       '#zprism-hud .zp-age{margin-top:2px;opacity:.45;font-size:10px;text-align:right}' +
       '#zprism-hud .zp-eff{display:flex;justify-content:space-between;align-items:center;gap:8px;' +
-      'cursor:pointer;border-top:1px solid rgba(255,255,255,.07);padding-top:4px}' +
+      'cursor:pointer;padding-top:4px;' +
+      'border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent)}' +
       '#zprism-hud .zp-eff:hover .zp-eff-val{color:var(--color-brand,#2dd4bf)}' +
       '#zprism-hud .zp-eff-lab{opacity:.6;font-size:10px;letter-spacing:.08em}' +
       '#zprism-hud .zp-eff-val{font-weight:700}' +

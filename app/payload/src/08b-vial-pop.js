@@ -194,7 +194,7 @@
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 16%,transparent)}' +
     /* quota rows */
     '#zprism-vial-pop .zp-vc-quota{margin-top:11px;display:grid;gap:10px}' +
-    '#zprism-vial-pop .zp-vc-qrow{display:grid;grid-template-columns:80px 1fr auto;align-items:center;gap:9px}' +
+    '#zprism-vial-pop .zp-vc-qrow{display:grid;grid-template-columns:80px minmax(0,1fr) auto;align-items:center;gap:9px}' +
     '#zprism-vial-pop .zp-vc-qlab{font-size:11.5px;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 68%,transparent);' +
     'white-space:nowrap;display:inline-flex;align-items:center;gap:4px}' +
     '#zprism-vial-pop .zp-reset-pill{display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:999px;' +

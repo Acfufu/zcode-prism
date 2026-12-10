@@ -57,6 +57,8 @@
     'color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent);' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent);' +
     'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
+    '#zprism-compact-card .zp-cp-x:hover{color:var(--color-foreground,#e5e5e5);' +
+    'border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 50%,transparent)}' +
     '#zprism-compact-card .zp-cp-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0}' +
     '#zprism-compact-card .zp-cp-row + .zp-cp-row{border-top:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 7%,transparent)}' +
     '#zprism-compact-card .zp-cp-lab{font-size:12px;font-weight:600}' +
@@ -65,6 +67,7 @@
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 6%,transparent)}' +
     '#zprism-compact-card .zp-cp-segs button{all:unset;box-sizing:border-box;padding:3px 10px;border-radius:7px;' +
     'font-size:11px;cursor:pointer;color:color-mix(in srgb,var(--color-foreground,#e5e5e5) 60%,transparent)}' +
+    '#zprism-compact-card .zp-cp-segs button:hover{color:var(--color-foreground,#e5e5e5)}' +
     '#zprism-compact-card .zp-cp-segs button.on{color:var(--color-foreground,#e5e5e5);font-weight:600;' +
     'background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 14%,transparent)}' +
     '#zprism-compact-card .zp-cp-val{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;padding:2px 9px;' +
@@ -164,10 +167,10 @@
     var tone = cmpEvtTone(ev);
     var cls = tone === 'ok' ? 'ok' : '';
     var style = tone === 'red'
-      ? ' style="background:color-mix(in srgb,var(--color-error,#ef4444) 8%,transparent);' +
-        'border-color:color-mix(in srgb,var(--color-error,#ef4444) 22%,transparent)"'
+      ? ' style="background:color-mix(in srgb,var(--color-destructive,#ef4444) 8%,transparent);' +
+        'border-color:color-mix(in srgb,var(--color-destructive,#ef4444) 22%,transparent)"'
       : '';
-    var tCol = tone === 'red' ? ' style="color:var(--color-error,#ef4444)"' : '';
+    var tCol = tone === 'red' ? ' style="color:var(--color-destructive,#ef4444)"' : '';
     var arrow = ev.preTokens != null && ev.postTokens != null
       ? cmpFmtTokShort(ev.preTokens) + ' ' + uiT('cmpBadgeDoneArrow') + ' ' + cmpFmtTokShort(ev.postTokens)
       : null;
