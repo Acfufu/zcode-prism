@@ -177,13 +177,22 @@
       if (us && Array.isArray(us.virtualizedUnits)) {
         var pushUnit = function (u, uIdx) {
           if (!u || !Array.isArray(u.visibleUserInputs)) return;
+          /* A unit can batch several prompts, so its own turnId names a prompt
+           * only when the unit holds exactly one visible input — otherwise the
+           * heading tree would be duplicated onto the wrong turns. */
+          var visible = 0;
+          for (var q = 0; q < u.visibleUserInputs.length; q++) {
+            var it = u.visibleUserInputs[q];
+            if (it && it.visibility !== 'hidden') visible++;
+          }
+          var soloTurn = visible === 1 ? wbTurnId(u.turnId) : '';
           for (var j = 0; j < u.visibleUserInputs.length; j++) {
             var item = u.visibleUserInputs[j];
             if (!item || item.visibility === 'hidden') continue;
             var id = Number(item.rowId);
             if (!isFinite(id) || seen.has(id)) continue;
             seen.add(id);
-            out.push({ id: id, text: wbCleanText(item.text), unitIndex: uIdx });
+            out.push({ id: id, text: wbCleanText(item.text), unitIndex: uIdx, turnId: wbTurnId(item.turnId) || soloTurn });
           }
         };
         for (var i = 0; i < us.virtualizedUnits.length; i++) pushUnit(us.virtualizedUnits[i], i);
@@ -197,7 +206,7 @@
           var rid = Number(r.rowId != null ? r.rowId : r.id);
           if (!isFinite(rid) || seen.has(rid)) continue;
           seen.add(rid);
-          out.push({ id: rid, text: wbCleanText(r.text), unitIndex: null });
+          out.push({ id: rid, text: wbCleanText(r.text), unitIndex: null, turnId: wbTurnId(r.turnId) });
         }
       }
     } catch (e) {}
@@ -419,6 +428,7 @@
       switched = wbConvKey !== null; // the very first harvest only primes the key
       wbConvKey = key;
       wbTurns.clear();
+      wbTxReset(); // the transcript index is session-scoped, never inherited
       wbLastJumpId = null;
       wbCancelJump();
       wbLoadSeq++;
@@ -436,10 +446,11 @@
       var bt = bridgeTurns[bi];
       var existing = wbTurns.get(bt.id);
       if (!existing) {
-        wbTurns.set(bt.id, { id: bt.id, text: bt.text, unitIndex: bt.unitIndex });
+        wbTurns.set(bt.id, { id: bt.id, text: bt.text, unitIndex: bt.unitIndex, turnId: bt.turnId || '' });
       } else {
         if (bt.text && !existing.text) existing.text = bt.text;
         existing.unitIndex = bt.unitIndex;
+        if (bt.turnId) existing.turnId = bt.turnId;
       }
     }
     wbHistoryState.key = wbConvKey;
@@ -459,7 +470,7 @@
       var domText = wbCleanText((bubble || r).textContent);
       var curRec = wbTurns.get(id);
       if (!curRec) {
-        wbTurns.set(id, { id: id, text: domText, unitIndex: null });
+        wbTurns.set(id, { id: id, text: domText, unitIndex: null, turnId: '' });
       } else if (domText && !curRec.text) {
         curRec.text = domText;
       }
@@ -490,8 +501,9 @@
     if (switched || wbTurns.size !== prevSize || wbHistoryState.canLoadOlder !== prevCanLoad) {
       // a switch or history hydration mid-viewing must refresh the open outline
       var popOpen = document.getElementById('zprism-wb-outline');
-      if (popOpen && popOpen.style.display === 'block') wbRenderList(false);
+      if (popOpen && popOpen.style.display === 'block') { wbRenderList(false); wbTxEnsure(false); }
     }
+    wbTxFollowCur();
   }
   function wbScheduleHarvest() {
     if (zpStale()) return; // a same-version older closure must never harvest
@@ -807,6 +819,7 @@
     wbHarvest();
     if (wbHistoryState.canLoadOlder) wbEnsureFullHistory(false);
     wbRenderList(true);
+    wbTxEnsure(false); // non-blocking: the prompt list paints first, headings follow
     pop.style.display = 'block';
     wbPlaceOutline();
     var curItem = pop.querySelector('.zp-w-item.cur');
@@ -834,17 +847,16 @@
     for (var i = 0; i < turns.length; i++) {
       var t = turns[i];
       var txt = t.text || t.nav || '(prompt)';
-      if (filter && txt.toLowerCase().indexOf(filter) < 0) continue;
+      if (filter && txt.toLowerCase().indexOf(filter) < 0 && !wbTxMatch(t, filter)) continue;
       // tooltip prefers whichever copy is richer (navigator label vs bubble)
       var tip = (t.text || '').length >= (t.nav || '').length ? (t.text || t.nav) : t.nav;
-      html.push('<div class="zp-w-item' + (i === cur ? ' cur' : '') + '" data-id="' + t.id + '"' +
-        (tip ? ' title="' + wbEsc(tip) + '"' : '') + '>' +
-        '<span class="zp-w-n">' + (i + 1) + '</span><span class="zp-w-t">' + wbEsc(txt) + '</span></div>');
+      html.push(wbTxItemHtml(t, i, cur, filter, txt, tip));
     }
     if (list) {
       list.innerHTML = html.length ? html.join('') : '<div class="zp-w-empty">no matching turns</div>';
       if (!resetScroll && prevScroll > 0) list.scrollTop = prevScroll;
     }
+    wbTxFoot(pop);
   }
 
   function wbPlaceOutline() {
@@ -906,14 +918,34 @@
       '#zprism-wb-outline input{all:unset;display:block;width:100%;box-sizing:border-box;padding:4px 8px;' +
       'border-radius:6px;border:1px solid rgba(127,127,127,.25);font:inherit;color:inherit;background:rgba(127,127,127,.08)}' +
       '#zprism-wb-outline input:focus{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
-      '#zprism-wb-outline .zp-w-list{max-height:46vh;overflow-y:auto;padding:2px 6px 6px;display:grid;gap:2px}' +
+      /* minmax(0,1fr), not the default auto track: an auto track takes the grid
+       * item's min-content floor, and with nowrap titles that floor is the whole
+       * line — the track grew to ~984px inside a 300px rail, so titles hard-clipped
+       * (no ellipsis) and the word/heading badges were pushed past the clip. */
+      '#zprism-wb-outline .zp-w-list{max-height:46vh;overflow-y:auto;padding:2px 6px 6px;display:grid;' +
+      'grid-template-columns:minmax(0,1fr);gap:2px}' +
       '#zprism-wb-outline .zp-w-item{display:flex;gap:8px;padding:5px 7px;border-radius:6px;cursor:pointer;align-items:baseline}' +
       '#zprism-wb-outline .zp-w-item:hover{background:rgba(127,127,127,.12)}' +
       '#zprism-wb-outline .zp-w-item.cur{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 14%,transparent)}' +
       '#zprism-wb-outline .zp-w-n{opacity:.5;font-size:10px;min-width:20px;text-align:right;font-variant-numeric:tabular-nums}' +
-      '#zprism-wb-outline .zp-w-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#zprism-wb-outline .zp-w-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0}' +
+      '#zprism-wb-outline .zp-w-caret{opacity:.5;font-size:9px;min-width:9px;text-align:center;cursor:pointer}' +
+      '#zprism-wb-outline .zp-w-caret:hover{opacity:1;color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-wb-outline .zp-w-caret-x{opacity:0;cursor:default}' +
+      '#zprism-wb-outline .zp-w-x{opacity:.45;font-size:9px;font-variant-numeric:tabular-nums}' +
+      '#zprism-wb-outline .zp-w-h{display:flex;gap:6px;padding:2px 7px 2px 22px;border-radius:5px;cursor:pointer;' +
+      'align-items:baseline;color:var(--color-foreground-subtle,#888)}' +
+      '#zprism-wb-outline .zp-w-h:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+      'color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-wb-outline .zp-w-h.l1{padding-left:16px}' +
+      '#zprism-wb-outline .zp-w-h.l3{padding-left:30px}' +
+      '#zprism-wb-outline .zp-w-h.l4{padding-left:38px}' +
+      '#zprism-wb-outline .zp-w-lv{opacity:.5;font-size:9px;min-width:14px}' +
+      '#zprism-wb-outline .zp-w-ht{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}' +
+      '#zprism-wb-outline mark{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 30%,transparent);color:inherit;border-radius:2px}' +
       '#zprism-wb-outline .zp-w-empty{opacity:.5;padding:8px 10px}' +
-      '#zprism-wb-outline .zp-w-foot{padding:5px 10px;border-top:1px solid rgba(127,127,127,.15);opacity:.45;font-size:10px}' +
+      '#zprism-wb-outline .zp-w-foot{padding:5px 10px;border-top:1px solid rgba(127,127,127,.15);opacity:.45;font-size:10px;display:flex;gap:10px}' +
+      '#zprism-wb-outline .zp-w-txnote{margin-left:auto;opacity:.85}' +
       '[data-zprism] [data-zprism-pulse]{animation:zprism-pulse .9s ease-out 1}' +
       '@keyframes zprism-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent)}' +
       '70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 0 0 0 transparent}}';
@@ -930,10 +962,11 @@
     pop.id = 'zprism-wb-outline';
     pop.innerHTML =
       '<div class="zp-w-head"><span class="zp-gem">◆</span> OUTLINE <span class="zp-w-count" id="zp-w-count"></span></div>' +
-      '<div class="zp-w-searchrow"><input id="zp-w-filter" type="text" placeholder="filter prompts…" spellcheck="false"></div>' +
+      '<div class="zp-w-searchrow"><input id="zp-w-filter" type="text" placeholder="filter prompts & headings…" spellcheck="false"></div>' +
       '<div class="zp-w-list" id="zp-w-list"></div>' +
       '<div class="zp-w-foot">click jump · alt+↑↓ prev/next turn</div>';
     document.documentElement.appendChild(pop);
+    wbTxBind(pop);
 
     trig.addEventListener('click', function (e) {
       e.stopPropagation();

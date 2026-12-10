@@ -2319,6 +2319,169 @@ try {
   ok(speedReopened.mainOutTokens === 777 && getDataPlaneStats().speedCacheHits === speedCloseHits,
     'closing the database releases speed snapshots before lazy reopen');
 
+  /* ---- transcript index (OUTLINE heading layer) ------------------------ */
+  console.log('\n=== transcript index (app/transcript.mjs + fetchTranscript) ===');
+  {
+    const tx = await import('../transcript.mjs');
+    const TX_SID = 'sess_tx1111-1111-2222-3333-444444444444';
+    writer.exec(`CREATE TABLE IF NOT EXISTS message (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL, sequence INTEGER, data TEXT NOT NULL
+    );`);
+    const insMsg = writer.prepare('INSERT INTO message (id, session_id, sequence, data) VALUES (?, ?, ?, ?)');
+    const insPart = writer.prepare(`INSERT INTO part (id, message_id, session_id, time_created, time_updated, data, sequence)
+      VALUES (?, ?, ?, 1, 1, ?, ?)`);
+    let txSeq = 5000;
+    let txPart = 20000;
+    // host-shaped ids: msg_<base36>_<rest>
+    const txId = (tag) => `msg_tx${tag}_${'0'.repeat(4)}${tag}`;
+    function txTurn(tag, role, parts) {
+      txSeq++;
+      const id = txId(tag);
+      insMsg.run(id, TX_SID, txSeq, JSON.stringify({ role }));
+      for (const text of parts) {
+        txPart++;
+        insPart.run(`prt_${txPart}`, id, TX_SID, JSON.stringify({ type: 'text', text }), txPart);
+      }
+      return id;
+    }
+    const turnA = txTurn('a', 'user', ['先看一下 # 这行不算标题']);
+    txTurn('a1', 'assistant', ['\n```js\nconst x = 1; // # fenced noise\n```\n# T1 alpha\n## T2 beta\n##### too deep\n']);
+    txTurn('a2', 'assistant', ['### T3 gamma\n这是一段中文回复 with some english words。\n', '## T4 delta']);
+    const turnB = txTurn('b', 'user', ['second prompt']);
+    txTurn('b1', 'assistant', ['## T5 only-in-turn-2']);
+    // a *user*-role message inside the window is a tool result / injection, never
+    // an outline entry (measured live: hidden user messages carried 12 of 27 lines)
+    txTurn('b2', 'user', ['## must not surface from a user-role message']);
+    const turnC = txTurn('c', 'user', ['third prompt with no reply yet']);
+
+    const heads = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx1' });
+    ok(heads.ok === true && heads.turns.length === 3 && heads.missing === 0 && heads.truncated === '',
+      'every known turn id resolves into exactly one index entry', heads);
+    const byId = new Map(heads.turns.map((t) => [t.id, t]));
+    ok(JSON.stringify(byId.get(turnA).h) === JSON.stringify([[1, 'T1 alpha'], [2, 'T2 beta'], [3, 'T3 gamma'], [2, 'T4 delta']]),
+      'headings are fence-aware, capped at H1–H4 and ordered by sequence', byId.get(turnA).h);
+    ok(JSON.stringify(byId.get(turnB).h) === JSON.stringify([[2, 'T5 only-in-turn-2']]),
+      'a turn window stops at the next listed turn and skips user-role messages', byId.get(turnB).h);
+    ok(byId.get(turnC).h.length === 0 && byId.get(turnC).w === 0,
+      'a turn without a reply is an empty directory, not a missing entry', byId.get(turnC));
+    ok(byId.get(turnA).w === 28 && byId.get(turnB).w > 0,
+      'word count covers the whole reply (fenced code included) with CJK counted per char', byId.get(turnA).w);
+    ok(heads.turns[0].id === turnA && heads.turns[2].id === turnC &&
+      new Set(heads.turns.map((t) => t.id)).size === 3,
+      'requested ids resolve into ascending message order without duplicates');
+
+    const shuffled = tx.fetchTranscriptIndex(TX_SID, writer, [turnC, turnB, turnA], { stamp: 'tx1' });
+    ok(shuffled.turns[0].id === turnA && shuffled.cached !== true,
+      'a reordered id list is a different cache key but the same ascending answer',
+      { first: shuffled.turns[0].id, cached: shuffled.cached });
+
+    // ---- pure helpers -----------------------------------------------------
+    const fenceCases = [];
+    tx.scanHeadings('~~~\n# inside tilde fence\n~~~\n## after tilde\n```\n# inside backtick\n', fenceCases, 40);
+    ok(JSON.stringify(fenceCases) === JSON.stringify([[2, 'after tilde']]),
+      'tilde fences close and reopen independently of backtick fences', fenceCases);
+    const unclosed = [];
+    tx.scanHeadings('```markdown\n# swallowed\n## swallowed too', unclosed, 40);
+    ok(unclosed.length === 0, 'an unclosed fence swallows the rest of the part (never invents headings)', unclosed);
+    const capped = [];
+    tx.scanHeadings(Array.from({ length: 60 }, (_, i) => `## h${i}`).join('\n'), capped, 40);
+    ok(capped.length === 40 && capped[39][1] === 'h39', 'the per-turn cap stops collection without throwing', capped.length);
+    const long = [];
+    tx.scanHeadings('# ' + 'x'.repeat(300) + '\n##    spaced   head  \n#nospace\n# ', long, 40);
+    ok(long.length === 2 && long[0][1].length === 120 && long[1][1] === 'spaced   head',
+      'titles clip to 120 chars, inner spacing survives, "#nospace"/empty are not headings',
+      { len: long[0][1].length, second: long[1][1], n: long.length });
+    ok(tx.countWords('') === 0 && tx.countWords('— — !') === 0 &&
+      tx.countWords('一二三 four five') === 5 && tx.countWords('日本語テスト') === 6,
+      'countWords ignores punctuation-only text and counts kana/ideographs per char');
+
+    // ---- guards & degradation --------------------------------------------
+    ok(tx.fetchTranscriptIndex('nope', writer, [turnA]).reason === 'bad-session' &&
+      tx.fetchTranscriptIndex('sess_ab', writer, [turnA]).reason === 'bad-session',
+      'a session id outside the host shape never reaches SQL');
+    ok(tx.fetchTranscriptIndex(TX_SID, null, [turnA]).reason === 'no-db' &&
+      tx.fetchTranscriptIndex(TX_SID, writer, 'nope').reason === 'bad-ids' &&
+      tx.fetchTranscriptIndex(TX_SID, writer, [{ id: turnA }]).reason === 'bad-ids',
+      'a missing handle and non-string ids return a reason instead of throwing');
+    const junk = tx.fetchTranscriptIndex(TX_SID, writer, [240, 'x', 'a'.repeat(200), turnA], { stamp: 'tx1' });
+    ok(junk.ok === true && junk.turns.length === 1 && junk.missing === 0,
+      'host ids too short or too long for the shape are dropped, not counted as missing turns',
+      { turns: junk.turns.length, missing: junk.missing });
+    const ghost = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, 'msg_ghost_000000ghost', turnB], { stamp: 'tx1' });
+    ok(ghost.missing === 1 && ghost.turns.length === 2,
+      'an id the database does not know degrades that turn only', { missing: ghost.missing, n: ghost.turns.length });
+    const many = tx.fetchTranscriptIndex(TX_SID, writer,
+      [turnA, turnB, turnC, ...Array.from({ length: 640 }, (_, i) => `msg_pad${String(i).padStart(6, '0')}`)], { stamp: 'tx1' });
+    ok(many.truncated === 'ids' && many.turns.length === 3 && many.missing === 597,
+      'beyond MAX_IDS the window keeps the leading ids and says so', {
+        truncated: many.truncated, turns: many.turns.length, missing: many.missing });
+
+    // ---- cache invalidation ----------------------------------------------
+    const again = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx1' });
+    ok(again.cached === true && again.turns.length === 3, 'an identical (session, stamp, ids) triple is served from cache');
+    const sizeBefore = tx.transcriptCacheSizeForTest();
+    const staleStamp = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx2' });
+    ok(staleStamp.cached !== true && tx.transcriptCacheSizeForTest() === sizeBefore + 1,
+      'a new database stamp forces a fresh scan and a new cache slot',
+      { cached: staleStamp.cached, size: tx.transcriptCacheSizeForTest() });
+    const b1Row = writer.prepare('SELECT id FROM part WHERE message_id = ?').get(txId('b1'));
+    writer.prepare('UPDATE part SET data = ? WHERE id = ?')
+      .run(JSON.stringify({ type: 'text', text: '## T5 only-in-turn-2\n## T6 appended later' }), b1Row.id);
+    const afterWrite = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx3' });
+    ok(afterWrite.turns[1].h.some((h) => h[1] === 'T6 appended later'),
+      'content written after the first scan appears under a new stamp (no torn snapshot)', afterWrite.turns[1].h);
+    writer.prepare('UPDATE part SET data = ? WHERE id = ?').run(JSON.stringify({
+      type: 'text', text: '## T5 only-in-turn-2\n## T6 appended later\n## T7 after the stamp',
+    }), b1Row.id);
+    const sameStamp = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx3' });
+    ok(sameStamp.cached === true && !sameStamp.turns[1].h.some((h) => h[1] === 'T7 after the stamp'),
+      'an unchanged stamp never re-reads: the stamp is the whole invalidation contract', sameStamp.turns[1].h);
+    const nextStamp = tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'tx4' });
+    ok(nextStamp.cached !== true && nextStamp.turns[1].h.some((h) => h[1] === 'T7 after the stamp'),
+      'a bumped stamp is what turns a streaming reply into visible headings', nextStamp.turns[1].h);
+    for (let i = 0; i < 9; i++) {
+      tx.fetchTranscriptIndex(TX_SID, writer, [turnA, turnB, turnC], { stamp: 'lru' + i });
+    }
+    ok(tx.transcriptCacheSizeForTest() === 8, 'the index cache holds at most MAX_CACHED_SESSIONS slots',
+      tx.transcriptCacheSizeForTest());
+    data.resetDataPlaneForTest();
+    ok(tx.transcriptCacheSizeForTest() === 0,
+      'resetDataPlaneForTest drops every transcript slot (a hot upgrade inherits no index)');
+
+    // ---- data-plane wrapper ----------------------------------------------
+    const wrapped = data.fetchTranscript(TX_SID, [turnA, turnB, turnC]);
+    ok(wrapped.ok === true && wrapped.turns.length === 3 && wrapped.cached !== true,
+      'fetchTranscript reads through the lazy read-only handle', wrapped);
+    const wrappedAgain = data.fetchTranscript(TX_SID, [turnA, turnB, turnC]);
+    ok(wrappedAgain.cached === true && wrappedAgain.stamp === String(dbStamp()),
+      'fetchTranscript pins the response stamp to the live database stamp',
+      { cached: wrappedAgain.cached, stamp: wrappedAgain.stamp, dbStamp: String(dbStamp()) });
+    ok(getLastDbError() === null || getLastDbError().op !== 'transcript',
+      'a healthy transcript read leaves no transcript db error', getLastDbError());
+    ok(data.fetchTranscript('bad', [turnA]).reason === 'bad-session',
+      'fetchTranscript forwards the pure guard reason unchanged');
+    process.env.ZPRISM_USAGE_DB = join(workDir, 'absent-telemetry.sqlite');
+    const noDb = data.fetchTranscript(TX_SID, [turnA]);
+    ok(noDb.ok === false && noDb.reason === 'no-db' && (getLastDbError() === null || getLastDbError().op !== 'transcript'),
+      'a machine without db.sqlite degrades to prompt-only without an actionable error',
+      { reason: noDb.reason, err: getLastDbError() });
+    const brokenDb = join(workDir, 'tx-broken.sqlite');
+    const broken = new DatabaseSync(brokenDb);
+    broken.exec('CREATE TABLE nothing_like_zcode (id TEXT);');
+    broken.close();
+    process.env.ZPRISM_USAGE_DB = brokenDb;
+    const failed = data.fetchTranscript(TX_SID, [turnA]);
+    ok(failed.ok === false && failed.reason === 'query-failed' && typeof failed.error === 'string',
+      'a legacy/foreign database returns a bounded reason, never a thrown error at the gateway', failed);
+    ok(getLastDbError() && getLastDbError().op === 'transcript',
+      'the failed transcript read records its own db error for diagnostics', getLastDbError());
+    closeUsageDb();
+    process.env.ZPRISM_USAGE_DB = dbPath;
+    const healed = data.fetchTranscript(TX_SID, [turnA, turnB, turnC]);
+    ok(healed.ok === true && getLastDbError() === null, 'the next good read clears the transcript db error',
+      getLastDbError());
+  }
+
   resetDataPlaneForTest();
   setFetchImpl(null);
   setNowFn(null);

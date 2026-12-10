@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 const pexec = promisify(execFile);
 import { CdpClient, listTargets, isCdpAlive, getBrowserWsUrl, mainRendererPages, auxiliaryRendererPages, sandboxIframeTargets } from './cdp.mjs';
 import { defaultAppPath, defaultSessionDir, defaultStateDir, pathWithinDirLoose, isMainAppProcess, procFdHoldsDir, linuxLaunchSpec, windowsLaunchSpec, windowsTaskkillSpec, windowsQuitScript, parseWindowsQuitResult, windowsProcessListCommand, parseWindowsProcessList, windowsProcessIsMain, parseUserDataDir, notificationCommand, readProcEnv, withSessionEnv, hasGraphicalSession, parseEnvText } from './platform.mjs';
-import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, foldQuotaRound, classifyQuotaRound, providerCatalogSnapshot, quotaRoundKeepsResetCard } from './data.mjs';
+import { fetchQuota, fetchResetStatus, fetchUsage, fetchContext, fetchContextBreakdown, fetchContextLedgerSummary, fetchContextLedgerStep, fetchContextLedgerItem, fetchContextEvents, fetchSpeed, fetchCompactions, fetchWorkspaceRoot, fetchSessionCatalog, getLastDbError, dbStamp, rolloutStamp, readUsageWatermark, closeUsageDb, setCapacityOverride, setCatalogGenFreshMs, normalizePeakRules, credentials, usageConsoleUrl, withQuotaForecast, foldQuotaRound, classifyQuotaRound, providerCatalogSnapshot, quotaRoundKeepsResetCard, fetchTranscript } from './data.mjs';
 import { CustomCssWatcher } from './custom-css.mjs';
 import { OmniGateway } from './omni.mjs';
 import { CFG_OUTBOX_KEY, CFG_ACK_KEY, pickBridgeSnapshot, parseOutboxBatch, normalizeBridgePatch } from './config-bridge.mjs';
@@ -316,6 +316,12 @@ function collectTargetSids() {
 function sessionSnapshotProvider(sessionId) {
   return sessionSnapshot(sessionId);
 }
+/* OmniGateway transcript-index provider (POST /transcript, v0.24): the outline
+ * sends the turn prompt message ids it already lists and gets headings +
+ * word counts back. Same read-only data plane as /session, no new surface. */
+function transcriptProvider(sessionId, ids) {
+  return fetchTranscript(sessionId, ids);
+}
 function contextInspectorProvider(action, sessionId, opts) {
   if (action === 'summary') return fetchContextLedgerSummary(sessionId, opts);
   if (action === 'step') return fetchContextLedgerStep(sessionId, opts);
@@ -422,7 +428,7 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider,
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider, transcriptProvider,
   // C2: what this process would inject next. The settings capability check
   // shows it beside the version the live document proves about itself, so a
   // hot upgrade that never landed is visible instead of guessed.

@@ -60,6 +60,7 @@ export const MODULES = [
   '08m-tps-dash.js', // TPS dashboard overlay: chips + lane pool + big tps + curve + swarm card
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
+  '10a-outline-tx.js', // outline transcript layer: DB headings, folds, precise jump
   '11-omni.js', // omni activation layer: highlights, panel, context menu
   '12-thought.js', // thought subtitles (live translated captions)
   '12a-thought-expand.js', // expand-mode drain/adopt/full-text renderer (1200-line ratchet split)

@@ -191,6 +191,7 @@
             id: t.id,
             text: t.text,
             nav: t.nav || null,
+            turnId: t.turnId || null,
             unitIndex: t.unitIndex != null ? t.unitIndex : null,
             mounted: !!wbMountedEl(t)
           };
@@ -222,6 +223,34 @@
       },
       foldMin: function () { return wbFoldMin; },
       setFoldMin: function (px) { return wbSetFoldMin(px); },
+      /* outline transcript layer seams (live acceptance reads the rendered DOM,
+       * never the internal cache, as the truth) */
+      tx: function () {
+        var curEl = document.querySelector('#zp-w-list .zp-w-item.cur');
+        return {
+          state: wbTxState,
+          turns: wbTxMap.size,
+          ids: wbTxIds().length,
+          warn: wbTxWarn,
+          hinted: wbTxHinted,
+          opened: wbTxOpen.size,
+          shut: wbTxShut.size,
+          pending: !!wbTxPending,
+          rows: document.querySelectorAll('#zp-w-list .zp-w-h').length,
+          carets: document.querySelectorAll('#zp-w-list .zp-w-caret[data-caret]').length,
+          marks: document.querySelectorAll('#zp-w-list mark').length,
+          cur: curEl ? curEl.getAttribute('data-id') : null,
+        };
+      },
+      /* the seam mirrors the render rule (wbTxHeadings), not the raw map: a test
+       * that reads the map directly would see [] for prose-only turns and an
+       * un-ready index, i.e. carets the rail deliberately does not paint */
+      txHeadings: function (key) { return wbTxHeadings({ turnId: String(key || '') }); },
+      txToggle: function (key) { wbTxToggle(String(key || '')); return wbTxOpen.has(String(key || '')); },
+      txJump: function (key, idx) { return wbTxJump(String(key || ''), Number(idx) || 0); },
+      txPull: function (force) { return wbTxEnsure(force !== false); },
+      /* drops the client-side index only (the server cache is stamp-keyed) */
+      txBust: function () { wbTxReset(); return wbTxState; },
       sync: function () { wbHarvest(); return wbTurns.size; },
       outline: function (open) {
         var pop = document.getElementById('zprism-wb-outline');

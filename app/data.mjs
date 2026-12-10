@@ -32,6 +32,10 @@ import {
   getContextEvents,
   resetContextEventsCacheForTest,
 } from './context-events.mjs';
+import {
+  fetchTranscriptIndex,
+  resetTranscriptCacheForTest,
+} from './transcript.mjs';
 
 export { rolloutStamp };
 
@@ -162,6 +166,7 @@ export function resetDataPlaneForTest() {
   resetContextAuditCacheForTest();
   resetContextLedgerCacheForTest();
   resetContextEventsCacheForTest();
+  resetTranscriptCacheForTest();
   _regionCache = { path: null, mtimeMs: -1, size: -1, region: 'bigmodel' };
   capacityOverride = null;
   _lastDbError = null;
@@ -2982,5 +2987,23 @@ export function fetchContextEvents(sessionId, opts = {}) {
     return getContextEvents(sessionId, optionalUsageDb(), opts);
   } catch {
     return { ok: true, sessionId, available: false, reason: 'error', events: [] };
+  }
+}
+
+/* ---- transcript index: outline headings + word counts (v0.24.0) ---------
+ * Read-only over `message`/`part`, keyed by the turn prompt message ids the
+ * page already holds (host timeline rows carry them). Cached per
+ * (session, dbStamp, id-set) — a write to the DB changes `dbStamp()` and the
+ * next call rebuilds, so no wall-clock freshness window is needed here
+ * (LESSONS #1). Failures return an unusable snapshot; they never throw. */
+export function fetchTranscript(sessionId, ids = []) {
+  try {
+    const value = fetchTranscriptIndex(sessionId, optionalUsageDb(), ids, { stamp: dbStamp() });
+    if (value.ok) clearDbError('transcript');
+    else if (value.reason === 'query-failed') setDbError('transcript', { code: value.error, message: value.error });
+    return value;
+  } catch (e) {
+    setDbError('transcript', e);
+    return { ok: false, sessionId: String(sessionId || '').slice(0, 96), turns: [], reason: 'error' };
   }
 }

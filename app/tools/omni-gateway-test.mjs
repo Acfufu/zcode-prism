@@ -911,6 +911,107 @@ async function bounded(promise) {
   }
 }
 
+/* ---- POST /transcript (outline heading index) ---------------------------- */
+{
+  console.log('POST /transcript:');
+  const TX_SID = 'sess_txgw1111-1111-2222-3333-444444444444';
+  const tPost = (url, body, headers = {}, raw = false) => fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: raw ? body : (typeof body === 'string' ? body : JSON.stringify(body)),
+  });
+
+  // the main gateway has no transcriptProvider → feature-off 403, even authed
+  const off = await tPost(`${base}/transcript?token=${tok}`, { session: TX_SID, ids: ['msg_aaaaaaaa'] });
+  ok(off.status === 403, 'provider absent → 403 feature-off', off.status);
+
+  const seen = [];
+  const gwTx = new OmniGateway({
+    transcriptProvider: (sid, ids) => {
+      seen.push({ sid, n: ids.length });
+      if (sid === 'sess_boom1111-1111-2222-3333-444444444444') throw new Error('db vanished');
+      if (sid === 'sess_nodb1111-1111-2222-3333-444444444444') return { ok: false, turns: [], reason: 'no-db' };
+      if (sid === 'sess_part1111-1111-2222-3333-444444444444') return { ok: true, turns: [{ id: ids[0], h: [[2, 'x']] }] };
+      return {
+        ok: true, sessionId: sid, stamp: 99, cached: true, missing: 1, truncated: 'headings', ms: 7,
+        turns: [{ id: 'msg_aaaaaaaa', h: [[1, 'T1'], [2, 'T2']], w: 42 }, { id: 'msg_bbbbbbbb', h: [], w: 7 }],
+      };
+    },
+  });
+  const xInfo = await gwTx.start();
+  const xUrl = `${xInfo.baseUrl}/transcript`;
+  try {
+    const noAuth = await tPost(xUrl, { session: TX_SID, ids: [] });
+    ok(noAuth.status === 401, 'unauthed → 401 (gate precedes the route)', noAuth.status);
+
+    const viaGet = await fetch(`${xUrl}?token=${xInfo.token}`);
+    ok(viaGet.status === 405, 'GET → 405 (a scan is never reachable by link navigation)', viaGet.status);
+
+    const badJson = await tPost(`${xUrl}?token=${xInfo.token}`, '{oops');
+    ok(badJson.status === 400, 'bad JSON → 400', badJson.status);
+
+    const big = await tPost(`${xUrl}?token=${xInfo.token}`,
+      JSON.stringify({ session: TX_SID, ids: Array.from({ length: 3000 }, () => 'msg_' + 'a'.repeat(60)) }));
+    ok(big.status === 413, 'body over the 64KB read cap → 413', big.status);
+
+    const asArray = await tPost(`${xUrl}?token=${xInfo.token}`, [1, 2]);
+    ok(asArray.status === 400, 'a JSON array body → 400, not a provider call', asArray.status);
+
+    const before = seen.length;
+    const badSid = await tPost(`${xUrl}?token=${xInfo.token}`, { session: '../../etc/passwd', ids: ['msg_aaaaaaaa'] });
+    const shortSid = await tPost(`${xUrl}?token=${xInfo.token}`, { session: 'sess_ab', ids: ['msg_aaaaaaaa'] });
+    ok(badSid.status === 400 && shortSid.status === 400 && seen.length === before,
+      'a session outside the host shape → 400 before the provider is touched', { badSid: badSid.status, shortSid: shortSid.status, seen: seen.length });
+
+    const junkIds = await tPost(`${xUrl}?token=${xInfo.token}`, { session: TX_SID, ids: 'msg_aaaaaaaa' });
+    const objIds = await tPost(`${xUrl}?token=${xInfo.token}`, { session: TX_SID, ids: [{ id: 'msg_aaaaaaaa' }] });
+    const tooMany = await tPost(`${xUrl}?token=${xInfo.token}`,
+      { session: TX_SID, ids: Array.from({ length: 601 }, (_, i) => `msg_id${String(i).padStart(6, '0')}`) });
+    ok(junkIds.status === 400 && objIds.status === 400 && tooMany.status === 400 && seen.length === before,
+      'non-array / non-string / >600 ids → 400, provider untouched', {
+        junk: junkIds.status, obj: objIds.status, many: tooMany.status, seen: seen.length,
+      });
+
+    const good = await tPost(`${xUrl}?token=${xInfo.token}`, { session: TX_SID, ids: ['msg_aaaaaaaa', 'msg_bbbbbbbb'] });
+    const goodBody = await good.json();
+    ok(good.status === 200 && goodBody.ok === true && goodBody.available === true &&
+       goodBody.turns.length === 2 && goodBody.turns[0].h[0][1] === 'T1' && goodBody.turns[0].w === 42,
+      'authed POST → 200 turn index with headings + words', { status: good.status, turns: goodBody.turns });
+    ok(goodBody.session === TX_SID && goodBody.stamp === '99' && goodBody.cached === true &&
+       goodBody.missing === 1 && goodBody.truncated === 'headings' && goodBody.ms === 7,
+      '/transcript echoes the alignment contract (session, stamp, missing, truncated, ms, cached)', goodBody);
+    ok(seen[0].sid === TX_SID && seen[0].n === 2, 'the provider receives (session, ids) exactly as the page sent them', seen[0]);
+
+    const headerAuth = await tPost(xUrl, { session: TX_SID, ids: ['msg_aaaaaaaa'] }, { 'x-zprism-token': xInfo.token });
+    ok(headerAuth.status === 200, 'header-only token works for POST too', headerAuth.status);
+
+    const partial = await tPost(`${xUrl}?token=${xInfo.token}`,
+      { session: 'sess_part1111-1111-2222-3333-444444444444', ids: ['msg_cccccccc'] });
+    const partialBody = await partial.json();
+    ok(partial.status === 200 && partialBody.available === true && partialBody.missing === 0 &&
+       partialBody.truncated === '' && partialBody.stamp === '' && partialBody.cached === false,
+      'a bare provider answer still answers the numeric contract flat (missing/truncated/stamp/cached)', partialBody);
+    ok(partialBody.turns.length === 1 && partialBody.turns[0].id === 'msg_cccccccc' &&
+       partialBody.turns[0].h[0][0] === 2 && partialBody.turns[0].w === undefined,
+      'turns relay verbatim — the page owns normalizing absent fields (Number(w) || 0)', partialBody.turns);
+
+    const nodb = await tPost(`${xUrl}?token=${xInfo.token}`,
+      { session: 'sess_nodb1111-1111-2222-3333-444444444444', ids: ['msg_aaaaaaaa'] });
+    const nodbBody = await nodb.json();
+    ok(nodb.status === 200 && nodbBody.ok === true && nodbBody.available === false &&
+       nodbBody.turns.length === 0 && nodbBody.reason === 'no-db',
+      'no database → 200 available:false (the rail keeps listing prompts)', nodbBody);
+
+    const boom = await tPost(`${xUrl}?token=${xInfo.token}`,
+      { session: 'sess_boom1111-1111-2222-3333-444444444444', ids: ['msg_aaaaaaaa'] });
+    ok(boom.status === 500, 'provider throw → 500', boom.status);
+    const alive = await tPost(`${xUrl}?token=${xInfo.token}`, { session: TX_SID, ids: ['msg_aaaaaaaa'] });
+    ok(alive.status === 200, 'listener survives provider throw', alive.status);
+  } finally {
+    await gwTx.stop();
+  }
+}
+
 /* ---- /open-with/apps & POST /open-with (v0.14.1) ------------------------ */
 {
   console.log('/open-with (whitelist apps, header-only auth, spawn args):');

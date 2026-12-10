@@ -102,6 +102,9 @@ const FIXTURE_HTML = `<!doctype html><html class="dark"><head><style>
         var rowId = (ti + 1) * rowStep;
         return {
           rowId: rowId,
+          // the host's own turn key: rows[].turnId IS the DB message id of that
+          // turn's prompt, which is what the transcript index is asked about
+          turnId: 'msg_row' + String(rowId).padStart(4, '0'),
           kind: 'userInput',
           visibility: 'visible',
           text: 'Turn #' + (ti + 1) + ' prompt content for virtual test'
@@ -109,9 +112,18 @@ const FIXTURE_HTML = `<!doctype html><html class="dark"><head><style>
       };
       var makeUnit = function (ti) {
         var r = makeTurnRow(ti);
+        var extra = null;
+        if (opts.twoPromptsPerUnit) {
+          extra = makeTurnRow(ti);
+          extra.rowId = r.rowId + 3;
+          extra.text = 'Extra prompt batched in unit #' + (ti + 1);
+        }
+        // unitState units can batch several prompts; their own turnId only names
+        // one of them when the unit holds a single visible input
+        if (opts.turnIdOnUnitOnly) { delete r.turnId; if (extra) delete extra.turnId; }
         return {
-          turnId: 'turn_' + (ti + 1),
-          visibleUserInputs: [r]
+          turnId: 'msg_unit' + String(ti + 1).padStart(4, '0'),
+          visibleUserInputs: extra ? [r, extra] : [r]
         };
       };
 
@@ -139,7 +151,15 @@ const FIXTURE_HTML = `<!doctype html><html class="dark"><head><style>
           arow.setAttribute('data-testid', 'v4-row-' + (rowId + 5));
           arow.setAttribute('data-row-id', String(rowId + 5));
           arow.style.top = (ti * unitHeight + 80) + 'px';
-          arow.textContent = 'Assistant reply for turn #' + (ti + 1);
+          arow.appendChild(document.createTextNode('Assistant reply for turn #' + (ti + 1)));
+          // host markdown headings really are h1–h4 inside the answer row
+          // (probe on live ZCode: [data-row-id] h2.mt-6.mb-4.text-ui-lg)
+          var h2 = document.createElement('h2');
+          h2.textContent = 'Alpha section ' + (ti + 1);
+          var h3 = document.createElement('h3');
+          h3.textContent = 'Beta detail ' + (ti + 1);
+          arow.appendChild(h2);
+          arow.appendChild(h3);
           canvas.appendChild(arow);
         }
       };
@@ -288,7 +308,50 @@ const FIXTURE_HTML = `<!doctype html><html class="dark"><head><style>
 </script>
 </body></html>`;
 
+/* The daemon-side transcript index is faked here so the rail's fetch → render →
+ * precise-jump path runs against a real HTTP round trip. txMode switches the
+ * degradation branches without rebooting Chrome. */
+let txMode = 'ok';
+const txReqs = [];
+function txTurnIndex(id) {
+  const n = parseInt(String(id).replace(/\D/g, ''), 10) || 10;
+  const tn = Math.round(n / 10) || 1;
+  // every 4th turn is prose-only: the rail must show no caret for it
+  if (tn % 4 === 0) return { id: String(id), h: [], w: 120 + tn };
+  return { id: String(id), h: [[2, 'Alpha section ' + tn], [3, 'Beta detail ' + tn]], w: 400 + tn };
+}
+function txReply(body) {
+  const ids = (body && Array.isArray(body.ids)) ? body.ids : [];
+  const session = (body && body.session) || '';
+  if (txMode === 'off') return { ok: true, session, turns: [], available: false, reason: 'no-db' };
+  if (txMode === 'unaligned') {
+    return { ok: true, session, turns: ids.slice(0, 1).map(txTurnIndex), available: true, missing: Math.max(0, ids.length - 1), truncated: '', stamp: 's1', ms: 4 };
+  }
+  if (txMode === 'drift') return { ok: true, session: 'sess_other0000-0000-0000-0000-000000000000', turns: ids.map(txTurnIndex), available: true };
+  if (txMode === 'bare') {
+    return { ok: true, session, turns: ids.map((id) => ({ id: String(id), h: txTurnIndex(id).h })), available: true };
+  }
+  if (txMode === 'boom') return null;
+  return { ok: true, session, turns: ids.map(txTurnIndex), available: true, missing: 0, truncated: '', stamp: 's1', ms: 4, cached: false };
+}
 const srv = createServer((req, res) => {
+  if (req.method === 'POST' && req.url === '/transcript') {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; if (raw.length > 262144) req.destroy(); });
+    req.on('end', () => {
+      let body = null;
+      try { body = JSON.parse(raw); } catch { body = null; }
+      txReqs.push({
+        session: body && body.session, n: body && Array.isArray(body.ids) ? body.ids.length : -1,
+        first: body && body.ids && body.ids[0], token: req.headers['x-zprism-token'] || null,
+      });
+      const reply = txReply(body);
+      if (reply === null) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{}'); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(reply));
+    });
+    return;
+  }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
   res.end(FIXTURE_HTML);
 });
@@ -537,6 +600,285 @@ try {
     return r.value === 0;
   }, 3_000, 60);
   ok(Boolean(cleared9), 'switching to an empty session clears previous turns', cleared9);
+
+  // --- Scenario 10: Outline transcript layer (DB headings fused into the rail) ---
+  console.log('10. Outline transcript layer: directory, folds, search, precise heading jump:');
+  txMode = 'ok';
+  txReqs.length = 0;
+  await c.evalJson(`(function(){
+    document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_A)});
+    window.__testHarness.setupFiberVirtualTimeline({ totalTurns: 8, initialStart: 0, mountedCount: 2 });
+    /* mode A expands the turn under the viewport, so put the viewport on turn 6:
+     * the fixture ends mounted on the newest turn, which is prose-only by design */
+    window.__testHarness._renderMountedRange(5, 6, true);
+    document.querySelector('[data-testid="v4-timeline"]').scrollTop = 5 * 400;
+    window.__zprism.omni.setMeta({ baseUrl: 'http://127.0.0.1:${portHttp}', token: 'testtok32bytes' });
+    return window.__zprism.wb.sync();
+  })()`);
+  await c.evalJson('window.__zprism.wb.outline(true)');
+  ok(Boolean(await waitFor(async () => (await c.evalJson('(function(){ return document.querySelectorAll("#zp-w-list .zp-w-h").length > 0; })()')).value, 4_000, 40)),
+     'opening the rail pulls the transcript index and renders heading rows');
+  const s10a = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var items = pop.querySelectorAll('.zp-w-item');
+    var carets = 0, badges = [];
+    items.forEach(function (it) {
+      if (it.querySelector('.zp-w-caret[data-caret]')) carets++;
+      var x = it.querySelector('.zp-w-x');
+      if (x) badges.push(x.textContent);
+    });
+    return {
+      tx: window.__zprism.wb.tx(),
+      items: items.length,
+      carets: carets,
+      headRows: pop.querySelectorAll('.zp-w-h').length,
+      openItems: pop.querySelectorAll('.zp-w-item:has(+ .zp-w-h)').length,
+      curExpanded: Boolean(pop.querySelector('.zp-w-item.cur .zp-w-caret')) &&
+        pop.querySelector('.zp-w-item.cur .zp-w-caret').textContent === '▾',
+      collapsedElsewhere: Array.prototype.filter.call(items, function (it) {
+        return !it.classList.contains('cur') && it.querySelector('.zp-w-caret[data-caret]');
+      }).length,
+      badges: badges,
+      foot: pop.querySelector('.zp-w-foot').textContent
+    };
+  })()`);
+  ok(s10a.value?.tx?.state === 'ready' && s10a.value?.tx?.turns === 8,
+     'the index is keyed per listed turn (8 turns answered)', s10a.value?.tx);
+  ok(s10a.value?.items === 8 && s10a.value?.carets === 6,
+     'every heading turn carries a caret and prose-only turns (every 4th) do not', s10a.value);
+  ok(s10a.value?.openItems === 1 && s10a.value?.curExpanded === true && s10a.value?.collapsedElsewhere === 5,
+     'mode A: only the turn under the viewport is expanded, the rest stay a collapsed directory', s10a.value);
+  ok(s10a.value?.headRows === 2, 'the expanded turn lists exactly its H2 + H3 children', s10a.value?.headRows);
+  ok(s10a.value?.badges.join(' ') === '2 2 2 124w 2 2 2 128w',
+     'badges show the heading count per directory turn and the word count for prose-only turns', s10a.value?.badges);
+  ok(s10a.value?.foot.indexOf('prompts only') < 0, 'a ready index leaves the degradation note out of the footer', s10a.value?.foot);
+  /* geometry is part of the contract: an `auto` grid track takes the item's
+   * min-content floor, so a nowrap title would widen the whole rail past its own
+   * 300px box — silently pushing the badge out of the clipped region. */
+  const s10g = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var list = document.getElementById('zp-w-list');
+    var pr = pop.getBoundingClientRect();
+    var wide = 0, badgesOut = 0, badgeN = 0;
+    list.querySelectorAll('.zp-w-item, .zp-w-h').forEach(function (el) {
+      if (el.getBoundingClientRect().right - pr.right > 1.5) wide++;
+    });
+    list.querySelectorAll('.zp-w-x').forEach(function (x) {
+      badgeN++;
+      var r = x.getBoundingClientRect();
+      if (r.right > pr.right + 0.5 || r.left < pr.left - 0.5) badgesOut++;
+    });
+    var t = list.querySelector('.zp-w-t');
+    return { overflowX: list.scrollWidth - list.clientWidth, cols: getComputedStyle(list).gridTemplateColumns,
+             wide: wide, badgeN: badgeN, badgesOut: badgesOut, panelW: Math.round(pr.width),
+             titleW: t ? Math.round(t.getBoundingClientRect().width) : null,
+             titleScroll: t ? t.scrollWidth : null, ellipsis: t ? getComputedStyle(t).textOverflow : null };
+  })()`);
+  ok(s10g.value?.overflowX === 0 && s10g.value?.wide === 0,
+     'rail content never exceeds the panel box (no horizontal overflow, no h-scrollbar)', s10g.value);
+  ok(s10g.value?.badgeN > 0 && s10g.value?.badgesOut === 0,
+     'word/heading badges land inside the visible panel, not past the clip', s10g.value);
+  ok(s10g.value?.ellipsis === 'ellipsis' && s10g.value?.titleW < s10g.value?.titleScroll,
+     'an over-long title is elided rather than hard-clipped', s10g.value);
+  const req10 = await waitFor(async () => txReqs.filter((r) => r.session === SID_A).pop() || false, 3_000, 50);
+  ok(req10 && req10.n === 8 && req10.session === SID_A && req10.token === 'testtok32bytes' &&
+     /^msg_row\d{4}$/.test(String(req10.first)),
+     'the page POSTs its own listed turn ids to /transcript with the gateway token', req10);
+
+  const fold10 = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var openRows = function () { return pop.querySelectorAll('.zp-w-item[data-id="30"] + .zp-w-h').length; };
+    pop.querySelector('.zp-w-item[data-id="30"] .zp-w-caret').click();
+    var afterClick = openRows();
+    window.__zprism.wb.sync();
+    window.__zprism.wb.outline(true);
+    var stillOpen = openRows();
+    /* the innerHTML swap detached the old caret: re-query, or ▾ would click air */
+    pop.querySelector('.zp-w-item[data-id="30"] .zp-w-caret').click();
+    return { afterClick: afterClick, stillOpen: stillOpen, collapsed: openRows(), tx: window.__zprism.wb.tx() };
+  })()`);
+  ok(fold10.value?.afterClick === 1 && fold10.value?.stillOpen === 1 && fold10.value?.collapsed === 0,
+     'a manual ▸ survives a harvest re-render and ▾ collapses it again (session-only fold)', fold10.value);
+
+  /* mode A renders the current turn expanded without putting it in wbTxOpen:
+   * its caret must still close it on the first click, and the second click must
+   * restore the auto-open state (the fold set is the user's, both directions) */
+  const curFold = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var cur = pop.querySelector('.zp-w-item.cur');
+    if (!cur) return { none: true };
+    var rows = function () { return pop.querySelectorAll('.zp-w-h').length; };
+    var before = rows();
+    cur.querySelector('.zp-w-caret[data-caret]').click();
+    var after1 = rows();
+    pop.querySelector('.zp-w-item.cur .zp-w-caret[data-caret]').click();
+    var after2 = rows();
+    return { before: before, after1: after1, after2: after2 };
+  })()`);
+  ok(curFold.value?.before === 2 && curFold.value?.after1 === 0 && curFold.value?.after2 === 2,
+     'the auto-expanded current turn collapses on the FIRST caret click and reopens on the second', curFold.value);
+
+  const search10 = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var input = document.getElementById('zp-w-filter');
+    input.value = 'beta detail 6';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    var items = pop.querySelectorAll('.zp-w-item');
+    var marks = pop.querySelectorAll('mark');
+    var head = pop.querySelector('.zp-w-h');
+    var out = {
+      items: items.length,
+      ids: Array.prototype.map.call(items, function (i) { return i.getAttribute('data-id'); }),
+      marks: marks.length,
+      markText: marks.length ? marks[0].textContent : null,
+      headIn: head ? head.textContent : null,
+      revealed: pop.querySelectorAll('.zp-w-h').length
+    };
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return out;
+  })()`);
+  ok(search10.value?.items === 1 && search10.value?.ids?.[0] === '60' && search10.value?.revealed >= 1,
+     'a filter that matches only a heading reveals that turn and shows its whole directory', search10.value);
+  ok(search10.value?.marks >= 1 && /beta detail 6/i.test(String(search10.value?.markText)),
+     'the matched heading text is highlighted with <mark>', search10.value);
+
+  /* the target is an UNMOUNTED turn on purpose: the fixture then defers the
+   * host-side settle-align exactly like the live virtualizer does, and that
+   * ordering used to re-scroll back to the prompt after the heading had landed */
+  const jump10 = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var h = pop.querySelector('.zp-w-h[data-hk="msg_row0020"][data-hi="0"]');
+    if (!h) pop.querySelector('.zp-w-item[data-id="20"] .zp-w-caret').click();
+    h = pop.querySelector('.zp-w-h[data-hk="msg_row0020"][data-hi="0"]');
+    h.click();
+    return { closed: pop.style.display === 'none', pending: window.__zprism.wb.tx().pending,
+             title: h ? h.textContent : null };
+  })()`);
+  ok(jump10.value?.closed === true && jump10.value?.pending === true,
+     'a heading click closes the rail like a turn jump and arms the heading chase', jump10.value);
+  const pulsed10 = await waitFor(async () => {
+    const r = await c.evalJson(`(function(){
+      var hs = document.querySelectorAll('[data-row-id] h2, [data-row-id] h3');
+      for (var j = 0; j < hs.length; j++) if (hs[j].hasAttribute('data-zprism-pulse')) return hs[j].textContent;
+      return false;
+    })()`);
+    return r.value || false;
+  }, 6_000, 50);
+  ok(pulsed10 === 'Alpha section 2', 'the chase pulses the real h2 of the jumped turn', pulsed10);
+  await sleep(900); // the jump's own settle-align, if still in flight, lands here
+  const final10 = await c.evalJson(`(function(){
+    var tl = document.querySelector('[data-testid="v4-timeline"]');
+    var rows = tl.querySelectorAll('[data-row-id]');
+    var h = null, prompt = null;
+    for (var i = 0; i < rows.length; i++) {
+      var rid = parseInt(rows[i].getAttribute('data-row-id'), 10);
+      var off = rows[i].getBoundingClientRect().top - tl.getBoundingClientRect().top;
+      if (rid === 20) prompt = Math.round(off);
+      if (rid !== 20 && rid !== 25) continue;
+      var hs = rows[i].querySelectorAll('h2,h3');
+      for (var j = 0; j < hs.length; j++) {
+        if (hs[j].textContent === 'Alpha section 2') h = Math.round(hs[j].getBoundingClientRect().top - tl.getBoundingClientRect().top);
+      }
+    }
+    return { htop: h, promptTop: prompt, pending: window.__zprism.wb.tx().pending, scrollTop: Math.round(tl.scrollTop) };
+  })()`);
+  ok(Number.isInteger(final10.value?.htop) && Math.abs(final10.value.htop - 14) <= 30 && final10.value?.pending === false,
+     'the heading stays the landing anchor: the turn jump cannot re-scroll off it afterwards', final10.value);
+  ok(Number.isInteger(final10.value?.promptTop) && final10.value.promptTop < final10.value.htop,
+     'the prompt bubble of that turn sits above the heading anchor after landing', final10.value);
+
+  const residue10 = await c.evalJson(`(function(){
+    var pop = document.getElementById('zprism-wb-outline');
+    var hs = document.querySelectorAll('.zp-w-h, .zp-w-caret, .zp-w-x, mark');
+    var inside = 0;
+    for (var i = 0; i < hs.length; i++) if (pop.contains(hs[i])) inside++;
+    return { total: hs.length, inside: inside, topLevels: hs.length - inside };
+  })()`);
+  ok(residue10.value?.total > 0 && residue10.value?.topLevels === 0,
+     'every transcript-layer node lives inside the rail (0 new top-level DOM)', residue10.value);
+
+  /* ---- degradation branches: the rail must never lose the prompt list ---- */
+  const degrade10 = async (mode) => {
+    txMode = mode;
+    txReqs.length = 0;
+    await c.evalJson(`(function(){
+      window.__zprism.wb.outline(true);
+      var input = document.getElementById('zp-w-filter');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return window.__zprism.wb.txBust();
+    })()`);
+    await c.evalJson('window.__zprism.wb.txPull(true)');
+    const st = await waitFor(async () => {
+      const r = await c.evalJson(`(function(){
+        var t = window.__zprism.wb.tx();
+        return t.state !== 'loading' && t.state !== 'idle' ? { t: t, foot: document.querySelector('#zprism-wb-outline .zp-w-foot').textContent } : false;
+      })()`);
+      return r.value || false;
+    }, 4_000, 40);
+    return { mode, st, reqs: txReqs.length };
+  };
+  const dOff = await degrade10('off');
+  ok(dOff.st?.t?.state === 'none' && dOff.st?.t?.rows === 0 && /no local db/.test(dOff.st?.foot || ''),
+     'available:false → prompt-only rail whose footer names the real reason', dOff.st);
+  const dBad = await degrade10('unaligned');
+  ok(dBad.st?.t?.state === 'none' && dBad.st?.t?.rows === 0 && /unaligned/.test(dBad.st?.foot || ''),
+     'ids that do not resolve broadly fall back to the whole session, never a partial tree', dBad.st);
+  const dDrift = await degrade10('drift');
+  ok(dDrift.st?.t?.state === 'none' && dDrift.st?.t?.rows === 0 && /drift/.test(dDrift.st?.foot || ''),
+     'a response echoing another session is dropped outright', dDrift.st);
+  const dBoom = await degrade10('boom');
+  ok(dBoom.st?.t?.state === 'none' && dBoom.reqs >= 1 && dBoom.st?.t?.rows === 0,
+     'a gateway 500 degrades to the prompt list without throwing in the page', dBoom.st);
+  const dBare = await degrade10('bare');
+  ok(dBare.st?.t?.state === 'ready' && dBare.st?.t?.turns === 8 && dBare.st?.t?.carets === 6,
+     'a reply that omits word counts still builds the directory (absent fields normalize)', dBare.st);
+  const jumpAfterFail = await c.evalJson(`(function(){
+    window.__zprism.wb.outline(true);
+    var before = window.__zprism.wb.stats.jumps;
+    var okJump = window.__zprism.wb.jumpTo(30);
+    return { okJump: okJump, delta: window.__zprism.wb.stats.jumps - before };
+  })()`);
+  ok(jumpAfterFail.value?.okJump === true && jumpAfterFail.value?.delta === 1,
+     'turn jumping keeps working through every degradation branch', jumpAfterFail.value);
+
+  /* ---- unit-level turnId attribution (never duplicated across a batch) ---
+   * Both cases switch session first: the rail merges turns it has already
+   * listed, so reusing a session would reuse the previous fixture's turnIds. */
+  txMode = 'ok';
+  txReqs.length = 0;
+  const SID_U1 = 'sess_unit1-1111-2222-3333-444444444444';
+  const SID_U2 = 'sess_unit2-1111-2222-3333-444444444444';
+  await c.evalJson(`(function(){
+    document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_U1)});
+    window.__testHarness.setupFiberVirtualTimeline({ totalTurns: 6, initialStart: 0, mountedCount: 2, turnIdOnUnitOnly: true, twoPromptsPerUnit: true });
+  })()`);
+  const unitOnly = await waitFor(async () => {
+    const r = await c.evalJson(`(function(){
+      window.__zprism.wb.sync();
+      if (window.__zprism.wb.turns().length !== 12) return false;
+      var t = window.__zprism.wb.tx();
+      return { turns: 12, ids: t.ids, state: t.state };
+    })()`);
+    return r.value || false;
+  }, 3_000, 60);
+  await sleep(500);
+  ok(unitOnly?.turns === 12 && unitOnly?.ids === 0 && txReqs.length === 0,
+     'a unit holding two prompts adopts no unit-level turnId (headings cannot be mis-attributed)',
+     { unitOnly, reqs: txReqs.length });
+  await c.evalJson(`(function(){
+    document.querySelector('[data-session-id]').setAttribute('data-session-id', ${JSON.stringify(SID_U2)});
+    window.__testHarness.setupFiberVirtualTimeline({ totalTurns: 6, initialStart: 0, mountedCount: 2, turnIdOnUnitOnly: true });
+    window.__zprism.wb.sync();
+  })()`);
+  const unitReq = await waitFor(async () => txReqs.filter((r) => r.session === SID_U2).pop() || false, 3_000, 50);
+  const unitTurns = await c.evalJson('(function(){ return window.__zprism.wb.turns().length; })()');
+  ok(unitTurns.value === 6 && unitReq?.n === 6 && /^msg_unit\d{4}$/.test(String(unitReq?.first)),
+     'a single-prompt unit falls back to its own turnId so the directory still fills in',
+     { turns: unitTurns.value, req: unitReq });
+  await c.evalJson('window.__zprism.omni.setMeta(null)');
+  txMode = 'ok';
 
   c.close();
 } finally {

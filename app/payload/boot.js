@@ -9516,13 +9516,22 @@ var zpBootMain = function () {
       if (us && Array.isArray(us.virtualizedUnits)) {
         var pushUnit = function (u, uIdx) {
           if (!u || !Array.isArray(u.visibleUserInputs)) return;
+          /* A unit can batch several prompts, so its own turnId names a prompt
+           * only when the unit holds exactly one visible input — otherwise the
+           * heading tree would be duplicated onto the wrong turns. */
+          var visible = 0;
+          for (var q = 0; q < u.visibleUserInputs.length; q++) {
+            var it = u.visibleUserInputs[q];
+            if (it && it.visibility !== 'hidden') visible++;
+          }
+          var soloTurn = visible === 1 ? wbTurnId(u.turnId) : '';
           for (var j = 0; j < u.visibleUserInputs.length; j++) {
             var item = u.visibleUserInputs[j];
             if (!item || item.visibility === 'hidden') continue;
             var id = Number(item.rowId);
             if (!isFinite(id) || seen.has(id)) continue;
             seen.add(id);
-            out.push({ id: id, text: wbCleanText(item.text), unitIndex: uIdx });
+            out.push({ id: id, text: wbCleanText(item.text), unitIndex: uIdx, turnId: wbTurnId(item.turnId) || soloTurn });
           }
         };
         for (var i = 0; i < us.virtualizedUnits.length; i++) pushUnit(us.virtualizedUnits[i], i);
@@ -9536,7 +9545,7 @@ var zpBootMain = function () {
           var rid = Number(r.rowId != null ? r.rowId : r.id);
           if (!isFinite(rid) || seen.has(rid)) continue;
           seen.add(rid);
-          out.push({ id: rid, text: wbCleanText(r.text), unitIndex: null });
+          out.push({ id: rid, text: wbCleanText(r.text), unitIndex: null, turnId: wbTurnId(r.turnId) });
         }
       }
     } catch (e) {}
@@ -9758,6 +9767,7 @@ var zpBootMain = function () {
       switched = wbConvKey !== null; // the very first harvest only primes the key
       wbConvKey = key;
       wbTurns.clear();
+      wbTxReset(); // the transcript index is session-scoped, never inherited
       wbLastJumpId = null;
       wbCancelJump();
       wbLoadSeq++;
@@ -9775,10 +9785,11 @@ var zpBootMain = function () {
       var bt = bridgeTurns[bi];
       var existing = wbTurns.get(bt.id);
       if (!existing) {
-        wbTurns.set(bt.id, { id: bt.id, text: bt.text, unitIndex: bt.unitIndex });
+        wbTurns.set(bt.id, { id: bt.id, text: bt.text, unitIndex: bt.unitIndex, turnId: bt.turnId || '' });
       } else {
         if (bt.text && !existing.text) existing.text = bt.text;
         existing.unitIndex = bt.unitIndex;
+        if (bt.turnId) existing.turnId = bt.turnId;
       }
     }
     wbHistoryState.key = wbConvKey;
@@ -9798,7 +9809,7 @@ var zpBootMain = function () {
       var domText = wbCleanText((bubble || r).textContent);
       var curRec = wbTurns.get(id);
       if (!curRec) {
-        wbTurns.set(id, { id: id, text: domText, unitIndex: null });
+        wbTurns.set(id, { id: id, text: domText, unitIndex: null, turnId: '' });
       } else if (domText && !curRec.text) {
         curRec.text = domText;
       }
@@ -9829,8 +9840,9 @@ var zpBootMain = function () {
     if (switched || wbTurns.size !== prevSize || wbHistoryState.canLoadOlder !== prevCanLoad) {
       // a switch or history hydration mid-viewing must refresh the open outline
       var popOpen = document.getElementById('zprism-wb-outline');
-      if (popOpen && popOpen.style.display === 'block') wbRenderList(false);
+      if (popOpen && popOpen.style.display === 'block') { wbRenderList(false); wbTxEnsure(false); }
     }
+    wbTxFollowCur();
   }
   function wbScheduleHarvest() {
     if (zpStale()) return; // a same-version older closure must never harvest
@@ -10146,6 +10158,7 @@ var zpBootMain = function () {
     wbHarvest();
     if (wbHistoryState.canLoadOlder) wbEnsureFullHistory(false);
     wbRenderList(true);
+    wbTxEnsure(false); // non-blocking: the prompt list paints first, headings follow
     pop.style.display = 'block';
     wbPlaceOutline();
     var curItem = pop.querySelector('.zp-w-item.cur');
@@ -10173,17 +10186,16 @@ var zpBootMain = function () {
     for (var i = 0; i < turns.length; i++) {
       var t = turns[i];
       var txt = t.text || t.nav || '(prompt)';
-      if (filter && txt.toLowerCase().indexOf(filter) < 0) continue;
+      if (filter && txt.toLowerCase().indexOf(filter) < 0 && !wbTxMatch(t, filter)) continue;
       // tooltip prefers whichever copy is richer (navigator label vs bubble)
       var tip = (t.text || '').length >= (t.nav || '').length ? (t.text || t.nav) : t.nav;
-      html.push('<div class="zp-w-item' + (i === cur ? ' cur' : '') + '" data-id="' + t.id + '"' +
-        (tip ? ' title="' + wbEsc(tip) + '"' : '') + '>' +
-        '<span class="zp-w-n">' + (i + 1) + '</span><span class="zp-w-t">' + wbEsc(txt) + '</span></div>');
+      html.push(wbTxItemHtml(t, i, cur, filter, txt, tip));
     }
     if (list) {
       list.innerHTML = html.length ? html.join('') : '<div class="zp-w-empty">no matching turns</div>';
       if (!resetScroll && prevScroll > 0) list.scrollTop = prevScroll;
     }
+    wbTxFoot(pop);
   }
 
   function wbPlaceOutline() {
@@ -10245,14 +10257,34 @@ var zpBootMain = function () {
       '#zprism-wb-outline input{all:unset;display:block;width:100%;box-sizing:border-box;padding:4px 8px;' +
       'border-radius:6px;border:1px solid rgba(127,127,127,.25);font:inherit;color:inherit;background:rgba(127,127,127,.08)}' +
       '#zprism-wb-outline input:focus{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
-      '#zprism-wb-outline .zp-w-list{max-height:46vh;overflow-y:auto;padding:2px 6px 6px;display:grid;gap:2px}' +
+      /* minmax(0,1fr), not the default auto track: an auto track takes the grid
+       * item's min-content floor, and with nowrap titles that floor is the whole
+       * line — the track grew to ~984px inside a 300px rail, so titles hard-clipped
+       * (no ellipsis) and the word/heading badges were pushed past the clip. */
+      '#zprism-wb-outline .zp-w-list{max-height:46vh;overflow-y:auto;padding:2px 6px 6px;display:grid;' +
+      'grid-template-columns:minmax(0,1fr);gap:2px}' +
       '#zprism-wb-outline .zp-w-item{display:flex;gap:8px;padding:5px 7px;border-radius:6px;cursor:pointer;align-items:baseline}' +
       '#zprism-wb-outline .zp-w-item:hover{background:rgba(127,127,127,.12)}' +
       '#zprism-wb-outline .zp-w-item.cur{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 14%,transparent)}' +
       '#zprism-wb-outline .zp-w-n{opacity:.5;font-size:10px;min-width:20px;text-align:right;font-variant-numeric:tabular-nums}' +
-      '#zprism-wb-outline .zp-w-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '#zprism-wb-outline .zp-w-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 auto;min-width:0}' +
+      '#zprism-wb-outline .zp-w-caret{opacity:.5;font-size:9px;min-width:9px;text-align:center;cursor:pointer}' +
+      '#zprism-wb-outline .zp-w-caret:hover{opacity:1;color:var(--color-brand,#2dd4bf)}' +
+      '#zprism-wb-outline .zp-w-caret-x{opacity:0;cursor:default}' +
+      '#zprism-wb-outline .zp-w-x{opacity:.45;font-size:9px;font-variant-numeric:tabular-nums}' +
+      '#zprism-wb-outline .zp-w-h{display:flex;gap:6px;padding:2px 7px 2px 22px;border-radius:5px;cursor:pointer;' +
+      'align-items:baseline;color:var(--color-foreground-subtle,#888)}' +
+      '#zprism-wb-outline .zp-w-h:hover{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 12%,transparent);' +
+      'color:var(--color-foreground,#e5e5e5)}' +
+      '#zprism-wb-outline .zp-w-h.l1{padding-left:16px}' +
+      '#zprism-wb-outline .zp-w-h.l3{padding-left:30px}' +
+      '#zprism-wb-outline .zp-w-h.l4{padding-left:38px}' +
+      '#zprism-wb-outline .zp-w-lv{opacity:.5;font-size:9px;min-width:14px}' +
+      '#zprism-wb-outline .zp-w-ht{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}' +
+      '#zprism-wb-outline mark{background:color-mix(in srgb,var(--color-brand,#2dd4bf) 30%,transparent);color:inherit;border-radius:2px}' +
       '#zprism-wb-outline .zp-w-empty{opacity:.5;padding:8px 10px}' +
-      '#zprism-wb-outline .zp-w-foot{padding:5px 10px;border-top:1px solid rgba(127,127,127,.15);opacity:.45;font-size:10px}' +
+      '#zprism-wb-outline .zp-w-foot{padding:5px 10px;border-top:1px solid rgba(127,127,127,.15);opacity:.45;font-size:10px;display:flex;gap:10px}' +
+      '#zprism-wb-outline .zp-w-txnote{margin-left:auto;opacity:.85}' +
       '[data-zprism] [data-zprism-pulse]{animation:zprism-pulse .9s ease-out 1}' +
       '@keyframes zprism-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-brand,#2dd4bf) 55%,transparent)}' +
       '70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 0 0 0 transparent}}';
@@ -10269,10 +10301,11 @@ var zpBootMain = function () {
     pop.id = 'zprism-wb-outline';
     pop.innerHTML =
       '<div class="zp-w-head"><span class="zp-gem">◆</span> OUTLINE <span class="zp-w-count" id="zp-w-count"></span></div>' +
-      '<div class="zp-w-searchrow"><input id="zp-w-filter" type="text" placeholder="filter prompts…" spellcheck="false"></div>' +
+      '<div class="zp-w-searchrow"><input id="zp-w-filter" type="text" placeholder="filter prompts & headings…" spellcheck="false"></div>' +
       '<div class="zp-w-list" id="zp-w-list"></div>' +
       '<div class="zp-w-foot">click jump · alt+↑↓ prev/next turn</div>';
     document.documentElement.appendChild(pop);
+    wbTxBind(pop);
 
     trig.addEventListener('click', function (e) {
       e.stopPropagation();
@@ -10343,6 +10376,396 @@ var zpBootMain = function () {
     });
   }
 
+/* ---- 10a: OUTLINE transcript layer (DB headings + word counts) ---------
+ * Split out of 10-workbench.js for the 1200-line module ratchet. Fuses the
+ * read-only transcript index (app/transcript.mjs → POST /transcript) into the
+ * existing OUTLINE rail: every turn row doubles as a directory entry whose
+ * children are the H1–H4 the model actually wrote. Mode A — the tree stays
+ * collapsed except for the turn under the viewport, ▸/▾ stays manual, and the
+ * session-only fold set costs 0 localStorage keys and 0 new top-level DOM ids
+ * (everything lives inside #zprism-wb-outline, which the sweep already owns).
+ *
+ * Alignment is exact rather than guessed: the host timeline exposes
+ * `rows[].turnId`, which IS the DB message id of that turn's prompt, so the
+ * page sends the ids it is listing and never asks the daemon to reconstruct
+ * turn boundaries. When that contract breaks (gateway off, foreign session,
+ * ids absent from the DB) the rail degrades back to the prompt-only list. */
+  var wbTxMap = new Map();   // turnId → { h: [[level, title]], w: words }
+  var wbTxSig = '';          // signature of the id list wbTxMap answers to
+  var wbTxAt = 0;            // when that list was accepted (TTL for streamed turns)
+  var wbTxState = 'idle';    // idle | loading | ready | none
+  var wbTxSeq = 0;           // drops responses from a superseded request/session
+  var wbTxWarn = '';         // one-line degradation note in the rail footer
+  var wbTxHinted = false;    // the 300ms "…" was shown → must be cleared on settle
+  var wbTxHintTimer = 0;
+  var wbTxOpen = new Set();  // turns the user expanded (session-only)
+  var wbTxShut = new Set();  // current turn the user collapsed (session-only)
+  var wbTxSeekRaf = 0;
+  var wbTxPending = null;    // { rowId, nextId, title, tries } heading landing poll
+  var WB_TX_TTL = 20000;     // re-pull on open: the streaming turn gains headings
+  var WB_TX_MAX_IDS = 600;   // mirrors transcript.mjs MAX_IDS (gateway 400s above)
+
+  /* Turn ids are DB message ids (`msg_…` today). Shape-checked, not prefix-
+   * pinned: a host id change must drop the heading layer, never send junk. */
+  function wbTurnId(v) {
+    var s = typeof v === 'string' ? v : '';
+    return /^[A-Za-z0-9_-]{8,90}$/.test(s) ? s : '';
+  }
+
+  function wbTxReset() {
+    wbTxMap.clear();
+    wbTxOpen.clear();
+    wbTxShut.clear();
+    wbTxSig = '';
+    wbTxAt = 0;
+    wbTxWarn = '';
+    wbTxState = 'idle';
+    wbTxSeq++;
+    wbTxPending = null;
+    if (wbTxHintTimer) { clearTimeout(wbTxHintTimer); wbTxHintTimer = 0; }
+    wbTxHinted = false;
+  }
+
+  /* Turn ids in outline order, oldest first, capped to the newest window: the
+   * rail is read top-down but a >600-turn session is worked at its tail. */
+  function wbTxIds() {
+    var out = [];
+    var list = wbTurnList();
+    for (var i = 0; i < list.length; i++) if (list[i].turnId) out.push(list[i].turnId);
+    return out.length > WB_TX_MAX_IDS ? out.slice(out.length - WB_TX_MAX_IDS) : out;
+  }
+
+  /* djb2 over the id list — cheap, and any change of the listed window (older
+   * pages hydrating in, a new turn) must re-pull. */
+  function wbTxHash(ids) {
+    var h = 5381;
+    for (var i = 0; i < ids.length; i++) {
+      var s = ids[i];
+      for (var j = 0; j < s.length; j++) h = ((h << 5) + h + s.charCodeAt(j)) | 0;
+    }
+    return (h >>> 0).toString(36) + ':' + ids.length;
+  }
+
+  function wbTxIsLive() {
+    var api = window.__zprism;
+    return !zpStale() && !!api && api.version === PRISM_VERSION;
+  }
+
+  function wbTxRerender() {
+    var pop = document.getElementById('zprism-wb-outline');
+    if (pop && pop.style.display === 'block') wbRenderList(false);
+  }
+
+  function wbTxEnsure(force) {
+    var m = (typeof omniMeta !== 'undefined') ? omniMeta : null;
+    if (!m || !m.baseUrl || !m.token || typeof fetch !== 'function') {
+      wbTxState = 'none';
+      wbTxWarn = '';
+      return false;
+    }
+    /* Live DOM read, not the cached zpSessionId: the harvest clears this index
+     * the instant the pane flips, while the cached id only follows after the
+     * session observer's debounce — asking the old session for the new pane's
+     * ids would answer "turns not in db" and stall the rail for a whole TTL. */
+    var live = (typeof zpReadSessionId === 'function') ? zpReadSessionId() : zpSessionId;
+    var sid = (typeof live === 'string' && /^sess_[A-Za-z0-9-]{6,80}$/.test(live)) ? live : '';
+    if (!sid) { wbTxState = 'none'; wbTxWarn = ''; return false; }
+    var ids = wbTxIds();
+    if (!ids.length) { wbTxState = 'none'; wbTxWarn = ''; return false; }
+    var sig = sid + '#' + wbTxHash(ids);
+    if (!force && sig === wbTxSig && Date.now() - wbTxAt < WB_TX_TTL) return wbTxState === 'ready';
+    wbTxSig = sig;
+    wbTxAt = Date.now();
+    wbTxState = 'loading';
+    wbTxWarn = '';
+    var seq = ++wbTxSeq;
+    if (!wbTxHintTimer) {
+      wbTxHintTimer = setTimeout(function () {
+        wbTxHintTimer = 0;
+        if (!wbTxIsLive() || seq !== wbTxSeq || wbTxState !== 'loading') return;
+        wbTxHinted = true;
+        wbTxRerender(); // only after 300ms does the pull become visible at all
+      }, 300);
+    }
+    try {
+      fetch(m.baseUrl + '/transcript', {
+        method: 'POST',
+        headers: { 'X-ZPrism-Token': m.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: sid, ids: ids }),
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined,
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        wbTxSettle(seq, sid, ids, j);
+      }).catch(function () { wbTxSettle(seq, sid, ids, null); });
+    } catch (e) {
+      wbTxSettle(seq, sid, ids, null);
+    }
+    return true;
+  }
+
+  function wbTxSettle(seq, sid, ids, j) {
+    if (!wbTxIsLive() || seq !== wbTxSeq) return; // superseded by a switch/retry
+    if (wbTxHintTimer) { clearTimeout(wbTxHintTimer); wbTxHintTimer = 0; }
+    wbTxHinted = false;
+    if (!j || j.ok !== true || !Array.isArray(j.turns) || j.available !== true) {
+      wbTxState = 'none';
+      wbTxWarn = (j && j.reason === 'no-db') ? 'no local db' : '';
+      wbTxRerender();
+      return;
+    }
+    if (j.session && sid && j.session !== sid) {
+      wbTxState = 'none';
+      wbTxWarn = 'session drift';
+      wbTxRerender();
+      return;
+    }
+    var map = new Map();
+    for (var i = 0; i < j.turns.length; i++) {
+      var t = j.turns[i];
+      if (t && typeof t.id === 'string') map.set(t.id, { h: Array.isArray(t.h) ? t.h : [], w: Number(t.w) || 0 });
+    }
+    // Per-turn degradation is structural: an id the DB doesn't know yields no
+    // entry (never a wrong tree). Only a broadly unaligned id list — the host
+    // changing what turnId means, or a session the DB doesn't hold — drops the
+    // whole index rather than mixing half a directory into the rail.
+    var matched = 0;
+    for (var k = 0; k < ids.length; k++) if (map.has(ids[k])) matched++;
+    if (matched * 10 < ids.length * 9) {
+      wbTxState = 'none';
+      wbTxMap.clear();
+      wbTxWarn = matched ? 'turn ids unaligned ' + matched + '/' + ids.length : 'turns not in db';
+      wbTxRerender();
+      return;
+    }
+    wbTxMap = map;
+    wbTxState = 'ready';
+    wbTxWarn = j.truncated === 'headings' ? '40+ headings per turn' : (j.truncated ? 'index truncated: ' + j.truncated : '');
+    wbTxRerender();
+  }
+
+  /* ---- rail rendering -------------------------------------------------- */
+
+  function wbTxK(n) { return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n); }
+
+  function wbTxNorm(s) {
+    return String(s || '').toLowerCase().replace(/[*_`~[\]()#]/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function wbTxMark(s, filter) {
+    var hay = String(s || '');
+    var at = filter ? hay.toLowerCase().indexOf(filter) : -1;
+    if (at < 0) return wbEsc(hay);
+    return wbEsc(hay.slice(0, at)) + '<mark>' + wbEsc(hay.slice(at, at + filter.length)) +
+      '</mark>' + wbEsc(hay.slice(at + filter.length));
+  }
+
+  function wbTxHeadings(t) {
+    if (wbTxState !== 'ready' || !t || !t.turnId) return null;
+    var rec = wbTxMap.get(t.turnId);
+    return rec && rec.h && rec.h.length ? rec.h : null;
+  }
+
+  /* A turn matches a filter through its prompt or through any heading, so the
+   * search reads as "where is this talked about", not "who asked about it". */
+  function wbTxMatch(t, filter) {
+    var hs = wbTxHeadings(t);
+    if (!hs) return false;
+    for (var i = 0; i < hs.length; i++) if (wbTxNorm(hs[i][1]).indexOf(filter) >= 0) return true;
+    return false;
+  }
+
+  function wbTxIsOpen(key, i, cur, filter) {
+    if (!key) return false;
+    if (filter) return true; // search reveals the whole directory it matched in
+    if (wbTxOpen.has(key)) return true;
+    return i === cur && !wbTxShut.has(key);
+  }
+
+  function wbTxItemHtml(t, i, cur, filter, txt, tip) {
+    var key = t.turnId || '';
+    var rec = key ? wbTxMap.get(key) : null;
+    var hs = wbTxHeadings(t);
+    var open = hs ? wbTxIsOpen(key, i, cur, filter) : false;
+    var badge = hs
+      ? (hs.length >= 40 ? '40+' : String(hs.length))
+      : (rec && rec.w ? wbTxK(rec.w) + 'w' : '');
+    var out = '<div class="zp-w-item' + (i === cur ? ' cur' : '') + (hs ? ' hasx' : '') +
+      '" data-id="' + t.id + '"' + (tip ? ' title="' + wbEsc(tip) + '"' : '') + '>' +
+      '<span class="zp-w-n">' + (i + 1) + '</span>' +
+      (hs ? '<span class="zp-w-caret" data-caret="' + wbEsc(key) + '">' + (open ? '▾' : '▸') + '</span>'
+          : '<span class="zp-w-caret zp-w-caret-x"></span>') +
+      '<span class="zp-w-t">' + (filter ? wbTxMark(txt, filter) : wbEsc(txt)) + '</span>' +
+      (badge ? '<span class="zp-w-x">' + badge + '</span>' : '') +
+      '</div>';
+    if (!open) return out;
+    for (var j = 0; j < hs.length; j++) {
+      var lvl = hs[j][0] || 2;
+      var title = String(hs[j][1] || '');
+      out += '<div class="zp-w-h l' + lvl + '" data-hk="' + wbEsc(key) + '" data-hi="' + j + '"' +
+        (title ? ' title="H' + lvl + ' · ' + wbEsc(title) + '"' : '') + '>' +
+        '<span class="zp-w-lv">H' + lvl + '</span><span class="zp-w-ht">' +
+        (filter ? wbTxMark(title, filter) : wbEsc(title)) + '</span></div>';
+    }
+    return out;
+  }
+
+  function wbTxFoot(pop) {
+    var foot = pop.querySelector('.zp-w-foot');
+    if (!foot) return;
+    var note = wbTxState === 'loading' && wbTxHinted ? 'reading headings…'
+      : (wbTxWarn || (wbTxState === 'ready' ? '' : 'prompts only'));
+    foot.innerHTML = '<span>click jump · alt+↑↓ prev/next turn</span>' +
+      (note ? '<span class="zp-w-txnote">' + wbEsc(note) + '</span>' : '');
+  }
+
+  function wbTxToggle(key) {
+    if (!key) return;
+    if (wbTxOpen.has(key)) { wbTxOpen.delete(key); wbTxShut.add(key); }
+    else if (wbTxShut.has(key)) { wbTxShut.delete(key); }
+    else {
+      /* the turn under the viewport renders expanded without being in wbTxOpen;
+       * its first click has to close it, not re-"open" an already open row */
+      var list = wbTurnList();
+      var cur = wbCurrentIdx(list);
+      if (cur >= 0 && list[cur] && list[cur].turnId === key) wbTxShut.add(key);
+      else wbTxOpen.add(key);
+    }
+    wbRenderList(false);
+  }
+
+  /* ---- precise heading landing ------------------------------------------
+   * The rail's own turn jump is the mount machine (virtualizer + settle
+   * polling), so reuse it and then chase the rendered heading for a bounded
+   * number of frames. Host markdown headings are real h1–h4 inside
+   * [data-row-id] rows, so the answer lives between this turn's row and the
+   * next turn's row — never in the chrome H1 (workspace title). */
+  function wbTxFindHeading(rowId, nextId, title) {
+    var conv = wbConv();
+    if (!conv) return null;
+    var want = wbTxNorm(title);
+    if (!want) return null;
+    var rows = conv.querySelectorAll('[data-row-id]');
+    var best = null, bestScore = 9;
+    var seen = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var rid = parseInt(rows[i].getAttribute('data-row-id'), 10);
+      if (isNaN(rid) || rid < rowId) continue;
+      if (nextId != null && rid >= nextId) continue;
+      var hs = rows[i].querySelectorAll('h1,h2,h3,h4');
+      for (var j = 0; j < hs.length; j++) {
+        var got = wbTxNorm(hs[j].textContent);
+        if (!got) continue;
+        // exact beats prefix beats containment; the counter keeps the DB's own
+        // numbering ("一、", "2.1") from being demanded verbatim of the DOM
+        var score = got === want ? 0
+          : (got.indexOf(want) === 0 || want.indexOf(got) === 0) ? 1
+            : (got.indexOf(want) >= 0 || want.indexOf(got) >= 0) ? 2 : 9;
+        if (score < bestScore) { bestScore = score; best = hs[j]; seen++; }
+      }
+    }
+    return bestScore <= 2 ? best : null;
+  }
+
+  function wbTxSeek() {
+    wbTxSeekRaf = 0;
+    if (!wbTxPending || !wbTxIsLive()) { wbTxPending = null; return; }
+    var p = wbTxPending;
+    // let the turn jump finish mounting + aligning the row first: chasing the
+    // heading on the same frame would race the host's own settle scroll
+    if (document.querySelector('[data-row-id="' + p.rowId + '"]')) p.settled++;
+    else p.settled = 0;
+    if (p.settled >= 3) {
+      var el = wbTxFindHeading(p.rowId, p.nextId, p.title);
+      if (el) {
+        wbTxPending = null;
+        // the turn jump keeps a late settle-align step in flight; left running it
+        // re-scrolls to the prompt row and undoes this landing (live 2026-12-10:
+        // the heading ended up 1996px above the pane top with no pulse)
+        wbCancelJump();
+        wbScrollToEl(el, true); // one landing, on the heading itself
+        wbPulse(el);
+        return;
+      }
+    }
+    if (++p.tries > 90) { wbTxPending = null; return; } // turn jump already landed
+    wbTxSeekRaf = requestAnimationFrame(wbTxSeek);
+  }
+
+  function wbTxJump(key, idx) {
+    var rowId = null, nextId = null;
+    var list = wbTurnList();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].turnId !== key) continue;
+      rowId = list[i].id;
+      nextId = i + 1 < list.length ? list[i + 1].id : null;
+      break;
+    }
+    if (rowId == null) return false;
+    var rec = wbTxMap.get(key);
+    var h = rec && rec.h && rec.h[idx] ? rec.h[idx] : null;
+    if (wbTxSeekRaf) { cancelAnimationFrame(wbTxSeekRaf); wbTxSeekRaf = 0; }
+    wbTxPending = h ? { rowId: rowId, nextId: nextId, title: String(h[1] || ''), settled: 0, tries: 0 } : null;
+    var jumped = wbJumpTo(rowId);
+    if (!jumped) { wbTxPending = null; return false; }
+    if (wbTxPending) wbTxSeekRaf = requestAnimationFrame(wbTxSeek);
+    wbCloseOutline(); // a jump is a commit: the rail must not stay over the text
+    return true;
+  }
+
+  /* Caret + heading clicks are consumed here; returning false lets 10's own
+   * listener perform the plain turn jump. */
+  function wbTxClick(e) {
+    var el = e.target && e.target.closest ? e.target : null;
+    if (!el) return false;
+    var caret = el.closest('.zp-w-caret[data-caret]');
+    if (caret) { wbTxToggle(caret.getAttribute('data-caret')); return true; }
+    var hrow = el.closest('.zp-w-h');
+    if (hrow) return wbTxJump(hrow.getAttribute('data-hk'), parseInt(hrow.getAttribute('data-hi'), 10));
+    if (wbTxPending) { wbTxPending = null; return false; } // a prompt jump cancels the chase
+    return false;
+  }
+
+  /* Scroll follow without re-render: only the highlight moves, the fold state
+   * is the user's and a 600-row innerHTML swap on every frame is not free. */
+  function wbTxFollowCur() {
+    var pop = document.getElementById('zprism-wb-outline');
+    if (!pop || pop.style.display !== 'block') return;
+    var list = pop.querySelector('#zp-w-list');
+    if (!list) return;
+    var turns = wbTurnList();
+    var cur = wbCurrentIdx(turns);
+    if (cur < 0) return;
+    var want = String(turns[cur].id);
+    var items = list.querySelectorAll('.zp-w-item');
+    var hit = null;
+    for (var i = 0; i < items.length; i++) {
+      var on = items[i].getAttribute('data-id') === want;
+      if (items[i].classList.contains('cur') !== on) items[i].classList.toggle('cur', on);
+      if (on) hit = items[i];
+    }
+    if (!hit) return;
+    var lr = list.getBoundingClientRect(), hr = hit.getBoundingClientRect();
+    if (hr.top < lr.top || hr.bottom > lr.bottom) {
+      try { hit.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    }
+  }
+
+  function wbTxBind(pop) {
+    if (!pop) return;
+    // capture on the popover beats the target-phase turn-jump listener in 10
+    pop.addEventListener('click', function (e) {
+      if (!wbTxIsLive()) return;
+      if (wbTxClick(e)) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+    zpAddDisposer(function () {
+      wbTxSeq++;
+      wbTxPending = null;
+      if (wbTxSeekRaf) { cancelAnimationFrame(wbTxSeekRaf); wbTxSeekRaf = 0; }
+      if (wbTxHintTimer) { clearTimeout(wbTxHintTimer); wbTxHintTimer = 0; }
+      wbTxMap.clear();
+      wbTxOpen.clear();
+      wbTxShut.clear();
+    });
+  }
   /* ---- omni (v0.5) ----------------------------------------------------- *
    * Local-file/URL activation + right-click actions + workbench panel.
    * Zero DOM mutation in chat text: bare URLs and file paths are lit up with
@@ -15082,6 +15505,7 @@ var zpBootMain = function () {
             id: t.id,
             text: t.text,
             nav: t.nav || null,
+            turnId: t.turnId || null,
             unitIndex: t.unitIndex != null ? t.unitIndex : null,
             mounted: !!wbMountedEl(t)
           };
@@ -15113,6 +15537,34 @@ var zpBootMain = function () {
       },
       foldMin: function () { return wbFoldMin; },
       setFoldMin: function (px) { return wbSetFoldMin(px); },
+      /* outline transcript layer seams (live acceptance reads the rendered DOM,
+       * never the internal cache, as the truth) */
+      tx: function () {
+        var curEl = document.querySelector('#zp-w-list .zp-w-item.cur');
+        return {
+          state: wbTxState,
+          turns: wbTxMap.size,
+          ids: wbTxIds().length,
+          warn: wbTxWarn,
+          hinted: wbTxHinted,
+          opened: wbTxOpen.size,
+          shut: wbTxShut.size,
+          pending: !!wbTxPending,
+          rows: document.querySelectorAll('#zp-w-list .zp-w-h').length,
+          carets: document.querySelectorAll('#zp-w-list .zp-w-caret[data-caret]').length,
+          marks: document.querySelectorAll('#zp-w-list mark').length,
+          cur: curEl ? curEl.getAttribute('data-id') : null,
+        };
+      },
+      /* the seam mirrors the render rule (wbTxHeadings), not the raw map: a test
+       * that reads the map directly would see [] for prose-only turns and an
+       * un-ready index, i.e. carets the rail deliberately does not paint */
+      txHeadings: function (key) { return wbTxHeadings({ turnId: String(key || '') }); },
+      txToggle: function (key) { wbTxToggle(String(key || '')); return wbTxOpen.has(String(key || '')); },
+      txJump: function (key, idx) { return wbTxJump(String(key || ''), Number(idx) || 0); },
+      txPull: function (force) { return wbTxEnsure(force !== false); },
+      /* drops the client-side index only (the server cache is stamp-keyed) */
+      txBust: function () { wbTxReset(); return wbTxState; },
       sync: function () { wbHarvest(); return wbTurns.size; },
       outline: function (open) {
         var pop = document.getElementById('zprism-wb-outline');

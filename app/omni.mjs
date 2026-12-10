@@ -511,7 +511,7 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh, build } = {}) {
+  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh, transcriptProvider, build } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     /* what the host process claims it is (C2 version evidence for the settings
      * capability check): { prism, boot, sandbox }. Injected daemon-side; null on
@@ -535,6 +535,11 @@ export class OmniGateway {
      * fetchers, the 60s freshness window and the paused gate). null → POST
      * /quota-refresh answers 403 (feature off). */
     this.quotaRefresh = typeof quotaRefresh === 'function' ? quotaRefresh : null;
+    /* outline transcript index (v0.24): async (sid, ids) => { ok, turns, … }.
+     * The page sends the turn prompt message ids it already lists, so the
+     * daemon never has to guess which turns are visible. null → POST
+     * /transcript answers 403 (feature off). */
+    this.transcriptProvider = typeof transcriptProvider === 'function' ? transcriptProvider : null;
     /* thought-subtitle translation (v0.6): { glmApiKey, glmModel, allowMock,
      * fetchImpl? } — fetchImpl is a test seam (offline suites stub the
      * engines); production omits it and the engines use globalThis.fetch.
@@ -704,6 +709,12 @@ export class OmniGateway {
       if (route === '/quota-refresh') {
         if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
         return await this._quotaRefresh(req, res);
+      }
+      // POST /transcript: the body carries the turn ids, so this cannot be a
+      // link-navigable GET (a page load must never trigger a DB scan).
+      if (route === '/transcript') {
+        if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+        return await this._transcript(req, res);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return this._json(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1215,6 +1226,53 @@ export class OmniGateway {
     }
     if (!snap) return this._json(res, 404, { ok: false, error: 'No snapshot' });
     return this._json(res, 200, { ok: true, ctx: snap.ctx || null, speed: snap.speed || null, compact: snap.compact || null, wsRoot: snap.wsRoot || null });
+  }
+
+  /* POST /transcript — outline headings/word counts for the turns the page is
+   * already listing. Body (JSON, ≤64KB): { session, ids: [msgId,…] }.
+   * A missing/locked/legacy DB answers 200 with `available:false` so the panel
+   * falls back to prompt-only rows instead of surfacing an error card. */
+  async _transcript(req, res) {
+    if (!this.transcriptProvider) {
+      return this._json(res, 403, { ok: false, error: 'Transcript index disabled' });
+    }
+    let body;
+    try {
+      body = JSON.parse(await this._readBody(req, 64 * 1024) || '{}');
+    } catch (err) {
+      return this._json(res, (err && err.statusCode) === 413 ? 413 : 400, { ok: false, error: 'Bad JSON body' });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return this._json(res, 400, { ok: false, error: 'Bad JSON body' });
+    }
+    const sid = String(body.session || '').trim();
+    if (!/^sess_[A-Za-z0-9-]{6,80}$/.test(sid)) {
+      return this._json(res, 400, { ok: false, error: 'Bad session' });
+    }
+    if (!Array.isArray(body.ids) || body.ids.length > 600 ||
+        body.ids.some((id) => typeof id !== 'string' && typeof id !== 'number')) {
+      return this._json(res, 400, { ok: false, error: 'Bad ids' });
+    }
+    let out;
+    try {
+      out = await this.transcriptProvider(sid, body.ids);
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Index failed' });
+    }
+    if (!out || !out.ok) {
+      return this._json(res, 200, { ok: true, session: sid, turns: [], available: false, reason: (out && out.reason) || 'unavailable' });
+    }
+    return this._json(res, 200, {
+      ok: true,
+      session: sid,
+      turns: Array.isArray(out.turns) ? out.turns : [],
+      available: true,
+      missing: Number(out.missing) || 0,
+      truncated: String(out.truncated || ''),
+      stamp: String(out.stamp ?? ''),
+      ms: Number(out.ms) || 0,
+      cached: Boolean(out.cached),
+    });
   }
 
   async _meta(req, res, url) {
