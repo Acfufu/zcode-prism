@@ -47,6 +47,24 @@
   <sub>Recorded frame-by-frame by our clean-room offline rendering stage (<a href="./poc/showcase-stage"><code>poc/showcase-stage</code></a>) running this repository's real frontend sources (<code>app/payload/boot.js</code> &amp; <code>app/omni-workbench.mjs</code>) against fictional workspaces (<code>lumen-atelier</code>) and synthetic conversations.</sub>
 </p>
 
+<details>
+<summary><b>Contents</b></summary>
+
+- [What is zcode-prism?](#what-is-zcode-prism)
+- [Highlights](#highlights)
+- [Visual Overview](#visual-overview)
+- [Stock ZCode vs. `zcode-prism`](#stock-zcode-vs-zcode-prism)
+- [Quick Start](#quick-start)
+- [AI-Assisted Setup Checklist](#ai-assisted-setup-checklist)
+- [Security & Privacy Architecture](#security--privacy-architecture)
+- [Configuration & Development](#configuration--development)
+- [Repository Layout](#repository-layout)
+- [FAQ](#faq)
+- [Clean-Room Attribution, Non-Affiliation & Acknowledgments](#clean-room-attribution-non-affiliation--acknowledgments)
+- [License & Citation](#license--citation)
+
+</details>
+
 ---
 
 ## What is zcode-prism?
@@ -96,6 +114,8 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
 
 ## Visual Overview
 
+> Every frame below is rendered by the offline stage [`poc/showcase-stage`](./poc/showcase-stage) running this repository's real frontend sources; the sample workspace (`lumen-atelier`) and all numbers are fictional demo fixtures.
+
 ### Three Optical Themes × Automatic Dark/Light Scopes
 
 `scopes.dark` and `scopes.light` persist independently and follow host scheme changes in real time across the chat workspace, telemetry dock, and MCP plugin sandboxes.
@@ -107,6 +127,12 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
 Inspect real-time meniscus fill physics, context breakdown, `tok/s` / `TTFT` trends, sortable **Subagent Telemetry**, **Cache Cliff events**, and read-only **`/compact` boundary history** in one popover.
 
 ![zcode-prism Tier-C WebGL2 Vial, Subagent Drawer, Cache Tab, and Compaction Panel](./assets/screenshots/vial-telemetry.webp)
+
+### Session Speed Lanes, TPS Dashboard & Hover Readout
+
+The always-on lane header expands the 24h session pool with four stat capsules, while generating lanes show last-segment `t/s` plus the subagent telemetry drawer; the segment curve supports crosshair hover readouts that line up with the lanes.
+
+![zcode-prism session speed lanes, TPS dashboard, and segment-curve hover readout](./assets/screenshots/speed-telemetry.webp)
 
 ### Omni Workbench, Prompt Outline & Bilingual Thought Subtitles
 

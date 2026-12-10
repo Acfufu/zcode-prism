@@ -47,6 +47,24 @@
   <sub>以上画面由离线渲染舞台 <a href="./poc/showcase-stage"><code>poc/showcase-stage</code></a> 直接运行本仓库真实前端源码（<code>app/payload/boot.js</code> 与 <code>app/omni-workbench.mjs</code>）逐帧录制，示例工作区（<code>lumen-atelier</code>）与对话内容均为虚构。</sub>
 </p>
 
+<details>
+<summary><b>目录</b></summary>
+
+- [zcode-prism 是什么？](#zcode-prism-是什么)
+- [核心特性](#核心特性)
+- [视觉全景](#视觉全景)
+- [原生 ZCode vs. `zcode-prism` 对比](#原生-zcode-vs-zcode-prism-对比)
+- [快速上手](#快速上手)
+- [让你的 AI 助手帮你安装与排障](#让你的-ai-助手帮你安装与排障)
+- [隐私与安全边界](#隐私与安全边界)
+- [配置速查与二次开发](#配置速查与二次开发)
+- [仓库目录结构](#仓库目录结构)
+- [常见问题（FAQ）](#常见问题faq)
+- [净室声明、非官方免责声明与致谢](#净室声明非官方免责声明与致谢)
+- [许可证与引用](#许可证与引用)
+
+</details>
+
 ---
 
 ## zcode-prism 是什么？
@@ -97,6 +115,8 @@
 
 ## 视觉全景
 
+> 本节全部画面均由离线渲染舞台 [`poc/showcase-stage`](./poc/showcase-stage) 运行本仓库真实前端源码渲染；示例工作区（`lumen-atelier`）与全部数值均为虚构演示夹具。
+
 ### 三套光学主题 × 暗/亮双通道自切换
 
 `scopes.dark` 与 `scopes.light` 彼此独立持久化；通过观察宿主根元素暗/亮类自动无缝切换 `Prism（棱镜）`、`Forest（松岚）` 与 `Ember（琥珀）`，所有浮层与 MCP 插件沙盒同步着墨。
@@ -108,6 +128,12 @@
 WebGL2 物理液面试管内置上下文来源拆解、吞吐/首字延迟走势、按指标排序的 **子代理明细卡**、**缓存命中率异常归因曲线**，以及只读联动宿主阈值的 **`/compact` 自动压缩边界与历史面板**。
 
 ![zcode-prism Tier-C 上下文试管与遥测洞察面板](./assets/screenshots/vial-telemetry.webp)
+
+### 会话速率泳道、TPS 仪表盘与悬停读数
+
+HUD 泳道头常驻展开 24h 会话池与 4 枚统计胶囊，生成中泳道给末段 `t/s` 与子代理遥测抽屉；分段曲线支持光标十字线悬停读数，与泳道逐段对照。
+
+![zcode-prism 会话速率泳道、TPS 仪表盘与分段曲线悬停读数](./assets/screenshots/speed-telemetry.webp)
 
 ### Omni 文件检视台、会话大纲与双语思考字幕
 
