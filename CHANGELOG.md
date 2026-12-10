@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 计划中
+- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿；`uitest-v08` 的检视台媒体面已于 2026-12-10 固化为永久活体项，见 `[0.23.2]`）。
+- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
+- 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
+- 更新提醒（B 案：每日检查 + 通知）设计稿已入库 [docs/design-update-reminder.md](docs/design-update-reminder.md)，默认值待维护者拍板，本版本未实现。
+
+## [0.23.2] - 2026-12-10
+
+> 修订号版本：`v0.23.1` 之后主干**无新增能力面**——四处 OS 级资源生命周期修复（`app/data.mjs` / `app/omni.mjs` / `app/omni-workbench.mjs`，合计 `+57/−42` 行）、夹具与活体覆盖收口、两条急性候选升格。`app/payload/**` 与 `app/daemon.mjs` 自 `v0.23.1` 起零改动，故 `boot.js` 只随版本字面量重算：`18,873` 行 / `909,126` B，`00c766e02a0650ac` → `ad8c873e95e0bae4`（字节数不变，纯字面量等长）。
+
 ### 工具与素材 — 展示舞台收口（技术债 #12 / #13，零运行时影响）
 - 修好 `node poc/showcase-stage/render.mjs --only static` 在 HEAD 已断的 `/compact` 历史面板打开路径：旧代码点徽标，而徽标自 v0.21.1 C 案起在 `idle/warn` 态被改派去开确认卡，只有 4 秒完成闪光内才切换面板；现改走真实用户入口（缓存页签的压缩卡 → `cmpPanelOpen()`），并补「入口存在 / 面板 `.open` 且有历史行 / 盒子非零」三条落地断言。hero 第 96 帧同族的 `if (b) b.click()` 静默点击一并改为硬断言。
 - 头部速度数字改为由同一条分段列表反推（`peakTps` `98.2 → 84.3`、`sessionAvgTps` `74.8 → 75.6`），并把渲染前门禁 `assertSpeedCoherent` 的检查面从 catalog 泳道扩到素材实际渲染的 `demo.speed`——这正是手写 98.2 此前能在「已检查一致性」的套件下存活的原因。
@@ -38,12 +49,17 @@
 - **`window-filter-test` §1 契约块 77 → 79 条**：新增「命中路径禁 warn」与「无 URL 预期但零页面目标必须 warn（含 `no urlIncludes` / `returning null` / `endpoint down`）」两条。Break check：仅删 `|| !fallback` → **78/1**，且唯一失败正是新增那条。
 - **验证**：`Ran:` `window-filter` **79/0**（输出干净无 warn 尾注，成功路径静默契约同时被机械锁住）、`omni-viewer` **109/0**、`check.mjs --fast` 11/11（2.36s）、强制超时 diag 样例（`timeout waiting for subtitle translation request :: {"hits":0,"ready":"complete","surface":"",…}`，变异前后 `shasum -a 256` 一致）。**`Not run:`** ~~三平台 CI~~ **已随推送闭环**——run `48510504655` 三平台全绿，`window-filter`（含 §1 的 79 条契约断言）在 linux + windows 两台 runner 各跑绿，runner 日志 grep `waitForPageTarget timeout` / `waitForFixtureDocument timeout` / `timeout waiting for` = **0 行**（成功路径静默契约取得真机级实证）。**须如实标注的窄面**：`omni-viewer` 在 `check.mjs:73` 注册为 `platform: 'local-macos'`，CI 三清单从不执行它（日志零命中），故本轮 13 处 `diag` 只在本地失败时生效；慢宿主（`linux-fast`）上该形状的红仍由共享门禁与 `persist-orphan` / `sandbox-test` 的插桩承担。
 
-### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
-- 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿）。
-- 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
-- 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
-- 更新提醒（B 案：每日检查 + 通知）设计稿已入库 [docs/design-update-reminder.md](docs/design-update-reminder.md)，默认值待维护者拍板，本版本未实现。
+### 测试 — 活体 `uitest-v08` 增列检视台音频甲板资源释放项（技术债 #7 收口，零运行时改动）
+- 上一轮 `b045055` 交代的 `Not run`（「检视台媒体面离线已证、真机未跑」）本轮不仅补跑，还固化为**永久活体项**：`app/tools/uitest-v08.mjs` 新增 6b 段 **11 条**断言（该套件 13 → **24** 条）。三段骨架：① **先证通道**——网关工作台帧在真机是**独立 CDP target**（`type:'iframe'`），`Page.addScriptToEvaluateOnNewDocument` 能在文档构建前 wrapper `AudioContext`，而 `app/cdp.mjs` 的 `sandboxIframeTargets` 只匹配 `zcode-sandbox://plugin-*`、找不到它，且**必须按被测网关 `baseUrl` 前缀过滤**（生产 daemon 的检视台帧同时在场）；② **故障语义与离线 `installAudioResourceProbe()` 逐面对齐**（非 `none` 即拒解码 → 无波形 → `play()` 走 analyser 兜底接线，模式名就是抛出的接缝），使离线与活体证据可比；③ **断言取原生真相**：`closeCalls === closed && state === 'closed'` 且 `running === 0`，不是「调用过 close」。
+- **两条净新增覆盖此前全仓零断言**：`.mkv`/`.avi` 容器提示与视频甲板零 `AudioContext`。顺带核出一条台账不实：技术债 #7 原记「仅离线断言过错误态文案」，`grep "无法直接解码"` 全仓**只有产品源码命中**（`app/omni-workbench.mjs:784`），从未有测试断言——口径已按实测改写，并说明本项断言刻意对两条文案取或（`/下载/` + 两条源码提取串之一），因为真机观测到容器预提示会被随后的 media error 提示覆盖。
+- **文案断言一律从 `app/omni-workbench.mjs` 源码正则提取**（来源真）：提取失败即红（`extraction failed — handler shape changed`），不留手写字符串的漂移空间；`tone.wav` / `unknown-extensible.wav` / `clip.mkv` 三个夹具全部字节级自造，保持零依赖。
+- **真机 Electron 新事实**（入 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 39 的活体复核段）：真机**不挡** `audio.play()`（`started=true`、无 `NotAllowedError`，离线自启 Chrome 才需 `--autoplay-policy=no-user-gesture-required`）；**自然失败**（未知 SubFormat 的 WAV → 原生 `EncodingError`，零注入）在未修代码上同样把上下文留在 `running`，证明该陷阱是引擎行为而非夹具产物。
+- **验证**：`Ran:` 活体 `uitest-v08` **24/24**（真机 ZCode，daemon 已 `prismctl resume` 到含 `b045055` 的代际）· **Red check**：回退 `app/omni-workbench.mjs` 到 `b045055^` → **20/24**，四条释放断言恰以 `closeCalls:0 / closed:0 / state:'running'`、`running:2` 精准变红，而帧通道 / 挂载 / 文案三条对照组仍绿（mkv 两条按设计也绿：它们是净新增覆盖，不是该轮回归钉）· **Break check**：摘掉 `clearStage()+hint` 出口与容器提示两处 → **21/24**，恰 3 条文案断言红、四条释放断言全绿，证明两类关注点未互相遮掩 · 变异前 `grep` 哨兵 `BREAK-CHECK-TEMP` 确认落地、变异后 `cp` 快照 + `shasum -a 256 -c` 逐字节还原（`96e6e330…`）· 前置：`./app/prismctl resume`（仅 kickstart，未 pause）后从 daemon 日志取 `injected payload …（upgrade from …）` + `pushData … targets=1` 证代际 · `check.mjs --fast` **11/11**。`Not run:` CI 三平台任务（改动只落 `app/tools/uitest-v08.mjs`，随本发版批统一跑）· 其余 13 套 `uitest-v*`（本轮无载荷/daemon 改动，`boot.js` 仅版本字面量变化）。
+
+### 治理 — 急性候选 #28 / #14 升格移出错题本（零运行时改动）
+- **`LESSONS #28` → 「资源三钉」**（急性线 `N=3 / D=1`，2026-12-10 由维护者裁决升格）：规则面进 [AGENTS.md](AGENTS.md) 验收纪律（①失败出口逐个释放，不假设宿主替你关；②代际失效出口——`close*()` 与热升级复位里清空缓存槽与闭包引用；③断言取原生真相——`fstatSync → EBADF` / `closeCalls === closed && state === 'closed'` / 「换代后必须为空」，竞态门控制造不靠计时），取证细则与现成实现进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2，活体帧 CDP 通道进 §2.7 ⑨；改前触发速查新增「资源获取 / 失败出口」一行。
+- **`LESSONS #14` 的两半升格**（`N=3 / D=2`）：此前只落时钟谓词与超时自述两条，剩下的「路径基座拼写==realpath 展开（win32=`USERPROFILE`）」与「媒体查询显式钉 `no-preference`」补进 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2，调用拼写逐字取自仓内既有实现（`motion-axis-test.mjs:142-144`、`omni-gateway-test.mjs:30`）。
+- 两条错题本条目随之移出，[LESSONS.md](LESSONS.md) **103 → 95 行**（`1,5,6,7,9,…` 的空洞编号是本仓升格后的既有形态）；`docs/HOST_FACTS.md` 事实 39 与 [HANDOFF.md](HANDOFF.md) 技术债 #7 的指向同步改写。
 
 ## [0.23.1] - 2026-12-09
 
