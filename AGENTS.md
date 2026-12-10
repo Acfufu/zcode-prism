@@ -82,6 +82,7 @@ node app/tools/retro-digest.mjs
   - **所有 `fix` 类 bug 修复**：新增或强化的离线测试必须完成 **Red check**（在旧代码或临时回退修补上验证以预期行为断言精准失败——编译/语法错误或被跳过不算），并顺手做 **同类横扫（Siblings sweep）** 一并修齐同族入口。
   - **三类高危 `feat` 守卫**：涉及**安全/路径过滤**、**进程/热升级代际隔离**、**缓存/状态失效**的新功能测试，须对核心守卫断言做一次 **Break check**（临时改坏守卫分支确认断言真红）。
   - **制造态三件套**（LESSONS #22 升格条款，无头/no-op/截图细则见 [app/tools/AGENTS.md](app/tools/AGENTS.md) §2.7）：凡「先制造一个状态（浅色 / 窄窗 / 故障 / 折叠 / 动效关闭）再断言」，必须先自证三件事——**来源真**（值取自宿主自己声明的选择器合并表或仓内既有实现，严禁凭印象手写 token）、**落地真**（制造前后各读一次 `getComputedStyle` 必须不同、视口内截图位图必须互异；`captureBeyondViewport: true` 的产物一律不信）、**未落地即声明**（状态没落成就输出 `not evaluated — state never manufactured`，严禁静默跳过或沿用上一态基线凑绿）。活体浅色的正确通道与两个假阴性陷阱（`data-zprism-theme` 深浅两态恒为 `"prism"`；只翻宿主类不重渲染＝杂交态）见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34。
+  - **资源三钉**（原 `LESSONS #28`，2026-12-10 急性线由维护者裁决升格，取证细则与现成实现见 [app/tools/AGENTS.md](app/tools/AGENTS.md) §1.2）：新增或改动任何 **OS 级资源获取**（fd / read stream / `AudioContext` / SQLite 句柄 / 子进程 / 缓存槽）必须同时钉住三件事——①**失败出口**：每条 `catch` 与提前 `return` 分支逐个释放，**不得假设宿主替你关**（失败的 `AudioContext` 就停在 `running`）；②**代际失效出口**：`close*()` 与热升级复位里清空对应缓存槽与闭包引用，否则测试与生产共用的复位路径会替假绿背书；③**断言取原生真相**：「DOM/响应存在」与「open/close 计数差」都证不了释放——fd 用 `fstatSync → EBADF`、上下文用 `closeCalls === closed && state === 'closed'` 且引用置空、缓存断言写成「换代后必须为空」而非「新值正确」，竞态一律门控制造（`onOpen` / `Promise.withResolvers`）不靠计时。历史上三处共病时 **44 套全绿**，盲点正是「只钉响应面、从不钉句柄归属」。
 - **阶段收尾与复盘触发**：连续同一 `scope` 多次 `fix` 返工或批量改动 `app/` 收尾时，主动跑一次 `node app/tools/retro-digest.mjs` 检查返工簇、漏交代的 `Not run` 与 `LESSONS.md` 升格队列（本地不加拦截 commit hook，保持 WIP/热修零摩擦）。
 - **提交信息与 PR 合并风格**（中英皆可）：
   - 日常提交：`type(scope): 简洁摘要`（如 `feat(workbench): ...`、`fix(vial): ...`、`perf(daemon): ...`、`docs: ...`）
@@ -107,7 +108,8 @@ node app/tools/retro-digest.mjs
   - 设置中心 / 底光 / 体检 / 模块能力检查 → `DECISIONS.md`（设置中心节）+ `LESSONS` `#7, #9`
   - 载荷构建 / 热升级 / 变异检查 / 语法报错 → `app/payload/AGENTS.md` + `LESSONS` `#8, #16, #21`
   - 进程拉起 / 归属 / Linux·Windows 运行时 / 路径安全 → `LESSONS` `#5, #6, #10, #11, #12, #13`
-  - Headless 夹具 / 制造态 / 披露边界 → `app/tools/AGENTS.md` §1.2 注入门禁 + §2.7 + `HOST_FACTS.md` #34 + `LESSONS` `#14, #19, #20, #23`
+  - 资源获取 / 失败出口 / fd·上下文·缓存槽释放 → 本文件验收纪律「资源三钉」+ `app/tools/AGENTS.md` §1.2 取证细则、§2.7 ⑨（网关帧的活体 CDP 通道）
+  - Headless 夹具 / 制造态 / 披露边界 → `app/tools/AGENTS.md` §1.2 注入门禁 + §2.7 + `HOST_FACTS.md` #34 + `LESSONS` `#19, #20, #23`
 - 修改 `app/payload/src/` 或 `sandbox.js` 前，先读 **[app/payload/AGENTS.md](app/payload/AGENTS.md)**
 - 新增或运行测试/探针前，先读 **[app/tools/AGENTS.md](app/tools/AGENTS.md)**
 - 排查宿主 DOM / Electron / CDP / SQLite 怪癖或历史事故，查 **[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
