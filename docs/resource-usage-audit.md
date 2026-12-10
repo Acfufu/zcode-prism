@@ -161,7 +161,7 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 
 ### 3.3 代际泄漏
 
-`boot.js` 每次 mount 新建 7 个 `setInterval`，其中 5 个从不清除，只靠回调里的 `zpStale()` 提前返回；8 个 MutationObserver 升级后都不 `disconnect`；13 个 document/window 监听（document 11、window 2）不移除，全文件只有 1 处 `removeEventListener`（`app/payload/boot.js:2459`）。
+`boot.js` 每次 mount 新建 7 个 `setInterval`，其中 5 个从不清除，只靠回调里的 `zpStale()` 提前返回；8 个 MutationObserver 升级后都不 `disconnect`；13 个 document/window 监听（document 11、window 2）不移除，全文件只有 1 处 `removeEventListener`（12-05 口径，源在 `app/payload/src/01-core-runtime.js:100`；现 `boot.js` 已 4 处）。
 
 活页面现状：`window.__zpGen` = 99（文档存活约 15.3 小时，即约每 10 分钟一次 boot）；profile 中 `placeVial` 出现在 9 个不同 scriptId 上，合计 11 个 prism scriptId 有采样命中。
 
@@ -206,7 +206,7 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 3. 新代拿到 ctx 后 `renderVial()` → `buildVial()` 发现元素已存在，直接返回（`app/payload/boot.js:1885`），`vialPhys()` 没被调用。
 4. `renderVial()` 里 `if (p)` 不成立，渲染循环永不唤醒。
 
-`thBuildSub()`（`app/payload/boot.js:3521`）每次 mount 都新建一个字幕元素，`zpSweepStale()`（`app/payload/boot.js:51`）的清单里没有它，重复 id 由此累积。下一次 daemon 驱动的完整卸载重挂载会自愈。
+`thBuildSub()`（`app/payload/src/12-thought.js:493`）每次 mount 都新建一个字幕元素，`zpSweepStale()`（`app/payload/src/01-core-runtime.js:326`）的清单里没有它，重复 id 由此累积。下一次 daemon 驱动的完整卸载重挂载会自愈。
 
 **修复方向**：`zpStart()` 在 API 缺失时也清扫已知残留；或 `buildVial()` 对非本代创建的元素重建；测试工具统一复用 daemon 的 `UNMOUNT_SNIPPET`。
 

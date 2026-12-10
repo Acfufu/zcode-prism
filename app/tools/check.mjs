@@ -36,6 +36,7 @@ export const SUITES = [
   { id: 'static-ratchet',  file: 'static-ratchet-test.mjs',  platform: 'all',         fast: true,  label: 'Static architecture, color & version ratchet' },
   { id: 'agent-contract',  file: 'agent-contract-test.mjs',  platform: 'all',         fast: true,  label: 'Agent-facing invariants (context budget, live Escape/port, import graph)' },
   { id: 'docs-contract',   file: 'docs-contract-test.mjs',   platform: 'all',         fast: true,  label: 'Install docs contract (AGENT-INSTALL / INSTALL / README links)' },
+  { id: 'anchor-claims',   file: 'anchor-claims-test.mjs',   platform: 'all',         fast: true,  label: 'Doc-anchor grader self-test (buckets, clause bounds, era baselines, range-preserving --fix)' },
   { id: 'user-artifact',   file: 'user-artifact-test.mjs',   platform: 'all',         fast: false, label: 'User artifact closure (manifest = import graph, packager archives + SHA256SUMS)' },
   { id: 'doctor',          file: 'doctor-test.mjs',          platform: 'all',         fast: false, label: 'Install doctor judgement (exit 0/1/2, INFO vs WARN vs FAIL, CLI dispatch)' },
   { id: 'data-plane',      file: 'data-plane-test.mjs',      platform: 'all',         fast: false, label: 'Data plane (SQLite / WAL / speed / region)' },

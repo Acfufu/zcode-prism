@@ -65,7 +65,7 @@
 | [data.mjs:301](../app/data.mjs#L301) `fetchQuota` | monitor / MCP 使用 `allSettled`；monitor 还能返回空对象 | 区分 HTTP/Promise 完成与有效观测；按来源、池、窗口保留成功值 |
 | [data.mjs:364](../app/data.mjs#L364) `withQuotaForecast` | 只要存在池对象便附加预测 | 在公式外增加可信度资格门，不改变预测计算 |
 | [data.mjs:449](../app/data.mjs#L449) `fetchResetStatus` | 有 TTL、退避和鉴权冻结；缓存命中与新采集未显式区分，失败可返回 null | 保留节流政策，标明缓存/失败/不适用；不把缓存命中当新成功 |
-| [daemon.mjs:330](../app/daemon.mjs#L324)、[daemon.mjs:1455](../app/daemon.mjs#L1449) | 刷新节流时间失败后也推进；刷新 provider 最终可返回 `refreshed:true` | 分离尝试、成功、调度；返回真实来源结果；不改变正常频率 |
+| [daemon.mjs:324](../app/daemon.mjs#L324)、[daemon.mjs:1449](../app/daemon.mjs#L1449) | 刷新节流时间失败后也推进；刷新 provider 最终可返回 `refreshed:true` | 分离尝试、成功、调度；返回真实来源结果；不改变正常频率 |
 | [omni.mjs:787](../app/omni.mjs#L787)、[08f-vial-refresh.js:80](../app/payload/src/08f-vial-refresh.js#L80) | 网关结果被压成 `ok/refreshed/reason`，页面把 `ok` 当成功反馈 | 贯通完成/部分失败/仅受理等结果；保持既定轻提示和按钮交互 |
 | [19-api.js:9](../app/payload/src/19-api.js#L9) | `dataAt` 是收到推送的时间 | 不用接收时间为采集“续鲜”；独立保留会话防串台 |
 | [translate.mjs:561](../app/translate.mjs#L561)、[translate.mjs:649](../app/translate.mjs#L649) | 候选超时目前只覆盖响应头；已有免费候选回退、掩码和 sticky | 覆盖正文/完整性审计的期限、结构化错误、共享故障预算 |
@@ -74,7 +74,7 @@
 | [12-thought.js:161](../app/payload/src/12-thought.js#L161)、[12-thought.js:203](../app/payload/src/12-thought.js#L203)、[12-thought.js:364](../app/payload/src/12-thought.js#L364) | 展开采样缓冲会丢头，两处译文只留最近 8 段，展开消费现有缓冲 | 完整任务与采样缺失分开；展开任务不能复用实时字幕的静默裁剪 |
 | [09-session.js:238](../app/payload/src/09-session.js#L238) | 会话切换已接入字幕任务退休（T3 `232b1b9`：`thRetireSession()` 在 `sid` 变化时调用，旧会话不再外呼与回写，网关可归因取消） | 仍不得仅靠 ticker 消失推断切会话；新增消费者须复用同一显式取消 |
 | [20-boot.js:12](../app/payload/src/20-boot.js#L12)、[01-core-runtime.js:11](../app/payload/src/01-core-runtime.js#L11) | 模块顺序挂载；API 先发布；清理登记主要按整代管理 | 模块健康不等于 API 存在；局部资源可清理，公共基础设施失败则停止相关链路 |
-| [daemon.mjs:1300](../app/daemon.mjs#L1294)、[cdp.mjs:143](../app/cdp.mjs#L143) | 已有目标补挂载/hash 重注；`/json/version` 当前用于 CDP 可达性及 WS | 复用现有机会收集诊断；不能把 Chromium 或磁盘版本冒充运行宿主版本 |
+| [daemon.mjs:1294](../app/daemon.mjs#L1294)、[cdp.mjs:143](../app/cdp.mjs#L143) | 已有目标补挂载/hash 重注；`/json/version` 当前用于 CDP 可达性及 WS | 复用现有机会收集诊断；不能把 Chromium 或磁盘版本冒充运行宿主版本 |
 | [19b-settings-page.js:354](../app/payload/src/19b-settings-page.js#L354)、[19d-view-gate.js:98](../app/payload/src/19d-view-gate.js#L98) | 配置与关于已有组装点，路由覆盖检测已有生命周期 | 兼容性详情折叠放入该组；复用既有检查机会，不增加巡检循环 |
 
 <a id="quota"></a>
@@ -469,7 +469,7 @@
 > **顺带记下一条本机观察**（只读取证，未动任何进程）：`prismctl resume` 让旧 daemon 96078 干净退出（日志 `SIGTERM; bye`），新 daemon 36293 成为唯一监听者（`lsof` 仅 `127.0.0.1:61140`），此后 `pushData … targets=1` 与 `injected payload` 各只出现一份 → 无双注入。**但另有一个 12-06 23:03 起、无任何监听的 `daemon.mjs` 遗留进程 41747 仍存活**：resume 后再观察 ~16 分钟，其 CPU 从 `0:39` 涨到 `0:41`（说明它在跑某种定时器），日志里却没有它的第二条 `pushData`，也没有第二次注入。该进程早于 `mainGate` 单实例门的引入时点，不影响本轮交付证据，**是否清理由维护者决定**（不擅自 `kill`）。
 >
 > V1 活体证据（卡体，2026-12-07 同日续；维护者自行打开原生设置页后补齐，探针 `/tmp/live-card2.mjs` / `/tmp/live-light4.mjs` / `/tmp/live-360.mjs` / `/tmp/color-audit.mjs`，一次性只读、未进 `app/tools`）。**代际先钉**：`shasum -a 256 app/payload/boot.js` 前 16 位 `5b18862c86e782c4` == 活体 `__zprism.hash`，`sandbox.js` 前 16 位 `c197c3838b717049`，`modules().gen = 51` → 活体即当前树，本轮无需 resume。**真实 DOM 断言 53/53 全绿**：折叠态 = 头部 + 徽标（`[data-mdiag="body"]` 带 `hidden`、`getClientRects() === 0`、可见行 0），展开后 23 行 == `rowCount` == `modules().mods.length`、6 个计数格逐项等于报告、徽标「3 项等待」`data-state=wait`、行序「等待在前、就绪垫底」、总数标签为「已声明」、`reprobe` + `copy` 两按钮就位、无 clipped 溢出。
-> **上一版探针的三条红灯全部是我方缺陷，不是产品缺陷**（教训入 LESSONS 22）：①折叠语义用错——`mdHtml()` 恒发 `body` 包裹、`mdSync()` 折叠时只翻 `hidden` 并提前返回（`19g-module-diag.js:439` / `:449`），「零构建」指表格未生成，而非包裹节点不存在，离线 `settings-center-test.mjs:807` 早已用 `rowsBuilt === 0` 锁死该不变量；②`modDiag.summary()` 本身返回字符串，我再套一层 `JSON.stringify` 导致二次编码，键名退化成字符下标、571 个「路径分隔符」全是 JSON 转义反斜杠；③一处抛错把后续浅色 / 窄窗 / EN 阶段整体吞掉。修正后重跑 53/53。
+> **上一版探针的三条红灯全部是我方缺陷，不是产品缺陷**（教训入 LESSONS 22）：①折叠语义用错——`mdHtml()` 恒发 `body` 包裹、`mdSync()` 折叠时只翻 `hidden` 并提前返回（`19g-module-diag.js:439` / `:449`），「零构建」指表格未生成，而非包裹节点不存在，离线 `settings-center-test.mjs:974` 早已用 `rowsBuilt === 0` 锁死该不变量；②`modDiag.summary()` 本身返回字符串，我再套一层 `JSON.stringify` 导致二次编码，键名退化成字符下标、571 个「路径分隔符」全是 JSON 转义反斜杠；③一处抛错把后续浅色 / 窄窗 / EN 阶段整体吞掉。修正后重跑 53/53。
 > **折叠零构建的真机直证**：移除 `#zprism-settings-card` 后调用 `__zprism.settings.mount()`（daemon 每 tick 用的同一入口）→ 新挂载读数 `body.innerHTML 0` / `rows 0` / `ev 0` / `btns 0`，而徽标仍由报告算出「3 waiting」。**展开态版本证据五行原样**：`PRISM v0.21.0 · #5b18862c86e782c4 — 本文档正在运行的载荷 / 取自本代运行时常量，不是磁盘上的数字`、`51 — 本文档的挂载代际 / 每次热升级都会递增`、`v0.21.0 · #5b18862c86e782c4 · sandbox 0.15.0 — 守护下次将注入的构建 | 与正在运行的一致`、`v0.15.0 · #c197c3838b717049 — 沙盒载荷（仅守护声明）| 仅由守护声明：沙盒帧属另一来源，本文档无法证实其运行版本`、`GW v0.10.0 · 18ms — 本地网关协议 | GET /health 实测——是网关协议版本，不是载荷版本`。上一段「本轮活体未渲染该卡故不复述其 DOM」的限制到此解除。
 > **能力报告随路由翻转（C1「读取时判定」真机成立）**：Settings 未开时 `ready 19 / not-applicable 1（settings）`，开启后同一文档 `ready 20 / waiting 3 / na 0`，无需重启或换代。
 > **`summary()` 隐私面（真机 3,373 字符）**：`/` 与 `\` 命中 **0** 次（`mdSafeReason` 的 `[A-Za-z0-9:_+.-]{1,40}` 字符集天然排除路径分隔符）、无 token / cookie / authorization / localStorage / sqlite / `Users` 字样、`modules[].reason` 全为 `null` 或匹配该字符集、行数 == 报告行数、`daemonBuild.boot == 运行 hash`、`gateway = {version:"0.10.0", rttMs:18}`。

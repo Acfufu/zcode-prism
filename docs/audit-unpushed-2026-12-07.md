@@ -61,7 +61,7 @@ git diff 0f8fd73979643fd66e97877418fbe0f0b8ecea44...4bf03ac3d71b7d1a1b51eae7b75e
 
 ### S5 · P2 · 跨轮切换账号仍保留旧余额与重置卡
 
-- 位置：[app/data.mjs:505–515](../app/data.mjs#L505)、[app/daemon.mjs:1553–1548](../app/daemon.mjs#L1547)。
+- 位置：[app/data.mjs:505–515](../app/data.mjs#L505)、[app/daemon.mjs:1547–1548](../app/daemon.mjs#L1547)。
 - 原因：配额合并只检查本轮 `ownerChangedDuringRound`，没有比较前后两轮的归属；reset 返回空时，daemon 继续保留 `lastReset`。
 - 复现：使用临时虚构凭据文件和模拟 fetch，调用实际数据模块与从 daemon 提取的 `runQuotaRound()`；A 成功后，在下一轮开始前换成 B，让 B 的来源全部返回 503。
 - 实际：本轮 `ownerStable:true`、`ownerChangedDuringRound:false`；仍显示 A 的 `used:123`，仅标 `validity:unproven`，同时保留 A 的 1 张重置卡。123 与卡数均为测试夹具，不是真实账号数据。
@@ -78,7 +78,7 @@ git diff 0f8fd73979643fd66e97877418fbe0f0b8ecea44...4bf03ac3d71b7d1a1b51eae7b75e
 
 ### S7 · P2 · 全失败刷新被当成中性结果
 
-- 位置：[app/payload/src/08f-vial-refresh.js:134–144](../app/payload/src/08f-vial-refresh.js#L134)；响应来源为 [app/daemon.mjs:361–363](../app/daemon.mjs#L355)。
+- 位置：[app/payload/src/08f-vial-refresh.js:134–144](../app/payload/src/08f-vial-refresh.js#L134)；响应来源为 [app/daemon.mjs:355–363](../app/daemon.mjs#L355)。
 - 原因：daemon 可以返回 `ok:true, disposition:failed`，前端却在 `serverOk` 分支提前返回，绕过失败反馈与 15 秒冷却。
 - 复现：VM 执行实际刷新模块，返回上述结果，再推进受控时钟 5001ms 发起第二次手动刷新。
 - 实际：`vialRefCool === null`，15 秒内接受了两次请求；没有失败提示，也没有约定冷却。

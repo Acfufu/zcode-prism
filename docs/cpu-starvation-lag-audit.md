@@ -181,14 +181,14 @@
 ### 4.1 主因：LaunchAgent 缺省 `ProcessType` + `daemon.mjs` 直接 `spawn()`
 
 1. **[app/install.sh](../app/install.sh#L19-L40)** 生成的 `~/Library/LaunchAgents/dev.acfufu.zcode-prism.plist` 未声明 `<key>ProcessType</key>`。`launchd` 按 `Standard` 启动 `daemon.mjs`，施加 `UTILITY` QoS 钳制（`PRI=20`）与资源节流。
-2. **[app/daemon.mjs](../app/daemon.mjs#L639-L649)** 的 `relaunchWithCdp()` 为让隔离测试透传 `process.env`，选择了直接 `spawn(join(CFG.appPath, 'Contents', 'MacOS', 'ZCode'), ['--remote-debugging-port=0'], { detached: true, stdio: 'ignore', env: process.env })`。
+2. **[app/daemon.mjs](../app/daemon.mjs#L1057)** 的 `launchManagedApp()`（该 `spawn` 自 `relaunchWithCdp()` 析出） 为让隔离测试透传 `process.env`，选择了直接 `spawn(join(CFG.appPath, 'Contents', 'MacOS', 'ZCode'), ['--remote-debugging-port=0'], { detached: true, stdio: 'ignore', env: process.env })`。
 3. 在 macOS XNU 内核中，`posix_spawn` / `fork`+`exec` 无条件继承父任务的 `TASK_QOS_CLAMP`，`detached: true`（`setsid()`）无法清除该钳制。由于没有走 LaunchServices，即便用户后续激活 ZCode 到前台（`lsappinfo` 显示 `(in front)`），WindowServer / AppKit 也无法突破内核任务级上限。
 4. 相比之下，[app/prismctl](../app/prismctl#L88-L97) 的可选启动器 `ZCode (Prism).app` 用的是 `exec /usr/bin/open -a "$ZCODE_APP" --args --remote-debugging-port=0 "$@"`，本就不存在此问题；但默认安装流程引导的是 `daemon` 自动温和重启，未安装该启动器的用户都会落入 `PRI=20`。
 
 ### 4.2 次因 #1：`17-beam.js` 每帧强制同步回流
 
-- [app/payload/src/17-beam.js](../app/payload/src/17-beam.js#L428-L447) 的 `beamFrame(ts)` 在每次 rAF 都调用 `beamPlace()`（第 437 行），尽管 [17-beam.js#L515-L522](../app/payload/src/17-beam.js#L515-L522) 已经注册了 `ResizeObserver`（`beamRo`）和 `window.resize`。
-- `beamPlace()` → `zpComposerCardTarget()`（[17-beam.js#L285-L374](../app/payload/src/17-beam.js#L285-L374)）每帧执行：`querySelectorAll('[data-testid="v4-composer"]')` + 3 次 `getBoundingClientRect()` + 3 次 `getComputedStyle()`，并且**不做前后值比较**就写 `beamEl.style.left/top/width/height` 与 7 次 SVG `setAttribute`（`viewBox/x/y/width/height/rx/ry`），使下一帧的布局读必然触发强制同步 Layout + RecalcStyle。
+- [app/payload/src/17-beam.js](../app/payload/src/17-beam.js#L464-L485) 的 `beamFrame(ts)` 每帧按 `needPlace` 决定是否调用 `beamPlace()`（第 475 行），尽管 [17-beam.js#L569-L576](../app/payload/src/17-beam.js#L569) 已经注册了 `ResizeObserver`（`beamRo`）和 `window.resize`。
+- `beamPlace()` → `zpComposerCardTarget()`（[17-beam.js#L297-L318](../app/payload/src/17-beam.js#L297)）每帧执行：`querySelectorAll('[data-testid="v4-composer"]')` + 3 次 `getBoundingClientRect()` + 3 次 `getComputedStyle()`，并且**不做前后值比较**就写 `beamEl.style.left/top/width/height` 与 7 次 SVG `setAttribute`（`viewBox/x/y/width/height/rx/ry`），使下一帧的布局读必然触发强制同步 Layout + RecalcStyle。
 
 ### 4.3 次因 #2：`11-omni.js` 扫描过滤器顺序倒置
 

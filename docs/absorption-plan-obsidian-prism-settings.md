@@ -219,9 +219,9 @@
 | `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:604`、`627`、`636`、`658` | ✗ |
 | `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:263` | 冲突源 |
 | `peakBadge`（+`peakBadgeRules`） | on | 峰谷徽标 | `daemon.mjs:202-209` | ✗ |
-| `customCss` | off | custom.css 热重载 | `daemon.mjs:211-213` | ✗ |
-| `unreadBadge` | on | 后台未读标题 | `daemon.mjs:224-226` | ✗ |
-| `thoughtModel` | null → `glm-5.3-flash` | GLM 字幕模型 | `daemon.mjs:237-247`、`translate.mjs:26` | ✗ |
+| `customCss` | off | custom.css 热重载 | `daemon.mjs:159`、`396` | ✗ |
+| `unreadBadge` | on | 后台未读标题 | `daemon.mjs:410` | ✗ |
+| `thoughtModel` | null → `glm-5.3-flash` | GLM 字幕模型 | `daemon.mjs:425`、`translate.mjs:26` | ✗ |
 | `contextCapacity` | 1048576 | 试管容量覆盖 | `data.mjs` | ✗ |
 
 PRISM 独有、上游没有对应物的偏好：层级、流光、边框、试管卡片、折叠阈值（均在卡上）；沙盒主题同步、峰谷徽标、custom.css、未读标题、字幕模型（均未暴露）。
@@ -292,7 +292,7 @@ PRISM 独有、上游没有对应物的偏好：层级、流光、边框、试�
 
 ### 5.1 「链接打开方式」会被 daemon 改回去
 
-- daemon 在挂载或页面缺少 Omni 元数据时，把 `config.linkTarget`（默认 `panel`）下发给页面：`app/daemon.mjs:262-265`，触发条件 `needPush || probe.value?.hasOmniMeta === false`（L819、L862）。
+- daemon 在挂载或页面缺少 Omni 元数据时，把 `config.linkTarget`（默认 `panel`）下发给页面：`app/daemon.mjs:477`，触发条件 `needPush || probe.value?.hasOmniMeta === false`（`daemon.mjs:1410`）。
 - 页面 `omniConfigure` 收到后写入 localStorage：`app/payload/src/11-omni.js:745-762`。
 - 结果：在卡上选「外部浏览器」后，到下次热升级、daemon 重启或页面重载即被改回 `panel`。稳态不触发（`needPush` 只在挂载或新目标时为真）。
 
@@ -308,11 +308,11 @@ P1 一并修：daemon 只在 localStorage 未设置时下发该值作首次种�
 
 ### 5.4 遗留死代码
 
-`thSettingsSync`（`12-thought.js:371-376`）指向已退役浮动面板的 `#zp-th-mode` / `#zp-th-eng`，全仓无生产者、无调用点。
+`thSettingsSync`（曾在 `12-thought.js`）指向已退役浮动面板的 `#zp-th-mode` / `#zp-th-eng`，全仓无生产者、无调用点。**已闭环（`4a2ca59`，2026-12-03）**：三个标识符在 `app/` 下现 0 命中（仅本文仍提到）。
 
 ### 5.5 文案过期
 
-`langTitle` 写的是语言只影响「统计面板与水位胶囊」（`04-i18n-format.js:67-68`、`217-218`），实际也驱动设置卡。
+`langTitle` 写的是语言只影响「统计面板与水位胶囊」（原 `04-i18n-format.js` 的两处 `langTitle`），实际也驱动设置卡。**已闭环（`4a2ca59`）**：现两处文案（`04-i18n-format.js:111`、`592`）均已写入设置卡。
 
 ## 6. 目标形态
 
