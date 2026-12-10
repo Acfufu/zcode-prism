@@ -214,9 +214,9 @@
 | 键 | 默认 | 作用 | 消费 | 卡上 |
 | :--- | :--- | :--- | :--- | :--- |
 | `paused` | true | daemon 总开关 | 全局 | ✗ 归 `prismctl` |
-| `theme` | null | 强制主题 | `daemon.mjs:843-844` | ✗ |
+| `theme` | null | 强制主题 | `daemon.mjs:849-850` | ✗ |
 | `omniModule` | on | 起网关并激活链接 | `daemon.mjs:245`、`262` | ✗ |
-| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:598`、`627`、`636`、`658` | ✗ |
+| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:604`、`627`、`636`、`658` | ✗ |
 | `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:263` | 冲突源 |
 | `peakBadge`（+`peakBadgeRules`） | on | 峰谷徽标 | `daemon.mjs:202-209` | ✗ |
 | `customCss` | off | custom.css 热重载 | `daemon.mjs:211-213` | ✗ |

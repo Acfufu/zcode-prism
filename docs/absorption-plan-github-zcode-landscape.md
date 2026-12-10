@@ -65,7 +65,7 @@
 | [data.mjs:301](../app/data.mjs#L301) `fetchQuota` | monitor / MCP 使用 `allSettled`；monitor 还能返回空对象 | 区分 HTTP/Promise 完成与有效观测；按来源、池、窗口保留成功值 |
 | [data.mjs:364](../app/data.mjs#L364) `withQuotaForecast` | 只要存在池对象便附加预测 | 在公式外增加可信度资格门，不改变预测计算 |
 | [data.mjs:449](../app/data.mjs#L449) `fetchResetStatus` | 有 TTL、退避和鉴权冻结；缓存命中与新采集未显式区分，失败可返回 null | 保留节流政策，标明缓存/失败/不适用；不把缓存命中当新成功 |
-| [daemon.mjs:324](../app/daemon.mjs#L324)、[daemon.mjs:1449](../app/daemon.mjs#L1449) | 刷新节流时间失败后也推进；刷新 provider 最终可返回 `refreshed:true` | 分离尝试、成功、调度；返回真实来源结果；不改变正常频率 |
+| [daemon.mjs:330](../app/daemon.mjs#L324)、[daemon.mjs:1455](../app/daemon.mjs#L1449) | 刷新节流时间失败后也推进；刷新 provider 最终可返回 `refreshed:true` | 分离尝试、成功、调度；返回真实来源结果；不改变正常频率 |
 | [omni.mjs:787](../app/omni.mjs#L787)、[08f-vial-refresh.js:80](../app/payload/src/08f-vial-refresh.js#L80) | 网关结果被压成 `ok/refreshed/reason`，页面把 `ok` 当成功反馈 | 贯通完成/部分失败/仅受理等结果；保持既定轻提示和按钮交互 |
 | [19-api.js:9](../app/payload/src/19-api.js#L9) | `dataAt` 是收到推送的时间 | 不用接收时间为采集“续鲜”；独立保留会话防串台 |
 | [translate.mjs:561](../app/translate.mjs#L561)、[translate.mjs:649](../app/translate.mjs#L649) | 候选超时目前只覆盖响应头；已有免费候选回退、掩码和 sticky | 覆盖正文/完整性审计的期限、结构化错误、共享故障预算 |
@@ -74,7 +74,7 @@
 | [12-thought.js:161](../app/payload/src/12-thought.js#L161)、[12-thought.js:203](../app/payload/src/12-thought.js#L203)、[12-thought.js:364](../app/payload/src/12-thought.js#L364) | 展开采样缓冲会丢头，两处译文只留最近 8 段，展开消费现有缓冲 | 完整任务与采样缺失分开；展开任务不能复用实时字幕的静默裁剪 |
 | [09-session.js:238](../app/payload/src/09-session.js#L238) | 会话切换已接入字幕任务退休（T3 `232b1b9`：`thRetireSession()` 在 `sid` 变化时调用，旧会话不再外呼与回写，网关可归因取消） | 仍不得仅靠 ticker 消失推断切会话；新增消费者须复用同一显式取消 |
 | [20-boot.js:12](../app/payload/src/20-boot.js#L12)、[01-core-runtime.js:11](../app/payload/src/01-core-runtime.js#L11) | 模块顺序挂载；API 先发布；清理登记主要按整代管理 | 模块健康不等于 API 存在；局部资源可清理，公共基础设施失败则停止相关链路 |
-| [daemon.mjs:1294](../app/daemon.mjs#L1294)、[cdp.mjs:143](../app/cdp.mjs#L143) | 已有目标补挂载/hash 重注；`/json/version` 当前用于 CDP 可达性及 WS | 复用现有机会收集诊断；不能把 Chromium 或磁盘版本冒充运行宿主版本 |
+| [daemon.mjs:1300](../app/daemon.mjs#L1294)、[cdp.mjs:143](../app/cdp.mjs#L143) | 已有目标补挂载/hash 重注；`/json/version` 当前用于 CDP 可达性及 WS | 复用现有机会收集诊断；不能把 Chromium 或磁盘版本冒充运行宿主版本 |
 | [19b-settings-page.js:354](../app/payload/src/19b-settings-page.js#L354)、[19d-view-gate.js:98](../app/payload/src/19d-view-gate.js#L98) | 配置与关于已有组装点，路由覆盖检测已有生命周期 | 兼容性详情折叠放入该组；复用既有检查机会，不增加巡检循环 |
 
 <a id="quota"></a>

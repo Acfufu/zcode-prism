@@ -61,7 +61,7 @@ git diff 0f8fd73979643fd66e97877418fbe0f0b8ecea44...4bf03ac3d71b7d1a1b51eae7b75e
 
 ### S5 · P2 · 跨轮切换账号仍保留旧余额与重置卡
 
-- 位置：[app/data.mjs:505–515](../app/data.mjs#L505)、[app/daemon.mjs:1547–1548](../app/daemon.mjs#L1547)。
+- 位置：[app/data.mjs:505–515](../app/data.mjs#L505)、[app/daemon.mjs:1553–1548](../app/daemon.mjs#L1547)。
 - 原因：配额合并只检查本轮 `ownerChangedDuringRound`，没有比较前后两轮的归属；reset 返回空时，daemon 继续保留 `lastReset`。
 - 复现：使用临时虚构凭据文件和模拟 fetch，调用实际数据模块与从 daemon 提取的 `runQuotaRound()`；A 成功后，在下一轮开始前换成 B，让 B 的来源全部返回 503。
 - 实际：本轮 `ownerStable:true`、`ownerChangedDuringRound:false`；仍显示 A 的 `used:123`，仅标 `validity:unproven`，同时保留 A 的 1 张重置卡。123 与卡数均为测试夹具，不是真实账号数据。
@@ -78,7 +78,7 @@ git diff 0f8fd73979643fd66e97877418fbe0f0b8ecea44...4bf03ac3d71b7d1a1b51eae7b75e
 
 ### S7 · P2 · 全失败刷新被当成中性结果
 
-- 位置：[app/payload/src/08f-vial-refresh.js:134–144](../app/payload/src/08f-vial-refresh.js#L134)；响应来源为 [app/daemon.mjs:355–363](../app/daemon.mjs#L355)。
+- 位置：[app/payload/src/08f-vial-refresh.js:134–144](../app/payload/src/08f-vial-refresh.js#L134)；响应来源为 [app/daemon.mjs:361–363](../app/daemon.mjs#L355)。
 - 原因：daemon 可以返回 `ok:true, disposition:failed`，前端却在 `serverOk` 分支提前返回，绕过失败反馈与 15 秒冷却。
 - 复现：VM 执行实际刷新模块，返回上述结果，再推进受控时钟 5001ms 发起第二次手动刷新。
 - 实际：`vialRefCool === null`，15 秒内接受了两次请求；没有失败提示，也没有约定冷却。
@@ -185,7 +185,7 @@ git diff 0f8fd73979643fd66e97877418fbe0f0b8ecea44...4bf03ac3d71b7d1a1b51eae7b75e
 | S2 | `12-thought.js` thRetryNow 写回补 `zpStale()/epoch/thMode` 门；thAbortInflight 连带 abort 重试轮 | thought-trigger-test §12j · 99/0 | aborts:0 + 'MTZH-late-retry' 污染新会话转录 |
 | S3 | `omni.mjs` 取消链贯穿重试轮 | omni-gateway-test · 177/0 | 旧代码上取消后重试仍发请求（前次会话完成） |
 | S4 | `12-thought.js` thPump 补 `thGaveUp` 门（GLM 封顶后不再出弹） | thought-trigger-test §12k · 99/0 | 旧代码第 5 轮出弹、svc 复位 ready |
-| S5 | `data.mjs` obs 只携带布尔（`ownerChangedSinceLastRound` 等）；`foldQuotaRound` retain 规则；`quotaRoundKeepsResetCard` fail-closed 谓词；`daemon.mjs:1552` 接线 | data-plane-test §14 · 231/0 | 毒轮折叠保留旧账号池（fiveHour/weekly）等 8 断言红 |
+| S5 | `data.mjs` obs 只携带布尔（`ownerChangedSinceLastRound` 等）；`foldQuotaRound` retain 规则；`quotaRoundKeepsResetCard` fail-closed 谓词；`daemon.mjs:1558` 接线 | data-plane-test §14 · 231/0 | 毒轮折叠保留旧账号池（fiveHour/weekly）等 8 断言红 |
 | S6 | `uitest-v22.mjs` finally 租约内回队 as-found 宽度 | 活体套件本身（见 Not run） | **Not run**：需真机跑故障路径，预修复行为会把 240px 真写进用户 `config.json`；沿用本报告 §4 隔离探针先例，不主动污染生产配置 |
 | S7 | `08f-vial-refresh.js` settle 路由 `failed` 入失败分支（琥珀 ↻ + 15s 冷却，手动与后台拉取同权） | third-party-provider-test §7d · 50/0 | 旧代码全失败停留中性（默认 tooltip、无 tint），+8s 第二击真发出 |
 | R5 | `omni.mjs` 耗尽后新任务准入路径 | omni-gateway-test · 177/0 | 旧代码 409（前次会话完成） |

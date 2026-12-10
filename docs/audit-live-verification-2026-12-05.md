@@ -36,7 +36,7 @@
 
 ## #1 实例归属判定（P1，确认）
 
-`app/daemon.mjs:526` 的归属判定为整行子串匹配：
+`app/daemon.mjs:532` 的归属判定为整行子串匹配：
 
 ```
 txt.split('\n').some((l) => l.includes(userDataDir))
@@ -55,7 +55,7 @@ txt.split('\n').some((l) => l.includes(userDataDir))
 两点放大：
 
 1. `detectApp()` 命中即 `return { pid }`，而 `ps -eo pid` 按 pid 升序 → 兄弟实例 pid 更小时会先被返回。
-2. 带 CDP 重启前的「belt and braces」复检（`app/daemon.mjs:644`）调用的是**同一个** `detectApp()`，
+2. 带 CDP 重启前的「belt and braces」复检（`app/daemon.mjs:650`）调用的是**同一个** `detectApp()`，
    因此误判可以原样穿过复检直达 `process.kill(app.pid, 'SIGTERM')`。
 
 真实只读对照：活体 pid 46372 的 `lsof` 有 80 行命中 `userDataDir`，正向判定本身有效。

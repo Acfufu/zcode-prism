@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 已实施待发版（2026-12-11，`v0.23.2` 之后的主干增量）
+- **OUTLINE 标题目录（ophel 吸收 A1+A2）**：会话大纲里每个「轮」现在带可展开的标题目录与字数徽标。只读数据面新增转录索引 [`app/transcript.mjs`](app/transcript.mjs)（单请求 ≤600 ids、每轮 ≤40 标题、标题 ≤120 字符、`MAX_CACHED_SESSIONS = 8`，随 `dbStamp`（`db.sqlite` 与 `-wal` 的 mtime）失效）与本地网关 `POST /transcript`（沿用 `127.0.0.1` + 32B token + Host 钉死，`GET` 恒 405）；渲染层新增载荷模块 [`app/payload/src/10a-outline-tx.js`](app/payload/src/10a-outline-tx.js)（MODULES **46 → 47**）。行为按拍板 bundle 落地：逐轮降级（对齐度 `<90%` 的轮整体回退成字数徽标）、跳转即关面板且精确落在该标题（先 `wbCancelJump()` 取消宿主「迟到对齐」）、滚动跟随只改高亮、搜索命中显示整轮标题并 `<mark>`、折叠态仅存会话内存（**0 个新 localStorage 键 / 0 个新顶层 DOM ID / 0 条卸载登记**）。书签与快速引用（A3/A4）按拍板不入本批。
+- **修复：OUTLINE 目录横向溢出（既有布局缺陷，本批徽标使其显形）**：目录列表 `#zp-w-list` 是 `display:grid` 却用默认 `auto` 轨道——`auto` 取网格项的 **min-content 下限**，而标题 `white-space:nowrap` 使下限等于整行宽度，轨道在 300 px 面板内长到约 984 px，结果是**标题被硬裁且没有省略号、字数/标题徽标被推出裁切区、并出现横向滚动条**。改为 `grid-template-columns:minmax(0,1fr)`（与 HUD 泳道自 `v0.22.0` 起采用的 `minmax(0,1fr)` + `min-width:0` 底座同一口径），活体 `overflowX` **709 → 0**。
+- **修复（同日复审）**：自动展开的当前轮首次点 `▾` 曾无响应——`wbTxToggle` 把它当作「未展开」又加回 `wbTxOpen`，视觉不变且变成粘性展开。现识别当前轮自动展开态：首击记入 `wbTxShut`、次击恢复。离线新增 1 条断言（旧逻辑上 Red check 精准失败：`before 2 / after1 2 / after2 0`；复原后 `outline-virtual` **46/0**），活体 `uitest-v24` 增当前轮专用往返断言。
+- 载荷代际：`boot.js` = `30a802133c2238a6`（19,330 行 / 930,630 B，对上一版 `+2.32%`，gzip 247,237 B）；本版**未 bump** `PRISM_VERSION`，发版时随同步清单入账。成本面已于同日重测（冷挂载 14.8 ms / daemon RSS 74–79 MB / 空闲 0.2% 单核 / 待机 rAF p95 17.6 ms 零长帧 / LS 29 键 / 索引冷建 6.5–33.5 ms），见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) §2.1。细目见 [docs/absorption-plan-ophel.md](docs/absorption-plan-ophel.md) §6/§8/§9 与 [HANDOFF.md](HANDOFF.md) 增量行。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿；`uitest-v08` 的检视台媒体面已于 2026-12-10 固化为永久活体项，见 `[0.23.2]`）。

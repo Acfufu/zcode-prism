@@ -45,8 +45,8 @@
 
 ### 2.1 注入模型
 
-- 载荷是 46 个有序模块的**纯字符串拼接**，无 transform、无 eval、无模块加载器：`app/payload/build.mjs:36`（`MODULES`）、`:98-100`（`buildBundle` = `join('')`）。
-- daemon 注入单一哈希字符串：`BOOT_HASH`（16 位 SHA-256，`daemon.mjs:84`）+ `BOOT_SOURCE`（`:85`），热升级靠哈希比对（`:1355`）。任何"按需拼入第三方代码"都会让哈希语义失效。
+- 载荷是 47 个有序模块的**纯字符串拼接**，无 transform、无 eval、无模块加载器：`app/payload/build.mjs:36`（`MODULES`）、`:99-101`（`buildBundle` = `join('')`）。
+- daemon 注入单一哈希字符串：`BOOT_HASH`（16 位 SHA-256，`daemon.mjs:84`）+ `BOOT_SOURCE`（`:85`），热升级靠哈希比对（`:1361`）。任何"按需拼入第三方代码"都会让哈希语义失效。
 
 ### 2.2 三处静态门禁
 
@@ -258,7 +258,7 @@ P1 是**唯一同时触发 payload 重建与版本发布面**的阶段；若只�
 | 设置桥 9 键白名单 | `app/config-bridge.mjs:82-92` |
 | 能力表 | `app/payload/src/01-core-runtime.js:144-182` |
 | 设置卡 tab 结构 | `app/payload/src/19c-settings-schema.js:14,31-34,62` |
-| Omni 沙盒/CSP | `app/omni.mjs:677-745,1333-1334` |
+| Omni 沙盒/CSP | `app/omni.mjs:682-761,1333-1334` |
 | custom.css 热重载 | `app/daemon.mjs:121,389`、`app/custom-css.mjs` |
 | 信任边界声明 | `SECURITY.md:49-52` |
 | 扩展壳延后决策 | `docs/DECISIONS.md:13` |

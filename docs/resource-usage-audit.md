@@ -18,7 +18,7 @@ prism 的内存、磁盘、GPU 与样式体量都很小（§4）。CPU 占用轻
 
 | # | 热点 | 实测 | 位置 |
 | :- | :--- | :--- | :--- |
-| 1 | daemon 每 30s 重扫实例，派生 `lsof` 子进程 | 每次约 1.2s CPU，折合约 3.6% 个核 | `app/daemon.mjs:341`、`app/daemon.mjs:325` |
+| 1 | daemon 每 30s 重扫实例，派生 `lsof` 子进程 | 每次约 1.2s CPU，折合约 3.6% 个核 | `app/daemon.mjs:347`、`app/daemon.mjs:331` |
 | 2 | v0.11.0 引入的水位全表扫描 | 每次刷新扫 2 遍（各 18ms），繁忙时每 3s 一次，对应 daemon 自身 1.2%–2.0% | `app/data.mjs:628` |
 | 3 | 渲染层热升级后旧代际不回收 | 活页面已 boot 99 代，其中 9 代各跑一份 700ms 试管布局轮询，占 prism 渲染层开销约八成 | `app/payload/boot.js:1955`、`app/payload/boot.js:2055` |
 
@@ -49,9 +49,9 @@ prism 的内存、磁盘、GPU 与样式体量都很小（§4）。CPU 占用轻
 
 稳态行为（代码推导）：
 
-- 每 3s 一次 tick（`app/daemon.mjs:906`）：1 次 `/json/version`、1 次 `/json/list`，每个主页面开一条短连接 WS 做探针。
-- 每 60s 一次 `pushData`（`app/daemon.mjs:858`）：2 次配额外呼加本地指标重算。
-- WAL mtime 变动且距上次推送 ≥2.5s 时 `pushLocalData`（`app/daemon.mjs:885`）。
+- 每 3s 一次 tick（`app/daemon.mjs:912`）：1 次 `/json/version`、1 次 `/json/list`，每个主页面开一条短连接 WS 做探针。
+- 每 60s 一次 `pushData`（`app/daemon.mjs:864`）：2 次配额外呼加本地指标重算。
+- WAL mtime 变动且距上次推送 ≥2.5s 时 `pushLocalData`（`app/daemon.mjs:891`）。
 - 每 30s 缓存过期后 `detectApp()`：`ps` 加 `lsof -p`（见 §3.1）。
 
 CPU 构成：tick 的 CDP 开销很小——渲染层侧 DevTools 命令耗时实测 2.4ms / 10s。daemon 自身的 1.2%–2.0% 与 §3.2 的扫描耗时吻合（每次刷新 36–53ms，每 3s 一次，折合 1.2%–1.8%）。
@@ -133,20 +133,20 @@ prism inclusive 合计 273ms，占 wall 的 1.33%，占非空闲时间的 5.04%�
 - **状态目录**：`state.json`、`cooldown` 均在百字节量级。
 - **日志**：`~/Library/Logs/zcode-prism.log` 多日累计约 781KB，其中 41% 是 `pushData` 每分钟打印的 `usage fetched in`。
 - **localStorage**：字幕缓存 `__zprism-thought-cache` 82.9KB（上限 300 条，`app/payload/boot.js:3402`）；另有 16 个 `__zprism-omni-open:*` 键共 3.9KB，键名含当时的网关 token。
-- **出站请求**（代码推导）：`pushData` 每 60s 调 `fetchQuota()`，无缓存，2 次（`app/data.mjs:202`）；`quotaLoop` 每 5 分钟再调一次（`app/daemon.mjs:982`）；重置卡 TTL 120s（`app/data.mjs:220`）。合计每小时 120 + 24 + 30 = 174 次。
+- **出站请求**（代码推导）：`pushData` 每 60s 调 `fetchQuota()`，无缓存，2 次（`app/data.mjs:202`）；`quotaLoop` 每 5 分钟再调一次（`app/daemon.mjs:988`）；重置卡 TTL 120s（`app/data.mjs:220`）。合计每小时 120 + 24 + 30 = 174 次。
 
 ## 3. 热点归因
 
 ### 3.1 `lsof` 重扫
 
-`detectAppCached()` 的缓存 30s 过期（`app/daemon.mjs:54`），过期后无条件重跑 `detectApp()`：`ps -eo`（30ms）加 `lsof -n -P -p <pid>`（`app/daemon.mjs:325`）。
+`detectAppCached()` 的缓存 30s 过期（`app/daemon.mjs:54`），过期后无条件重跑 `detectApp()`：`ps -eo`（30ms）加 `lsof -n -P -p <pid>`（`app/daemon.mjs:331`）。
 
 实测：
 
 - `lsof` 单次 user CPU 1.14–1.23s，耗时与目标进程无关（ZCode 主进程 218 个 FD 1.14s，daemon 27 个 FD 1.15s，登录 shell 8 个 FD 1.20s），是本机的固定开销。
 - 后台采样抓到 daemon 在 05:54:51、05:55:24 各派生一次 `lsof`，间隔约 33s。
 
-pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的用途是按 userData 目录下的打开文件区分同一 `.app` 的多个实例，只在需要确认归属时才用得上；`relaunchWithCdp()` 在 TERM 前有独立的 `detectApp()` 复检（`app/daemon.mjs:440`），不受影响。
+pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的用途是按 userData 目录下的打开文件区分同一 `.app` 的多个实例，只在需要确认归属时才用得上；`relaunchWithCdp()` 在 TERM 前有独立的 `detectApp()` 复检（`app/daemon.mjs:446`），不受影响。
 
 ### 3.2 水位全表扫描
 
@@ -183,10 +183,10 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 
 | # | 改动 | 位置 | 预估收益 |
 | :- | :--- | :--- | :--- |
-| 1 | 缓存 pid 存活且端口在答时不重扫，只在失效时全扫（或把 TTL 拉到 10 分钟以上） | `app/daemon.mjs:341` | 省约 3.6% 个核 |
+| 1 | 缓存 pid 存活且端口在答时不重扫，只在失效时全扫（或把 TTL 拉到 10 分钟以上） | `app/daemon.mjs:347` | 省约 3.6% 个核 |
 | 2 | 水位改 `MAX(completed_at) WHERE rowid > 上次水位`；一次刷新内复用同一水位；CTE 加 `INDEXED BY` 或按子会话逐个走索引 | `app/data.mjs:628`、`app/data.mjs:964`、`app/data.mjs:1043` | daemon 降到约 0.1%–0.2% |
 | 3 | 700ms 回调与 `placeVial()` 加 `zpStale()` 守卫并自清；热升级时清掉旧代的定时器、观察者、监听；`placeVial` / `wbPlaceTrigger` 改 ResizeObserver | `app/payload/boot.js:1955`、`app/payload/boot.js:2055`、`app/payload/boot.js:2695` | 渲染层 prism 1.33% 降到约 0.3% |
-| 4 | `quotaLoop` 与 `pushData` 的配额拉取二选一；配额是 5 小时/周窗口，60s 可放宽到 5 分钟 | `app/daemon.mjs:982`、`app/daemon.mjs:861` | 出站请求降到约三分之一 |
+| 4 | `quotaLoop` 与 `pushData` 的配额拉取二选一；配额是 5 小时/周窗口，60s 可放宽到 5 分钟 | `app/daemon.mjs:988`、`app/daemon.mjs:867` | 出站请求降到约三分之一 |
 | 5 | `__zprism-omni-open:*` 键设上限 | omni 面板位置记忆 | 防止无限增长 |
 
 第 2 项的注意点：行以 `status='running'` 插入、完成后原地 UPDATE，完成 UPDATE 几乎总落在最新的行上；回看窗口外的迟到完成会漏检，可保留 60s 周期的一次全表校准兜底（18ms / 60s ≈ 0.03%）。

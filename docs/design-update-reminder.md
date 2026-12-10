@@ -58,8 +58,8 @@ B 不需要新建出站通道、披露口径或 URL 解析语义——以下均�
 
 ### 4.1 挂载点
 
-- 放在 `tick()`（`app/daemon.mjs:1655`）内、paused/suspended 闸（:1656-1657）之后、`detectApp` 之前：ZCode 没开也能提醒，暂停态绝不外呼。
-- **fire-and-forget**：`checkForUpdateOnce().catch(...)` + 在途标志，绝不 `await` 进 tick 主链（避免一次超时卡住注入维护；串行 tick 防重叠事故见 `app/daemon.mjs:1800` 注释）。
+- 放在 `tick()`（`app/daemon.mjs:1661`）内、paused/suspended 闸（:1656-1657）之后、`detectApp` 之前：ZCode 没开也能提醒，暂停态绝不外呼。
+- **fire-and-forget**：`checkForUpdateOnce().catch(...)` + 在途标志，绝不 `await` 进 tick 主链（避免一次超时卡住注入维护；串行 tick 防重叠事故见 `app/daemon.mjs:1806` 注释）。
 - 新常量放在 `COOLDOWN_FILE`（`app/daemon.mjs:113`）之后，避开 `UNMOUNT_SNIPPET`–`PORT_FILE` 禁区（AGENTS.md 红线 5）。
 - 不新增 24h `setInterval`——骑现有 3s tick + 时间戳闸，新增定时器为 0。
 
@@ -78,7 +78,7 @@ tick
 ```
 
 - **current 取 `BOOT_VERSION`**（`app/daemon.mjs:86`，来自已安装 payload 的 `PRISM_VERSION`）。发布流水线硬校验 tag == `PRISM_VERSION`（`.github/workflows/release.yml`），因此它就是"已安装的 release 版本"。`BOOT_VERSION` 为 null 时跳过检查。
-- **状态复用 `state.json`**（`app/daemon.mjs:505` 的 `saveState` 合并写 + `atomicWriteFile`）：新增 `updateCheckedAt` / `updateLatest` / `updateNotifiedVersion` / `updateNotifiedAt` 四个字段。不新增文件 → 三端卸载脚本（`app/uninstall.sh:60` 等）零改动。
+- **状态复用 `state.json`**（`app/daemon.mjs:511` 的 `saveState` 合并写 + `atomicWriteFile`）：新增 `updateCheckedAt` / `updateLatest` / `updateNotifiedVersion` / `updateNotifiedAt` 四个字段。不新增文件 → 三端卸载脚本（`app/uninstall.sh:60` 等）零改动。
 - 版本比较为纯函数（三数字逐段数值比较），不引入 semver 依赖。
 
 ### 4.3 端点与解析
@@ -91,7 +91,7 @@ tick
 
 ### 4.4 提醒投递与文案
 
-- 复用 `notifyUser`（`app/daemon.mjs:526`）→ `notificationCommand`（`app/platform.mjs:388`）：macOS osascript、Linux notify-send、Windows `WScript.Shell.Popup`。
+- 复用 `notifyUser`（`app/daemon.mjs:532`）→ `notificationCommand`（`app/platform.mjs:388`）：macOS osascript、Linux notify-send、Windows `WScript.Shell.Popup`。
 - **Windows 的 Popup 是 6 秒模态框，不是 toast**（`app/platform.mjs:390-400`）。因此 Windows 不发弹窗，只落 `status` 行；macOS/Linux 发系统通知（专注模式可能吞掉，与现有失败通知同命运，不视为缺陷）。
 - 通知文案（中文，与现有 `notifyUser` 文案一致）：
   `ZCode Prism v<latest> 可用（当前 v<current>）。升级见 INSTALL.md §5；关闭提醒：config.json updateCheck=off`

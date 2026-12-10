@@ -19,7 +19,7 @@
 
 | 层次 | 根因 | 实测核心证据 | 源码位置 |
 | :--- | :--- | :--- | :--- |
-| **主因（调度层）** | `launchd` LaunchAgent 未设 `ProcessType` → 默认 `Standard` 施加 **Utility QoS 钳制（`PRI=20` 硬上限 + 定时器合并/节流）**；`daemon.mjs` 用直接 `spawn()` 重启 ZCode，导致 **ZCode 整个进程树永久继承 `PRI=20`**，即使切到前台也无法升档 | 活体 ZCode 即使 `(in front)` 全线程仍死锁 `20T/20R`（对照应用在后台也是 `46/47/54`）；`0.0% idle` 下活体 ZCode 从 `58.7 fps` 暴跌至 **`1.2 fps`**、CDP 冻结 **`7.6–13.9s`**；独立 Chrome 2×2 实验证明未钳制+满载 prism 在 `0.0% idle` 下仍稳跑 **`60.4 fps / 0 丢帧`**，而一旦 `taskpolicy -c utility` 钳制，即使不装 prism 也掉到 **`8.7 fps`** | `app/install.sh:19-40`、`app/daemon.mjs:643-649` |
+| **主因（调度层）** | `launchd` LaunchAgent 未设 `ProcessType` → 默认 `Standard` 施加 **Utility QoS 钳制（`PRI=20` 硬上限 + 定时器合并/节流）**；`daemon.mjs` 用直接 `spawn()` 重启 ZCode，导致 **ZCode 整个进程树永久继承 `PRI=20`**，即使切到前台也无法升档 | 活体 ZCode 即使 `(in front)` 全线程仍死锁 `20T/20R`（对照应用在后台也是 `46/47/54`）；`0.0% idle` 下活体 ZCode 从 `58.7 fps` 暴跌至 **`1.2 fps`**、CDP 冻结 **`7.6–13.9s`**；独立 Chrome 2×2 实验证明未钳制+满载 prism 在 `0.0% idle` 下仍稳跑 **`60.4 fps / 0 丢帧`**，而一旦 `taskpolicy -c utility` 钳制，即使不装 prism 也掉到 **`8.7 fps`** | `app/install.sh:19-40`、`app/daemon.mjs:649-655` |
 | **次因 #1（渲染热路径）** | Agent 工作态下 `beamFrame()` 每帧 rAF 调用 `beamPlace()`，内部做 `querySelectorAll` + 3 次 `getBoundingClientRect()` + 3 次 `getComputedStyle()`，且无脏检查地重写 DOM style 与 7 个 SVG 属性，叠加 `2320×226` WebGL2 SDF 全像素绘制 | 活体 V8 Profiler 实测全页 **61 次/秒 Layout + 115 次/秒样式重算**，`beamPlace()` 单项占 **`143.5 ms / 5s`**（仅 `getBoundingClientRect` 占 `130 ms`），GPU 进程空转 `18–21%` | `app/payload/src/17-beam.js:285-374`、`428-447` |
 | **次因 #2（渲染热路径）** | `omniScan()` 的 `TreeWalker.acceptNode` 先执行 18 选择器复合的 `el.closest(OMNI_EXCLUDE_SEL)`，后做极轻的 `OMNI_QUICK_RE` 文本快筛；流式输出每 200ms 触发全量遍历 | 活体流式窗口 Profiler 抓到 `closest` 单项高达 **`430.8 ms / 4s`**；2×2 实验里在 `PRI=20` 饥饿态下加入 650 轮流式对话使 `ScriptDuration` 膨胀 **16×**（`37.2 → 606 ms`）、`TaskDuration` 膨胀 **12×**（`288 → 3,434 ms`）、FPS 从 `6.9` 降至 **`4.0`** | `app/payload/src/11-omni.js:205-216` |
 | **次因 #3（放大态附带）** | `thoughtTick()` 350ms 轮询在正常调度下开销可忽略，但在 `PRI=20` 饥饿态下单次 `querySelector` 被调度器拉长 | 活体饥饿态 Profiler 抓到 `thTickerRow` `querySelector` 单项耗时 **`137.7 ms`** | `app/payload/src/12-thought.js:226-233` |
@@ -168,7 +168,7 @@
 
 | 派生方式 | 父进程 `PRI` | 子进程实测 `PRI` | 能否解除钳制 |
 | :--- | :---: | :---: | :---: |
-| 直接 `spawn`（当前 `daemon.mjs:644` 做法） | `20` | **`20`** | 否 |
+| 直接 `spawn`（当前 `daemon.mjs:650` 做法） | `20` | **`20`** | 否 |
 | `taskpolicy -a <program>` | `20` | **`20`** | 否 |
 | `taskpolicy -t 0 -l 0 <program>` | `20` | **`20`** | 否 |
 | **`/usr/bin/open -n -W <App.app>`**（走 LaunchServices） | `20` | **`46`** | **是（完全恢复，与 Dock / 对照应用启动一致）** |
@@ -200,7 +200,7 @@
 
 | # | 改动 | 位置 | 预期效果 |
 | :- | :--- | :--- | :--- |
-| **1（根治）** | 生产环境的 `relaunchWithCdp()` 改用 `/usr/bin/open -a <appPath> --args --remote-debugging-port=0`（走 LaunchServices；仅当检测到测试隔离环境变量如 `ZPRISM_APP_PATH` / 自定义 `HOME` 时保留直起 `spawn`） | `app/daemon.mjs:643-656` | ZCode 主/Renderer/GPU 恢复 `PRI = 46/47/54`，100% CPU 饥饿下从 `1.2 fps` / 冻结 7–13s 恢复至 **`60 fps` 级响应**，与对照应用齐平 |
+| **1（根治）** | 生产环境的 `relaunchWithCdp()` 改用 `/usr/bin/open -a <appPath> --args --remote-debugging-port=0`（走 LaunchServices；仅当检测到测试隔离环境变量如 `ZPRISM_APP_PATH` / 自定义 `HOME` 时保留直起 `spawn`） | `app/daemon.mjs:649-662` | ZCode 主/Renderer/GPU 恢复 `PRI = 46/47/54`，100% CPU 饥饿下从 `1.2 fps` / 冻结 7–13s 恢复至 **`60 fps` 级响应**，与对照应用齐平 |
 | **2（可选加固）** | `install.sh` 的 LaunchAgent plist 增加 `<key>ProcessType</key><string>Interactive</string>`（或在 `relaunchWithCdp` 走 `open` 后保留 daemon 低调运行，仅在担心 100% CPU 时 CDP 探针超时再考虑开启） | `app/install.sh:19-40` | 防止 daemon 自身在 100% CPU 下被饿死导致 `cdp timeout`；若走 #1，`ZCode` 本身已完全摆脱 `PRI=20` |
 | **3（消除次因 #1）** | `beamFrame()` 不再每帧调用 `beamPlace()`（改由 `beamRo` / `resize` / `beamSync` 标脏或节流更新），且 `beamPlace()` 增加 `left/top/width/height/radius/exp` 相等判断，未变化时跳过所有 `style.*` 与 SVG `setAttribute` 写入；同时 `beamRenderFrame()` 仅在 opacity 变化时写 `beamEl.style.opacity` | `app/payload/src/17-beam.js:344-447` | 消除 Agent 工作态每秒 61 次冗余强制 Layout 与 115 次样式重算，释放约 `140 ms / 5s` 主线程开销 |
 | **4（消除次因 #2）** | `omniScan()` 的 `acceptNode` 中将 `OMNI_QUICK_RE` 文本快筛提前到 `el.closest(OMNI_EXCLUDE_SEL)` 之前 | `app/payload/src/11-omni.js:206-215` | 流式扫描期间 `closest` 调用量下降 90%+，显著削减长会话 `omniScan` 峰值（活体曾达 `430.8 ms / 4s`） |
