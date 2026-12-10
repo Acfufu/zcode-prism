@@ -27,6 +27,7 @@ poc/zcodebox-runtime-preview/
 poc/statusbar-essentials-preview/
 poc/token-surfaces-preview/
 poc/site-beautify-preview/
+poc/beautify-pass-preview/
 
 # 第三方 GitHub 页面完整抓取原始层：License 未核验，只留本地
 docs/research/zcode-plugins/
