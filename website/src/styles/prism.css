@@ -54,17 +54,13 @@
   --sl-card-border: var(--zp-violet);
   --sl-card-bg: var(--zp-violet-low);
 }
-.card:nth-child(4n + 1) {
+.card:nth-child(3n + 1) {
   --sl-card-border: var(--zp-teal);
   --sl-card-bg: var(--zp-teal-low);
 }
-.card:nth-child(4n + 3) {
+.card:nth-child(3n + 3) {
   --sl-card-border: var(--zp-amber);
   --sl-card-bg: var(--zp-amber-low);
-}
-.card:nth-child(4n + 4) {
-  --sl-card-border: var(--zp-teal);
-  --sl-card-bg: var(--zp-teal-low);
 }
 
 /* Subtle diagonal prism beam on hero pages */
@@ -118,6 +114,15 @@
   display: block;
   width: 100%;
   height: auto;
+}
+
+.zp-hero-shot__cap {
+  margin: 0;
+  padding: 0.55rem 0.9rem;
+  border-top: 1px solid var(--sl-color-gray-5);
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-xs);
+  text-align: center;
 }
 
 :root[data-theme='dark'] .zp-hero-shot__img--light,

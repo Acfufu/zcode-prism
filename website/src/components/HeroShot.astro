@@ -3,7 +3,7 @@ import dark from '../assets/hero-dark.webp';
 import light from '../assets/hero-light.webp';
 
 const alt =
-  'zcode-prism 实机画面：PRISM 配额 HUD、上下文试管、缓存断崖诊断与双语思考字幕';
+  'zcode-prism 界面演示：PRISM 配额 HUD、上下文试管、缓存断崖诊断与双语思考字幕';
 ---
 
 <figure class="zp-hero-shot">
@@ -23,4 +23,7 @@ const alt =
     alt={alt}
     decoding="async"
   />
+  <figcaption class="zp-hero-shot__cap">
+    画面由离线渲染舞台 <a href="https://github.com/Acfufu/zcode-prism/tree/main/poc/showcase-stage"><code>poc/showcase-stage</code></a> 运行本仓库真实前端源码逐帧录制；示例工作区（<code>lumen-atelier</code>）与对话内容均为虚构。
+  </figcaption>
 </figure>
