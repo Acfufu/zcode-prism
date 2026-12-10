@@ -5,7 +5,8 @@
 //   1. trigger candidates: [class*="model" i], aria-haspopup buttons, model testids
 //   2. open the menu (synthetic pointerdown+click on the best trigger), then
 //      inventory the popup: menuitems, effort/thinking markers, grouping
-//   3. screenshot the open menu, then Escape to restore the pre-probe state
+//   3. screenshot the open menu, then an outside pointerdown restores the
+//      pre-probe state (never a synthetic Escape — it self-interrupts the CLI)
 // Usage:
 //   node tools/probe-model-menu.mjs [--port N] [--root <dir>]
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -132,10 +133,9 @@ const m = await ev(MENU);
 console.log('\n== open menu state ==');
 console.log(JSON.stringify(m.value, null, 1));
 
-// step 3: restore — Escape + outside pointerdown, then confirm popups gone
+// step 3: restore — outside pointerdown only (a synthetic Escape would
+// self-interrupt the tool call driving this probe), then confirm popups gone
 const CLOSE = `(() => {
-  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
   document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   return 'closed';
 })()`;

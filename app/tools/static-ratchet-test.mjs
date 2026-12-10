@@ -1266,10 +1266,12 @@ console.log('9. capability check sub-card (19g): no self-owned work, honest evid
   ok(/function mdMergeI18n\(\)|mdMergeI18n\(\);/.test(MD_FULL),
     'MD_I18N is merged into the shared UI_I18N table (no second dictionary)');
 
-  // docs repeat the module count, so keep them from drifting away from the bundle
+  // public docs repeat the module count, so keep them from drifting away from
+  // the bundle. AGENTS.md deliberately does not restate it: build.mjs is the
+  // truth and agent text stops at what automation cannot derive.
   const nMods = (BUILD.match(/^\s{2}'[\w.-]+\.js',/gm) || []).length;
   ok(nMods >= 45, `build.mjs declares ${nMods} ordered payload modules`, nMods);
-  for (const [name, re] of [['AGENTS.md', /（(\d+) 个有序模块拼接/], ['README.md', /# (\d+) 个有序模块/], ['README.en.md', /# (\d+) ordered modules/]]) {
+  for (const [name, re] of [['README.md', /# (\d+) 个有序模块/], ['README.en.md', /# (\d+) ordered modules/]]) {
     const txt = readFileSync(join(REPO_ROOT, name), 'utf8');
     const m = re.exec(txt);
     ok(m && Number(m[1]) === nMods, `${name} module count (${m ? m[1] : 'missing'}) matches build.mjs (${nMods})`);

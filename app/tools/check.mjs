@@ -34,6 +34,7 @@ const REPO_ROOT = dirname(APP_DIR);
 export const SUITES = [
   { id: 'payload-build',   file: 'payload-build-test.mjs',   platform: 'all',         fast: true,  label: 'Payload build freshness & modularity ratchet' },
   { id: 'static-ratchet',  file: 'static-ratchet-test.mjs',  platform: 'all',         fast: true,  label: 'Static architecture, color & version ratchet' },
+  { id: 'agent-contract',  file: 'agent-contract-test.mjs',  platform: 'all',         fast: true,  label: 'Agent-facing invariants (context budget, live Escape/port, import graph)' },
   { id: 'docs-contract',   file: 'docs-contract-test.mjs',   platform: 'all',         fast: true,  label: 'Install docs contract (AGENT-INSTALL / INSTALL / README links)' },
   { id: 'user-artifact',   file: 'user-artifact-test.mjs',   platform: 'all',         fast: false, label: 'User artifact closure (manifest = import graph, packager archives + SHA256SUMS)' },
   { id: 'doctor',          file: 'doctor-test.mjs',          platform: 'all',         fast: false, label: 'Install doctor judgement (exit 0/1/2, INFO vs WARN vs FAIL, CLI dispatch)' },
