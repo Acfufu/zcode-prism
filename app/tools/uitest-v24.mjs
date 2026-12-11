@@ -34,6 +34,13 @@ const note = (msg, reason, extra) => {
   skip++;
   console.log('  SKIP ' + msg + ' — ' + reason + (extra !== undefined ? ' · ' + JSON.stringify(extra) : ''));
 };
+/* app/tools/AGENTS.md §2 rule 7 ⑤: a missing host precondition is a declared
+ * skip keyed on the host's own anchor being absent — never a product red, and
+ * never classified from the outcome of my own call. */
+const skipDeclared = (msg, judge, extra) => {
+  skip++;
+  console.log(`  SKIP  ${msg} (declared): ${judge}` + (extra !== undefined ? ' · ' + JSON.stringify(extra) : ''));
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* mirrors wbTxNorm in 10a: the live assertion must use the payload's own rule,
@@ -92,6 +99,7 @@ async function main() {
     var pop = document.getElementById('zprism-wb-outline');
     var ls = []; for (var i = 0; i < localStorage.length; i++) ls.push(localStorage.key(i));
     return { scroll: tl ? tl.scrollTop : null, scrollHeight: tl ? tl.scrollHeight : 0,
+             rows: tl ? tl.querySelectorAll('[data-row-id]').length : -1,
              open: pop ? pop.style.display === 'block' : null,
              session: window.__zprism.getSessionId(), hash: window.__zprism.hash,
              lsKeys: ls.sort(), version: window.__zprism.version,
@@ -102,7 +110,7 @@ async function main() {
     await c.close();
     return 0;
   }
-  console.log(`live renderer ${snap.version} boot#${snap.hash} · session ${snap.session || '(none)'} · scroll ${Math.round(snap.scroll)} · rail open ${snap.open}`);
+  console.log(`live renderer ${snap.version} boot#${snap.hash} · session ${snap.session || '(none)'} · scroll ${Math.round(snap.scroll)} · rows ${snap.rows} · rail open ${snap.open}`);
   ok(snap.hash === expectedHash, `live renderer runs the boot.js under test (${expectedHash})`, snap.hash);
 
   /* ---- 2. lease, so the daemon will not relaunch under us ------------- */
@@ -111,14 +119,29 @@ async function main() {
   ok(leased === 'uitest-v24', 'test lease taken (daemon will not touch this instance)');
 
   try {
+    /* ---- 2b. structural precondition, read from the host's own anchors --
+     * The turn index only exists when the host has a session the gateway can
+     * answer for AND mounts turn rows in its own timeline. Judged on structure
+     * (getSessionId / [data-row-id]) before any wait: an empty draft card or an
+     * unmounted timeline is a declared skip, a real session whose index never
+     * reaches ready stays red (§2 rule 7 ⑤). */
+    const sessOk = Boolean(snap.session && snap.session !== 'draft');
+    const rowsOk = Boolean(snap.rows > 0);
+    const indexed = sessOk && rowsOk;
+    if (!indexed) {
+      skipDeclared('OUTLINE turn index on live data',
+        !sessOk ? `getSessionId() answers "${snap.session || '(none)'}" — no committed turn to index`
+                : 'the host timeline mounts no [data-row-id] turn row',
+        { session: snap.session, rows: snap.rows });
+    }
     /* ---- 3. the alignment claim, on the host's real rows -------------- */
     await ev('window.__zprism.wb.outline(true); window.__zprism.wb.sync();');
-    const idx = await waitFor(async () => {
+    const idx = indexed ? await waitFor(async () => {
       const t = await ev('window.__zprism.wb.tx()');
       return t && t.state === 'ready' ? t : false;
-    }, 15000, 400);
+    }, 15000, 400) : null;
     if (!idx) {
-      ok(false, 'heading index reaches state=ready on the live session', await ev('window.__zprism.wb.tx()'));
+      if (indexed) ok(false, 'heading index reaches state=ready on the live session', await ev('window.__zprism.wb.tx()'));
     } else {
       ok(idx.state === 'ready' && idx.ids > 0 && !/unaligned|not in db/.test(idx.warn || ''),
         'gateway + DB join answers the live turn ids', idx);
@@ -476,6 +499,9 @@ async function main() {
     else {
       ok(ct.getMethod === 405 && ct.noToken === 401, 'live /transcript: GET 405 and a token-less POST is refused (401)', ct);
       if (!ct.hasToken) note('live /transcript validation codes', 'no restored gateway token in the page');
+      else if (!sessOk) skipDeclared('live /transcript validation codes',
+        `getSessionId() answers "${snap.session || '(none)'}" — the gateway has no committed session to accept`,
+        { session: snap.session, rows: snap.rows });
       else ok(ct.badSession >= 400 && ct.badSession !== 401 && ct.tooManyIds === 400 && ct.okShape === true,
         'live /transcript: bad session / oversized id list rejected, empty index well-formed', ct);
     }

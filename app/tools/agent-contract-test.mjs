@@ -75,6 +75,25 @@ function syntheticEscapeHits(src) {
   return res;
 }
 
+/* AGENTS §2 rule 7 ⑤ (live half): host data that was simply never there is a
+ * precondition, not a regression. A hard `ok(false, …)` that follows a data wait is
+ * only legitimate when the suite already read the host's structure and emitted a
+ * declared skip *before* waiting — judging after the timeout would classify my own
+ * call failure as the environment, which is exactly how a real regression disappears.
+ * Measured on the v0.24.0 release run: a draft session booked 4/2/4 with two reds. */
+function dataFailWithoutDeclaredGate(src) {
+  const code = stripComments(src);
+  const waits = [...code.matchAll(/\bwaitFor\s*\(/g)].map((m) => m.index);
+  if (!waits.length) return [];
+  const gate = /\b(?:skipDeclared|checkSkip|skip)\s*\(/g;
+  const gates = [...code.matchAll(gate)].map((m) => m.index);
+  const firstWait = waits[0];
+  if (gates.some((i) => i < firstWait)) return [];
+  return [...code.matchAll(/\bok\(false\s*,\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)/g)]
+    .filter((m) => m.index > firstWait)
+    .map((m) => (m[1] ?? m[2] ?? m[3] ?? '').slice(0, 60));
+}
+
 function hardcodedPortHits(src, port = 9222) {
   const code = stripComments(src);
   const re = new RegExp(`\\b${port}\\b`, 'g');
@@ -120,6 +139,21 @@ console.log('1. detector self-tests:');
   ok(hardcodedPortHits(`const ws = 'ws://127.0.0.1:9222';`).length === 1, 'port detector finds a hardcoded 9222', hardcodedPortHits(`const ws = 'ws://127.0.0.1:9222';`));
   ok(hardcodedPortHits(`// old 9222 default is forbidden\nconst port = 0;`).length === 0, 'port detector ignores comments', hardcodedPortHits(`// old 9222 default is forbidden\nconst port = 0;`));
 
+  const gateBad = `const t = await waitFor(() => ev('tx()'), 15000, 400);\nif (!t) ok(false, 'heading index reaches ready', t);`;
+  ok(JSON.stringify(dataFailWithoutDeclaredGate(gateBad)) === JSON.stringify(['heading index reaches ready']),
+    'precondition detector flags a hard fail booked behind a data wait', dataFailWithoutDeclaredGate(gateBad));
+  const gateGood = `if (!sessOk) skipDeclared('index', 'declared: draft card');\nconst t = await waitFor(() => ev('tx()'), 15000, 400);\nif (!t && sessOk) ok(false, 'heading index reaches ready', t);`;
+  ok(dataFailWithoutDeclaredGate(gateGood).length === 0,
+    'a structural skip emitted before the wait clears the fail', dataFailWithoutDeclaredGate(gateGood));
+  const gateLate = `const t = await waitFor(() => ev('tx()'), 15000, 400);\nskipDeclared('late', 'no rows');\nif (!t) ok(false, 'index ready', t);`;
+  ok(dataFailWithoutDeclaredGate(gateLate).length === 1,
+    'a gate judged after the wait does not clear the fail (the debt\'s named anti-pattern)',
+    dataFailWithoutDeclaredGate(gateLate));
+  ok(dataFailWithoutDeclaredGate(`ok(false, 'a contract code came back wrong', ct)`).length === 0,
+    'a hard fail with no data wait is not a precondition miss', dataFailWithoutDeclaredGate(`ok(false, 'a contract code came back wrong', ct)`));
+  ok(dataFailWithoutDeclaredGate(`// await waitFor(x) then ok(false, 'y')\nconst a = 1;`).length === 0,
+    'the precondition detector ignores commented-out shapes', dataFailWithoutDeclaredGate(`// await waitFor(x) then ok(false, 'y')\nconst a = 1;`));
+
   ok(JSON.stringify(bareImportHits(`import x from 'lodash'`)) === JSON.stringify(['lodash']), 'bare-import detector catches a third-party static import', bareImportHits(`import x from 'lodash'`));
   ok(bareImportHits(`import fs from 'node:fs';\nimport a from './a.mjs';`).length === 0, 'bare-import detector allows node: and relative specifiers');
   ok(JSON.stringify(bareImportHits(`const p = await import('chalk')`)) === JSON.stringify(['chalk']), 'bare-import detector catches a dynamic import', bareImportHits(`const p = await import('chalk')`));
@@ -130,7 +164,7 @@ console.log('1. detector self-tests:');
   ok(JSON.stringify(flagged) === JSON.stringify(['.cursor/rules/a.mdc', 'docs/x/skills/SKILL.md']), 'new-rule-surface detector flags cursor rules and SKILL.md, not the allowlisted docs', flagged);
 }
 
-/* ---- 2. live suites and probes: no synthetic Escape, no hardcoded port -- */
+/* ---- 2. live suites: no synthetic Escape, no fixed port, no red-on-absent-data ---- */
 console.log('2. live-host write discipline:');
 {
   const files = readdirSync(TOOLS_DIR)
@@ -139,13 +173,17 @@ console.log('2. live-host write discipline:');
   ok(files.length >= 20, `live suite/probe files enumerated (${files.length})`, files.length);
   const escHits = [];
   const portHits = [];
+  const gateHits = [];
   for (const f of files) {
     const src = read(f);
     for (const hit of syntheticEscapeHits(src)) escHits.push(`${f}: ${hit}`);
     for (const hit of hardcodedPortHits(src)) portHits.push(`${f}: ${hit}`);
+    for (const hit of dataFailWithoutDeclaredGate(src)) gateHits.push(`${f}: ${hit}`);
   }
   ok(escHits.length === 0, 'no live suite/probe dispatches a synthetic Escape', escHits);
   ok(portHits.length === 0, 'no live suite/probe hardcodes port 9222 (use port=0)', portHits);
+  ok(gateHits.length === 0,
+    'no live suite books a missing host precondition as a product red (§2 rule 7 ⑤)', gateHits);
 }
 
 /* ---- 3. zero-dependency import graph ------------------------------------ */

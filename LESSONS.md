@@ -101,3 +101,7 @@
 30. **本机跑 `--ci-windows` 清单不等于跑在 Windows 上：依赖平台 shell 语义的调用必须在源码形态上钉死**
     - `v0.24.0` tag 前首跑真实 `windows-fast`（run `48715196257`）唯一红是新套件 `anchor-claims` 28/6，六条全落 `BASE_GONE`；本机全量 46/46 与本机 `--ci-windows` 清单**都看不见**——因为清单只是「在 macOS 上执行 Windows 那份 suite 列表」。根因是 `probe-anchors.mjs` 用 `execSync('git rev-parse <ref>^{commit}')`：`cmd.exe` 把 `^` 当转义符吃掉，git 实收 `<ref>{commit>`，于是可达基线在 Windows 上解析不到，而 macOS/Linux 的 `sh` 里 `^` 不是元字符、判据完全正确。**规则**：① 凡向 shell 递参数，先问「这段字符串在三种 shell 里解析成什么」；能用 `execFileSync`/argv 就不用字符串拼接（`^{commit}`、`%VAR%`、`&`、`|`、`>`、反引号都是 cmd/PS 侧的活字符）；② 平台差异造不出本地复现时，**把调用形态本身提为断言**（源码守卫：argv 形式在场 + 任何 shell 拼接调用里不得出现该元字符），使红线在任何平台都红；③ 这类守卫必须配 Break check——退回旧形态确认它真能红，并如实写明「era 组在 macOS 仍全绿」即本地唯一信号就是守卫本身；④ 汇报时把「本机 `--ci-*` 实跑」与「真 runner 实证」分列，前者只证清单内容与结果，不证平台语义（与 #22 的「正则验过 ≠ 跑得通」、#24 的「异构 CI 宿主」同族）。Done right：改走 `execFileSync('git', ['rev-parse', …])` + `anchor-claims-test.mjs` 两条源码守卫（套件 34 → **36**）；Break check 退回 shell 形态 → 恰 **2 红**且只有这两条，`cp` 快照 + `shasum -a 256 -c` 逐字节还原后 36/36；宿主级实证随下一次 `windows-fast`。
     - Seen 1× / 1d (2026-12-11).
+
+31. **形状门禁若只查「文本在场」，会被判据自己的定义与输出串满足**
+    - 给活体规则 ⑤ 加离线门禁时，第一版判据写成「`ok(false, …)` 之前是否出现 `skipDeclared` 或 `(declared)`」：结果**摘掉全部调用点仍 30/30 绿**——emit 函数的定义行与它 `console.log` 模板里的 `(declared)` 字样本身就排在前面，等于用被检测对象的字符串把检测器喂绿。改成只认**调用点**（`skipDeclared(`/`checkSkip(`/`skip(`，定义行 `const f = (` 不匹配）且要求它落在**首个数据等待之前**，两刀变异（删调用点 / 把等待提到门前）各自精准打红。横扫同族：同一轮另一处判据若只 grep 关键字，需按同口径复核。
+    - Seen 1× / 1d (2026-12-11).
