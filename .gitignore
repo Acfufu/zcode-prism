@@ -35,6 +35,7 @@ docs/research/zcode-plugins/
 # 研究线本地产物（拍板暂留 git 外，后续按需单独定夺入库）
 docs/research/seen-count-convention-2026-12-07.html
 docs/research/zcode-plugins-runtime/
+docs/research/release-doc-gating-survey-2026-12-11.md
 zcodebox-research.html
 
 # 敏感文件与本地运行产物兜底防护
