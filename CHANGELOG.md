@@ -4,7 +4,13 @@
 
 ## [Unreleased]
 
-（2026-12-11 的 `v0.23.2` 之后主干增量已全部入账下方 `v0.24.0`；本节暂无未发布的代码增量。）
+（2026-12-11 的 `v0.23.2` 之后主干**发版增量**已全部入账下方 `v0.24.0`；本节只留尚未发布的**治理与门禁**增量。）
+
+### 治理与门禁 — 锚点免检收紧 + 活体前置声明棘轮（技术债 #20 / #22，未发布）
+- **`基线 vN.N.N` 不再等于免检（#20）**：`probe-anchors.mjs` 的 `baseKind()` 先解析钉——能解析为**本仓 commit** 才算代际钉（按该树打分、`--fix` 不改写）；版本形态 token 只有在**本仓 `CHANGELOG.md` 标题或 `git tag`** 出现过才算本仓代际，否则判为**被研究项目的版本钉**：照常按工作树打分、照常改写，并单列可见桶 `BASE_UPSTREAM`（`--json` 的 `summary.upstreamBase` + `=== BASE_UPSTREAM ===` 分篇明细），不再静默 `BASE_GONE`。读数：**BASE_GONE 108 → 64**，44 条此前免检的锚点首次进入打分，暴露并逐条重指 **6 条真实 DRIFT**，`gated` 回到 **0**。取 CHANGELOG ∪ tag 是为守住主干压缩后的 **v0.10.2 / v0.16.0**：本仓发布过但解析不到的代际必须留在 `BASE_GONE`，不能被误判成上游。
+- **活体前置缺失＝声明式 SKIP，不是产品红（#22）**：`uitest-v24.mjs` 的两处数据依赖断言改由**等待之前**的结构性判据把关（`getSessionId()` 非 draft **且** 宿主挂出过 `[data-row-id]` 行；探针新增 `rows` 计数），前置不满足走 `SKIP … (declared)`，只有现场确有轮次时超时才记产品红。真会话 `rows 9` 连跑两次 **18 pass / 0 fail / 0 skip**。
+- **把这条纪律钉成门禁**：`agent-contract-test.mjs` 新增检测器 `dataFailWithoutDeclaredGate`——要求首个 `waitFor` **之前**存在 `skipDeclared|checkSkip|skip` **调用点**，否则其后每个 `ok(false, …)` 逐个记名；**24 → 30 断言**。两处 Red check（删光调用点 / 把等待挪到门之前）各自精准翻红 **29/30** 并点名文件与标签。判据若只看「文本在场」会被判据自身的定义与输出串满足——已入 [LESSONS.md](LESSONS.md) 第 31 条。
+- `anchor-claims-test.mjs` **36 → 43 断言**：新增上游版本钉 fixture 与本仓已发布但不可解析 fixture，逐桶断言「决定豁免的是本仓发布记录，不是数字的写法」；Red check 证实上游钉享受旧免检时三条断言翻红。
 
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
