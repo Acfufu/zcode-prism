@@ -148,6 +148,18 @@ ok(dead && dead.kind === 'BASE_GONE', 'unreachable baseline -> BASE_GONE (not ga
 ok(j.summary.deadBase.includes('docs/dead.md'), 'dead baseline is named per doc', j.summary.deadBase);
 ok(j.summary.snapDocs === 1, 'exactly one doc graded at a live baseline commit', j.summary.snapDocs);
 
+/* The era group below is Windows-sensitive by construction: the baseline peel
+ * `git rev-parse <ref>^{commit}` loses its caret to cmd.exe whenever it travels
+ * inside a shell string, so a *reachable* baseline resolves to nothing and every era
+ * assertion degrades to BASE_GONE — only on that runner. Real Windows behaviour is
+ * not reproducible here, so the invocation form itself is pinned, red on any platform. */
+const PROBE_SRC = readFileSync(PROBE, 'utf8');
+ok(/execFileSync\(\s*'git'\s*,/.test(PROBE_SRC) && /gitArgv\(\['rev-parse'/.test(PROBE_SRC),
+  'baseline peel is invoked as git argv, never through a shell',
+  { hasExecFileSync: /execFileSync\(\s*'git'\s*,/.test(PROBE_SRC), hasArgvRevParse: /gitArgv\(\['rev-parse'/.test(PROBE_SRC) });
+ok(!/cd\([^)]*\^/.test(PROBE_SRC),
+  'no caret peel syntax reaches a shell-built git command', 'a cd(...) call contains ^');
+
 // The era-pinned doc must land on its own tree, not today's.
 const snap11 = kindOf(A, 'docs/snap.md', 5);
 const snap22 = kindOf(A, 'docs/snap.md', 6);

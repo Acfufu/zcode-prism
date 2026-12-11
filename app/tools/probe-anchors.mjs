@@ -46,7 +46,7 @@
  * Never reports a claim it could not check as verified.
  */
 import { readFileSync, writeFileSync, statSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,6 +58,13 @@ const STRICT = process.argv.includes('--strict');
 const CLAIMS = process.argv.includes('--claims') || process.argv.includes('--json');
 const JSONOUT = process.argv.includes('--json');
 const cd = (cmd, quiet) => execSync(cmd, {
+  cwd: ROOT, encoding: 'utf8', maxBuffer: 16e6, stdio: quiet ? ['ignore', 'pipe', 'ignore'] : 'pipe',
+});
+/* argv form, on purpose: `git rev-parse <ref>^{commit}` handed to a shell string is
+ * mangled by cmd.exe, where `^` is the escape character — git then receives
+ * `<ref>{commit}`, the peel fails, and every doc that pinned a *reachable* baseline
+ * grades as BASE_GONE on Windows while macOS/Linux grade it correctly. */
+const gitArgv = (args, quiet) => execFileSync('git', args, {
   cwd: ROOT, encoding: 'utf8', maxBuffer: 16e6, stdio: quiet ? ['ignore', 'pipe', 'ignore'] : 'pipe',
 });
 
@@ -112,7 +119,7 @@ const resolvePath = (t) => {
  * may be pinned as a sha or as a release tag (`基准：v0.23.0`). */
 const resolveBase = (ref) => {
   try {
-    const out = cd('git rev-parse ' + ref + '^{commit}', true).trim();
+    const out = gitArgv(['rev-parse', ref + '^{commit}'], true).trim();
     return /^[0-9a-f]{40}$/.test(out) ? out : null;
   } catch (e) { return null; }
 };
