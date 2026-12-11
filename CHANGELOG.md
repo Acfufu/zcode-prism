@@ -6,8 +6,9 @@
 
 （2026-12-11 的 `v0.23.2` 之后主干**发版增量**已全部入账下方 `v0.24.0`；本节只留尚未发布的**治理与门禁**增量。）
 
-### 治理与门禁 — 锚点免检收紧 + 活体前置声明棘轮（技术债 #20 / #22，未发布）
+### 治理与门禁 — 锚点免检收紧 + 产物锚点改指源文件 + 活体前置声明棘轮（技术债 #20 / #21 / #22，未发布）
 - **`基线 vN.N.N` 不再等于免检（#20）**：`probe-anchors.mjs` 的 `baseKind()` 先解析钉——能解析为**本仓 commit** 才算代际钉（按该树打分、`--fix` 不改写）；版本形态 token 只有在**本仓 `CHANGELOG.md` 标题或 `git tag`** 出现过才算本仓代际，否则判为**被研究项目的版本钉**：照常按工作树打分、照常改写，并单列可见桶 `BASE_UPSTREAM`（`--json` 的 `summary.upstreamBase` + `=== BASE_UPSTREAM ===` 分篇明细），不再静默 `BASE_GONE`。读数：**BASE_GONE 108 → 64**，44 条此前免检的锚点首次进入打分，暴露并逐条重指 **6 条真实 DRIFT**，`gated` 回到 **0**。取 CHANGELOG ∪ tag 是为守住主干压缩后的 **v0.10.2 / v0.16.0**：本仓发布过但解析不到的代际必须留在 `BASE_GONE`，不能被误判成上游。
+- **文档锚点不再指向构建产物（#21）**：[docs/resource-usage-audit.md](docs/resource-usage-audit.md) 剩余的 **23 处** `app/payload/boot.js:LINE`（v0.13.1 产物行号，该代际已解析不到，且任何载荷改动都让整片行号漂移）全部改指 `app/payload/src/**` 的 **17 个源位**，逐条按现行内容复核；稿首新增「锚点口径」声明**锚点 = 论断当前所在源位**，被 §9 修掉的三处机制（700ms / 900ms 轮询、`.zp-vfill` → `.zp-vc-fb` 改名、`zpStart()` 无条件清扫）在句中以「当时 / 现」限定，数字仍是 v0.13.1 快照。**门禁证不了这一批**：该稿声明的基线解析不到，`--claims` 改前改后读数逐字相同（`gated 0` · `BASE_GONE 64`）；机械直证取自临时 worktree（只删该稿基线行、整篇拉进工作树打分）——本批 26 条 src 锚点 **VERIFIED 11 · NEAR 8 · BLOCK 3 · DRIFT_WEAK 4 · gated 0**。同一次打分顺带显形该稿 **8 条**既有 `daemon.mjs` / `data.mjs` gated DRIFT（免检期间从未进打分），归 #20 死基线那半，本批未动；「禁止文档引用产物行号」的防复发判据另批补。
 - **活体前置缺失＝声明式 SKIP，不是产品红（#22）**：`uitest-v24.mjs` 的两处数据依赖断言改由**等待之前**的结构性判据把关（`getSessionId()` 非 draft **且** 宿主挂出过 `[data-row-id]` 行；探针新增 `rows` 计数），前置不满足走 `SKIP … (declared)`，只有现场确有轮次时超时才记产品红。真会话 `rows 9` 连跑两次 **18 pass / 0 fail / 0 skip**。
 - **把这条纪律钉成门禁**：`agent-contract-test.mjs` 新增检测器 `dataFailWithoutDeclaredGate`——要求首个 `waitFor` **之前**存在 `skipDeclared|checkSkip|skip` **调用点**，否则其后每个 `ok(false, …)` 逐个记名；**24 → 30 断言**。两处 Red check（删光调用点 / 把等待挪到门之前）各自精准翻红 **29/30** 并点名文件与标签。判据若只看「文本在场」会被判据自身的定义与输出串满足——已入 [LESSONS.md](LESSONS.md) 第 31 条。
 - `anchor-claims-test.mjs` **36 → 43 断言**：新增上游版本钉 fixture 与本仓已发布但不可解析 fixture，逐桶断言「决定豁免的是本仓发布记录，不是数字的写法」；Red check 证实上游钉享受旧免检时三条断言翻红。

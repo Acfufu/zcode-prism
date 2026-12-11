@@ -7,6 +7,7 @@
 - **采样条件**：5 个 agent 会话并发写库（22 秒内 40 次半秒采样有 21 次 WAL 变动），UI 期间切换过会话，属繁忙态
 - **方法**：全程只读，口径与局限见 §7，复测步骤见 §8
 - **时效声明（2026-12-07 补）**：本文全部数字为 **`v0.13.1`（2026-12-02）实测快照**，`v0.14.0`–`v0.21.0` 期间的能力扩展（上下文审计、`/context` 检视台、会话泳道、渲染体检与模块能力诊断两张折叠子卡等）**未重跑测量**，因此 DOM 节点数、`<style>` 体量、localStorage 键数与出站请求频率只反映测量时点，不代表当前版本；引用本文件时请按 §8 重测后再填新数（无新测量即不填新数）。
+- **锚点口径（2026-12-12 补）**：§1–§6 的源码锚点原先写 `app/payload/boot.js:LINE`——那是 v0.13.1 构建产物的行号，该代际已解析不到，且任何载荷改动都会让整片行号漂移，故现统一改指 `app/payload/src/**` 现行源位。**锚点 = 论断当前所在的源码位置**，不是测量时点的行号；数字与代码状态叙述仍是 v0.13.1 快照，被 §9 修掉的机制在句中以「当时 / 现」限定，免得把现行代码读成旧缺陷。
 
 文中数字分三类，未标注的均为**实测**；由源码推出的标「代码推导」，由现象反推的标「推断」。
 
@@ -20,7 +21,7 @@ prism 的内存、磁盘、GPU 与样式体量都很小（§4）。CPU 占用轻
 | :- | :--- | :--- | :--- |
 | 1 | daemon 每 30s 重扫实例，派生 `lsof` 子进程 | 每次约 1.2s CPU，折合约 3.6% 个核 | `app/daemon.mjs:347`、`app/daemon.mjs:331` |
 | 2 | v0.11.0 引入的水位全表扫描 | 每次刷新扫 2 遍（各 18ms），繁忙时每 3s 一次，对应 daemon 自身 1.2%–2.0% | `app/data.mjs:628` |
-| 3 | 渲染层热升级后旧代际不回收 | 活页面已 boot 99 代，其中 9 代各跑一份 700ms 试管布局轮询，占 prism 渲染层开销约八成 | `app/payload/boot.js:1955`、`app/payload/boot.js:2055` |
+| 3 | 渲染层热升级后旧代际不回收 | 活页面已 boot 99 代，其中 9 代各跑一份 700ms 试管 `placeVial()` 布局轮询，占 prism 渲染层开销约八成 | `app/payload/src/08-vial.js:55`、`app/payload/src/08-vial.js:512` |
 
 第 1 项在子进程里，`ps`/`top` 看 daemon 本身看不到。
 
@@ -81,25 +82,25 @@ prism inclusive 合计 273ms，占 wall 的 1.33%，占非空闲时间的 5.04%�
 | 思考字幕 ticker | `thoughtTick` → `thTickerRow()` | ~19ms | 7% |
 | EFFORT 同步 | `effortRowSync` | ~4ms | 1% |
 
-`placeVial()` 单次约 0.8ms，读 `offsetHeight` / `getBoundingClientRect`（`app/payload/boot.js:2055`）。
+`placeVial()` 单次约 0.8ms，读 `offsetHeight` / `getBoundingClientRect`（`app/payload/src/08-vial.js:512`）。
 
 同窗口全页布局约 77 次/秒、样式重算约 134 次/秒，主要来自宿主：原生重头 `setAttribute`（825ms）与 `getBoundingClientRect`（123ms）的最近 JS 调用方都是宿主的 `styles-CcuRr74i.js`。
 
-常驻定时器（代码推导，每代各一份）：
+常驻定时器（代码推导，每代各一份；下表周期为测量时点，700ms / 900ms 两项已按 §5-3 改为事件驱动）：
 
 | 周期 | 回调 | 位置 | 备注 |
 | :--- | :--- | :--- | :--- |
-| 350ms | `thoughtTick` | `app/payload/boot.js:3671` | 无思考流时只做一次 `querySelector` |
-| 700ms | `placeVial()` | `app/payload/boot.js:1955` | 回调与函数本身都没有 `zpStale()` 守卫 |
-| 900ms | `wbPlaceTrigger` | `app/payload/boot.js:2695` | 读一次 timeline 的 rect |
-| 2s | `effortRowSync` | `app/payload/boot.js:1422` | 变哑后自清 |
-| 2.5s | `omniScan` | `app/payload/boot.js:3282` | 全量 TreeWalker |
-| 5s | `renderAge` | `app/payload/boot.js:1270` | 变哑后自清 |
-| 30s | `peakScan` | `app/payload/boot.js:3954` | 仅模型面板打开时干活 |
+| 350ms | `thoughtTick` | `app/payload/src/12-thought.js:821` | 无思考流时只做一次 `querySelector` |
+| 700ms | `placeVial()` | `app/payload/src/08-vial.js:55` | 当时回调与函数本身都没有 `zpStale()` 守卫 |
+| 900ms | `wbPlaceTrigger` | `app/payload/src/10-workbench.js:875` | 读一次 timeline 的 rect |
+| 2s | `effortRowSync` | `app/payload/src/06-hud.js:430` | 变哑后自清 |
+| 2.5s | `omniScan` | `app/payload/src/11-omni.js:842` | 全量 TreeWalker |
+| 5s | `renderAge` | `app/payload/src/06-hud.js:429` | 变哑后自清 |
+| 30s | `peakScan` | `app/payload/src/13-peak.js:518` | 仅模型面板打开时干活 |
 
-另有 3 个监听 `document.body` 子树的 MutationObserver（`app/payload/boot.js:2691`、`app/payload/boot.js:3281`、`app/payload/boot.js:3949`），各 200ms 去抖，流式期间每秒最多触发 5 次 omni 扫描与 5 次 wb harvest。本次采样的会话较小（46–73 个文本节点，无挂载代码块），这两项的逐块布局读未进入样本，开销随挂载的文本节点数线性增长（timeline 虚拟化，上限是挂载窗口）。
+另有 3 个监听 `document.body` 子树的 MutationObserver（`app/payload/src/10-workbench.js:1005`、`app/payload/src/11-omni.js:839`、`app/payload/src/13-peak.js:511`），当时各 200ms 去抖（现 omni / wb 仍 200ms 定时器去抖，peak 已改 rAF 合并），流式期间每秒最多触发 5 次 omni 扫描与 5 次 wb harvest。本次采样的会话较小（46–73 个文本节点，无挂载代码块），这两项的逐块布局读未进入样本，开销随挂载的文本节点数线性增长（timeline 虚拟化，上限是挂载窗口）。
 
-常驻可见元素里有两个 `backdrop-filter`：`#zprism-hud`（`app/payload/boot.js:1031`）与 `#zprism-wb-trigger`（`app/payload/boot.js:2612`），GPU 侧未归因，列为候选项。
+常驻可见元素里有两个 `backdrop-filter`：`#zprism-hud`（`app/payload/src/06-hud.js:175`）与 `#zprism-wb-trigger`（`app/payload/src/10-workbench.js:905`），GPU 侧未归因，列为候选项。
 
 ### 2.4 用量库查询
 
@@ -132,7 +133,7 @@ prism inclusive 合计 273ms，占 wall 的 1.33%，占非空闲时间的 5.04%�
 - **磁盘**：运行时源码约 383KB（`boot.js` 为主要载体），入库仅轻量源码与必要资源；本地工作区产生的 `app/evidence`、`.codegraph` 与只读 `reference/` 均不入库。
 - **状态目录**：`state.json`、`cooldown` 均在百字节量级。
 - **日志**：`~/Library/Logs/zcode-prism.log` 多日累计约 781KB，其中 41% 是 `pushData` 每分钟打印的 `usage fetched in`。
-- **localStorage**：字幕缓存 `__zprism-thought-cache` 82.9KB（上限 300 条，`app/payload/boot.js:3402`）；另有 16 个 `__zprism-omni-open:*` 键共 3.9KB，键名含当时的网关 token。
+- **localStorage**：字幕缓存 `__zprism-thought-cache` 82.9KB（上限 300 条，`app/payload/src/12-thought.js:176`）；另有 16 个 `__zprism-omni-open:*` 键共 3.9KB，键名含当时的网关 token。
 - **出站请求**（代码推导）：`pushData` 每 60s 调 `fetchQuota()`，无缓存，2 次（`app/data.mjs:202`）；`quotaLoop` 每 5 分钟再调一次（`app/daemon.mjs:988`）；重置卡 TTL 120s（`app/data.mjs:220`）。合计每小时 120 + 24 + 30 = 174 次。
 
 ## 3. 热点归因
@@ -165,7 +166,7 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 
 活页面现状：`window.__zpGen` = 99（文档存活约 15.3 小时，即约每 10 分钟一次 boot）；profile 中 `placeVial` 出现在 9 个不同 scriptId 上，合计 11 个 prism scriptId 有采样命中。
 
-- `placeVial()`（`app/payload/boot.js:2055`）没有 `zpStale()` 守卫，且按共享的 `#zprism-vial` id 操作：拿到过数据的旧代每 700ms 照常读布局，9 代叠加就是 §2.3 里那 81%。
+- `placeVial()`（`app/payload/src/08-vial.js:512`）当时没有 `zpStale()` 守卫，且按共享的 `#zprism-vial` id 操作：拿到过数据的旧代每 700ms 照常读布局，9 代叠加就是 §2.3 里那 81%。
 - 其余变哑回调按代码推算每代每秒约 5.8 次，99 代约 577 次/秒，单次不到 1µs；profile 中 `zpStale` 自身 4.9ms / 20.5s 与此吻合。CPU 上可忽略，但页面重载前只增不减。
 
 99 代是开发机上反复热挂载与测试累积的；普通用户升级次数少，量级小得多，机制相同。
@@ -185,7 +186,7 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 | :- | :--- | :--- | :--- |
 | 1 | 缓存 pid 存活且端口在答时不重扫，只在失效时全扫（或把 TTL 拉到 10 分钟以上） | `app/daemon.mjs:347` | 省约 3.6% 个核 |
 | 2 | 水位改 `MAX(completed_at) WHERE rowid > 上次水位`；一次刷新内复用同一水位；CTE 加 `INDEXED BY` 或按子会话逐个走索引 | `app/data.mjs:628`、`app/data.mjs:964`、`app/data.mjs:1043` | daemon 降到约 0.1%–0.2% |
-| 3 | 700ms 回调与 `placeVial()` 加 `zpStale()` 守卫并自清；热升级时清掉旧代的定时器、观察者、监听；`placeVial` / `wbPlaceTrigger` 改 ResizeObserver | `app/payload/boot.js:1955`、`app/payload/boot.js:2055`、`app/payload/boot.js:2695` | 渲染层 prism 1.33% 降到约 0.3% |
+| 3 | 700ms 回调与 `placeVial()` 加 `zpStale()` 守卫并自清；热升级时清掉旧代的定时器、观察者、监听；`placeVial` / `wbPlaceTrigger` 改 ResizeObserver | `app/payload/src/08-vial.js:55`、`app/payload/src/08-vial.js:512`、`app/payload/src/10-workbench.js:875` | 渲染层 prism 1.33% 降到约 0.3% |
 | 4 | `quotaLoop` 与 `pushData` 的配额拉取二选一；配额是 5 小时/周窗口，60s 可放宽到 5 分钟 | `app/daemon.mjs:988`、`app/daemon.mjs:867` | 出站请求降到约三分之一 |
 | 5 | `__zprism-omni-open:*` 键设上限 | omni 面板位置记忆 | 防止无限增长 |
 
@@ -195,15 +196,15 @@ pid 存活、CDP 端口在答时，这次重扫不产生新信息。`lsof` 的�
 
 ## 6. 附带发现：活实例的试管引擎未初始化
 
-**现象**：当前活页面的第 99 代有 ctx 数据（`getContext()` 非空），但 `__zprism.vial.state()` 返回 `null`；画布停在默认的 300×150（从未渲染），元素带 `zp-vial-gl` 类，此时 CSS 液柱被 `.zp-vial-gl .zp-vfill{visibility:hidden}`（`app/payload/boot.js:1901`）隐藏。按 CSS 推导试管不可见，未截图目视确认。
+**现象**：当前活页面的第 99 代有 ctx 数据（`getContext()` 非空），但 `__zprism.vial.state()` 返回 `null`；画布停在默认的 300×150（从未渲染），元素带 `zp-vial-gl` 类，此时 CSS 液柱被 `.zp-vial-gl .zp-vfill{visibility:hidden}`（12-02 类名，同名规则现在 `app/payload/src/08b-vial-pop.js:74`，填充类已改 `.zp-vc-fb`）隐藏。按 CSS 推导试管不可见，未截图目视确认。
 
 **同源佐证**：DOM 里有 7 个同 id 的 `#zprism-thought-sub`。
 
 **推断的因果链**（残留状态是实测的，具体由哪次操作留下未确认）：
 
 1. 有工具只做部分卸载就重新 boot，例如 `app/tools/hud-i18n-quota-test.mjs:465` 只删 HUD 与其样式，`app/tools/hud-layer-test.mjs:313` 不清 `[data-zprism-owned]`。
-2. `zpStart()` 在 `window.__zprism` 不存在时不清扫（`app/payload/boot.js:4210`），残留的 `#zprism-vial` 留在页面上。
-3. 新代拿到 ctx 后 `renderVial()` → `buildVial()` 发现元素已存在，直接返回（`app/payload/boot.js:1885`），`vialPhys()` 没被调用。
+2. `zpStart()` 当时在 `window.__zprism` 不存在时不清扫（12-02 行为，§9.1「§6 尾项」已收口；现行入口无条件 `zpSweepStale()`，见 `app/payload/src/20-boot.js:45`），残留的 `#zprism-vial` 留在页面上。
+3. 新代拿到 ctx 后 `renderVial()` → `buildVial()` 发现元素已存在，直接返回（`app/payload/src/08-vial.js:364`），`vialPhys()` 没被调用。
 4. `renderVial()` 里 `if (p)` 不成立，渲染循环永不唤醒。
 
 `thBuildSub()`（`app/payload/src/12-thought.js:493`）每次 mount 都新建一个字幕元素，`zpSweepStale()`（`app/payload/src/01-core-runtime.js:326`）的清单里没有它，重复 id 由此累积。下一次 daemon 驱动的完整卸载重挂载会自愈。
