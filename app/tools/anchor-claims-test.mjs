@@ -117,6 +117,26 @@ write('docs/dead.md', [
   '',
   '`alphaSvc` 见 `app/svc.mjs:2`。',
 ].join('\n') + '\n');
+/* Two pins that LOOK alike but must not be treated alike: a version tag this repo
+ * never released names the upstream project being studied (its anchors are live
+ * pointers), while a version this CHANGELOG does list is a genuinely dead era. */
+write('CHANGELOG.md', '# Changelog\n\n## [0.9.9] - 2026-01-01\n\n- fixture release\n');
+write('docs/up.md', [
+  '# upstream pin fixture — cites the studied project, not this repo',
+  '',
+  '> 基线 `v1.0.8`（obsidian-prism-settings 上游版本）',
+  '',
+  '`alphaSvc` 见 `app/svc.mjs:2`。',
+  '`zepFarAway` 见 `app/svc.mjs:2`。',
+  '`zepFarAway` 当时在 `app/svc.mjs:13`。',
+].join('\n') + '\n');
+write('docs/ownera.md', [
+  '# own dead era fixture — released by us, tag no longer reachable',
+  '',
+  '> 基准 `v0.9.9`（本仓发布记录在案，tag 随历史压缩消失）',
+  '',
+  '`alphaSvc` 见 `app/svc.mjs:9999`。',
+].join('\n') + '\n');
 write('docs/range.md', [
   '# shift fixture',
   '',
@@ -144,9 +164,28 @@ ok(live(10) && live(10).kind === 'NOCLAIM',
   'a token beyond MAX_FREQ is not evidence -> NOCLAIM, never gated', live(10));
 ok(live(11) && live(11).kind === 'MISMATCH', 'link text 11 vs #L13 -> MISMATCH (gated)', live(11));
 const dead = kindOf(A, 'docs/dead.md', 5);
-ok(dead && dead.kind === 'BASE_GONE', 'unreachable baseline -> BASE_GONE (not gated)', dead);
+ok(dead && dead.kind === 'BASE_GONE', 'unreachable sha baseline -> BASE_GONE (not gated)', dead);
 ok(j.summary.deadBase.includes('docs/dead.md'), 'dead baseline is named per doc', j.summary.deadBase);
 ok(j.summary.snapDocs === 1, 'exactly one doc graded at a live baseline commit', j.summary.snapDocs);
+
+/* Two pins of the same spelling, two different duties. A version tag this repo never
+ * released is the studied project's own version, so the doc still points at live files
+ * and must be graded (免检 by spelling was the defect); a version the repo's own
+ * CHANGELOG lists is a dead era and stays exempt. */
+const upLine = (n) => kindOf(A, 'docs/up.md', n);
+ok(upLine(5) && upLine(5).kind === 'VERIFIED', 'upstream-pinned doc is graded against the working tree', upLine(5));
+ok(upLine(6) && upLine(6).kind === 'DRIFT',
+  'an upstream-version pin no longer exempts a wrong anchor (it gates)', upLine(6));
+ok(!upLine(6).base, 'the upstream pin contributes no era rescue', upLine(6));
+ok(j.summary.upstreamBase.includes('docs/up.md'), 'the upstream pin is named per doc', j.summary.upstreamBase);
+ok(!j.summary.deadBase.includes('docs/up.md'),
+  'an upstream version tag is not reported as a dead baseline of this repo', j.summary.deadBase);
+const ownEra = kindOf(A, 'docs/ownera.md', 5);
+ok(ownEra && ownEra.kind === 'BASE_GONE',
+  "a version this repo released but cannot resolve stays a dead era (exempt)", ownEra);
+ok(j.summary.deadBase.includes('docs/ownera.md') && !j.summary.upstreamBase.includes('docs/ownera.md'),
+  'the CHANGELOG heading, not the shape of the number, decides the exemption',
+  { deadBase: j.summary.deadBase, upstreamBase: j.summary.upstreamBase });
 
 /* The era group below is Windows-sensitive by construction: the baseline peel
  * `git rev-parse <ref>^{commit}` loses its caret to cmd.exe whenever it travels
@@ -174,9 +213,10 @@ ok(era && era.kind === 'VERIFIED' && era.off === 'OUT_OF_RANGE' && j.summary.era
   'an era rescue is reported, never silently green', era);
 ok(kindOf(A, 'docs/snap.md', 5).off === null,
   'a rescue that is merely near today needs no era cover', kindOf(A, 'docs/snap.md', 5));
-ok(j.summary.counts.DRIFT === 1 && j.summary.counts.OUT_OF_RANGE === 1
-  && j.summary.counts.MISMATCH === 1 && j.summary.gated === 3,
-  'the fixture gates exactly the three shapes it plants', { gated: j.summary.gated, counts: j.summary.counts });
+ok(j.summary.counts.DRIFT === 2 && j.summary.counts.OUT_OF_RANGE === 1
+  && j.summary.counts.MISMATCH === 1 && j.summary.gated === 4,
+  'the fixture gates exactly the four shapes it plants (the upstream-pinned one included)',
+  { gated: j.summary.gated, counts: j.summary.counts });
 
 const strict = runProbe(['--json', '--strict']);
 ok(strict.status === 1, '--strict exits 1 while any gated anchor remains', strict.status);
@@ -186,11 +226,16 @@ ok(strict.status === 1, '--strict exits 1 while any gated anchor remains', stric
 // and a claims run with --fix must still leave every doc byte-identical.
 write('app/svc.mjs', svcV2.replace('\n', '\nconst ins1 = 1;\nconst ins2 = 2;\nconst ins3 = 3;\n'));
 ok(/const ins3 = 3;\nfunction alphaSvc/.test(read('app/svc.mjs')), 'fixture insert applied');
-const before = { live: read('docs/live.md'), range: read('docs/range.md'), snap: read('docs/snap.md') };
+const before = {
+  live: read('docs/live.md'), range: read('docs/range.md'), snap: read('docs/snap.md'),
+  up: read('docs/up.md'), ownera: read('docs/ownera.md'), dead: read('docs/dead.md'),
+};
 const claimsFix = runProbe(['--claims', '--fix']);
 ok(claimsFix.stdout.includes('--claims never writes'), '--claims --fix announces it does not write', claimsFix.stdout.split('\n')[0]);
 ok(read('docs/range.md') === before.range && read('docs/live.md') === before.live
-  && read('docs/snap.md') === before.snap, '--claims --fix leaves every doc byte-identical');
+  && read('docs/snap.md') === before.snap && read('docs/up.md') === before.up
+  && read('docs/ownera.md') === before.ownera && read('docs/dead.md') === before.dead,
+  '--claims --fix leaves every doc byte-identical');
 
 /* ---- 3. batch SHIFT: range anchors keep both ends --------------------- */
 const report = runProbe([]);
@@ -200,11 +245,12 @@ ok(shifted && Number(shifted[1]) >= 2 && Number(shifted[2]) === 1,
 ok(/docs\/range\.md:3  app\/svc\.mjs:5 -> :8/.test(report.stdout), 'SHIFT line reports 5 -> 8', report.stdout);
 const fixed = runProbe(['--fix']);
 const rewrote = /rewrote (\d+) of (\d+) shift anchors in (\d+) docs/.exec(fixed.stdout);
-ok(rewrote && rewrote[1] === rewrote[2] && rewrote[3] === '2',
-  '--fix rewrites every SHIFT anchor and touches exactly the two unpinned docs',
+ok(rewrote && rewrote[1] === rewrote[2] && rewrote[3] === '3',
+  '--fix rewrites every SHIFT anchor across the unpinned AND the upstream-pinned docs',
   fixed.stdout.trim().split('\n').pop());
-ok(fixed.stdout.includes('docs declaring a baseline (left untouched): 2'),
-  '--fix skips both the pinned and the unreachable-baseline doc', fixed.stdout.split('\n')[0]);
+ok(fixed.stdout.includes('docs pinned to a baseline of THIS repo (left untouched): 3'),
+  '--fix exempts the sha pin, the era pin and our own dead release pin, never the upstream pin',
+  fixed.stdout.split('\n')[0]);
 const rangeLine = read('docs/range.md').split('\n')[2];
 ok(rangeLine.includes('app/svc.mjs:8-12'),
   'range anchor moves both ends (the collapse bug produced 8-9)', rangeLine);

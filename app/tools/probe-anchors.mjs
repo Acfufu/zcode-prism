@@ -40,8 +40,12 @@
  *   NOCLAIM             the doc line cites a bare number, so nothing is checkable
  *   OUT_OF_RANGE        anchored line past end of file
  *   OFFSITE             cited path resolves to nothing tracked in this repo
- *   BASE_GONE           the doc pins a baseline commit this repo no longer has,
- *                       so its anchors are ungradeable here (never gate on them)
+ *   BASE_GONE           the doc pins a baseline of THIS repo that no longer
+ *                       resolves, so its anchors are ungradeable here (never gate
+ *                       on them)
+ *   BASE_UPSTREAM       ...unlike a pin naming a version this repo never released:
+ *                       that is the studied project's own tag, so the doc's anchors
+ *                       stay live pointers and are graded against the tree
  *   MISMATCH            the `file:N` prose and its `#LN` link target disagree
  * Never reports a claim it could not check as verified.
  */
@@ -124,7 +128,30 @@ const resolveBase = (ref) => {
   } catch (e) { return null; }
 };
 const BASE_RE = /(?:基线|基准)[^\n]{0,30}?`?([0-9a-f]{7,40}|v\d+\.\d+\.\d+)`?/;
-const declaresBase = (txt) => BASE_RE.test(txt.split('\n').slice(0, 24).join('\n'));
+/* Which tree does a declared baseline name? A version-shaped pin this repo never
+ * released is the *upstream* project's version (absorption plans cite the repo they
+ * study), not an era of ours — its anchors are live pointers and must be graded.
+ * A pin we did release (CHANGELOG heading, or a tag) but can no longer resolve is a
+ * genuinely dead era. */
+const released = (() => {
+  const s = new Set();
+  try {
+    for (const m of readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8')
+      .matchAll(/^#+\s*\[(\d+\.\d+\.\d+)\]/gm)) s.add(m[1]);
+  } catch (e) { /* a fixture repo may ship no changelog */ }
+  try {
+    for (const t of cd('git tag -l').trim().split('\n')) {
+      const m = /^v(\d+\.\d+\.\d+)$/.exec(t);
+      if (m) s.add(m[1]);
+    }
+  } catch (e) { /* a repo without tags still grades by the changelog */ }
+  return s;
+})();
+const baseKind = (declared, sha) => {
+  if (sha) return 'era';
+  const v = /^v?(\d+\.\d+\.\d+)$/.exec(declared || '');
+  return v && !released.has(v[1]) ? 'upstream' : 'dead';
+};
 
 const SRC = Object.keys(shifts);
 const docs = cd('git ls-files "*.md"').trim().split('\n').filter((f) => !f.startsWith('reference/'));
@@ -139,7 +166,11 @@ let pinnedDocs = 0;
 for (const d of docs) {
   let txt;
   try { txt = cd('git show HEAD:' + d); } catch (e) { continue; } // untracked draft: its own numbering
-  if (declaresBase(txt)) { pinnedDocs++; continue; } // era doc: its numbers must stay put
+  /* Only a baseline of THIS repo exempts a doc from renumbering. A doc citing the
+   * upstream project's version tag still points at our files, so its anchors must
+   * follow the batch like any other doc's (otherwise the exemption is免检 by spelling). */
+  const mb0 = BASE_RE.exec(txt.split('\n').slice(0, 24).join('\n'));
+  if (mb0 && baseKind(mb0[1], resolveBase(mb0[1])) !== 'upstream') { pinnedDocs++; continue; } // era doc: its numbers must stay put
   txt.split('\n').forEach((line, i) => {
     let m;
     RE.lastIndex = 0;
@@ -161,7 +192,7 @@ for (const d of docs) {
 /* ---- 3. report / repair ------------------------------------------------ */
 if (!CLAIMS) {
   console.log(`batch-shifted files: ${SRC.length ? SRC.join(', ') : '(none)'}`
-    + ` · docs declaring a baseline (left untouched): ${pinnedDocs}`);
+    + ` · docs pinned to a baseline of THIS repo (left untouched): ${pinnedDocs}`);
   console.log(`anchors provably shifted by this batch: ${shiftRows.length} · already stale at HEAD: ${staleRows.length}\n`);
   if (shiftRows.length) {
     console.log('=== SHIFT (safe to retarget' + (FIX ? ', rewriting' : '') + ') ===');
@@ -346,6 +377,7 @@ const verdict = (d, ln, file, old, end, col, docLine, treeSha) => {
 };
 let total = 0, snapDocs = 0;
 const deadBase = new Map(); // doc -> declared baseline commit no longer present in this repo
+const upstreamBase = new Map(); // doc -> declared version tag this repo never released (the upstream's own)
 for (const d of docs) {
   let txt;
   try { txt = readFileSync(path.join(ROOT, d), 'utf8'); } catch (e) { continue; }
@@ -353,7 +385,10 @@ for (const d of docs) {
   const mb = BASE_RE.exec(dlines.slice(0, 24).join('\n'));
   const declared = mb ? mb[1] : null;
   const sha = declared ? resolveBase(declared) : null; // graded tree for this doc
-  if (sha) snapDocs++; else if (declared) deadBase.set(d, declared);
+  const bkind = declared ? baseKind(declared, sha) : null;
+  if (sha) snapDocs++;
+  else if (bkind === 'dead') deadBase.set(d, declared);
+  else if (bkind === 'upstream') upstreamBase.set(d, declared);
   dlines.forEach((line, i) => {
     const prose = new Map();
     let m;
@@ -388,8 +423,9 @@ for (const d of docs) {
       const today = vs[vs.length - 1]; // the working-tree verdict, rescued or not
       rows[out.kind].push(out.rec);
       // Leniency must stay visible: an anchor that only passes because of its era is
-      // listed separately so a live-pointer doc cannot hide behind a pinned sha.
-      const eraOnly = out.kind !== today.kind && GATED.has(today.kind) && !GATED.has(out.kind);
+      // listed separately so a live-pointer doc cannot hide behind a pinned sha. A doc
+      // pinned to an *upstream* version has no era tree, so `out` is already today's.
+      const eraOnly = Boolean(sha) && out.kind !== today.kind && GATED.has(today.kind) && !GATED.has(out.kind);
       if (eraOnly) eraRows.push({ d, line: i + 1, file, old, kind: today.kind, base: declared });
       graded.push({
         d, line: i + 1, file, old, end, kind: out.kind,
@@ -406,7 +442,7 @@ if (JSONOUT) {
   console.log(JSON.stringify({
     summary: {
       total, snapDocs, gated: rows.DRIFT.length + rows.OUT_OF_RANGE.length + rows.MISMATCH.length,
-      deadBase: [...deadBase.keys()], eraOnly: eraRows.length, counts,
+      deadBase: [...deadBase.keys()], upstreamBase: [...upstreamBase.keys()], eraOnly: eraRows.length, counts,
     },
     anchors: graded,
   }));
@@ -418,7 +454,8 @@ if (FIX && CLAIMS) console.log('note: --claims never writes; --fix retargets bat
 const hard = [...rows.DRIFT, ...rows.OUT_OF_RANGE, ...rows.MISMATCH];
 const tally = (list) => Object.entries(list.reduce((a, x) => ((a[x.d] = (a[x.d] || 0) + 1), a), {}))
   .sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ');
-console.log(`prose anchors in tracked docs: ${total} · docs graded at their own declared baseline commit: ${snapDocs}`);
+console.log(`prose anchors in tracked docs: ${total} · docs graded at their own declared baseline commit: ${snapDocs}`
+  + ` · docs pinned to an upstream version tag: ${upstreamBase.size} (graded against the working tree)`);
 console.log(`VERIFIED ${rows.VERIFIED.length} · NEAR ${rows.NEAR.length} · BLOCK ${rows.BLOCK.length} · DRIFT ${rows.DRIFT.length} · DRIFT_WEAK ${rows.DRIFT_WEAK.length} · NOCLAIM ${rows.NOCLAIM.length} · OFFSITE ${rows.OFFSITE.length} · BASE_GONE ${rows.BASE_GONE.length} · OUT_OF_RANGE ${rows.OUT_OF_RANGE.length} · MISMATCH ${rows.MISMATCH.length}`);
 console.log(`gated (DRIFT + OUT_OF_RANGE + MISMATCH): ${hard.length} · judgement-only (DRIFT_WEAK / NOCLAIM / OFFSITE): ${rows.DRIFT_WEAK.length + rows.NOCLAIM.length + rows.OFFSITE.length}`
   + ` · era-only passes (green at the pinned baseline, gated today): ${eraRows.length}\n`);
@@ -446,8 +483,19 @@ for (const [label, list] of [['OFFSITE (cited file is not in this repo)', rows.O
   for (const r of list) console.log(`${r.d}:${r.line}  ` + (r.file || r.spell) + ':' + (r.nums ? ' ' + r.nums : r.old) + (r.len ? ' (file has ' + r.len + ' lines)' : ''));
 }
 if (rows.BASE_GONE.length) {
-  console.log('\n=== BASE_GONE (doc declares a baseline commit that this repo no longer contains; anchors ungradeable) ===');
+  console.log('\n=== BASE_GONE (doc declares a baseline of THIS repo that no longer resolves; anchors ungradeable) ===');
   for (const [d, sha] of deadBase) console.log(`${d}  declares \`${sha}\` · ${rows.BASE_GONE.filter((r) => r.d === d).length} anchors`);
+}
+if (upstreamBase.size) {
+  console.log('\n=== BASE_UPSTREAM (doc pins the version tag of the project it studies, not a commit of this repo;'
+    + ' its anchors are graded against the working tree) ===');
+  for (const [d, ver] of upstreamBase) {
+    const mine = graded.filter((r) => r.d === d);
+    const kinds = {};
+    for (const r of mine) kinds[r.kind] = (kinds[r.kind] || 0) + 1;
+    console.log(`${d}  declares \`${ver}\` · ${mine.length} anchors graded: `
+      + Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · '));
+  }
 }
 if (rows.NOCLAIM.length) console.log(`\nNOCLAIM (bare number, nothing checkable) by doc: ${tally(rows.NOCLAIM)}`);
 process.exit(STRICT && hard.length ? 1 : 0);

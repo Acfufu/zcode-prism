@@ -215,10 +215,10 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `paused` | true | daemon 总开关 | 全局 | ✗ 归 `prismctl` |
 | `theme` | null | 强制主题 | `daemon.mjs:849-850` | ✗ |
-| `omniModule` | on | 起网关并激活链接 | `daemon.mjs:245`、`262` | ✗ |
-| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:604`、`627`、`636`、`658` | ✗ |
-| `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:263` | 冲突源 |
-| `peakBadge`（+`peakBadgeRules`） | on | 峰谷徽标 | `daemon.mjs:202-209` | ✗ |
+| `omniModule` | on | 起网关并激活链接 | `daemon.mjs:441`、`444` | ✗ |
+| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:1131`、`1160`、`1169`、`1191` | ✗ |
+| `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:477` | 冲突源 |
+| `peakBadge`（+`peakBadgeRules`） | on | 峰谷徽标 | `daemon.mjs:388-389` | ✗ |
 | `customCss` | off | custom.css 热重载 | `daemon.mjs:159`、`396` | ✗ |
 | `unreadBadge` | on | 后台未读标题 | `daemon.mjs:410` | ✗ |
 | `thoughtModel` | null → `glm-5.3-flash` | GLM 字幕模型 | `daemon.mjs:425`、`translate.mjs:26` | ✗ |
@@ -293,7 +293,7 @@ PRISM 独有、上游没有对应物的偏好：层级、流光、边框、试�
 ### 5.1 「链接打开方式」会被 daemon 改回去
 
 - daemon 在挂载或页面缺少 Omni 元数据时，把 `config.linkTarget`（默认 `panel`）下发给页面：`app/daemon.mjs:477`，触发条件 `needPush || probe.value?.hasOmniMeta === false`（`daemon.mjs:1410`）。
-- 页面 `omniConfigure` 收到后写入 localStorage：`app/payload/src/11-omni.js:745-762`。
+- 页面 `omniConfigure` 收到后写入 localStorage：`app/payload/src/11-omni.js:856-872`。
 - 结果：在卡上选「外部浏览器」后，到下次热升级、daemon 重启或页面重载即被改回 `panel`。稳态不触发（`needPush` 只在挂载或新目标时为真）。
 
 P1 一并修：daemon 只在 localStorage 未设置时下发该值作首次种子。
@@ -435,7 +435,7 @@ P1 一并修：daemon 只在 localStorage 未设置时下发该值作首次种�
 - 活体：卡上切换 → `config.json` 更新且权限 0600 → 效果即时生效；`omniModule` 关后仍能从卡上重开；`prismctl pause` 期间改动不落盘。
 - §5.1 复现后修复：卡上选「外部浏览器」→ `prismctl resume` → 仍为「外部浏览器」。
 
-**待核实**：`thoughtModel` 目前在网关构造时传入（`daemon.mjs:247`），热改需要网关提供重配入口。
+**待核实**：`thoughtModel` 目前在网关构造时传入（`daemon.mjs:425`），热改需要网关提供重配入口。
 
 ### P2 新轴
 
