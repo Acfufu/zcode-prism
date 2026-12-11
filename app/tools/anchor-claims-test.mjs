@@ -12,13 +12,14 @@
 //
 // Usage: node app/tools/anchor-claims-test.mjs
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(TOOLS_DIR, 'probe-anchors.mjs');
+const ROOT = join(TOOLS_DIR, '..', '..');
 
 let pass = 0;
 let fail = 0;
@@ -269,6 +270,68 @@ ok(ownJson.summary.gated === 0,
   { gated: ownJson.summary.gated, counts: ownJson.summary.counts });
 ok(ownJson.summary.counts.OFFSITE > 0 && ownJson.summary.counts.BASE_GONE > 0,
   'the judgement-only buckets still measure the real corpus', ownJson.summary.counts);
+
+/* ---- 5. ratchet: a doc anchor must never target a build artifact -------- */
+// `app/payload/boot.js` is `cat src/00..src/20` rewritten wholesale by build.mjs, so
+// every payload edit shifts its entire line map. Tech debt #21: one audit doc carried
+// 23 such anchors — already pointing at unrelated lines — and nothing went red,
+// because a `file:N` cite into the product is *gradeable* (--claims happily scores it
+// against the generated file, so a green proves only that the artifact still has that
+// many lines) or exempt outright when the doc pinned a dead baseline. Grading cannot
+// fix that shape, so the shape itself is now forbidden: docs cite `src/`.
+const ARTIFACT = 'app/payload/boot.js';
+const ARTIFACT_BASE = 'boot.js';
+// The anchor shape probe-anchors.mjs matches (`:N`, `:N-M`, `#LN`, `:LN`). Recognition is
+// by *spelling*, not substring: the product is `boot.js` written bare or as the last
+// segment under `payload/` — a bare cite resolves onto the product through viaBasename
+// too, so it must fire. Everything else named boot.js is somebody else's file:
+// `src/20-boot.js` is our real module, and absorption plans legitimately cite an
+// upstream project's `boot.js` (that would be a false red, and false reds teach people
+// to delete the ratchet).
+const ANCHOR_SHAPE = /((?:[\w.\-]+\/)*[\w.\-]+\.(?:js|mjs|cjs))[:#]L?(\d+)/g;
+const isArtifact = (spell) => {
+  const seg = spell.split('/');
+  if (seg.pop() !== ARTIFACT_BASE) return false;
+  return seg.length === 0 || seg[seg.length - 1] === 'payload';
+};
+const artifactAnchors = (text) => {
+  const found = [];
+  text.split('\n').forEach((line, i) => {
+    for (const m of line.matchAll(ANCHOR_SHAPE)) {
+      if (!isArtifact(m[1])) continue;
+      found.push({ line: i + 1, spell: m[1], n: Number(m[2]) });
+    }
+  });
+  return found;
+};
+const spells = (txt) => artifactAnchors(txt).map((h) => h.spell).join(',');
+ok(spells('锚点 `app/payload/boot.js:1955`') === ARTIFACT, 'the full artifact spelling fires', spells('锚点 `app/payload/boot.js:1955`'));
+ok(spells('`boot.js:51` 与 `:2459` 同段') === 'boot.js',
+  'the bare spelling fires — the probe resolves it onto the product too', spells('`boot.js:51` 与 `:2459` 同段'));
+ok(artifactAnchors('[see](../app/payload/boot.js#L2055)').length === 1, 'the #L markdown link form fires');
+ok(spells('`payload/boot.js:2055`') === 'payload/boot.js', 'the half-path spelling fires — the probe resolves it onto the product too', spells('`payload/boot.js:2055`'));
+ok(spells('`app/payload/src/20-boot.js:12` 与 `20-boot.js:12`') === '',
+  'the real source module 20-boot.js is NOT the artifact (spelling shape, not substring)', spells('`app/payload/src/20-boot.js:12` 与 `20-boot.js:12`'));
+ok(spells('`app/payload/boot.js:LINE` 是散文 · 产物 boot.js 共 930,630 B') === '',
+  'a mention without a resolvable number is not an anchor', spells('`app/payload/boot.js:LINE` 是散文 · 产物 boot.js 共 930,630 B'));
+ok(spells('`reference/vendor/boot.js:12` 与 `plugins-src/pkg/boot.js:9` 都是别人的文件') === '',
+  'a boot.js under any other directory is not our product (absorption plans cite upstream files)',
+  spells('`reference/vendor/boot.js:12` 与 `plugins-src/pkg/boot.js:9` 都是别人的文件'));
+// The forbidden name must stay the name the builder actually writes, or this ratchet
+// rots into guarding a file that no longer exists.
+const BUILD_SRC = readFileSync(join(ROOT, 'app/payload/build.mjs'), 'utf8');
+const BUILT = /OUT_FILE\s*=\s*join\([^,]+,\s*'([^']+)'/.exec(BUILD_SRC);
+ok(BUILT && BUILT[1] === ARTIFACT_BASE && /atomicWriteFile\(OUT_FILE/.test(BUILD_SRC),
+  'the guarded basename is exactly what build.mjs concatenates, so the list cannot rot silently',
+  { builderWrites: BUILT && BUILT[1], guard: ARTIFACT_BASE });
+const trackedDocs = execFileSync('git', ['ls-files', '*.md'], { cwd: ROOT, encoding: 'utf8' })
+  .trim().split('\n').filter((f) => f && !f.startsWith('reference/'));
+const corpusHits = [];
+for (const d of trackedDocs) {
+  for (const h of artifactAnchors(readFileSync(join(ROOT, d), 'utf8'))) corpusHits.push(`${d}:${h.line} ${h.spell}:${h.n}`);
+}
+ok(trackedDocs.length >= 40, 'the artifact scan really enumerates the tracked docs', trackedDocs.length);
+ok(corpusHits.length === 0, 'no tracked doc anchors the payload build product (#21)', corpusHits);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

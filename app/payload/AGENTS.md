@@ -5,6 +5,7 @@
 ## 1. `src/ → build.mjs → boot.js` 机械拼接模型
 
 - **唯一编辑面**：只改 `app/payload/src/00..20*.js`；**严禁直接编辑 `app/payload/boot.js`**。
+- **文档锚点只指源文件**：`app/payload/boot.js` 是拼接产物，任何载荷改动都让整片行号漂移，所以文档与台账里的载荷锚点一律写 `app/payload/src/NN-xxx.js:LINE`；产物行号只可以散文形式出现（如「产物第 1031 行」），`anchor-claims-test.mjs` 对 tracked 文档的产物锚点直接判红。
 - **清单真源**：`app/payload/build.mjs` 中的 `MODULES` 数组是唯一拼接顺序真源，文件名必须零填充升序且与磁盘 `src/*.js` 100% 集合相等（多出孤儿文件或缺失都会导致构建与测试失败）。
 - **单 IIFE 共享作用域**：`build.mjs` 做零转换纯文本拼接（`boot.js === cat src/00..src/20`），全部模块共处一个外层 IIFE 函数作用域内。跨接缝的 `var` 初始化与 helper 依赖对顺序敏感——除非明确核查依赖，否则不要重排 `MODULES`。
 - **行尾与体积棘轮**：
