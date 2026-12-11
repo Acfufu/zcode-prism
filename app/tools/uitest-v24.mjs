@@ -324,6 +324,7 @@ async function main() {
      * turn-jump machine (module 10), covered offline against a fixture mount. */
     const target = await ev(`(function(){
       var tl = document.querySelector('[data-testid="v4-timeline"]');
+      if (!tl) return { noTimeline: 1 };
       var z = window.__zprism, list = z.wb.turns();
       var norm = function (s) { return String(s || '').toLowerCase().replace(/[*_\`~[\\]()#]/g, '').replace(/\\s+/g, ' ').trim(); };
       var score = function (g, w) { return g === w ? 0 : (g.indexOf(w) === 0 || w.indexOf(g) === 0) ? 1
@@ -371,8 +372,22 @@ async function main() {
       }
       return out;
     })()`);
-    if (!target || !target.scanned) note('heading landing', 'no heading turn in the live index', target);
-    else {
+    if (!target || !target.scanned) {
+      /* same §2 rule 7 ⑤ shape as 2b: a non-chat host view (no timeline node at
+       * all) or a session with no mounted row is a missing precondition, and the
+       * probe must say so instead of throwing on a null anchor */
+      if (target && target.noTimeline) {
+        skipDeclared('heading landing on live markup',
+          'the host mounts no [data-testid="v4-timeline"] in this view',
+          { session: snap.session, rows: snap.rows });
+      } else if (indexed) {
+        note('heading landing', 'no heading turn in the live index', target);
+      } else {
+        skipDeclared('heading landing on live markup',
+          'the host timeline mounts no [data-row-id] turn row to land on',
+          { session: snap.session, rows: snap.rows });
+      }
+    } else {
       /* land on a mounted heading turn when the window holds one; otherwise take the
        * nearest heading turn and let the pre-existing jump machine mount it, which is
        * exactly what a real click on a far-away turn does */
