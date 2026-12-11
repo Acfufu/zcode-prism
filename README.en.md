@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.23.2-0f172a?style=flat-square&logo=semver" alt="Version 0.23.2" /></a>
+  <a href="https://github.com/Acfufu/zcode-prism/releases"><img src="https://img.shields.io/badge/Version-0.24.0-0f172a?style=flat-square&logo=semver" alt="Version 0.24.0" /></a>
   <img src="https://img.shields.io/badge/Checks-39%20Offline%20Suites-0d9488?style=flat-square" alt="39 Offline Checks" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20(Beta)-222?style=flat-square&logo=linux&logoColor=white" alt="Platform macOS | Linux | Windows Beta" />
   <img src="https://img.shields.io/badge/Runtime-Node.js%2024%2B%20(Zero%20Deps)-15803d?style=flat-square&logo=node.js" alt="Zero Dependencies" />
@@ -40,7 +40,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/screenshots/hero-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="./assets/screenshots/hero-light.webp" />
-  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.23.2) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
+  <img src="./assets/screenshots/hero-dark.webp" width="100%" alt="zcode-prism (v0.24.0) — Adaptive Dark/Light Theme Engine, WebGL2 Context Vial, Cache Cliff Diagnostics, Thought Subtitles & Composer Optics Demo" />
 </picture>
 
 <p align="center">
@@ -69,7 +69,7 @@
 
 ## What is zcode-prism?
 
-**zcode-prism (`v0.23.2`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) and a **Windows Beta** runtime (x64/arm64 installers; the CDP injection chain verified on Windows 11 arm64 + `ZCode 4.1.2`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
+**zcode-prism (`v0.24.0`)** is a clean-room UI, telemetry, and developer-ergonomics suite built for **ZCode Desktop (Electron)** — primarily **macOS (Apple Silicon)**, with a **Linux Beta** runtime (deb verified against `ZCode Linux Beta 4.1.2`; rpm shares the path, AppImage needs `ZPRISM_APP_PATH`) and a **Windows Beta** runtime (x64/arm64 installers; the CDP injection chain verified on Windows 11 arm64 + `ZCode 4.1.2`) — combining dual-scope optical themes, a native Settings Control Center, dual-axis font overrides, WebGL2 context vials, the **Cache Hit-Rate & Cliff Attribution tab**, the **`/compact` auto-compaction boundary & history panel**, the **sortable Subagent Telemetry card**, **Third-Party API-Key billing adaptation**, **context audit with a `/context` inspector**, **session speed lanes & a TPS dashboard**, zero-DOM thought subtitles, and a sandboxed Omni File Workbench.
 
 Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three strict invariants:
 
@@ -84,7 +84,7 @@ Unlike invasive ASAR repacks or binary patches, `zcode-prism` enforces three str
 ### 1. Dual-Scope Optical Themes & Native Settings Center
 - **3 Optical Presets × Independent Dark/Light Scopes**: Built-in `Prism`, `Forest`, and `Ember` themes stored independently on `scopes.dark` and `scopes.light`, switched automatically via a root-class MutationObserver.
 - **OOPIF MCP Sandbox Sync**: Synchronizes theme tokens into `zcode-sandbox://plugin-*` iframes so embedded plugin surfaces match host aesthetics seamlessly.
-- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.23.2`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset; the `config` group also hosts a **default-folded render-perf checkup sub-card** — arm it, return to the chat, and it samples 10s of frame intervals, long tasks, and LoAF attribution buckets, measured at 0 rAF / 0 observers / 0 timers across all three folded, expanded, and armed states.
+- **Native Settings Control Center**: Mounted natively inside ZCode's Appearance settings page (`PRISM v0.24.0`), featuring **6 tabs**, **3 one-click scene presets** (`Full Optics`, `Focus Coding`, `Quiet Battery`), **25 live controls** (7 typed daemon keys bridged to `config.json` + 24-key export/import whitelist), dual-axis font overrides (preserving KaTeX math layout), and JSON export/import/reset; the `config` group also hosts a **default-folded render-perf checkup sub-card** — arm it, return to the chat, and it samples 10s of frame intervals, long tasks, and LoAF attribution buckets, measured at 0 rAF / 0 observers / 0 timers across all three folded, expanded, and armed states.
 - **Per-Module Compatibility & Version Evidence**: The same `config` group hosts a **default-folded module capability check sub-card** — it reads the injected layer's own 23 modules at paint time (`ready` / `waiting` / `degraded` / `failed` / `not-applicable`), so a module that throws is isolated on its own row with a copyable redacted summary while everything else keeps working. Its three version rows stay separate on purpose: what the live document proves about itself (`PRISM_VERSION` + `#BOOT_HASH`), the build the daemon claims it will inject next, and the gateway protocol version — a mismatch is stated as a mismatch rather than quietly resolved. Folded state builds nothing: 0 timers, 0 observers.
 - **TOCTOU-Safe `custom.css` Hot Reload**: Loads `~/Library/Application Support/zcode-prism/custom.css` (max `256 KB`) with POSIX `O_NOFOLLOW` + `dev:ino` re-verification and preserves user stylesheets on uninstall.
 
@@ -418,7 +418,7 @@ Copyright (C) 2026 Acfufu. Released under **[GNU General Public License v3.0 (GP
 @software{acfufu_zcode_prism_2026,
   author       = {Acfufu},
   title        = {zcode-prism: Clean-Room Optical Enhancement, Read-Only Telemetry & Omni Workbench Suite for ZCode Desktop},
-  version      = {0.23.2},
+  version      = {0.24.0},
   year         = {2026},
   url          = {https://github.com/Acfufu/zcode-prism}
 }

@@ -4,11 +4,7 @@
 
 ## [Unreleased]
 
-### 已实施待发版（2026-12-11，`v0.23.2` 之后的主干增量）
-- **OUTLINE 标题目录（ophel 吸收 A1+A2）**：会话大纲里每个「轮」现在带可展开的标题目录与字数徽标。只读数据面新增转录索引 [`app/transcript.mjs`](app/transcript.mjs)（单请求 ≤600 ids、每轮 ≤40 标题、标题 ≤120 字符、`MAX_CACHED_SESSIONS = 8`，随 `dbStamp`（`db.sqlite` 与 `-wal` 的 mtime）失效）与本地网关 `POST /transcript`（沿用 `127.0.0.1` + 32B token + Host 钉死，`GET` 恒 405）；渲染层新增载荷模块 [`app/payload/src/10a-outline-tx.js`](app/payload/src/10a-outline-tx.js)（MODULES **46 → 47**）。行为按拍板 bundle 落地：逐轮降级（对齐度 `<90%` 的轮整体回退成字数徽标）、跳转即关面板且精确落在该标题（先 `wbCancelJump()` 取消宿主「迟到对齐」）、滚动跟随只改高亮、搜索命中显示整轮标题并 `<mark>`、折叠态仅存会话内存（**0 个新 localStorage 键 / 0 个新顶层 DOM ID / 0 条卸载登记**）。书签与快速引用（A3/A4）按拍板不入本批。
-- **修复：OUTLINE 目录横向溢出（既有布局缺陷，本批徽标使其显形）**：目录列表 `#zp-w-list` 是 `display:grid` 却用默认 `auto` 轨道——`auto` 取网格项的 **min-content 下限**，而标题 `white-space:nowrap` 使下限等于整行宽度，轨道在 300 px 面板内长到约 984 px，结果是**标题被硬裁且没有省略号、字数/标题徽标被推出裁切区、并出现横向滚动条**。改为 `grid-template-columns:minmax(0,1fr)`（与 HUD 泳道自 `v0.22.0` 起采用的 `minmax(0,1fr)` + `min-width:0` 底座同一口径），活体 `overflowX` **709 → 0**。
-- **修复（同日复审）**：自动展开的当前轮首次点 `▾` 曾无响应——`wbTxToggle` 把它当作「未展开」又加回 `wbTxOpen`，视觉不变且变成粘性展开。现识别当前轮自动展开态：首击记入 `wbTxShut`、次击恢复。离线新增 1 条断言（旧逻辑上 Red check 精准失败：`before 2 / after1 2 / after2 0`；复原后 `outline-virtual` **46/0**），活体 `uitest-v24` 增当前轮专用往返断言。
-- 载荷代际：`boot.js` = `30a802133c2238a6`（19,330 行 / 930,630 B，对上一版 `+2.32%`，gzip 247,237 B）；本版**未 bump** `PRISM_VERSION`，发版时随同步清单入账。成本面已于同日重测（冷挂载 14.8 ms / daemon RSS 74–79 MB / 空闲 0.2% 单核 / 待机 rAF p95 17.6 ms 零长帧 / LS 29 键 / 索引冷建 6.5–33.5 ms），见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) §2.1。细目见 [docs/absorption-plan-ophel.md](docs/absorption-plan-ophel.md) §6/§8/§9 与 [HANDOFF.md](HANDOFF.md) 增量行。
+（2026-12-11 的 `v0.23.2` 之后主干增量已全部入账下方 `v0.24.0`；本节暂无未发布的代码增量。）
 
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
@@ -16,6 +12,35 @@
 - 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
 - 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
 - 更新提醒（B 案：每日检查 + 通知）设计稿已入库 [docs/design-update-reminder.md](docs/design-update-reminder.md)，默认值待维护者拍板，本版本未实现。
+
+## [0.24.0] - 2026-12-11
+
+> 次版本号口径：`v0.23.2` 之后主干**新增一处能力面**——会话大纲的逐轮标题目录（ophel 吸收 A1+A2：载荷 MODULES **46 → 47**、只读数据面新增 [`app/transcript.mjs`](app/transcript.mjs) 与网关 `POST /transcript`），另并入三处修复（目录横向溢出 / 当前轮首击折叠 / 亮色 HUD 轨道白底白线）、AGENTS 收缩与 `agent-contract` 门禁、锚点论断判定 `--claims`，以及对外文档与素材口径收口。
+>
+> **载荷代际链**：`353af1ebd30c0716`（A1+A2 首轮活体）→ `30a802133c2238a6`（F1 折叠修复）→ 本版 bump 后 **`d800d0d7c04696a6`**（19,330 行 / 930,630 B / gzip 247,237 B——三项与 `30a80213` 逐字节同值，`0.23.2` → `0.24.0` 是等长字面量替换）。对 `v0.23.2` 的 `ad8c873e95e0bae4`（18,873 行 / 909,126 B / gzip 241,042 B）为 **+457 行 / +21,504 B（+2.37%）**、gzip **+6,195 B（+2.57%）**；`app/payload/src/**` 净 **+486/−29**（10 个文件），`sandbox.js` 零改动。
+
+### 新增 — 会话大纲的逐轮标题目录（ophel 吸收 A1+A2）
+- 大纲里每个「轮」现在带可展开的标题目录与字数徽标。只读数据面新增转录索引 [`app/transcript.mjs`](app/transcript.mjs)（单请求 ≤600 ids、每轮 ≤40 标题、标题 ≤120 字符、`MAX_CACHED_SESSIONS = 8`，随 `dbStamp`（`db.sqlite` 与 `-wal` 的 mtime）失效）与本地网关 `POST /transcript`（沿用 `127.0.0.1` + 32B token + Host 钉死，`GET` 恒 405）；渲染层新增载荷模块 [`app/payload/src/10a-outline-tx.js`](app/payload/src/10a-outline-tx.js)（MODULES **46 → 47**）。行为按拍板 bundle 落地：逐轮降级（对齐度 `<90%` 的轮整体回退成字数徽标）、跳转即关面板且精确落在该标题（先 `wbCancelJump()` 取消宿主「迟到对齐」）、滚动跟随只改高亮、搜索命中显示整轮标题并 `<mark>`、折叠态仅存会话内存（**0 个新 localStorage 键 / 0 个新顶层 DOM ID / 0 条卸载登记 / 0 条 pref**）。书签与快速引用（A3/A4）按拍板不入本批。
+- 三条宿主实测事实随本批入 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) **40 / 41 / 42**（一个「轮」跨多个 `[data-row-id]` 且标题不在提示行内；轮跳转的「迟到对齐」会抹掉落点；测试 seam 绕过渲染门会量到「数据」而非「用户所见」），两条工具纪律入 [app/tools/AGENTS.md](app/tools/AGENTS.md) §2 规则 7 ⑪/⑫。成本面同日重测（冷挂载 14.8 ms / daemon RSS 74–79 MB / 空闲 0.2% 单核 / 待机 rAF p95 17.6 ms 零长帧 / LS 29 键 / 索引冷建 6.5–33.5 ms），见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) §2.1；细目见 [docs/absorption-plan-ophel.md](docs/absorption-plan-ophel.md) §6/§8/§9。
+
+### 修复 — 目录横向溢出、当前轮首击折叠、亮色 HUD 轨道
+- **OUTLINE 目录横向溢出（既有布局缺陷，本批徽标使其显形）**：目录列表 `#zp-w-list` 是 `display:grid` 却用默认 `auto` 轨道——`auto` 取网格项的 **min-content 下限**，而标题 `white-space:nowrap` 使下限等于整行宽度，轨道在 300 px 面板内长到约 984 px，结果是**标题被硬裁且没有省略号、字数/标题徽标被推出裁切区、并出现横向滚动条**。改为 `grid-template-columns:minmax(0,1fr)`（与 HUD 泳道自 `v0.22.0` 起采用的 `minmax(0,1fr)` + `min-width:0` 底座同一口径），活体 `overflowX` **709 → 0**，并新增 3 条轨道几何钉（无横向溢出 / 徽标在裁切区内 / 超长标题走省略号）。
+- **当前轮首次点 `▾` 无响应**：`wbTxToggle` 把自动展开的当前轮当作「未展开」又加回 `wbTxOpen`，视觉不变且变成粘性展开。现识别自动展开态：首击记入 `wbTxShut`、次击恢复。离线新增 1 条断言（旧逻辑上 Red check 精准失败：`before 2 / after1 2 / after2 0`；复原后 `outline-virtual` **46/0**），活体 `uitest-v24` 增当前轮专用往返断言。
+- **亮色 HUD 轨道不再白底白线**（`384e867`）：`.zp-bar` / `.zp-eff` 分隔线硬编码 `rgba(255,255,255,.1/.07)`，浅色作用域下与 HUD 面板底色同值，配额条余量段与分区线一起消失；改用仓内既有通道 `color-mix(in srgb,var(--color-foreground,#e5e5e5) N%,transparent)`（与相邻 `.zp-speed` 同口径）。同批：宿主不存在的 `--color-warning-toast` → 已验证的 `--color-warning`；10 处 `--color-error` → ZCode 4.x 原生危险色名 `--color-destructive`（`boot.js` 现 **0** 处 `--color-error`）；删掉 `.zp-cs-inline` 里无效的裸 `grid` 声明；`/compact` 关闭钮与分段按钮补 hover 态；`08b` / `08g` 配额行 `1fr` → `minmax(0,1fr)`。**色字面量棘轮基线 `boot.js` 23 → 21**。
+
+### 治理与门禁 — AGENTS 收缩、`agent-contract`、锚点论断判定
+- [AGENTS.md](AGENTS.md) 收缩为**机制优先**（`81353f0`）：**15,858 → 1,815 B**，只保留自动化无法替代的红线与人工验收，能由测试锁死的规则交给门禁。新离线套件 [`app/tools/agent-contract-test.mjs`](app/tools/agent-contract-test.mjs)（205 行，登记 `check.mjs`）钉住契约类红线（含「活体不得派发合成 `Escape`」）；`static-ratchet` 不再要求 AGENTS 复述模块计数（两份 README 的两条计数门禁保留）。
+- 锚点审计提为两条互不干扰的判定（`f2dbef4`，技术债 **#18 闭合**）：`probe-anchors.mjs` 新增批次无关的 `--claims` / `--json`——逐条锚点只在自己所在子句内取标识符论据（中文 `，。、；—` 为硬边界、高频词不作证据），分 VERIFIED / NEAR(±4) / BLOCK 与三条 gated（DRIFT / OUT_OF_RANGE / MISMATCH），判断类另记 DRIFT_WEAK / NOCLAIM / OFFSITE / BASE_GONE；**声明基线的稿按「基线树 ∪ 工作树」取最优**，只在基线树才绿的单列 ERA_ONLY（宽纵必须显形）。新离线套件 [`app/tools/anchor-claims-test.mjs`](app/tools/anchor-claims-test.mjs) 经 `ZPRISM_ANCHOR_ROOT` 缝在临时 git 仓里逐桶钉住判定语义（**34/34**），并把**本仓 `gated === 0` 锁成棘轮**。终态读数：`total 368 · gated 0 · VERIFIED 77 · NEAR 37 · BLOCK 8 · 判断类 159 · BASE_GONE 108 · ERA_ONLY 6`；两处余量新录技术债 **#20**（108 条因死基线完全不打分，其中 44 条是上游版本 tag 造成的假钉）与 **#21**（23 处 `boot.js:LINE` 锚点指向构建产物）。
+- 离线门禁规模随之变化：`*-test.mjs` 套件 **39 → 41**、`check.mjs` 全量条目 **44 → 46**、`--fast` **11 → 13**。
+
+### 文档与对外口径
+- 两份 README 增补折叠目录说明与素材披露，并补上此前**未被任何正文引用**的 `speed-telemetry`（`3fde590`）。
+- 文档站 hero 的 `alt` 不再声称「实机画面」——该图来自 `poc/showcase-stage` 离线渲染舞台，改为「界面演示」并按 README 同批口径补 `figcaption` 来源与虚构性披露（`fe27577`）；卡片品牌三色循环由 `4n` 收齐成 `3n`（当前站点 4 张卡取色逐张不变，修的是相邻同色的潜在缺陷）。
+- **7 张对外素材随本版载荷同批重渲**（本版）：字节变化全部落在 ±0.1% 内（最大 `hero-light` −2,526 B / −0.054%，无版式漂移），`settings-optics` 的 PRISM 卡片徽标位图眼验读 **`PRISM v0.24.0`**（不靠源码推断）。
+
+### 发布验证
+- **`Ran:`** `node app/payload/build.mjs` + `--check`（boot 新鲜，47 模块 / 19,330 行 / `#d800d0d7c04696a6`）· 全量 `node app/tools/check.mjs` **46/46**· `--fast` **13/13** · `retro-digest.mjs` 只读复盘 · **真机零重启热升级**：`./app/prismctl resume` 后 daemon 日志 `injected payload v0.24.0#d800d0d7 into target 6E7319D5… (upgrade from 0.23.2#30a80213)` 与 `pushData … targets=1` · 活体 `uitest-v24` 开场代际钉 **PASS**（页面自证 `{version:"0.24.0", hash:"d800d0d7c04696a6"}` == 磁盘 `boot.js` sha256 前缀，`/health` 的 `build.boot` 同值）· 素材重渲 7 张 + 位图眼验 · 版本一致性门禁（`CITATION.cff` / 两份 README 徽标·正文·BibTeX / `SECURITY.md` `0.24.x` 行 / CHANGELOG 顶部版本段）全绿。
+- **`Not run:`** ① 活体 `uitest-v24` 的**两条数据依赖断言本轮未绿**——现场 ZCode 停在 `session:"draft"`、`timelineRows:0`，只读探针实证 `POST /transcript {session:"draft"}` 返回 **400 `Bad session`**（与 `sess_bad` 对照走同一路径），即前置态缺失而非本版回归；套件缺「无轮次即声明式 SKIP」的判据，记技术债 **#22**，本批不擅动套件。② 真实 Windows / Linux **runner** 上的三清单（本机只证清单内容与执行结果，随推送后 CI）。③ 亮色 HUD 轨道的**真实宿主浅色眼验**仍开放——`384e867` 的证据来自离线舞台，其 `--color-foreground` 取值与宿主未必相同，[docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34 的两个假阴性陷阱未走；且该 token 改名**无断言守住**（四套夹具同时定义 `--color-error` 与 `--color-destructive` 且同值，回退也不会翻红），属已披露的 Red check 缺口。
 
 ## [0.23.2] - 2026-12-10
 

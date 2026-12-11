@@ -1,7 +1,7 @@
 # 安全策略 (Security Policy)
 
 > **English TL;DR**
-> - Only the **latest `0.x` minor (`0.23.x`)** receives best-effort security fixes from a single maintainer; please upgrade if you run an older release.
+> - Only the **latest `0.x` minor (`0.24.x`)** receives best-effort security fixes from a single maintainer; please upgrade if you run an older release.
 > - **Do not disclose exploitable details in public Issues.** Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/Acfufu/zcode-prism/security/advisories/new) (best-effort acknowledgment & fix turnaround, usually ~48h / 1–2 weeks when capacity allows).
 > - Trust boundary: loopback-only random-port CDP, `127.0.0.1` Omni gateway with 32-byte constant-time token + `Host` pinning + loopback `Origin` gate (no `*` ACAO) + `O_NOFOLLOW`/`dev:ino`/`realpath` vetting, opt-in `off` default for Thought Subtitles, read-only local telemetry, and zero credentials exposed to the renderer or logs.
 > - No server of ours exists: zcode-prism has no backend and never receives data. Outbound requests go only to the account hosts the quota panel reads (`zcode.z.ai`, `open.bigmodel.cn` / `z.ai`) and, when you turn Thought Subtitles on, to the translation host in use (`translate.googleapis.com`, `edge.microsoft.com`, or `api.z.ai` for GLM). One explicit exception (from `v0.23.0`): manually running `prismctl update --check` sends a single read-only GET to `api.github.com` for the latest release tag — no local data or identifiers.
@@ -16,8 +16,8 @@ zcode-prism 通过本地调试协议（CDP）控制你自己机器上的 ZCode �
 
 | 版本 | 支持状态 |
 | :--- | :--- |
-| 0.23.x | ✅ 支持 / Supported |
-| < 0.23 | ❌ 请升级 / Unsupported (please upgrade) |
+| 0.24.x | ✅ 支持 / Supported |
+| < 0.24 | ❌ 请升级 / Unsupported (please upgrade) |
 
 ## 报告漏洞
 
