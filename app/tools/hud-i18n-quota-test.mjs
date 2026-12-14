@@ -1449,8 +1449,10 @@ try {
   {
     const SCOPE_EN = 'speed covers completed turns only; history stays valid';
     const SCOPE_ZH = '速度仅统计已完成的轮次；历史数据不随时间失效';
-    const GEN_TIP_EN = 'covers tool phases and the settle window after the last turn — it does not mean a request is still in flight';
-    const GEN_TIP_ZH = '含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途';
+    const GEN_TIP_EN = 'the main session or its subagent swarm is working: covers tool phases and the settle window after the last turn — it does not mean a request is still in flight';
+    const GEN_TIP_ZH = '主会话或其子代理蜂群任一在跑：含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途';
+    const SUB_TIP_EN = 'the main session is idle — its subagent swarm is still working';
+    const SUB_TIP_ZH = '主会话已停，子代理蜂群仍在跑';
     const laneData = {
       ...SAMPLE_DATA,
       catalog: {
@@ -1492,7 +1494,24 @@ try {
       'only the label translates: 68.4 / 72.1 / 1.2s stay identical across languages', { enScope, zhScope });
     ok(zhScope.dotTitle === GEN_TIP_ZH && zhScope.dotTitle !== enScope.dotTitle,
       'ZH: the same lane dot localizes the generating window without changing its state', { en: enScope.dotTitle, zh: zhScope.dotTitle });
+
+    // the swarm-only leg carries its own sentence in BOTH locales: a paused main
+    // session must not inherit the main-side settle-window explanation, and a key
+    // added to one locale only would silently fall back in the other
+    const subOnly = JSON.parse(JSON.stringify(laneData));
+    subOnly.catalog.sessions[0].generating = false;
+    subOnly.catalog.sessions[0].subagentActive = true;
+    await ev(`window.__zprism.setData(${JSON.stringify(subOnly)})`);
+    await sleep(140);
+    const zhSub = (await ev(`(document.querySelector('#zp-lanes .zp-lane-dot') || {}).title || ''`)).value;
+    ok(zhSub === SUB_TIP_ZH && zhSub !== zhScope.dotTitle,
+      'ZH: a swarm-only lane dot says the swarm is working, not the main-side window', zhSub);
     await ev(`window.__zprism.setLang('en')`);
+    await sleep(140);
+    const enSub = (await ev(`(document.querySelector('#zp-lanes .zp-lane-dot') || {}).title || ''`)).value;
+    ok(enSub === SUB_TIP_EN && enSub !== enScope.dotTitle,
+      'EN: the same state swaps to the swarm sentence (key present in both locales)', enSub);
+    ok(enSub !== zhSub, 'the two locales do not collapse onto one string', { en: enSub, zh: zhSub });
   }
 
   // 14. Empty HUD noData fallback + DB/Quota warning surfacing (no third-party false positives)

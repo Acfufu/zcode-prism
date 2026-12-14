@@ -1405,7 +1405,8 @@ var zpBootMain = function () {
       dashLive: 'live',
       dashChip24h: 'sessions (24h)',
       dashChipGen: 'generating',
-      dashChipGenTip: 'covers tool phases and the settle window after the last turn — it does not mean a request is still in flight',
+      dashChipGenTip: 'the main session or its subagent swarm is working: covers tool phases and the settle window after the last turn — it does not mean a request is still in flight',
+      genSubTip: 'the main session is idle — its subagent swarm is still working',
       dashChipActive: 'active (<10min)',
       dashChipCum: 'cumulative output',
       dashPoolLab: 'session lanes',
@@ -1886,7 +1887,8 @@ var zpBootMain = function () {
       dashLive: '实时',
       dashChip24h: '24h 内会话',
       dashChipGen: '生成中',
-      dashChipGenTip: '含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途',
+      dashChipGenTip: '主会话或其子代理蜂群任一在跑：含工具执行阶段及完成后的判定窗口，不代表请求一定仍在途',
+      genSubTip: '主会话已停，子代理蜂群仍在跑',
       dashChipActive: '活跃 (10 分钟内)',
       dashChipCum: '各会话累计输出',
       dashPoolLab: '会话泳道',
@@ -8438,13 +8440,30 @@ var zpBootMain = function () {
     return Boolean(sid && lane && lane.sessionId === sid);
   }
 
+  /* A lane is "working" when either leg burns: the main session itself, or its
+   * subagent swarm — a paused main session keeps spending through its children.
+   * Every generating surface (HUD dot, lane filter, dashboard chip, pool
+   * filter, detail badge) reads this one predicate so they cannot diverge. */
+  function laneGenLit(lane) {
+    return Boolean(lane && (lane.generating || lane.subagentActive));
+  }
+
+  /* the swarm-only case deserves its own words: the tip would otherwise claim
+   * a main-turn settle window that is exactly what has expired */
+  function laneGenTip(lane) {
+    return (lane && !lane.generating && lane.subagentActive)
+      ? uiT('genSubTip') : uiT('dashChipGenTip');
+  }
+
   function laneSwarmPillHtml(lane) {
     if (!(lane.subagentCount > 0)) return '';
     var running = Math.max(0, Number(lane.subagentRunning) || 0);
     var total = Number(lane.subagentCount);
     var tip = uiT('laneSwarmTip') + running + uiT('swarmOf') + total;
     if (lane.subagentTokens > 0) tip += ' · ' + fmt(lane.subagentTokens) + ' tok';
-    return '<span class="zp-lane-swarm' + (running > 0 ? ' run' : '') + '" data-zp-swarm="1" title="' + wbEsc(tip) + '">' +
+    // the count is in-flight child requests, which a child mid-tool-call has
+    // none of; the run state follows the freshness flag instead of the count
+    return '<span class="zp-lane-swarm' + (running > 0 || lane.subagentActive ? ' run' : '') + '" data-zp-swarm="1" title="' + wbEsc(tip) + '">' +
       '<i></i>' + running + uiT('swarmOf') + total + uiT('swarmUnit') + '›</span>';
   }
 
@@ -8490,8 +8509,8 @@ var zpBootMain = function () {
       ? '<div class="zp-lane-tps" title="' + wbEsc(uiT('metricScopeTip')) + '"><b>' + tps + '</b><small> t/s</small></div>'
       : '';
     var right = '<div class="zp-lane-right">' + tpsHtml + (tps ? meta : '<div class="zp-lane-meta">—</div>') + '</div>';
-    var genLit = lane.generating || lane.subagentActive;
-    var genDot = '<span class="zp-lane-dot' + (genLit ? ' gen' : '') + '"' + (genLit ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>';
+    var genLit = laneGenLit(lane);
+    var genDot = '<span class="zp-lane-dot' + (genLit ? ' gen' : '') + '"' + (genLit ? ' title="' + wbEsc(laneGenTip(lane)) + '"' : '') + '></span>';
     var title = wbEsc(laneShortTitle(lane.title, lane.sessionId));
     var dir = lane.directory ? titleAttrPath(lane.directory) : '';
     return '<div class="' + cls + '" data-zp-lane="' + wbEsc(String(lane.sessionId || '')) + '" ' +
@@ -8513,7 +8532,8 @@ var zpBootMain = function () {
   /* called from renderBody after the TODAY block. The lanes HEADER is
    * permanent since the review round: it is the dashboard's only entry while
    * no session is generating (the user picked "泳道头常驻"). Lane rows show
-   * ONLY generating sessions; an idle host renders header + empty hint. */
+   * ONLY working sessions — main-side or swarm-side (laneGenLit); an idle host
+   * renders header + empty hint. */
   function renderLanes(d) {
     var body = document.getElementById('zp-body');
     if (!body) return;
@@ -8521,7 +8541,7 @@ var zpBootMain = function () {
     if (old) { try { old.remove(); } catch (e) {} }
     var catalog = d && d.catalog;
     var sessions = (catalog && Array.isArray(catalog.sessions)) ? catalog.sessions : [];
-    var lanes = sessions.filter(function (s) { return s && s.generating; }).slice(0, LANES_SHOW);
+    var lanes = sessions.filter(laneGenLit).slice(0, LANES_SHOW);
     if (!sessions.length) return; // no catalog data at all (fresh install)
     var html = '<div id="zp-lanes" data-zp-lanes="1">' +
       '<div class="zp-lanes-head"><span>' + uiT('hudLanesLab') + '</span>' +
@@ -8712,12 +8732,12 @@ var zpBootMain = function () {
         '</svg>';
     }
     var swarm = lane.subagentCount > 0
-      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 ? ' run' : '') + '">⚡' +
+      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 || lane.subagentActive ? ' run' : '') + '">⚡' +
         (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount + '</span>'
       : '';
     var meta = (lane.speed && lane.speed.sampleCount > 0 ? lane.speed.sampleCount + uiT('laneSegsSuffix') : '') + swarm;
     return '<div class="zp-tpd-pool-item' + (sel ? ' sel' : '') + '" data-zp-tpd-pool="' + wbEsc(String(lane.sessionId || '')) + '">' +
-      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"' + (lane.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>' +
+      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (laneGenLit(lane) ? ' gen' : '') + '"' + (laneGenLit(lane) ? ' title="' + wbEsc(laneGenTip(lane)) + '"' : '') + '></span>' +
       '<span class="zp-tpd-pool-name">' + wbEsc(laneShortTitle(lane.title, lane.sessionId)) + '</span></div>' +
       '<div class="zp-tpd-pool-r2"><span class="zp-tpd-pool-path">' + wbEsc(lane.directory ? titleAttrPath(lane.directory) : '') + '</span>' +
       spark + '<span class="zp-tpd-pool-tps">' + (tps || '—') + '<small> tok/s</small></span></div>' +
@@ -8807,7 +8827,7 @@ var zpBootMain = function () {
     var now = Date.now();
     for (var i = 0; i < sessions.length; i++) {
       var s = sessions[i];
-      if (s.generating) gen++;
+      if (laneGenLit(s)) gen++;
       if (s.updated && now - Number(s.updated) < 10 * 60 * 1000) active++;
       var spj = s.speed;
       // whole-session output, not the last-14-segments window the curve shows
@@ -8826,7 +8846,7 @@ var zpBootMain = function () {
   function tpdFilterLanes(sessions) {
     var now = Date.now();
     if (TPD_STATE.filter === 'gen') {
-      return sessions.filter(function (s) { return s.generating; });
+      return sessions.filter(laneGenLit);
     }
     if (TPD_STATE.filter === 'active') {
       return sessions.filter(function (s) { return s.updated && now - Number(s.updated) < 10 * 60 * 1000; });
@@ -8875,7 +8895,7 @@ var zpBootMain = function () {
       '</div></div></div>' +
       '<div class="zp-tpd-detail">' +
       '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
-      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '"' + (sel.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '>' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
+      '<span class="zp-tpd-badge' + (laneGenLit(sel) ? ' gen' : '') + '"' + (laneGenLit(sel) ? ' title="' + wbEsc(laneGenTip(sel)) + '"' : '') + '>' + (laneGenLit(sel) ? uiT('dashChipGen') : '—') + '</span>' +
       '<span class="zp-tpd-dpath">' + wbEsc(sel.directory ? titleAttrPath(sel.directory) : '') + '</span></div>' +
       tpdDetailHtml(sel) +
       '</div>' +

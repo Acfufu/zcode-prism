@@ -2787,6 +2787,7 @@ function fetchSessionCatalogQuery(opts = null) {
     return cloneSessionCatalog(recomputeGenerating(_catalogCache.value, db));
   }
   const since = nowMs() - CATALOG_WINDOW_MS;
+  const now = nowMs();
   // Main conversations only: child (subagent) sessions hang off parent_id and
   // would flood the list; their burn is folded into the parent's swarm fields.
   // time_deleted IS NULL keeps wiped sessions out; draft rows (no session row)
@@ -2862,7 +2863,10 @@ function fetchSessionCatalogQuery(opts = null) {
       subagentCount: sw ? Number(sw.kids || 0) : 0,
       subagentRunning: sw ? Number(sw.running || 0) : 0,
       subagentTokens: sw ? Number(sw.tokens || 0) : 0,
-      subagentActive: false,
+      // the wall-clock anchor rides the lane so the read paths can re-answer
+      // the flag without re-querying (LESSONS #1); 0 means "no child rows"
+      subagentLastAt: sw ? Number(sw.lastAt || 0) : 0,
+      subagentActive: computeSubagentActive(sw ? sw.lastAt : null, sw ? Number(sw.running || 0) : 0, now),
       speed: fast
         ? {
             sessionAvgTps: fast.sessionAvgTps,
@@ -2877,7 +2881,6 @@ function fetchSessionCatalogQuery(opts = null) {
         : null,
     });
   }
-  // focused-session subagentActive flag rides the existing speed snapshot;
   // generating: host-verified liveness — the session is present in
   // session_runtime_presence AND is actively working. "Working" cannot be a
   // bare in-flight model_usage row: the host keeps a running row only while
@@ -2887,6 +2890,12 @@ function fetchSessionCatalogQuery(opts = null) {
   // window is: in-flight row OR newest main-turn completion inside the
   // freshness window. A bare presence row alone is not enough either —
   // an idle focused session stays "present" between turns.
+  // That predicate reads the main session's own rows, so it says nothing about
+  // the swarm, and a paused main session keeps burning through its children
+  // (verified live 2026-12-14: main last turn 689s stale, last child row 4.6s
+  // old, HUD lanes read "no sessions generating"). subagentActive is the
+  // second leg, from the rollup's lastAt on the same 30s/5min windows the
+  // focused-session speed snapshot uses; the payload ORs the two (laneGenLit).
   const genSet = computeGeneratingSet(db, since);
   for (const lane of value.sessions) {
     if (lane.speed) lane.requests = lane.speed.mainReqCount;
@@ -2927,12 +2936,18 @@ function computeGeneratingSet(db, since) {
  * one narrow indexed query per live session) against the current clock. Both
  * queries are microsecond-scale narrow-index reads, so this keeps the flag
  * honest on a silent DB while the expensive catalog structure (session JOIN,
- * swarm rollup, speed samples) stays watermark-cached. */
+ * swarm rollup, speed samples) stays watermark-cached.
+ * subagentActive needs no query at all: the rollup's lastAt is already on the
+ * lane, so it decays on the cached snapshot alone. Child rows DO write the DB
+ * (the watermark moves), but a swarm that finished mid-window would otherwise
+ * stay lit until the next unrelated write, same as the main-side staleness. */
 function recomputeGenerating(value, db) {
   const since = nowMs() - CATALOG_WINDOW_MS;
+  const now = nowMs();
   const genSet = computeGeneratingSet(db, since);
   for (const lane of value.sessions) {
     lane.generating = Boolean(genSet.has(lane.sessionId));
+    lane.subagentActive = computeSubagentActive(lane.subagentLastAt, lane.subagentRunning, now);
   }
   return value;
 }

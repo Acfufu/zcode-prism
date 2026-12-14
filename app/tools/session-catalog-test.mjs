@@ -176,6 +176,17 @@ insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', input_toke
 insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', input_tokens: 2000, started_at: BASE_NOW - 4000, completed_at: BASE_NOW - 3000, output_tokens: 350 });
 insertUsage({ session_id: 'sess_sub_agent', query_source: 'subagent', status: 'running', started_at: BASE_NOW - 2000, completed_at: null, output_tokens: 0 });
 
+// The live 2026-12-14 shape, which the main-side predicate cannot see: the user
+// paused the main session (present in the host, last main turn 10min old, no
+// in-flight row) while its swarm keeps streaming — and mid-tool-call every
+// child row is already 'completed', so even the swarm's running count reads 0.
+// Only the freshness window on the child's last completion shows the work.
+insertSession('sess_paused', null, 'swarm-only lane', BASE_NOW - 12 * 60 * 1000, { directory: '/tmp/paused' });
+insertSession('sess_paused_child', 'sess_paused', 'paused child', BASE_NOW - 5 * 60 * 1000, { directory: '/tmp/paused' });
+writer.prepare('INSERT INTO session_runtime_presence (session_id) VALUES (?)').run('sess_paused');
+insertUsage({ session_id: 'sess_paused', started_at: BASE_NOW - 601_000, completed_at: BASE_NOW - 600_000, output_tokens: 120 });
+insertUsage({ session_id: 'sess_paused_child', query_source: 'subagent', started_at: BASE_NOW - 6000, completed_at: BASE_NOW - 4600, input_tokens: 2000, output_tokens: 240 });
+
 // Filler lanes: the dashboard pool lists the whole snapshot, so the fixture
 // needs more lanes than the old six-session speed window — otherwise "every
 // listed lane carries a rate" would pass with a window that is too short.
@@ -259,7 +270,7 @@ try {
   console.log('1. catalog window & lane selection:');
   resetDataPlaneForTest();
   const cat = fetchSessionCatalog();
-  ok(cat.sessions.length === 8, '24h window keeps fresh + usage-recent + 2 generating sessions + fillers', cat.sessions.map((s) => s.sessionId));
+  ok(cat.sessions.length === 9, '24h window keeps fresh + usage-recent + 2 generating sessions + swarm-only parent + fillers', cat.sessions.map((s) => s.sessionId));
   const lane = cat.sessions[0];
   const laneOk = need(lane, 'catalog exposes a first lane');
   if (laneOk) {
@@ -281,7 +292,24 @@ try {
   else skip(1, 'sess_fresh lane absent');
   if (laneOk) ok(lane.generating === false, 'completed-only session 1s-old-row but no presence → not generating');
   else skip(1, 'no first lane to read');
-  ok(cat.sessions.every((s) => s.sessionId !== 'sess_old' || s.generating === false), 'swarm child running does not mark the parent generating');
+  ok(cat.sessions.every((s) => s.sessionId !== 'sess_old' || s.generating === false), 'swarm child running does not mark the MAIN flag generating (subagentActive is the second leg)');
+
+  /* ---- 1c. the swarm leg (paused main, live swarm) -----------------------
+   * What the reported bug pinned: with the main-side predicate alone, a session
+   * whose only work happens in its children rendered zero HUD lanes ("no
+   * sessions generating") while the dashboard's own swarm card reported 170
+   * t/s off the same push — the two surfaces read the same snapshot and
+   * disagreed, so the flag, not the telemetry, was the missing leg. */
+  console.log('1c. subagentActive flag:');
+  const pausedLane = cat.sessions.find((s) => s.sessionId === 'sess_paused');
+  const pausedOk = need(pausedLane, 'paused parent with a live swarm appears in the catalog');
+  if (pausedOk) {
+    ok(pausedLane.generating === false, 'fixture: paused main (10min-old last turn, present in host) stays off the MAIN flag', pausedLane.generating);
+    ok(pausedLane.subagentRunning === 0, 'fixture: child mid-tool-call leaves the in-flight count at 0 (the shape the bug needs)', pausedLane.subagentRunning);
+    ok(pausedLane.subagentActive === true, 'child completion 4.6s old → subagentActive=true', pausedLane.subagentActive);
+    ok(pausedLane.subagentLastAt === BASE_NOW - 4600, 'the wall-clock anchor rides the lane for the read-path recompute', pausedLane.subagentLastAt);
+    ok(pausedLane.subagentCount === 1, 'fixture: the swarm total still counts the child session', pausedLane.subagentCount);
+  } else skip(5, 'sess_paused lane absent');
 
   /* ---- 2. per-lane speed figures ---------------------------------------- */
   console.log('2. per-lane speed figures:');
@@ -313,7 +341,8 @@ try {
     ok(oldLane.subagentCount === 1, 'swarm total counts child sessions (1)', oldLane.subagentCount);
     ok(oldLane.subagentRunning === 1, 'swarm running counts non-terminal child rows (1)', oldLane.subagentRunning);
     ok(oldLane.subagentTokens === 4650, 'swarm tokens fold completed child in+out (4650)', oldLane.subagentTokens);
-  } else skip(3, 'sess_old lane absent');
+    ok(oldLane.subagentActive === true, 'a swarm with an in-flight child row is active', oldLane.subagentActive);
+  } else skip(4, 'sess_old lane absent');
 
   /* ---- 4. watermark cache & non-throwing contract ------------------------ */
   console.log('4. cache & failure contract:');
@@ -334,12 +363,22 @@ try {
     if (!need(s, `${caseLabel}: lane ${sid} present`)) { skip(1, `${label} (no ${sid} lane)`); return; }
     ok(s.generating === expected, label, s.generating);
   }
+  // LESSONS #1 applies to the swarm flag too: a child that stopped mid-window
+  // writes nothing further, so the cached snapshot must decay on the clock alone.
+  function assertSubActive(snapshot, sid, expected, caseLabel, label) {
+    const s = snapshot.sessions.find((x) => x.sessionId === sid);
+    if (!need(s, `${caseLabel}: lane ${sid} present (swarm flag)`)) { skip(1, `${label} (no ${sid} lane)`); return; }
+    ok(s.subagentActive === expected, label, s.subagentActive);
+  }
   const beforeFlip = fetchSessionCatalog();
   assertGen(beforeFlip, 'sess_fresh', true, 'pre-flip', 'tool-phase session still lit inside the window');
+  assertSubActive(beforeFlip, 'sess_paused', true, 'pre-flip', 'swarm lit by a child completion 4.6s old');
   setNowFn(() => BASE_NOW + 91_000); // advance the clock with ZERO db writes
   const afterFlip = fetchSessionCatalog();
   assertGen(afterFlip, 'sess_fresh', false, 'clock +91s', 'cache hit + clock past the window → generating flips off without any db write');
   assertGen(afterFlip, 'sess_gen', true, 'clock +91s', 'in-flight running row keeps its lane lit regardless of the clock');
+  assertSubActive(afterFlip, 'sess_paused', false, 'clock +91s', 'cache hit + clock past the 30s swarm window → subagentActive decays with no db write');
+  assertSubActive(afterFlip, 'sess_old', true, 'clock +91s', 'an in-flight child row keeps the swarm flag inside the 5min ceiling');
   setNowFn(() => BASE_NOW);
   // configurable window: 30s steps snap via the bridge, data plane clamps
   const { setCatalogGenFreshMs } = data;
@@ -517,7 +556,7 @@ try {
       const catalogPayload = {
         sessions: [
           { sessionId: SID, title: 'recent lane', directory: '/tmp/recent', updated: pageNow - 1000, requests: 2, generating: true, subagentCount: 0, subagentRunning: 0, subagentTokens: 0, subagentActive: false, speed: laneSpeed },
-          { sessionId: 'sess_swarm', title: 'swarm lane', directory: '/tmp/swarm', updated: pageNow - 2000, requests: 1, generating: true, subagentCount: 5, subagentRunning: 3, subagentTokens: 18400, subagentActive: false, speed: null },
+          { sessionId: 'sess_swarm', title: 'swarm lane', directory: '/tmp/swarm', updated: pageNow - 2000, requests: 1, generating: false, subagentCount: 5, subagentRunning: 3, subagentTokens: 18400, subagentActive: true, speed: null },
           { sessionId: 'sess_idle', title: 'idle lane', directory: '/tmp/idle', updated: pageNow - 3000, requests: 1, generating: false, subagentCount: 0, subagentRunning: 0, subagentTokens: 0, subagentActive: false, speed: null },
         ],
         truncated: false,
@@ -529,9 +568,37 @@ try {
 
       await pg('exId', 'zp-lanes', 'lanes block mounts in HUD body');
       const laneCount = await pg('n', '#zp-lanes .zp-lane', 'HUD lane count');
-      if (!laneCount.miss) ok(laneCount.v === 2, 'HUD lanes show only generating sessions (2 of 3)', laneCount.v);
+      if (!laneCount.miss) ok(laneCount.v === 2, 'HUD lanes list the main-side lane AND the swarm-only lane (2 of 3)', laneCount.v);
       const laneAttr = await pg('attr', '#zp-lanes .zp-lane', 'first lane id attribute', 'data-zp-lane');
       if (!laneAttr.miss) ok(laneAttr.v === SID, 'first lane is the focused session', laneAttr.v);
+
+      /* the reported defect, pinned on the DOM: a paused main session with a
+       * live swarm produced no lane at all, so the swarm-only row must be
+       * listed, carry the lit dot, and explain itself with its own tip. The tip
+       * assert is a must-differ against the main-side lane's tip rather than a
+       * string match, so it holds in both languages. */
+      const swarmLane = await pgJson(`(function(){
+        var el = document.querySelector('#zp-lanes .zp-lane[data-zp-lane="sess_swarm"]');
+        if (!el) return JSON.stringify({ missing: 'swarm-only lane is not listed' });
+        var dot = el.querySelector('.zp-lane-dot');
+        var pl = el.querySelector('.zp-lane-swarm');
+        return JSON.stringify({
+          dotGen: dot ? (dot.classList.contains('gen') ? 1 : 0) : -1,
+          dotTip: dot ? String(dot.getAttribute('title') || '') : '',
+          pillRun: pl ? (pl.classList.contains('run') ? 1 : 0) : -1,
+          pillTxt: pl ? String(pl.textContent).trim() : '',
+        });
+      })()`, 'swarm-only lane probe');
+      if (!swarmLane.miss && need(swarmLane.v.missing === undefined, 'swarm-only lane is listed in the HUD', swarmLane.v)) {
+        ok(swarmLane.v.dotGen === 1, 'swarm-only lane lights the generating dot', swarmLane.v);
+        const mainTip = await pg('attr', '#zp-lanes .zp-lane .zp-lane-dot', 'main-side lane dot tip', 'title');
+        if (!mainTip.miss) {
+          ok(swarmLane.v.dotTip.length > 0 && swarmLane.v.dotTip !== mainTip.v,
+            'the swarm-only dot explains the swarm, not the main-side settle window', { swarm: swarmLane.v.dotTip, main: mainTip.v });
+        } else skip(1, 'the swarm-only dot explains the swarm, not the main-side settle window');
+        ok(swarmLane.v.pillRun === 1, 'swarm pill shows the run state off the flag, not the in-flight count', swarmLane.v);
+      } else skip(3, 'swarm-only lane unavailable');
+
       const pill = await pg('txt', '#zp-lanes .zp-lane-swarm', 'swarm pill renders on the swarm lane');
       if (!pill.miss) {
         ok(pill.v.includes('3/5'), 'pill uses running/total (3/5) semantics', pill.v);
@@ -686,7 +753,7 @@ try {
         var api = window.__zprism;
         if (!api || !api.data || !api.data.catalog || !api.data.catalog.sessions) return __ZT.M;
         var d = JSON.parse(JSON.stringify(api.data));
-        d.catalog.sessions.forEach(function (s) { s.generating = false; });
+        d.catalog.sessions.forEach(function (s) { s.generating = false; s.subagentActive = false; });
         api.setData(d);
         return 'ok';
       })()`, 'idle catalog seeded');
@@ -704,13 +771,12 @@ try {
         if (!dashIdle.miss) ok(dashIdle.v === 1, 'dashboard opens from the idle header entry', dashIdle.v);
       } else skip(1, 'dashboard opens from the idle header entry');
       // restore the generating fixture for the following assertions
+      // restore the authored fixture wholesale: forcing both flags on would erase
+      // the swarm-only shape the dashboard asserts below depend on
       const seedGen = await pg('raw', `(function(){
         var api = window.__zprism;
-        if (!api || !api.data || !api.data.catalog || api.data.catalog.sessions.length < 2) return __ZT.M;
-        var d = JSON.parse(JSON.stringify(api.data));
-        d.catalog.sessions[0].generating = true;
-        d.catalog.sessions[1].generating = true;
-        api.setData(d);
+        if (!api || !api.setData || !api.data || !api.data.catalog || api.data.catalog.sessions.length < 2) return __ZT.M;
+        api.setData(${JSON.stringify({ quota: null, reset: null, usage: null, speed: laneSpeed, catalog: catalogPayload, ts: Date.now() })});
         document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
         return 'ok';
       })()`, 'generating fixture restored');
@@ -730,6 +796,18 @@ try {
         if (!dash.miss) ok(dash.v === 1, 'dashboard opens from the lanes header', dash.v);
         const pool = await pg('n', '#zprism-tps-dash [data-zp-tpd-pool]', 'dashboard 24h pool rows');
         if (!pool.miss) ok(pool.v === 3, 'dashboard 24h pool lists all lanes', pool.v);
+        // the A 口径: one predicate everywhere, so the chip, the gen filter and
+        // the pool dot all count the swarm-only lane the HUD lane already shows
+        const genChip = await pgJson(`(function(){
+          var el = document.querySelector('#zprism-tps-dash [data-zp-tpd-filter="gen"] .zp-tpd-chip-n');
+          return JSON.stringify({ v: el && el.firstChild ? String(el.firstChild.textContent).trim() : null });
+        })()`, 'generating chip');
+        if (!genChip.miss && need(genChip.v.v !== null, 'generating chip node present', genChip.v)) {
+          ok(genChip.v.v === '2', 'generating chip counts the swarm-only lane too', genChip.v.v);
+        } else skip(1, 'generating chip count');
+        const poolDotSwarm = await pg('cls', '#zprism-tps-dash [data-zp-tpd-pool="sess_swarm"] .zp-tpd-pool-dot', 'pool dot of the swarm-only lane', 'gen');
+        if (!poolDotSwarm.miss) ok(poolDotSwarm.v === 1, 'dashboard pool dot lights for the swarm-only lane', poolDotSwarm.v);
+        else skip(1, 'pool dot of the swarm-only lane');
         await pg('ex', '#zprism-tps-dash .zp-tpd-big-n', 'detail big tps renders');
         await pg('ex', '#zprism-tps-dash svg', 'recent-segments curve svg renders');
 
@@ -809,31 +887,56 @@ try {
         const genOn = await pg('cls', '#zprism-tps-dash [data-zp-tpd-filter="gen"]', '生成中 chip state', 'on');
         if (!genOn.miss) ok(genOn.v === 1, 'active filter chip highlighted', genOn.v);
 
-        // every affordance that says 生成中 must explain the same window with one
-        // sentence: the filter chip, the detail badge, the pool dot, the lane dot
+        // since 口径 A the 生成中 sentence is PER LEG: a lane lit by its main leg
+        // reads the aggregate window sentence (the same one the pool-level chip
+        // carries, because the chip counts both legs), a swarm-only lane reads its
+        // own. What must never drift is that ONE lane explains itself with ONE
+        // sentence at every place it appears — keyed by session, because a
+        // first-match sweep passes by fixture order instead of by contract.
         const genTips = await pgJson(`(function(){
           var t = function (el) { return el ? String(el.getAttribute('title') || '') : null; };
           var dash = document.getElementById('zprism-tps-dash');
           if (!dash) return JSON.stringify({ err: 'no-dash' });
-          return JSON.stringify({
-            chip: t(dash.querySelector('[data-zp-tpd-filter="gen"]')),
-            badge: t(dash.querySelector('.zp-tpd-badge.gen')),
-            poolDot: t(dash.querySelector('.zp-tpd-pool-dot.gen')),
-            laneDot: t(document.querySelector('#zp-lanes .zp-lane-dot.gen'))
+          var lanes = {};
+          [].forEach.call(document.querySelectorAll('#zp-lanes .zp-lane[data-zp-lane]'), function (row) {
+            var d = row.querySelector('.zp-lane-dot.gen');
+            if (d) lanes[row.getAttribute('data-zp-lane')] = t(d);
           });
-        })()`, 'generating affordance tooltips');
+          var pool = {};
+          [].forEach.call(dash.querySelectorAll('[data-zp-tpd-pool]'), function (row) {
+            var d = row.querySelector('.zp-tpd-pool-dot.gen');
+            if (d) pool[row.getAttribute('data-zp-tpd-pool')] = t(d);
+          });
+          var selRow = dash.querySelector('.zp-tpd-pool-item.sel');
+          return JSON.stringify({
+            lanes: lanes, pool: pool, badge: t(dash.querySelector('.zp-tpd-badge.gen')),
+            selId: selRow ? selRow.getAttribute('data-zp-tpd-pool') : null,
+            chip: t(dash.querySelector('[data-zp-tpd-filter="gen"]'))
+          });
+        })()`, 'generating affordance tooltips keyed by session');
         if (!genTips.miss && need(!genTips.v.err, 'dashboard still mounted for the tooltip sweep', genTips.v)) {
           const gt = genTips.v;
-          const all = [gt.chip, gt.badge, gt.poolDot, gt.laneDot];
-          const hasAll = need(all.every((x) => typeof x === 'string' && x.length > 0),
-            'all four generating affordances expose a tooltip', gt);
-          if (hasAll) {
-            ok(new Set(all).size === 1,
-              'the 生成中 chip, detail badge, pool dot and lane dot read one identical sentence', all);
-            ok(all.every((x) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(x)),
-              'the generating affordances render a sentence, never a bare i18n key name', all);
-          } else skip(2, 'affordance titles incomplete - identity not evaluated');
-        } else skip(2, 'generating affordances missing - tooltip wiring not evaluated');
+          const litIds = Object.keys(gt.lanes);
+          const keyed = need(litIds.length === 2 && litIds.every((id) => typeof gt.pool[id] === 'string' && gt.pool[id].length > 0),
+            'both lit lanes expose a lane dot AND a pool dot tooltip', gt);
+          if (keyed) {
+            for (const id of litIds) {
+              const own = [gt.lanes[id], gt.pool[id]];
+              const withBadge = id === gt.selId && typeof gt.badge === 'string' && gt.badge.length > 0;
+              if (withBadge) own.push(gt.badge);
+              ok(new Set(own).size === 1,
+                `lane ${id} reads one sentence across lane dot / pool dot${withBadge ? ' / detail badge' : ''}`, own);
+            }
+            ok(typeof gt.chip === 'string' && gt.chip.length > 0 && gt.chip === gt.lanes[SID],
+              'the pool-level 生成中 chip carries the aggregate (main-leg) sentence', { chip: gt.chip, mainLane: gt.lanes[SID] });
+            ok(gt.lanes[SID] !== gt.lanes.sess_swarm,
+              'a swarm-only lane explains itself differently from a main-leg lane',
+              [gt.lanes[SID], gt.lanes.sess_swarm]);
+            ok([gt.chip].concat(Object.keys(gt.lanes).map((id) => gt.lanes[id]), Object.keys(gt.pool).map((id) => gt.pool[id]))
+              .every((x) => !/^[A-Za-z][A-Za-z0-9_]*$/.test(String(x))),
+              'the generating affordances render a sentence, never a bare i18n key name', gt);
+          } else skip(4, 'affordance titles incomplete - contract not evaluated');
+        } else skip(4, 'generating affordances missing - tooltip wiring not evaluated');
       }
 
       // 活跃 tab: idle lane updated 3s ago is active (10min window)
@@ -1405,6 +1508,50 @@ try {
           'layout matrix restored the as-found theme, language and 900px viewport',
           p2Back.value && { hostDark: p2Back.value.hostDark, lang: p2Back.value.lang, vw: p2Back.value.vw });
       }
+
+      /* LANES_SHOW is a cap, and the swarm leg widened who competes for its two
+       * slots. Three generating sessions must still render exactly two lanes, in
+       * the pushed updated-desc order, and the lane the HUD has no room for must
+       * stay lit and counted in the dashboard: the cap hides a row, never a
+       * fact. WHICH lane loses its slot is a maintainer axis (docs/DECISIONS.md),
+       * so this pins the current shape rather than endorsing it. */
+      await c.evalJson(`(function(){var x=document.getElementById('zprism-tps-dash');if(x)x.remove();return 1;})()`);
+      await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+        quota: null, reset: null, usage: null, speed: laneSpeed, ts: Date.now(),
+        catalog: {
+          sessions: [
+            Object.assign({}, catalogPayload.sessions[1], { sessionId: 'sess_cap_a', updated: pageNow - 500 }),
+            Object.assign({}, catalogPayload.sessions[1], { sessionId: 'sess_cap_b', updated: pageNow - 1200 }),
+            Object.assign({}, catalogPayload.sessions[0], { updated: pageNow - 2000 }),
+          ],
+          truncated: false, windowMs: 24 * 3600 * 1000,
+        },
+      })})`);
+      await sleep(120);
+      await c.evalJson(`(function(){var b=document.getElementById('zp-lanes-open');if(b)b.click();return 1;})()`);
+      await sleep(220);
+      const capProbe = await pgJson(`(function(){
+        var d = document.getElementById('zprism-tps-dash');
+        var c = d && d.querySelector('[data-zp-tpd-filter="gen"] .zp-tpd-chip-n');
+        return JSON.stringify({
+          lanes: [].map.call(document.querySelectorAll('#zp-lanes .zp-lane'), function (r) { return r.getAttribute('data-zp-lane'); }),
+          pool: [].map.call(document.querySelectorAll('#zprism-tps-dash [data-zp-tpd-pool]'), function (r) { return r.getAttribute('data-zp-tpd-pool'); }),
+          droppedLit: Boolean(d && d.querySelector('[data-zp-tpd-pool="${SID}"] .zp-tpd-pool-dot.gen')),
+          chip: c && c.firstChild ? String(c.firstChild.textContent).trim() : null,
+        });
+      })()`, 'LANES_SHOW cap probe with three generating lanes');
+      if (need(!capProbe.miss && capProbe.v && capProbe.v.lanes.length > 0,
+        'three generating lanes reach the HUD and the dashboard', capProbe.v || capProbe)) {
+        ok(capProbe.v.lanes.length === 2, 'HUD keeps exactly LANES_SHOW rows when a third lane turns generating', capProbe.v.lanes);
+        ok(capProbe.v.lanes.join('|') === 'sess_cap_a|sess_cap_b',
+          'the two slots go to the freshest lanes, in the updated-desc order the data layer returns', capProbe.v.lanes);
+        ok(capProbe.v.pool.length === 3 && capProbe.v.droppedLit,
+          'the lane the HUD has no room for stays listed AND lit in the dashboard pool', capProbe.v);
+        ok(capProbe.v.chip === '3', 'the 生成中 chip counts all three lanes, not the two the HUD shows', capProbe.v.chip);
+      } else skip(4, 'LANES_SHOW cap probe unavailable');
+      await c.evalJson(`window.__zprism.setData(${JSON.stringify({
+        quota: null, reset: null, usage: null, speed: laneSpeed, catalog: catalogPayload, ts: Date.now(),
+      })})`);
 
       const sweepSrc = readFileSync(join(rootDir, 'payload', 'src', '01-core-runtime.js'), 'utf8');
       const unmountSrc = readFileSync(join(rootDir, 'daemon.mjs'), 'utf8');

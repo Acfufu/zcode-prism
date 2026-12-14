@@ -145,12 +145,12 @@
         '</svg>';
     }
     var swarm = lane.subagentCount > 0
-      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 ? ' run' : '') + '">⚡' +
+      ? ' · <span class="zp-tpd-pool-swarm' + (lane.subagentRunning > 0 || lane.subagentActive ? ' run' : '') + '">⚡' +
         (Math.max(0, Number(lane.subagentRunning) || 0)) + uiT('swarmOf') + lane.subagentCount + '</span>'
       : '';
     var meta = (lane.speed && lane.speed.sampleCount > 0 ? lane.speed.sampleCount + uiT('laneSegsSuffix') : '') + swarm;
     return '<div class="zp-tpd-pool-item' + (sel ? ' sel' : '') + '" data-zp-tpd-pool="' + wbEsc(String(lane.sessionId || '')) + '">' +
-      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (lane.generating ? ' gen' : '') + '"' + (lane.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '></span>' +
+      '<div class="zp-tpd-pool-r1"><span class="zp-tpd-pool-dot' + (laneGenLit(lane) ? ' gen' : '') + '"' + (laneGenLit(lane) ? ' title="' + wbEsc(laneGenTip(lane)) + '"' : '') + '></span>' +
       '<span class="zp-tpd-pool-name">' + wbEsc(laneShortTitle(lane.title, lane.sessionId)) + '</span></div>' +
       '<div class="zp-tpd-pool-r2"><span class="zp-tpd-pool-path">' + wbEsc(lane.directory ? titleAttrPath(lane.directory) : '') + '</span>' +
       spark + '<span class="zp-tpd-pool-tps">' + (tps || '—') + '<small> tok/s</small></span></div>' +
@@ -240,7 +240,7 @@
     var now = Date.now();
     for (var i = 0; i < sessions.length; i++) {
       var s = sessions[i];
-      if (s.generating) gen++;
+      if (laneGenLit(s)) gen++;
       if (s.updated && now - Number(s.updated) < 10 * 60 * 1000) active++;
       var spj = s.speed;
       // whole-session output, not the last-14-segments window the curve shows
@@ -259,7 +259,7 @@
   function tpdFilterLanes(sessions) {
     var now = Date.now();
     if (TPD_STATE.filter === 'gen') {
-      return sessions.filter(function (s) { return s.generating; });
+      return sessions.filter(laneGenLit);
     }
     if (TPD_STATE.filter === 'active') {
       return sessions.filter(function (s) { return s.updated && now - Number(s.updated) < 10 * 60 * 1000; });
@@ -308,7 +308,7 @@
       '</div></div></div>' +
       '<div class="zp-tpd-detail">' +
       '<div class="zp-tpd-dhead"><span class="zp-tpd-dname">' + wbEsc(laneShortTitle(sel.title, sel.sessionId)) + '</span>' +
-      '<span class="zp-tpd-badge' + (sel.generating ? ' gen' : '') + '"' + (sel.generating ? ' title="' + wbEsc(uiT('dashChipGenTip')) + '"' : '') + '>' + (sel.generating ? uiT('dashChipGen') : '—') + '</span>' +
+      '<span class="zp-tpd-badge' + (laneGenLit(sel) ? ' gen' : '') + '"' + (laneGenLit(sel) ? ' title="' + wbEsc(laneGenTip(sel)) + '"' : '') + '>' + (laneGenLit(sel) ? uiT('dashChipGen') : '—') + '</span>' +
       '<span class="zp-tpd-dpath">' + wbEsc(sel.directory ? titleAttrPath(sel.directory) : '') + '</span></div>' +
       tpdDetailHtml(sel) +
       '</div>' +
