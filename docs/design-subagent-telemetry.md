@@ -52,7 +52,7 @@
 | `subagentTypes` | 类型分布,最多 5 类,按 token 降序:`{ agent, count, tokens }` |
 | `subagentsTruncated` | 子代理多于 16 个时为 `true` |
 | `subagents` | 按 token 降序的前 16 个,逐个明细,字段见下表 |
-| `subagentActive` | 既有字段,摘要行圆点:30 秒内有子代理活动,或有未完成请求且 5 分钟内有活动 |
+| `subagentActive` | 既有字段,摘要行圆点:30 秒内有子代理活动,或有未完成请求且 5 分钟内有活动。**2026-12-14 起**同一算法也用于 catalog 泳道(`app/data.mjs` 的 `computeSubagentActive(sw.lastAt, sw.running, now)`),并作为「生成中」的第二条腿喂给 HUD 泳道与 TPS 仪表盘四个面(口径见 [DECISIONS.md](./DECISIONS.md) 「生成中」口径 A);蜂群腿仍走 30s/5min 常量,不随 `genFreshSeconds` 调(主腿才吃这个旋钮,已记残余) |
 
 `subagents[]` 每项:
 
