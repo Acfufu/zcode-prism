@@ -15,8 +15,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # S3 docs-only gate: classify the push's changed paths and tell the three
+  # platform jobs whether to run the full suite list or just the four doc-钉
+  # suites. Fail-open by construction — an unknown path, a missing sha or a
+  # crashing classifier all fall back to the full run, so a classifier bug can
+  # only cost extra time, never skip verification.
+  #
+  # Deliberately has NO `name:` key: static-ratchet §7e collects every 4-space
+  # `name:` job and requires release.yml to list it verbatim, and this job is
+  # plumbing rather than a verification gate (if it fails, the three jobs are
+  # skipped, which the release gate already rejects).
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # full history: `github.event.before` must exist locally for git diff
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: diff
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          zero=0000000000000000000000000000000000000000
+          if [ "$EVENT_NAME" != "push" ] || [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "$zero" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "classify: fail-open (event=$EVENT_NAME, before=${BEFORE_SHA:0:7})"
+            exit 0
+          fi
+          docs_only="$(node app/tools/ci-paths.mjs --base "$BEFORE_SHA" --head "$AFTER_SHA")"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   linux-fast:
     name: Linux Fast Path (Node 24 + Headless Chrome)
+    needs: classify
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,10 +76,19 @@ jobs:
       # NOT in Linux CI: omni-viewer-test (needs proprietary MediaRecorder codecs;
       # runs locally on macOS) and uitest-v*/probe-* (live ZCode instance required).
       - name: Run offline verification suites (Linux CI)
+        if: needs.classify.outputs.docs_only != 'true'
         run: node app/tools/check.mjs --ci-linux
+
+      # Docs-only push: the four suites that read docs (static-ratchet §6f,
+      # anchor-claims, docs-contract, agent-contract). Job name and conclusion
+      # stay identical, so release.yml's REQUIRED_CHECKS still sees a success.
+      - name: Run docs-only subset (Linux CI)
+        if: needs.classify.outputs.docs_only == 'true'
+        run: node app/tools/check.mjs --suite static-ratchet,anchor-claims,docs-contract,agent-contract
 
   macos-guard:
     name: macOS Native Relaunch & Launcher Guard
+    needs: classify
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -52,10 +101,16 @@ jobs:
       # Runs zsh -n on control scripts, orphan suite check, launcher-test,
       # and relaunch-guard-test (macOS lsof/ps/osascript).
       - name: Run macOS native guard suites
+        if: needs.classify.outputs.docs_only != 'true'
         run: node app/tools/check.mjs --ci-macos
+
+      - name: Run docs-only subset (macOS CI)
+        if: needs.classify.outputs.docs_only == 'true'
+        run: node app/tools/check.mjs --suite static-ratchet,anchor-claims,docs-contract,agent-contract
 
   windows-fast:
     name: Windows Fast Path (Node 24 + Edge)
+    needs: classify
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -78,5 +133,11 @@ jobs:
       # Same cross-platform suite set as Linux CI, plus the PowerShell parse
       # gate on install-win/prismctl-win/uninstall-win.
       - name: Run offline verification suites (Windows CI)
+        if: needs.classify.outputs.docs_only != 'true'
         shell: pwsh
         run: node app/tools/check.mjs --ci-windows
+
+      - name: Run docs-only subset (Windows CI)
+        if: needs.classify.outputs.docs_only == 'true'
+        shell: pwsh
+        run: node app/tools/check.mjs --suite static-ratchet,anchor-claims,docs-contract,agent-contract
