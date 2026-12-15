@@ -4,6 +4,7 @@
 - **状态**:Implemented（v0.11.0 已按 §5 落地并热升级验证，同步补齐未发送空白草稿 `data-session-id="draft"` 零请求休眠；2026-12-02 离线 10 套 402/402 + 活体 `probe-v093-accept` 10/10 + `uitest-v10` 17/17 全绿，审计修复详见 CHANGELOG 0.11.0）
 - **触发**:人工切换会话时试管水位不变——现状口径是「所有在场(live)会话中最近一次完成请求」,不是「当前查看会话」
 - **本仓基线**:v0.10.2(`app/data.mjs`、`app/daemon.mjs`、`app/payload/boot.js`)
+- **代际声明(2026-12-16 补)**:声明的基线 `v0.10.2` 已不可解析,但本稿**不含**本仓源文件的行号锚点,故 `probe-anchors --claims` 对本稿记 `BASE_GONE` **0** 条——基线死掉只意味着行号不可复原,不产生免检条目;仍标明代际,免得读者按今天的树去核当年的测量。
 - **参考项目**:
   - [`RMvdesi/obsidian-prism`](https://github.com/RMvdesi/obsidian-prism)(本地克隆 `reference/obsidian-prism/`,仅研读,净室纪律同 absorption-plan)
   - [`openchamber/openchamber`](https://github.com/openchamber/openchamber)(仅远程源码只读审查,未本地安装)

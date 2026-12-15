@@ -3,6 +3,7 @@
 - **日期**：2026-12-04（实测窗口 02:08–02:27 UTC+8）
 - **状态**：Diagnosed & Documented（全程只读观测与受控人造饥饿取证，尚未修改生产源码）
 - **本仓基线**：`main` @ `3987452`（`v0.17.0` 之后 3 次提交）；活体实例载荷 `PRISM_VERSION = '0.17.0'`，`__zpGen = 25`
+- **代际声明（2026-12-16 补）**：本稿全部行号锚点属 `3987452` 代际，该 sha 已不可解析，故 `probe-anchors --claims` 把本稿 **13** 条锚点整篇记为 `BASE_GONE`——**未打分不等于已通过**，复核须先恢复该代际的树。
 - **测量环境**：
   - **硬件 / OS**：Apple Silicon（10 核：`4` P-core + `6` E-core），macOS arm64，Node `v24.19.0`
   - **被测宿主**：ZCode 4.1.2（Electron 44.7.0 / Chromium 152），主进程 `<zcode_main_pid>`（启动于 `<launch_time>`）、GPU Helper `<zcode_gpu_pid>`、Renderer Helper `<zcode_rend_pid>`，CDP 端口 `<cdp_port>`（`~/Library/Application Support/ZCode/session/DevToolsActivePort`）
