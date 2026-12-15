@@ -49,7 +49,7 @@
  *   MISMATCH            the `file:N` prose and its `#LN` link target disagree
  * Never reports a claim it could not check as verified.
  */
-import { readFileSync, writeFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, writeSync } from 'node:fs';
 import { execSync, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -439,13 +439,16 @@ for (const d of docs) {
 if (JSONOUT) {
   const counts = {};
   for (const k of Object.keys(rows)) counts[k] = rows[k].length;
-  console.log(JSON.stringify({
+  // Sync fd write: console.log + process.exit() drops the tail of piped stdout past the 64 KiB flush window (status 0, empty stderr).
+  const payload = Buffer.from(JSON.stringify({
     summary: {
       total, snapDocs, gated: rows.DRIFT.length + rows.OUT_OF_RANGE.length + rows.MISMATCH.length,
       deadBase: [...deadBase.keys()], upstreamBase: [...upstreamBase.keys()], eraOnly: eraRows.length, counts,
     },
     anchors: graded,
-  }));
+  }) + '\n', 'utf8');
+  let off = 0;
+  while (off < payload.length) off += writeSync(1, payload, off, payload.length - off);
   process.exit(STRICT && rows.DRIFT.length + rows.OUT_OF_RANGE.length + rows.MISMATCH.length ? 1 : 0);
 }
 
@@ -498,4 +501,5 @@ if (upstreamBase.size) {
   }
 }
 if (rows.NOCLAIM.length) console.log(`\nNOCLAIM (bare number, nothing checkable) by doc: ${tally(rows.NOCLAIM)}`);
-process.exit(STRICT && hard.length ? 1 : 0);
+// exitCode, not process.exit(): piped stdout is async, and process.exit() silently drops the tail past the 64 KiB flush window — status 0, empty stderr.
+process.exitCode = STRICT && hard.length ? 1 : 0;

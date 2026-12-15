@@ -264,12 +264,21 @@ ok(read('docs/range.md').split('\n')[2] === rangeLine, '--fix is idempotent');
 
 /* ---- 4. ratchet: this repo's own docs have nothing gated -------------- */
 const own = spawnSync(process.execPath, [PROBE, '--json'], { cwd: join(TOOLS_DIR, '..', '..'), encoding: 'utf8' });
-const ownJson = JSON.parse(own.stdout);
-ok(ownJson.summary.gated === 0,
-  'no doc anchor in this repo gates (DRIFT + OUT_OF_RANGE + MISMATCH === 0)',
-  { gated: ownJson.summary.gated, counts: ownJson.summary.counts });
-ok(ownJson.summary.counts.OFFSITE > 0 && ownJson.summary.counts.BASE_GONE > 0,
-  'the judgement-only buckets still measure the real corpus', ownJson.summary.counts);
+// An early-stopping pipe used to surface as a bare SyntaxError here, naming neither the probe nor the size.
+ok(own.status === 0 && own.stdout.trimEnd().endsWith('}'),
+  `probe --json over a pipe exits 0 and arrives whole (${own.stdout.length} bytes, status ${own.status})`,
+  own.stdout.slice(-40));
+let ownJson = null;
+try { ownJson = JSON.parse(own.stdout); } catch (e) {
+  ok(false, `probe --json parses as one document (${e.message.slice(0, 60)})`, own.stdout.length);
+}
+if (ownJson) {
+  ok(ownJson.summary.gated === 0,
+    'no doc anchor in this repo gates (DRIFT + OUT_OF_RANGE + MISMATCH === 0)',
+    { gated: ownJson.summary.gated, counts: ownJson.summary.counts });
+  ok(ownJson.summary.counts.OFFSITE > 0 && ownJson.summary.counts.BASE_GONE > 0,
+    'the judgement-only buckets still measure the real corpus', ownJson.summary.counts);
+}
 
 /* ---- 5. ratchet: a doc anchor must never target a build artifact -------- */
 // `app/payload/boot.js` is `cat src/00..src/20` rewritten wholesale by build.mjs, so
