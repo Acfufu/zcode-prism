@@ -17,6 +17,11 @@
 //  - html stage: live preview in a sandboxed iframe (no allow-same-origin)
 //    pointed at the gateway's path-shaped sandbox mount so relative sibling
 //    assets resolve, plus source/split modes, fixed viewport widths, reload.
+//  - table stage: sortable headers (none→asc→desc→none, numeric-aware, stable),
+//    substring filter over all loaded rows, fixed-size pages, slice-by-slice
+//    growth via meta.nextOffset that merges rows cut by byte boundaries;
+//  - image stage: wheel zoom anchored at the cursor (0.25×–8×), pointer-drag
+//    pan, backdrop toggle (theme-aware checkerboard ↔ solid).
 
 const KIND_LABELS = {
   video: '视频', audio: '音频', image: '图片', svg: 'SVG',
@@ -1164,6 +1169,121 @@ function mountHtml(meta) {
   for (var vi2 = 0; vi2 < kids2.length; vi2++) kids2[vi2].setAttribute('data-active', kids2[vi2]._vp === 'desktop' ? '1' : '0');
 }
 
+/* ---- image stage (pan-zoom + backdrop toggle) ------------------------------- */
+/* Raster and SVG both land here (same <img class="wb-img">). Wheel zooms about
+ * the cursor (0.25×–8×), pointer drag pans; both are plain transforms on the
+ * image (translate + scale, origin 0 0), so nothing reflows. The backdrop
+ * (default checkerboard, or a solid token) lives on the stage element and
+ * follows data-wb-theme through CSS. Every listener sits on a node inside the
+ * stage subtree, so clearStage() unmounts them — no window-level leaks. */
+function mountImage(meta) {
+  clearStage();
+  var MIN_SCALE = 0.25, MAX_SCALE = 8, ZOOM_STEP = 1.25;
+  var scale = 1, tx = 0, ty = 0;
+  var dragging = false, lastX = 0, lastY = 0;
+  var solid = false;
+
+  var wrap = el('div', 'wb-img-wrap');
+  var bar = el('div', 'wb-toolbar wb-img-bar');
+  var bOut = el('button', 'wb-btn', '－');
+  bOut.title = '缩小';
+  var bIn = el('button', 'wb-btn', '＋');
+  bIn.title = '放大';
+  var bReset = el('button', 'wb-btn', '重置');
+  bReset.title = '回到 100% 且平移归零';
+  var read = el('span', 'wb-note wb-zoom-read', '100%');
+  var bBg = el('button', 'wb-btn', '背景: 棋盘');
+  bBg.title = '切换背景: 棋盘 / 纯色';
+  bBg.setAttribute('data-active', '0');
+  bar.appendChild(bOut);
+  bar.appendChild(bIn);
+  bar.appendChild(bReset);
+  bar.appendChild(read);
+  bar.appendChild(bBg);
+
+  var box = el('div', 'wb-img-stage');
+  var img = document.createElement('img');
+  img.className = 'wb-img';
+  img.alt = meta.name || INIT.name;
+  img.src = INIT.streamUrl;
+  img.draggable = false;
+  img.addEventListener('error', function () { renderBinary(meta); });
+
+  function apply() {
+    img.style.transform = 'translate(' + tx + 'px, ' + ty + 'px) scale(' + scale + ')';
+    read.textContent = Math.round(scale * 100) + '%';
+  }
+  function clampScale(s) {
+    return Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
+  }
+  /* keep the image point under (clientX, clientY) fixed: the rendered top-left
+   * is layout offset + translate (transform-origin 0 0, so scale never moves
+   * it), which gives the image-local coordinates before/after directly */
+  function zoomAt(clientX, clientY, next) {
+    var s1 = clampScale(next);
+    if (s1 === scale) return;
+    var r = box.getBoundingClientRect();
+    var px = clientX - r.left, py = clientY - r.top;
+    var ox = img.offsetLeft + tx, oy = img.offsetTop + ty;
+    var ix = (px - ox) / scale, iy = (py - oy) / scale;
+    scale = s1;
+    tx = px - img.offsetLeft - ix * scale;
+    ty = py - img.offsetTop - iy * scale;
+    apply();
+  }
+  function zoomCenter(next) {
+    var r = box.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, next);
+  }
+  bIn.addEventListener('click', function () { zoomCenter(scale * ZOOM_STEP); });
+  bOut.addEventListener('click', function () { zoomCenter(scale / ZOOM_STEP); });
+  bReset.addEventListener('click', function () {
+    scale = 1; tx = 0; ty = 0;
+    apply();
+  });
+  bBg.addEventListener('click', function () {
+    solid = !solid;
+    box.classList.toggle('wb-img-bg-solid', solid);
+    bBg.textContent = solid ? '背景: 纯色' : '背景: 棋盘';
+    bBg.setAttribute('data-active', solid ? '1' : '0');
+  });
+  box.addEventListener('wheel', function (ev) {
+    ev.preventDefault();
+    var factor = ev.deltaY < 0 ? ZOOM_STEP : (ev.deltaY > 0 ? 1 / ZOOM_STEP : 1);
+    zoomAt(ev.clientX, ev.clientY, scale * factor);
+  }, { passive: false });
+  box.addEventListener('pointerdown', function (ev) {
+    if (ev.button != null && ev.button !== 0) return;
+    dragging = true;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    box.classList.add('is-dragging');
+    try { if (box.setPointerCapture) box.setPointerCapture(ev.pointerId); } catch (e) {}
+    ev.preventDefault();
+  });
+  box.addEventListener('pointermove', function (ev) {
+    if (!dragging) return;
+    tx += ev.clientX - lastX;
+    ty += ev.clientY - lastY;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    apply();
+  });
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    box.classList.remove('is-dragging');
+  }
+  box.addEventListener('pointerup', endDrag);
+  box.addEventListener('pointercancel', endDrag);
+
+  box.appendChild(img);
+  wrap.appendChild(bar);
+  wrap.appendChild(box);
+  stage().appendChild(wrap);
+  apply();
+}
+
 /* ---- top bar -------------------------------------------------------------- */
 function buildTop(meta) {
   var pills = $('wb-pills');
@@ -1223,13 +1343,7 @@ function mount(meta) {
       break;
     case 'image':
     case 'svg':
-      clearStage();
-      var img = document.createElement('img');
-      img.className = 'wb-img';
-      img.alt = meta.name || INIT.name;
-      img.src = INIT.streamUrl;
-      img.addEventListener('error', function () { renderBinary(meta); });
-      stage().appendChild(img);
+      mountImage(meta);
       break;
     case 'pdf':
       clearStage();
@@ -1296,7 +1410,17 @@ fetchMeta();
 `;
 
 const WORKBENCH_CSS = `
-:root { color-scheme: dark; }
+:root {
+  color-scheme: dark;
+  /* image-stage backdrop tokens: checkerboard (default) + solid toggle,
+     defined here so the theme variants stay in one place */
+  --wb-img-checker-a: #1a2620;
+  --wb-img-checker-b: #121b16;
+  --wb-img-checker-light-a: #e6efe9;
+  --wb-img-checker-light-b: #f2f7f4;
+  --wb-img-solid: #0a0f0c;
+  --wb-img-solid-light: #eaf2ee;
+}
 html[data-wb-theme='light'] { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -1535,6 +1659,25 @@ html[data-wb-theme='light'] .wb-seg-btn[data-active='1'] { background: #0f766e1a
     conic-gradient(#1a2620 25%, #121b16 0 50%, #1a2620 0 75%, #121b16 0) 0 0/24px 24px;
 }
 html[data-wb-theme='light'] .wb-img { box-shadow: 0 4px 24px #0002; background: conic-gradient(#e6efe9 25%, #f2f7f4 0 50%, #e6efe9 0 75%, #f2f7f4 0) 0 0/24px 24px; }
+/* image stage: the backdrop (checker / solid, per theme) lives on the stage
+   element, so the image transform never drags it along */
+.wb-img-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wb-img-stage {
+  flex: 1; min-height: 0; position: relative; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  cursor: grab; touch-action: none;
+  background: conic-gradient(var(--wb-img-checker-a) 25%, var(--wb-img-checker-b) 0 50%, var(--wb-img-checker-a) 0 75%, var(--wb-img-checker-b) 0) 0 0/24px 24px;
+}
+html[data-wb-theme='light'] .wb-img-stage { background: conic-gradient(var(--wb-img-checker-light-a) 25%, var(--wb-img-checker-light-b) 0 50%, var(--wb-img-checker-light-a) 0 75%, var(--wb-img-checker-light-b) 0) 0 0/24px 24px; }
+.wb-img-stage.wb-img-bg-solid { background: var(--wb-img-solid); }
+html[data-wb-theme='light'] .wb-img-stage.wb-img-bg-solid { background: var(--wb-img-solid-light); }
+.wb-img-stage.is-dragging { cursor: grabbing; }
+.wb-img-stage .wb-img,
+html[data-wb-theme='light'] .wb-img-stage .wb-img {
+  margin: 0; max-width: 100%; max-height: 100%;
+  transform-origin: 0 0; background: transparent;
+  will-change: transform;
+}
 .wb-binary { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 10px; text-align: center; padding: 24px; }
 .wb-binary-icon { font-size: 48px; color: #2dd4bf55; }
 .wb-binary-name { font: 600 15px/1.4 ui-monospace, monospace; word-break: break-all; }

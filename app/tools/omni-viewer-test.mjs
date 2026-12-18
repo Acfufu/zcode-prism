@@ -104,6 +104,17 @@ for (let i = 1; i <= BIG_N; i++) {
 }
 writeFileSync(join(root, 'big-table.csv'), bytes('id,seq,payload,city\n' + bigLines.join('\n') + '\n'));
 
+/* image-stage fixtures: sample.png is a real 64×48 RGB PNG (151 bytes; raw
+ * scanlines + zlib deflate, base64 inlined — nothing fetched, no npm deps) so
+ * .wb-img really decodes (complete && naturalWidth > 0) before geometry is
+ * asserted. sample.svg is a 120×80 SVG that must render through the same
+ * <img class="wb-img"> branch. */
+const SAMPLE_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAXklEQVR42u3XQQ3AIBREQZz0ighEVAAesIkIRCABDRxI8+kkz8CcNpueVkOXAAAAAACOAMZbtgIAAAAAAAAAAAAAuAfgkQEAAAAAAAD8ATB7Dh0AAEB0gB0AAAD4tAXtjue1lQbfqgAAAABJRU5ErkJggg==';
+writeFileSync(join(root, 'sample.png'), Buffer.from(SAMPLE_PNG_B64, 'base64'));
+writeFileSync(join(root, 'sample.svg'), bytes(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80">' +
+  '<rect width="120" height="80" fill="#2dd4bf"/><circle cx="60" cy="40" r="20" fill="#0f766e"/></svg>'));
+
 const site = join(root, 'site');
 mkdirSync(site);
 writeFileSync(join(site, 'index.html'), Buffer.from(
@@ -923,6 +934,291 @@ try {
     && b9.rows.every((r) => r.length === 5 && r[1] === 'row-' + r[2] && r[4] === '城市-' + r[2]);
   ok(tailOk && b9.pageRead === '第 50 / 50 页' && b9.rows[99][3] === bigPayload(5000),
     'tail page 50/50: 100 intact rows, indices 4901–5000 continuous, no garbage', { page: b9.pageRead, first: b9.rows[0], last: b9.rows[99] });
+
+  /* ---- 图片检视：pan-zoom 与背景切换 ------------------------------------------- */
+  /* sample.png is a real 64×48 PNG, so .wb-img must decode (complete &&
+   * naturalWidth > 0) before any geometry assertion. Wheel zoom is
+   * cursor-anchored and clamped 0.25×–8×; drag pans; the toolbar carries
+   * － / ＋ / 重置 / readout / backdrop toggle. The default backdrop stays the
+   * existing theme checkerboard (now CSS vars); the toggle swaps a solid token.
+   * Every listener lives inside the stage subtree, never on window. */
+  console.log('image pan-zoom:');
+  const imgState = () => ev(`(function(){
+    var stage = document.querySelector('.wb-img-stage');
+    var img = document.querySelector('.wb-img');
+    if (!stage || !img) return null;
+    var cs = getComputedStyle(img);
+    var tf = cs.transform;
+    var m = (tf && tf !== 'none') ? new DOMMatrixReadOnly(tf) : { a: 1, e: 0, f: 0 };
+    var ss = getComputedStyle(stage);
+    var read = document.querySelector('.wb-zoom-read');
+    var btns = [].map.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (b) { return b.textContent; });
+    var sr = stage.getBoundingClientRect();
+    var ir = img.getBoundingClientRect();
+    return {
+      badge: (document.getElementById('wb-badge') || {}).textContent || null,
+      complete: img.complete,
+      natural: [img.naturalWidth, img.naturalHeight],
+      scale: m.a, tx: m.e, ty: m.f,
+      read: read ? read.textContent : null,
+      btns: btns,
+      solid: stage.classList.contains('wb-img-bg-solid'),
+      dragging: stage.classList.contains('is-dragging'),
+      bgImage: ss.backgroundImage, bgColor: ss.backgroundColor,
+      stageRect: { l: sr.left, t: sr.top, w: sr.width, h: sr.height },
+      imgRect: { l: ir.left, t: ir.top, w: ir.width, h: ir.height }
+    };
+  })()`, 'img state');
+  const clickImgBtn = (label) => ev(`(function(){
+    var b = [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent === ${JSON.stringify(label)}; })[0];
+    if (!b) return null;
+    b.click();
+    return { ok: true, label: b.textContent };
+  })()`, 'click img btn ' + label);
+
+  await navigate(await viewerUrl(join(root, 'sample.png')));
+  const img0 = await until(async () => {
+    const s = await imgState();
+    return s && s.complete && s.natural[0] > 0 && s.badge === 'IMAGE' ? s : null;
+  }, { label: 'image decoded', diag: pageDiag() });
+  ok(img0.natural[0] === 64 && img0.natural[1] === 48 && Math.abs(img0.scale - 1) < 1e-6
+    && img0.tx === 0 && img0.ty === 0 && img0.stageRect.w >= 64 && img0.stageRect.h >= 48,
+    'image stage mounts: .wb-img decodes 64×48 inside .wb-img-stage at identity transform',
+    { natural: img0.natural, scale: img0.scale, stage: img0.stageRect });
+  ok(img0.btns.join('|') === '－|＋|重置|背景: 棋盘' && img0.read === '100%' && img0.solid === false
+    && img0.bgImage.indexOf('conic-gradient') === 0 && img0.bgColor === 'rgba(0, 0, 0, 0)',
+    'zoom bar has － ＋ 重置 + 100% readout + bg toggle; default backdrop is the checkerboard',
+    { btns: img0.btns, read: img0.read, bg: img0.bgImage.slice(0, 60), bgColor: img0.bgColor });
+
+  await clickImgBtn('＋');
+  const z1 = await imgState();
+  const cx1 = (z1.imgRect.l + z1.imgRect.w / 2) - (z1.stageRect.l + z1.stageRect.w / 2);
+  const cy1 = (z1.imgRect.t + z1.imgRect.h / 2) - (z1.stageRect.t + z1.stageRect.h / 2);
+  ok(Math.abs(z1.scale - 1.25) < 1e-6 && z1.read === '125%' && Math.abs(cx1) < 1.01 && Math.abs(cy1) < 1.01,
+    '＋ zooms to 125% (matrix + readout), anchored on the stage center',
+    { scale: z1.scale, read: z1.read, tx: z1.tx, ty: z1.ty, cx: cx1, cy: cy1 });
+  await clickImgBtn('－');
+  const z2 = await imgState();
+  ok(Math.abs(z2.scale - 1) < 1e-6 && z2.read === '100%' && Math.abs(z2.tx) < 1e-6 && Math.abs(z2.ty) < 1e-6,
+    '－ zooms back out to 100% with zero translate', { scale: z2.scale, read: z2.read, tx: z2.tx, ty: z2.ty });
+
+  await ev(`(function(){
+    var b = [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent === '－'; })[0];
+    for (var i = 0; i < 30; i++) b.click();
+  })()`, 'zoom lower clamp');
+  const zMin = await imgState();
+  ok(Math.abs(zMin.scale - 0.25) < 1e-6 && zMin.read === '25%',
+    'zoom clamps at 0.25× (readout 25%) after 30 － clicks', { scale: zMin.scale, read: zMin.read });
+  await ev(`(function(){
+    var b = [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent === '＋'; })[0];
+    for (var i = 0; i < 40; i++) b.click();
+  })()`, 'zoom upper clamp');
+  const zMax = await imgState();
+  ok(Math.abs(zMax.scale - 8) < 1e-6 && zMax.read === '800%',
+    'zoom clamps at 8× (readout 800%)', { scale: zMax.scale, read: zMax.read });
+  await clickImgBtn('重置');
+  const zReset1 = await imgState();
+  ok(Math.abs(zReset1.scale - 1) < 1e-6 && zReset1.tx === 0 && zReset1.ty === 0 && zReset1.read === '100%',
+    '重置 restores scale 1, zero translate and 100%', { scale: zReset1.scale, tx: zReset1.tx, ty: zReset1.ty, read: zReset1.read });
+
+  const wheelIn = await ev(`(function(){
+    var box = document.querySelector('.wb-img-stage');
+    var img = document.querySelector('.wb-img');
+    var r = box.getBoundingClientRect();
+    var px = img.offsetLeft + 16, py = img.offsetTop + 12;
+    var e = new WheelEvent('wheel', { deltaY: -120, clientX: r.left + px, clientY: r.top + py, bubbles: true, cancelable: true });
+    var dispatched = box.dispatchEvent(e);
+    return { defaultPrevented: e.defaultPrevented, dispatched: dispatched, px: px, py: py };
+  })()`, 'wheel zoom in');
+  const zw = await imgState();
+  const ax = (zw.stageRect.l + wheelIn.px) - zw.imgRect.l;
+  const ay = (zw.stageRect.t + wheelIn.py) - zw.imgRect.t;
+  ok(wheelIn.defaultPrevented === true && wheelIn.dispatched === false
+    && Math.abs(zw.scale - 1.25) < 1e-6 && zw.read === '125%'
+    && Math.abs(ax - 16 * 1.25) < 1.5 && Math.abs(ay - 12 * 1.25) < 1.5,
+    'wheel up on stage: preventDefault + 125%; the image px (16,12) under the cursor stays under it',
+    { probe: wheelIn, scale: zw.scale, read: zw.read, ax: ax, ay: ay });
+  const wheelOut = await ev(`(function(){
+    var box = document.querySelector('.wb-img-stage');
+    var r = box.getBoundingClientRect();
+    var e = new WheelEvent('wheel', { deltaY: 120, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true });
+    var dispatched = box.dispatchEvent(e);
+    return { defaultPrevented: e.defaultPrevented, dispatched: dispatched };
+  })()`, 'wheel zoom out');
+  const zw2 = await imgState();
+  ok(wheelOut.defaultPrevented === true && Math.abs(zw2.scale - 1) < 1e-6 && zw2.read === '100%',
+    'wheel down zooms one step out to 100% (also preventDefault)', { scale: zw2.scale, read: zw2.read });
+
+  await clickImgBtn('重置');
+  const dragProbe = await ev(`(function(){
+    var box = document.querySelector('.wb-img-stage');
+    var img = document.querySelector('.wb-img');
+    var r = box.getBoundingClientRect();
+    var x0 = r.left + 40, y0 = r.top + 40;
+    function pe(type, x, y) {
+      return new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, button: 0, buttons: 1, bubbles: true, cancelable: true });
+    }
+    box.dispatchEvent(pe('pointerdown', x0, y0));
+    var during = { dragging: box.classList.contains('is-dragging'), cursor: getComputedStyle(box).cursor };
+    box.dispatchEvent(pe('pointermove', x0 + 35, y0 + 25));
+    var mid = getComputedStyle(img).transform;
+    box.dispatchEvent(pe('pointermove', x0 + 50, y0 + 10));
+    box.dispatchEvent(pe('pointerup', x0 + 50, y0 + 10));
+    var after = { dragging: box.classList.contains('is-dragging'), cursor: getComputedStyle(box).cursor };
+    box.dispatchEvent(pe('pointermove', x0 + 200, y0 + 200));
+    return { during: during, mid: mid, after: after };
+  })()`, 'drag pan');
+  const zd = await imgState();
+  ok(dragProbe.during.dragging === true && dragProbe.during.cursor === 'grabbing'
+    && dragProbe.mid === 'matrix(1, 0, 0, 1, 35, 25)'
+    && dragProbe.after.dragging === false && dragProbe.after.cursor === 'grab'
+    && Math.abs(zd.tx - 50) < 1e-6 && Math.abs(zd.ty - 10) < 1e-6 && Math.abs(zd.scale - 1) < 1e-6,
+    'pointer drag pans: grabbing while down, translate follows deltas (35,25 → 50,10), pointerup ends it, later moves ignored',
+    { probe: dragProbe, tx: zd.tx, ty: zd.ty });
+  await clickImgBtn('重置');
+  const zReset2 = await imgState();
+  ok(Math.abs(zReset2.scale - 1) < 1e-6 && zReset2.tx === 0 && zReset2.ty === 0 && zReset2.read === '100%' && zReset2.dragging === false,
+    '重置 zeroes the pan after a drag', { scale: zReset2.scale, tx: zReset2.tx, ty: zReset2.ty });
+
+  const bgToggle = await ev(`(function(){
+    var stage = document.querySelector('.wb-img-stage');
+    function btn() {
+      return [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent.indexOf('背景') === 0; })[0];
+    }
+    function snap() {
+      var s = getComputedStyle(stage);
+      var b = btn();
+      return { solid: stage.classList.contains('wb-img-bg-solid'), bgImage: s.backgroundImage,
+        bgColor: s.backgroundColor, label: b.textContent, active: b.getAttribute('data-active') };
+    }
+    var before = snap();
+    btn().click();
+    var solid = snap();
+    btn().click();
+    var back = snap();
+    return { before: before, solid: solid, back: back };
+  })()`, 'background toggle');
+  ok(bgToggle.before.solid === false && bgToggle.before.bgImage.indexOf('conic-gradient') === 0
+    && bgToggle.before.label === '背景: 棋盘' && bgToggle.before.active === '0'
+    && bgToggle.solid.solid === true && bgToggle.solid.label === '背景: 纯色' && bgToggle.solid.active === '1'
+    && bgToggle.solid.bgImage === 'none' && bgToggle.solid.bgColor === 'rgb(10, 15, 12)'
+    && bgToggle.solid.bgColor !== bgToggle.before.bgColor
+    && bgToggle.back.solid === false && bgToggle.back.label === '背景: 棋盘' && bgToggle.back.active === '0'
+    && bgToggle.back.bgImage === bgToggle.before.bgImage,
+    'background toggle swaps checkerboard ↔ solid (class, label, active, computed background) and toggles back', bgToggle);
+
+  const bgLight = await ev(`(function(){
+    var stage = document.querySelector('.wb-img-stage');
+    var bIn = [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent === '＋'; })[0];
+    bIn.click();
+    var darkChecker = getComputedStyle(stage).backgroundImage;
+    setTheme('light');
+    var lightChecker = getComputedStyle(stage).backgroundImage;
+    var bgBtn = [].filter.call(document.querySelectorAll('.wb-img-bar .wb-btn'), function (x) { return x.textContent.indexOf('背景') === 0; })[0];
+    bgBtn.click();
+    var ss = getComputedStyle(stage);
+    return {
+      theme: document.documentElement.getAttribute('data-wb-theme'),
+      darkChecker: darkChecker, lightChecker: lightChecker,
+      solidCls: stage.classList.contains('wb-img-bg-solid'),
+      lightSolid: ss.backgroundColor, lightSolidImg: ss.backgroundImage
+    };
+  })()`, 'theme-aware backdrop');
+  const zwLight = await imgState();
+  ok(bgLight.theme === 'light' && bgLight.darkChecker.indexOf('conic-gradient') === 0
+    && bgLight.darkChecker.indexOf('rgb(26, 38, 32)') >= 0
+    && bgLight.lightChecker.indexOf('conic-gradient') === 0 && bgLight.lightChecker !== bgLight.darkChecker
+    && bgLight.lightChecker.indexOf('rgb(230, 239, 233)') >= 0
+    && bgLight.solidCls === true && bgLight.lightSolid === 'rgb(234, 242, 238)' && bgLight.lightSolidImg === 'none'
+    && Math.abs(zwLight.scale - 1.25) < 1e-6 && zwLight.read === '125%',
+    'backdrop follows data-wb-theme (checker + solid tokens swap dark ↔ light) without remounting the image',
+    { theme: bgLight.theme, dark: bgLight.darkChecker.slice(0, 72), light: bgLight.lightChecker.slice(0, 72),
+      lightSolid: bgLight.lightSolid, scale: zwLight.scale });
+
+  const staleProbe = await ev(`(function(){
+    var oldBox = document.querySelector('.wb-img-stage');
+    var oldRead = document.querySelector('.wb-zoom-read');
+    var before = oldRead.textContent;
+    clearStage();
+    var errs = [];
+    var stageEl = document.getElementById('wb-stage');
+    var r = stageEl.getBoundingClientRect();
+    try {
+      document.body.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: r.left + 50, clientY: r.top + 50, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: r.left + 50, clientY: r.top + 50, bubbles: true, cancelable: true }));
+      stageEl.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 50, clientY: r.top + 50, pointerId: 9, button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      document.body.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 99, clientY: r.top + 77, pointerId: 9, buttons: 1, bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 99, clientY: r.top + 77, pointerId: 9, button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      stageEl.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: r.left + 60, clientY: r.top + 60, bubbles: true, cancelable: true }));
+    } catch (e) { errs.push(String((e && e.message) || e)); }
+    return {
+      errs: errs, before: before, oldRead: oldRead.textContent,
+      stageChildren: stageEl.childElementCount,
+      hasImgStage: !!document.querySelector('.wb-img-stage'),
+      oldConnected: oldBox ? oldBox.isConnected : null
+    };
+  })()`, 'clearStage stale listener probe');
+  ok(staleProbe.errs.length === 0 && staleProbe.before === '125%' && staleProbe.oldRead === '125%'
+    && staleProbe.stageChildren === 0 && staleProbe.hasImgStage === false && staleProbe.oldConnected === false,
+    'clearStage() detaches the stage subtree; window/document wheel+pointer events leave the old readout frozen and throw nothing',
+    staleProbe);
+
+  await navigate(await viewerUrl(join(root, 'sample.svg')));
+  const svg0 = await until(async () => {
+    const s = await imgState();
+    return s && s.complete && s.natural[0] > 0 && s.badge === 'SVG' ? s : null;
+  }, { label: 'svg image decoded', diag: pageDiag() });
+  ok(svg0.natural[0] === 120 && svg0.natural[1] === 80
+    && svg0.btns.join('|') === '－|＋|重置|背景: 棋盘' && svg0.read === '100%' && svg0.solid === false
+    && Math.abs(svg0.scale - 1) < 1e-6 && svg0.tx === 0 && svg0.ty === 0,
+    'SVG renders through the same image stage branch (.wb-img 120×80, fresh controls)',
+    { badge: svg0.badge, natural: svg0.natural, btns: svg0.btns });
+  await clickImgBtn('＋');
+  const svgZoom = await imgState();
+  ok(Math.abs(svgZoom.scale - 1.25) < 1e-6 && svgZoom.read === '125%',
+    'SVG stage zooms like a raster image', { scale: svgZoom.scale, read: svgZoom.read });
+
+  await navigate(await viewerUrl(join(root, 'sample.csv')));
+  const awayState = await until(async () => {
+    const s = await ev(`(function(){
+      return {
+        badge: (document.getElementById('wb-badge') || {}).textContent || null,
+        hasImg: !!document.querySelector('.wb-img'),
+        hasImgStage: !!document.querySelector('.wb-img-stage'),
+        hasTable: !!document.querySelector('.wb-table')
+      };
+    })()`, 'navigated away');
+    return s && s.hasTable ? s : null;
+  }, { label: 'navigated to csv', diag: pageDiag() });
+  const awayEvents = await ev(`(function(){
+    var errs = [];
+    window.addEventListener('error', function (e) { errs.push(e.message); });
+    try {
+      document.body.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 100, clientY: 100, bubbles: true, cancelable: true }));
+      window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 100, clientY: 100, bubbles: true, cancelable: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { clientX: 100, clientY: 100, pointerId: 11, button: 0, buttons: 1, bubbles: true, cancelable: true }));
+      document.body.dispatchEvent(new PointerEvent('pointermove', { clientX: 140, clientY: 120, pointerId: 11, buttons: 1, bubbles: true }));
+      document.body.dispatchEvent(new PointerEvent('pointerup', { clientX: 140, clientY: 120, pointerId: 11, button: 0, buttons: 1, bubbles: true, cancelable: true }));
+    } catch (e) { errs.push(String((e && e.message) || e)); }
+    return { errs: errs, hasImgStage: !!document.querySelector('.wb-img-stage'), hasTable: !!document.querySelector('.wb-table') };
+  })()`, 'events after leaving image');
+  ok(awayState.badge === 'TABLE' && awayState.hasImg === false && awayState.hasImgStage === false
+    && awayEvents.errs.length === 0 && awayEvents.hasImgStage === false && awayEvents.hasTable === true,
+    'navigate() to another file drops the image stage; wheel/pointer on the new page throw nothing',
+    { away: awayState, errs: awayEvents.errs });
+
+  await navigate(await viewerUrl(join(root, 'sample.png')));
+  const imgBack = await until(async () => {
+    const s = await imgState();
+    return s && s.complete && s.natural[0] === 64 ? s : null;
+  }, { label: 'png remount', diag: pageDiag() });
+  await clickImgBtn('＋');
+  const backZoom = await imgState();
+  ok(imgBack.solid === false && imgBack.bgImage.indexOf('conic-gradient') === 0
+    && Math.abs(imgBack.scale - 1) < 1e-6 && imgBack.tx === 0 && imgBack.ty === 0 && imgBack.read === '100%'
+    && Math.abs(backZoom.scale - 1.25) < 1e-6 && backZoom.read === '125%',
+    're-opening the image mounts a fresh stage (100%, checker backdrop, controls live again)',
+    { scale: imgBack.scale, read: imgBack.read, zoom: backZoom.scale });
 
   console.log(`\n${pass} pass, ${fail} fail (fixtures ${keep ? 'kept at ' + root : ''})`);
 } finally {
