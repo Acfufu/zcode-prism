@@ -39,13 +39,24 @@ function ok(cond, label, detail = '') {
   else { fail++; console.log(`  FAIL ${label}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 60) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 60, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the page state it
+   * timed out on (LESSONS #27): the self-report runs on the failure path only
+   * and can never mask the original error. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
 
 const chromePath = findChrome();
@@ -157,7 +168,11 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 25_000);
+  }, {
+    ms: 25_000,
+    label: 'headless Chrome DevTools port',
+    diag: () => ({ exitCode: chrome.exitCode, signal: chrome.signalCode, stderrTail: stderr.slice(-200) }),
+  });
   ok(booted, 'headless Chrome booted');
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
@@ -168,11 +183,51 @@ try {
   await c.send('Page.enable');
   const ev = (expr) => c.evalJson(expr);
 
+  /* One-shot self-report of the fixture page, read only after a wait gives up:
+   * which document is attached, payload identity, which gate marker / overlay /
+   * fixture is really mounted, and the HUD module row. Selectors are the
+   * suite's own (no invented tokens, LESSONS #23). */
+  const pageDiag = () => async () => {
+    const r = await ev(`(function () {
+      var z = window.__zprism;
+      var hud = document.getElementById('zprism-hud');
+      var rim = document.getElementById('zprism-rim');
+      var dock = document.getElementById('zprism-vial-dock');
+      var pop = document.getElementById('zprism-vial-pop');
+      var card = document.getElementById('zprism-settings-card');
+      var covered = null, rimState = null, hudMod = null;
+      try { covered = z && z.view && typeof z.view.covered === 'function' ? z.view.covered() : null; } catch (e) { covered = 'err: ' + e.message; }
+      try { var rs = z && z.rim && typeof z.rim.state === 'function' ? z.rim.state() : null; rimState = rs ? { visible: rs.visible, draws: rs.draws } : null; } catch (e) { rimState = 'err: ' + e.message; }
+      try {
+        var hm = z && typeof z.modules === 'function' ? z.modules().mods.filter(function (x) { return x.id === 'hud'; })[0] : null;
+        hudMod = hm ? { status: hm.status, reason: hm.reason, park: hm.park } : null;
+      } catch (e) { hudMod = 'err: ' + e.message; }
+      return {
+        ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+        payload: z ? { ver: z.version, hash: z.hash || null, view: typeof z.view, rim: typeof z.rim } : null,
+        covered: covered, rimState: rimState, hudMod: hudMod,
+        attr: document.documentElement.getAttribute('data-zp-view'),
+        style: Boolean(document.getElementById('zprism-view-style')),
+        hud: hud ? getComputedStyle(hud).display : 'absent',
+        rim: rim ? getComputedStyle(rim).display : 'absent',
+        dock: dock ? getComputedStyle(dock).display : 'absent',
+        pop: pop ? pop.style.display : 'absent',
+        card: card ? (card.offsetWidth > 0 && getComputedStyle(card).display !== 'none' ? 'visible' : 'hidden') : 'absent',
+        fixtures: ['fixture-settings-page', 'fixture-automations-page'].filter(function (id) {
+          return Boolean(document.getElementById(id));
+        }).join('|') || null,
+        back: Boolean(document.querySelector('[data-testid="settings-back-button"], [data-testid="desktop-top-nav-back"]'))
+      };
+    })()`);
+    return r && r.error ? { diagError: r.error } : (r && r.value !== undefined ? r.value : { diagError: 'empty diag value' });
+  };
+
   /* wait until navigation left about:blank AND the fixture DOM is real
    * (about:blank reports readyState complete before the real page commits) */
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true), 'boot.js mounts view + rim APIs before the gate assertions');
+  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.view && window.__zprism.rim)`)).value === true,
+    { label: 'boot.js mounts view + rim APIs', diag: pageDiag() }), 'boot.js mounts view + rim APIs before the gate assertions');
 
   /* ---- 1. chat default --------------------------------------------------- */
   console.log('1. chat default state:');
@@ -245,7 +300,7 @@ try {
     const card = await until(async () => (await ev(`(() => {
       var el = document.getElementById('zprism-settings-card');
       return el && el.offsetWidth > 0 && getComputedStyle(el).display !== 'none' ? 'visible' : 'no';
-    })()`)).value === 'visible', 4000, 100);
+    })()`)).value === 'visible', { ms: 4000, every: 100, label: 'PRISM settings card visible in covered page', diag: pageDiag() });
     ok(card, 'PRISM settings card still mounts visible inside the covered page');
   }
 
@@ -260,7 +315,8 @@ try {
     })`)).value;
     ok(cov === false && s2.attr === 'chat' && s2.hud === 'block', 'return to chat: attr + HUD restored', { cov, ...s2 });
     await ev(poke);
-    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value,
+      { ms: 3000, every: 30, label: 'rim wakes on pointer move after return', diag: pageDiag() });
     const st2 = (await ev(`window.__zprism.rim.state()`)).value;
     ok(st2.visible, 'rim wakes again on pointer move after return', st2);
   }
@@ -270,10 +326,12 @@ try {
   {
     const fxp1 = (await ev(SETTINGS_FIXTURE(true))).value;
     ok(fxp1 === 'fixture-route', 'poll-cover fixture mounted', fxp1);
-    const on = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    const on = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true,
+      { ms: 3000, every: 80, label: 'interval poll covers after settings fixture', diag: pageDiag() });
     ok(on, 'interval poll covers within ~1 s of navigation');
     await ev(SETTINGS_FIXTURE_OFF);
-    const off = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+    const off = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false,
+      { ms: 3000, every: 80, label: 'interval poll uncovers after fixture removal', diag: pageDiag() });
     ok(off, 'interval poll uncovers within ~1 s of return');
   }
 
@@ -282,21 +340,25 @@ try {
   {
     const fxa1 = (await ev(AUTOMATIONS_FIXTURE(0))).value;
     ok(fxa1 === 'automations-core', 'automations core fixture mounted', fxa1);
-    const onA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    const onA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true,
+      { ms: 3000, every: 80, label: 'automations core tab covers', diag: pageDiag() });
     const hudA = (await ev(`getComputedStyle(document.getElementById('zprism-hud')).display`)).value;
     ok(onA && hudA === 'none', 'automations core tab covers and hides HUD', { onA, hudA });
 
     await ev(AUTOMATIONS_FIXTURE_OFF);
-    const offA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+    const offA = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false,
+      { ms: 3000, every: 80, label: 'automations core removal uncovers', diag: pageDiag() });
     ok(offA, 'automations removal uncovers');
 
     const fxa2 = (await ev(AUTOMATIONS_FIXTURE(1))).value;
     ok(fxa2 === 'automations-workflow', 'automations workflow fixture mounted', fxa2);
-    const onW = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true, 3000, 80);
+    const onW = await until(async () => (await ev(`window.__zprism.view.covered()`)).value === true,
+      { ms: 3000, every: 80, label: 'automations workflow tab covers', diag: pageDiag() });
     const hudW = (await ev(`getComputedStyle(document.getElementById('zprism-hud')).display`)).value;
     ok(onW && hudW === 'none', 'automations workflow tab covers and hides HUD', { onW, hudW });
     await ev(AUTOMATIONS_FIXTURE_OFF);
-    await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false, 3000, 80);
+    await until(async () => (await ev(`window.__zprism.view.covered()`)).value === false,
+      { ms: 3000, every: 80, label: 'automations workflow removal uncovers', diag: pageDiag() });
   }
 
   /* ---- 7. capability states across the route edges (C1) ------------------- */
@@ -373,7 +435,8 @@ try {
 
     await ev(SETTINGS_FIXTURE(true));
     await ev(`window.__zprism.view.sync()`);
-    const cardUp = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value, 3000, 80);
+    const cardUp = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value,
+      { ms: 3000, every: 80, label: 'settings card mounts on covered route', diag: pageDiag() });
     await ev(`window.__zprism.settings.tab('config')`);
     await ev(`window.__zprism.settings.modDiag.open(true)`);
     const shown = (await ev(`(function(){
@@ -396,10 +459,11 @@ try {
     const unparked = await until(async () => (await ev(`(function(){
       var h = window.__zprism.modules().mods.filter(function (x) { return x.id === 'hud'; })[0];
       return h && h.status === 'ready' && h.park === false;
-    })()`)).value, 3000, 80);
+    })()`)).value, { ms: 3000, every: 80, label: 'hud chain unparks on chat edge', diag: pageDiag() });
     await ev(SETTINGS_FIXTURE(true));
     await ev(`window.__zprism.view.sync()`);
-    const cardBack = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value, 3000, 80);
+    const cardBack = await until(async () => (await ev(`Boolean(document.getElementById('zprism-settings-card'))`)).value,
+      { ms: 3000, every: 80, label: 'settings card remounts on re-entry', diag: pageDiag() });
     await ev(`window.__zprism.settings.tab('config')`);
     await ev(`window.__zprism.settings.modDiag.open(true)`);
     const healed = (await ev(`(function(){
