@@ -45,14 +45,42 @@ const bandHasColor = (bg, rgb) => {
   return bg.indexOf(`rgba(${trip}`) >= 0;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 60) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 60, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the state it timed out
+   * on (LESSONS #27, #24 同族). The dump is best-effort and never masks the
+   * original error. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
+/* One-shot self-report of the fixture page, read only after a wait gives up:
+ * which document is attached, whether the editor fixture committed, what the
+ * root attr / aura layer + style / LS say, and which payload APIs mounted.
+ * Probes are the suite's own selectors and fields (no invented tokens, LESSONS #23). */
+const pageDiag = (c) => async () => (await c.evalJson(`(function () {
+  var z = window.__zprism, root = document.documentElement;
+  return {
+    ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+    composer: Boolean(document.querySelector('[data-testid="v4-composer-input"]')),
+    fixture: Boolean(document.getElementById('fixture-settings-page')),
+    attr: root.getAttribute('data-zp-aura'),
+    layer: Boolean(document.getElementById('zprism-aura')),
+    style: Boolean(document.getElementById('zprism-aura-style')),
+    ls: localStorage.getItem('__zprism-aura'),
+    payload: z ? { ver: z.version, aura: Boolean(z.aura), beam: Boolean(z.beam) } : null
+  };
+})()`)).value;
 
 const chromePath = findChrome();
 if (!chromePath) {
@@ -150,7 +178,11 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 25_000);
+  }, {
+    ms: 25_000,
+    label: 'headless chrome DevTools port',
+    diag: () => ({ exitCode: chrome.exitCode, stderr: stderr.slice(-200) }),
+  });
   ok(booted, 'headless Chrome booted', booted ? '' : stderr.slice(-200));
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
@@ -162,7 +194,10 @@ try {
 
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.aura && window.__zprism.beam)')).value === true), 'boot.js mounts aura + beam APIs (documented contract)');
+  ok(await until(
+    async () => (await ev('Boolean(window.__zprism && window.__zprism.aura && window.__zprism.beam)')).value === true,
+    { label: 'boot.js mounts aura + beam APIs', diag: pageDiag(c) },
+  ), 'boot.js mounts aura + beam APIs (documented contract)');
   await sleep(100);
 
   // deterministic slate: aura + fx axes + beam/rim factory state
