@@ -29,8 +29,25 @@
 - **改法**：`view-gate`（13 处）· `cursor-rim`（12 处）· `phase-c-ui`（4 处）· `custom-css`（3 处）· `fonts`（3 处）· `motion-axis`（2 处）· `aura`（2 处）的本地 `until(fn, timeoutMs, stepMs)` 全部换成 sandbox-test 形状的对象签名 `until(fn, { ms, every, label, diag })`：超时抛 `timeout waiting for <label>[: lastErr] :: <pageDiag JSON>`，diag 自身失败降级 ` :: diag unavailable: …` 不遮原错；逐站保留原 `ms`/`every` 并补 label，只走失败路径的 `pageDiag` 复用各套件既有选择器/字段；首个 Chrome 端口等待尚无页面可读，挂 `exitCode` + stderr 尾巴非页面 diag。若干 `ok(await until(…))` 站点超时行为由「记 FAIL 继续」变为抛错中止（与 sandbox-test / omni-viewer 对齐），断言/选择器/打印文案未动。
 - **证据**：一套一提交 `00f057d`（fonts 25/0）· `365545d`（view-gate 38/0）· `60757f4`（cursor-rim 22/0）· `629df4f`（motion-axis 24/0）· `f283202`（aura 32/0）· `f8502f4`（phase-c-ui 27/0）· `f410624`（custom-css 27/0），改前改后同计数、主树复跑同计数。
 
+### 新增 — Omni 检视台深化：表格深排（过滤/排序/分页/加载更多，`a5aecf3`）与图片 pan-zoom / 背景切换（`dda7413`）（2026-12-18，未发布）
+- **表格深排**：`renderTable` 从一次性铺满全部行的静态表改成带状态视图——点列头循环 无→升→降→无（表头 ▲/▼ + `aria-sort`，双有限数字按数值否则忽略大小写字符串，同值保持原加载序，`#` 列不可排）；过滤框对已加载单元格做忽略大小写子串匹配、先过滤再分页；`TABLE_PAGE_SIZE = 100`（经 `embedConstants` 注入页面脚本）只渲染当前页，上一页/下一页 + `第 P / T 页` 读数；`.wb-note` 保留「N 行 × M 列」并追加 `匹配 K 行` / `显示第 A–B 行` / 截断说明。截断表格经 `meta.nextOffset` 拉下一段（带 `x-zprism-token`），原始文本累加后整体重解析：CSV 用引号状态机判尾（`csvTailComplete`），切片切断的半行在有下一段时暂不渲染，JSONL 截到最后一个完整换行；合并后保留排序/过滤/页码，拉尽后按钮消失并改说「已全部加载」。
+- **图片检视**：`mountImage` 加滚轮缩放（以光标为锚、`passive:false` + `preventDefault`）、指针拖拽平移、＋/－/重置按钮与百分比读数（scale 0.25–8）以及棋盘格 ↔ 纯色背景切换（CSS 变量随 `html[data-wb-theme]`，无新 LS 键）；监听全在 stage 子树内，`clearStage()` 卸载即清。
+- **测试与证据**：`omni-viewer-test.mjs` **109 → 139 → 157 断言**（新增约 688 KB `big-table.csv` 在 256 KiB 切片边界切断两行的夹具、JSONL 夹具、内联 151 B 真实 PNG 与 SVG）。Break check（临时改实现后 cp 快照还原）：`cmpCells` 恒等 → 134 pass / 5 fail；wheel 监听首行 `return` → 155 pass / 2 fail；背景切换首行 `return` → 155 pass / 2 fail。
+- **验证**：`node app/tools/check.mjs --fast` 14/14 · `omni-viewer-test` 157/0。
+
+### 新增 — MCP iframe 主题同步改事件推送（`30473c6`，2026-12-18，未发布）
+- **改法**：daemon 删 `pollSandboxTheme` / `sandboxThemeTimer` / 800 ms 轮询与 `lastMainPageWsUrl` 跟踪；载荷在主题变化时 `POST /api/sandbox-theme`（`notifySandboxTheme` 按 baseUrl+token+sig 去重，测试租约期内静默，8 s `AbortSignal.timeout`，失败清 key 以便重试）；网关 `OMNI_GATEWAY_VERSION` **`0.10.0` → `0.11.0`**，新路由仅 POST（其余 405）、需要 `X-ZPrism-Token`（401）、body ≤ 32 KiB（413）、JSON 与快照形状校验（400）、未接 provider 403；daemon 的 `sandboxThemeProvider` 在 `mcpIframe=off` / 未附着 / 暂停时回 `ignored`，同 sig 幂等，否则记 `lastThemeEventAt` 并 `syncSandboxesNow()`。
+- **测试**：`omni-gateway-test.mjs` **338 → 351**（+13：403/401/405/413/400/200 updated/ignored/500 全枚举）；`sandbox-test.mjs` **29 → 47**（+18：静态断言 daemon 零轮询 + 真实网关活体事件链 + mock CDP 段验证主题推送一次、同 sig 不重贴、日志不泄 token）；`thought-gateway-test.mjs` 版本钉同步 0.11.0。
+- **文档**：`probe-anchors --claims --json` → total 413 / gated 0；受影响锚点由 `--fix` 自动平移到新行号（仅锚点，无论断改动）。
+- **验证**：`node app/payload/build.mjs --check` → fresh（19,394 行 / 933,998 B / `#b002e075ce64811d`，主干合入后的最终代际）· `node app/tools/check.mjs --fast` 14/14 · Break check（cp 备份还原，`cmp` 逐字节一致）：daemon provider 去重改 `if (false)` → sandbox-test 46 pass / 1 fail；payload 同 sig 去重改 `if (false && …)` → 46 pass / 1 fail。
+
+### 测试夹具 — 边界视觉压测夹具（`ce4331e`，2026-12-18，未发布）
+- **新增 `poc/showcase-stage/stress.mjs`**：离线零依赖（自带 127.0.0.1 随机端口静态服务 + 无头 Chrome 发现），把真实 `app/payload/boot.js` 注入 `host.html`，经载荷 API（`setData`、`vial.open`、真实 `.click()`）制造高频视觉边界态并对真实 DOM 断言 computed style / 几何：`long-model`（14）· `day-light`（13，浅色作用域含 must-differ 色值对照）· `swarm-200`（27，240 并发子代理：泳道/胶囊/抽屉/仪表盘/卡面）· `coldstart`（26，`#zp-hud-warn` 单行、缓存冷启动卡 vs 缓存归零卡 `.t` 琥珀 ≠ 红、弹窗 476px 在视口内）。合计 **80 断言，1.7 s**；`--only <state>` / `--boot <path>` 可单跑，Chrome 缺失记 FAIL 退 1，临时 profile 在 finally 清理。
+- **Break check**（临时 boot 拷贝）：长模型名截断改 `clip` → 79/1 fail；胶囊「运行中数」改成总数 → 24/3 fail。
+- **验证**：`node poc/showcase-stage/stress.mjs` → `BOUNDARY STRESS PASS — 80 passed, 0 failed` · 无 `app/` 运行时改动。
+
 ### 计划中
-- 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
+- mermaid 矢量镜（三条路线待拍板）、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿；`uitest-v08` 的检视台媒体面已于 2026-12-10 固化为永久活体项，见 `[0.23.2]`）。
 - 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
 - 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。

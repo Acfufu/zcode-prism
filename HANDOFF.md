@@ -69,17 +69,17 @@ node app/tools/check.mjs --ci-linux   # Linux CI 任务（GitHub Actions linux-f
 > 对外三桶摘要见 [ROADMAP.md](ROADMAP.md)（方向摘要、不承诺版本；工程口径以本文件为准）。
 > 下列 1–11 若全量深化，体积/运行时预算、逐项落点与决策缺口见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md)（2026-12-09 快照，含 mermaid 三路线数值）。
 
-1. **Omni 检视台深化**（按需）：上游的表格深排（过滤/排序/分页）、mermaid 矢量镜、图片 pan-zoom/背景切换；逐帧步进当前按 30fps 假设，若未来有帧率元数据通道可对齐。
+1. **Omni 检视台深化**（按需）：~~上游的表格深排（过滤/排序/分页）~~、~~图片 pan-zoom/背景切换~~ 已落地（2026-12-18，`a5aecf3` 表格深排 / `dda7413` 图片检视：`omni-viewer-test` 109 → 157 断言，各带 Break check，细节见 [CHANGELOG.md](CHANGELOG.md)）；剩余 mermaid 矢量镜（三条路线与体积数值见 [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) §6.1，路线取舍由维护者定）与逐帧步进（当前按 30fps 假设，若未来有帧率元数据通道可对齐）。
 2. **思考字幕深化**（按需）：~~展开思考块的全文翻译~~ 已随 `v0.19.0` 落地（触发时机双档「展开按需」）；剩余段终双语存档回看（按需档原文缓存即其地基）、OS 系统代理检测（gtx 不可达地区）、工具摘要/会话标题翻译。
 3. **光学试管深化**（按需）：悬停切片图例；浅色作用域真实视觉眼验（见技术债 #4）。
-4. **MCP iframe 深化**（按需）：将「新建沙盒打开」与「HUD 切主题」合入更紧的事件通知，及历史 Gen UI 卡片验收截图。
+4. **MCP iframe 深化**（按需）：~~将「新建沙盒打开」与「HUD 切主题」合入更紧的事件通知~~ 已落地（2026-12-18，`30473c6`）——daemon 删 800ms `pollSandboxTheme` 轮询，改由载荷 `POST /api/sandbox-theme` 事件推送（网关 `OMNI_GATEWAY_VERSION` `0.10.0` → `0.11.0`，鉴权/容量 32 KiB/形状校验/feature-off 403）；「新建沙盒打开」本就走既有 `Target.targetCreated` 钩子，无轮询可删；`sandbox-test` 29 → 47、`omni-gateway-test` 338 → 351。剩余历史 Gen UI 卡片验收截图。
 5. **战略备忘预案（Phase 4：ZCode 4.0 原生扩展壳 Spike）**：已拍板延后（[docs/absorption-plan-zcode-statusbar.md](docs/absorption-plan-zcode-statusbar.md) §Phase 4），仅当官方释放封堵 `--remote-debugging-port=0` 信号或需要零 CDP 只读入口时再立项。
 6. **上游对齐与观察窗**：持续关注 ZCode 更新是否改动 `DevToolsActivePort` / renderer 路径 / `v4-composer` / `diffs-container` / `composer-model-panel`；优雅降级 3 连败挂起路径上线后至今零触发。
 7. **`zai` 账号家族活体实证**（`v0.13.0` 遗留，待外部账号）：`REGION_FAMILIES` 的 `zai` 腿（`https://z.ai`）目前由桩断言覆盖，拿到首个 entitled `zai` 账号后用 `ZPRISM_REGION=zai` 单腿实测，失败由 401/403 指纹冻结 fail-closed 兜底。
 8. **子代理遥测展示（C 案悬浮明细卡）**：已随 `e6ce5ac` 落地（`08d-subagent-card` 悬浮明细卡 + 配额耗尽预测 + HUD 今日子代理小字，`subagent-telemetry-test` 覆盖），后续按需扩字段。
 9. **配额手动刷新 + 按需同步**：已随 `b7139d7` 落地（弹卡 ↻ force 绕 TTL/退避 + 打开时 access 60s 拉取 + `POST /quota-refresh` + `quotaRefresh` 配置键），落地表与取舍见 [docs/design-quota-manual-refresh.md](docs/design-quota-manual-refresh.md) §6。
 10. **设置中心 P2 后续（按需）**：可选轴——统计面板三态（显示/珠子/隐藏）、推理档位条开关、强调色倾向、忽略系统减弱动态；P3 已于 2026-12-04 复议拍板并随 `v0.19.0` 落地（通道诊断/触发时机/字体两轴/底光 C），结论见 [docs/absorption-plan-obsidian-prism-settings.md](docs/absorption-plan-obsidian-prism-settings.md) §9 第二表。
-11. **边界视觉压测夹具（按需）**：将高频视觉边界样本（长模型名截断、浅色作用域 DAY 配色、200+ 并发子代理 swarm、冷启动异常卡等）固化进 `poc/showcase-stage/`，便于后续每次改 UI 后离线一次性扫齐边界态。
+11. **边界视觉压测夹具**：已落地（2026-12-18，`ce4331e`）——[poc/showcase-stage/stress.mjs](poc/showcase-stage/stress.mjs) 离线零依赖，把真实 `app/payload/boot.js` 注入无头 Chrome 后经载荷 API 制造 4 态（`long-model` 14 / `day-light` 13 / `swarm-200` 27 / `coldstart` 26 = 80 断言，1.7 s）；`--only <state>` / `--boot <path>` 可单跑，`long-model` 与 `swarm-200` 各做过 Break check。注：浅色眼验不在其中（仍归技术债 #4）。
 
 ## 开放技术债
 
