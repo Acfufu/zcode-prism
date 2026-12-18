@@ -32,6 +32,8 @@ const WAVE_BUCKETS = 720;
 const FRAME_STEP_SECONDS = 1 / 30;
 const FONT_SIZES = [12, 16, 24, 36, 56];
 const FONT_SPECIMEN = '天地玄黄 宇宙洪荒 · The quick brown fox jumps over the lazy dog · 0123456789 != === => <= ->';
+// rows rendered per table page — keeps the DOM bounded for huge delimited files
+const TABLE_PAGE_SIZE = 100;
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -212,50 +214,249 @@ function jumpToLine(pre, lineNo) {
 }
 
 /* ---- table viewer -------------------------------------------------------- */
+/* Deep table view: clicking a column header cycles none→asc→desc→none; a
+ * case-insensitive substring filter runs over every loaded cell before
+ * pagination; a fixed page size keeps the DOM bounded for huge files; and a
+ * truncated slice grows through meta.nextOffset (raw text is accumulated and
+ * re-parsed so a row cut by a byte boundary never renders as garbage; sort,
+ * filter and page state survive the merge). */
 function renderTable(text, kind, opts) {
+  opts = opts || {};
   clearStage();
-  var parsed;
-  if (kind === 'table' && /\\.(jsonl|ndjson)$/i.test(INIT.ext || '')) {
-    parsed = jsonlToRows(text);
-  } else {
-    var delim = /\\.(tsv)$/i.test(INIT.ext || '') ? '\\t' : ',';
-    parsed = csvToRows(text, delim);
-  }
-  var cols = parsed.cols, rows = parsed.rows;
+  var isJsonl = kind === 'table' && /\\.(jsonl|ndjson)$/i.test(INIT.ext || '');
+  var delim = /\\.(tsv)$/i.test(INIT.ext || '') ? '\\t' : ',';
+  var raw = text || '';
+  var nextOffset = opts.nextOffset != null ? opts.nextOffset : null;
+  var loadedAll = false;      // a load-more round consumed the final slice
+  var sortCol = -1;
+  var sortDir = 0;            // 0 = unsorted, 1 = asc, -1 = desc
+  var filter = '';
+  var page = 0;
+  var loading = false;
+  var cols = [];
+  var rows = [];
+
   var wrap = el('div', 'wb-tablewrap');
   var bar = el('div', 'wb-toolbar');
-  bar.appendChild(el('span', 'wb-note', rows.length + ' 行 × ' + cols.length + ' 列' + (opts && opts.truncated ? ' · 已截断(前 ' + fmtSize(opts.shownBytes) + ' / 共 ' + fmtSize(opts.totalBytes) + ')' : '')));
+  var filterInput = el('input', 'wb-input wb-table-filter');
+  filterInput.type = 'search';
+  filterInput.placeholder = '过滤…';
+  filterInput.setAttribute('aria-label', '过滤表格');
+  bar.appendChild(filterInput);
+  var note = el('span', 'wb-note', '');
+  bar.appendChild(note);
+  var pager = el('span', 'wb-pager');
+  var bPrev = el('button', 'wb-btn', '上一页');
+  var bPage = el('span', 'wb-note wb-page-read', '');
+  var bNext = el('button', 'wb-btn', '下一页');
+  bPrev.title = '上一页';
+  bNext.title = '下一页';
+  pager.appendChild(bPrev);
+  pager.appendChild(bPage);
+  pager.appendChild(bNext);
+  bar.appendChild(pager);
+  var bMore = el('button', 'wb-btn', '加载更多');
+  bMore.title = '续读下一段字节切片并合并(保留排序/过滤)';
+  bar.appendChild(bMore);
   wrap.appendChild(bar);
   var scroll = el('div', 'wb-table-scroll');
   var table = el('table', 'wb-table');
   var thead = el('thead');
   var trh = el('tr');
-  var idx = el('th', '', '#');
-  idx.className = 'wb-idx';
+  var idx = el('th', 'wb-idx', '#');
   trh.appendChild(idx);
-  for (var c = 0; c < cols.length; c++) trh.appendChild(el('th', '', cols[c]));
-  thead.appendChild(trh);
-  table.appendChild(thead);
   var tbody = el('tbody');
-  for (var r = 0; r < rows.length; r++) {
-    var tr = el('tr');
-    var td0 = el('td', '', String(r + 1));
-    td0.className = 'wb-idx';
-    tr.appendChild(td0);
-    for (var c2 = 0; c2 < cols.length; c2++) {
-      var v = rows[r][cols[c2]];
-      tr.appendChild(el('td', '', v == null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v))));
-    }
-    tbody.appendChild(tr);
-  }
+  table.appendChild(thead);
   table.appendChild(tbody);
+  thead.appendChild(trh);
   scroll.appendChild(table);
   wrap.appendChild(scroll);
   stage().appendChild(wrap);
+
+  function cellText(v) {
+    return v == null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+  }
+  function asNum(s) {
+    var t = (s == null ? '' : String(s)).trim();
+    if (!t) return NaN;
+    var n = Number(t);
+    return isFinite(n) ? n : NaN;
+  }
+  function cmpCells(a, b) {
+    var na = asNum(a), nb = asNum(b);
+    if (na === na && nb === nb) return na < nb ? -1 : (na > nb ? 1 : 0);
+    var la = String(a).toLowerCase(), lb = String(b).toLowerCase();
+    return la < lb ? -1 : (la > lb ? 1 : 0);
+  }
+  /* true only when raw stops exactly at a record boundary: outside quotes and
+   * on a newline (a CRLF split leaves a trailing \\r → still partial) */
+  function csvTailComplete(t) {
+    var q = false;
+    for (var i = 0; i < t.length; i++) {
+      var ch = t.charAt(i);
+      if (q) {
+        if (ch === '"') {
+          if (t.charAt(i + 1) === '"') i++;
+          else q = false;
+        }
+      } else if (ch === '"') q = true;
+    }
+    return !q && /\\n$/.test(t);
+  }
+  /* While more slices remain, the tail of raw can be half a row: parseCsv
+   * emits that fragment as a final row and JSON.parse would turn a cut JSONL
+   * line into a bogus {value: fragment} row, so both branches drop it. CSV
+   * checks quote state too — a quoted multi-line cell cut right after its
+   * newline is still a partial row even though raw ends with \\n. */
+  function parseRows() {
+    var more = nextOffset != null;
+    var parsed;
+    if (isJsonl) {
+      var partial = more && !/\\n$/.test(raw);
+      var cut = partial ? raw.slice(0, raw.lastIndexOf('\\n') + 1) : raw;
+      parsed = jsonlToRows(cut);
+    } else {
+      parsed = csvToRows(raw, delim, more && !csvTailComplete(raw));
+    }
+    cols = parsed.cols;
+    rows = parsed.rows;
+  }
+  function shownIndices() {
+    var q = filter.toLowerCase();
+    var out = [];
+    for (var r = 0; r < rows.length; r++) {
+      if (q) {
+        var hit = false;
+        for (var c = 0; c < cols.length; c++) {
+          if (cellText(rows[r][cols[c]]).toLowerCase().indexOf(q) >= 0) { hit = true; break; }
+        }
+        if (!hit) continue;
+      }
+      out.push(r);
+    }
+    if (sortCol >= 0 && sortDir !== 0 && cols[sortCol] != null) {
+      var key = cols[sortCol];
+      out.sort(function (ia, ib) {
+        var d = cmpCells(cellText(rows[ia][key]), cellText(rows[ib][key]));
+        if (d === 0) return ia - ib;   // stable: ties keep loaded order
+        return sortDir > 0 ? d : -d;
+      });
+    }
+    return out;
+  }
+  function buildHead() {
+    trh.textContent = '';
+    trh.appendChild(idx);
+    for (var c = 0; c < cols.length; c++) {
+      (function (ci) {
+        var mark = sortCol === ci ? (sortDir > 0 ? ' ▲' : ' ▼') : '';
+        var th = el('th', 'wb-sortable', cols[ci] + mark);
+        if (sortCol === ci) th.setAttribute('aria-sort', sortDir > 0 ? 'ascending' : 'descending');
+        th.title = '点击排序';
+        th.addEventListener('click', function () {
+          if (sortCol !== ci) { sortCol = ci; sortDir = 1; }
+          else if (sortDir === 1) sortDir = -1;
+          else { sortCol = -1; sortDir = 0; }
+          page = 0;
+          render();
+        });
+        trh.appendChild(th);
+      })(c);
+    }
+  }
+  function render() {
+    var shown = shownIndices();
+    var pages = Math.max(1, Math.ceil(shown.length / ${'TABLE_PAGE_SIZE'}));
+    if (page >= pages) page = pages - 1;
+    if (page < 0) page = 0;
+    var start = page * ${'TABLE_PAGE_SIZE'};
+    var end = Math.min(shown.length, start + ${'TABLE_PAGE_SIZE'});
+    buildHead();
+    tbody.textContent = '';
+    var frag = document.createDocumentFragment();
+    for (var k = start; k < end; k++) {
+      var rowIdx = shown[k];
+      var tr = el('tr');
+      /* the # column is the row's original 1-based index in the loaded data
+       * (not its sorted/filtered position) so rows stay identifiable */
+      tr.appendChild(el('td', 'wb-idx', String(rowIdx + 1)));
+      for (var c = 0; c < cols.length; c++) tr.appendChild(el('td', '', cellText(rows[rowIdx][cols[c]])));
+      frag.appendChild(tr);
+    }
+    tbody.appendChild(frag);
+
+    var txt = rows.length + ' 行 × ' + cols.length + ' 列';
+    if (filter) txt += ' · 匹配 ' + shown.length + ' 行';
+    if (shown.length > ${'TABLE_PAGE_SIZE'}) txt += ' · 显示第 ' + (start + 1) + '–' + end + ' 行';
+    if (nextOffset != null || (opts.truncated && !loadedAll)) {
+      txt += ' · 已截断(前 ' + fmtSize(opts.shownBytes) + ' / 共 ' + fmtSize(opts.totalBytes) + ')';
+    } else if (loadedAll) {
+      txt += ' · 已全部加载';
+    }
+    note.textContent = txt;
+
+    pager.hidden = pages <= 1;
+    bPage.textContent = '第 ' + (page + 1) + ' / ' + pages + ' 页';
+    bPrev.disabled = page <= 0;
+    bNext.disabled = page >= pages - 1;
+
+    if (nextOffset == null) {
+      if (bMore.parentNode) bMore.parentNode.removeChild(bMore);
+    } else {
+      bMore.disabled = loading;
+      bMore.textContent = loading ? '加载中…' : '加载更多';
+    }
+  }
+
+  filterInput.addEventListener('input', function () {
+    filter = filterInput.value || '';
+    page = 0;
+    render();
+  });
+  bPrev.addEventListener('click', function () {
+    if (page > 0) { page--; render(); }
+  });
+  bNext.addEventListener('click', function () {
+    page++;
+    render();
+  });
+  bMore.addEventListener('click', function () {
+    if (loading || nextOffset == null) return;
+    loading = true;
+    render();
+    var sep = INIT.metaUrl.indexOf('?') >= 0 ? '&' : '?';
+    fetch(INIT.metaUrl + sep + 'offset=' + nextOffset, { headers: { 'x-zprism-token': INIT.token } })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (m) {
+        if (!m || !m.ok || typeof m.text !== 'string') throw new Error('片段无效');
+        raw += m.text;
+        opts.shownBytes = raw.length;
+        nextOffset = m.nextOffset != null ? m.nextOffset : null;
+        if (nextOffset == null) loadedAll = true;
+        loading = false;
+        parseRows();
+        render();
+        toast('已加载 ' + rows.length + ' 行');
+      })
+      .catch(function (e) {
+        loading = false;
+        render();
+        toast('加载失败:' + e.message);
+      });
+  });
+
+  parseRows();
+  render();
 }
 
-function csvToRows(text, delim) {
+function csvToRows(text, delim, dropPartial) {
   var rows = parseCsv(text, delim);
+  // the final parsed row is the fragment cut by a slice boundary — hold it
+  // back until the next slice completes it (raw has more bytes coming)
+  if (dropPartial && rows.length > 1) rows.pop();
   if (!rows.length) return { cols: [], rows: [] };
   var cols = rows[0].map(function (c, i) { return c || '列' + (i + 1); });
   return { cols: cols, rows: rows.slice(1).map(function (r) {
@@ -1040,7 +1241,12 @@ function mount(meta) {
       break;
     case 'table':
       if (meta.text != null) {
-        renderTable(meta.text, 'table', { truncated: meta.truncated, shownBytes: (meta.text || '').length, totalBytes: meta.size });
+        renderTable(meta.text, 'table', {
+          truncated: meta.truncated,
+          shownBytes: (meta.text || '').length,
+          totalBytes: meta.size,
+          nextOffset: meta.nextOffset,
+        });
       } else {
         renderBinary(meta);
       }
@@ -1186,6 +1392,10 @@ html[data-wb-theme='light'] .wb-hint { color: #8a6a1f; background: #f7f1dfcc; bo
 .wb-tablewrap { min-height: 100%; display: flex; flex-direction: column; }
 .wb-table-scroll { overflow: auto; flex: 1; }
 .wb-table { border-collapse: separate; border-spacing: 0; font: 12px ui-monospace, monospace; min-width: 100%; }
+.wb-table-filter { min-width: 150px; }
+.wb-pager { display: inline-flex; align-items: center; gap: 6px; }
+.wb-pager[hidden] { display: none; }
+.wb-table thead th.wb-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .wb-table th, .wb-table td {
   border-bottom: 1px solid #1d2a23;
   border-right: 1px solid #1d2a23;
@@ -1354,6 +1564,7 @@ function embedConstants(js) {
     .replace(/\bWAVE_BUCKETS\b/g, JSON.stringify(WAVE_BUCKETS))
     .replace(/\bFONT_SIZES\b/g, JSON.stringify(FONT_SIZES))
     .replace(/\bFONT_SPECIMEN\b/g, JSON.stringify(FONT_SPECIMEN))
+    .replace(/\bTABLE_PAGE_SIZE\b/g, JSON.stringify(TABLE_PAGE_SIZE))
     .replace(/\bVIDEO_CONTAINER_HINTS\b/g, JSON.stringify(VIDEO_CONTAINER_HINTS));
 }
 

@@ -69,6 +69,41 @@ function makeWav() {
 writeFileSync(join(root, 'sample.wav'), makeWav());
 writeFileSync(join(root, 'sample.csv'), bytes('id,val\n1,a\n2,b\n'));
 
+/* table deep-view fixtures: 1300 rows (numeric score spread, unicode city,
+ * one 418-char cell, one unique needle token to filter on) + a JSONL file +
+ * a ~688 KB fixed-byte CSV whose 256 KiB meta slice boundaries cut a row in
+ * half (20-byte header + 141-byte rows: byte 262144 lands 5 bytes into
+ * row-01860's id "row-0"; byte 524288 lands 30 bytes into row-03719, i.e. 14
+ * bytes into its 111-byte payload) so "加载更多" really merges partial rows. */
+function pad5(n) { return String(n).padStart(5, '0'); }
+const TABLE_N = 1300;
+const fixtureScores = [];
+const fixtureCities = [];
+const tableLines = [];
+for (let i = 1; i <= TABLE_N; i++) {
+  const id = 'r' + String(i).padStart(4, '0');
+  const score = 1000 + ((i * 37) % 900);
+  const city = ['北京', '上海', '广州', '深圳'][i % 4];
+  const note = i === 777 ? 'LONG-0777-' + 'x'.repeat(400) + '-END'
+    : (i === 50 ? 'needle-Token-0050' : '');
+  fixtureScores.push(score);
+  fixtureCities.push(city);
+  tableLines.push(`${id},${score},item-${id},${city}-${id},${note}`);
+}
+writeFileSync(join(root, 'table.csv'), bytes('id,score,name,city,note\n' + tableLines.join('\n') + '\n'));
+writeFileSync(join(root, 'table.jsonl'), bytes([
+  JSON.stringify({ id: 1, name: 'alpha', score: 30, meta: { nested: true, tags: ['x', 'y'] } }),
+  JSON.stringify({ id: 2, name: 'beta', score: 5, note: '中文备注' }),
+  JSON.stringify({ id: 3, name: 'gamma', score: 20 }),
+].join('\n') + '\n'));
+const BIG_N = 5000;
+const bigPayload = (i) => 'p'.repeat(80) + '-row-' + pad5(i) + '-' + 'q'.repeat(20);
+const bigLines = [];
+for (let i = 1; i <= BIG_N; i++) {
+  bigLines.push(`row-${pad5(i)},${pad5(i)},${bigPayload(i)},城市-${pad5(i)}`);
+}
+writeFileSync(join(root, 'big-table.csv'), bytes('id,seq,payload,city\n' + bigLines.join('\n') + '\n'));
+
 const site = join(root, 'site');
 mkdirSync(site);
 writeFileSync(join(site, 'index.html'), Buffer.from(
@@ -634,6 +669,260 @@ try {
   })()`, 'viewport width');
   ok(vpProbe === '390px', 'viewport width switch', vpProbe);
   await shot('v08-html-sandbox.png');
+
+  /* ---- 表格深排：排序 / 过滤 / 分页 / 加载更多 ---------------------------------- */
+  /* 1300-row CSV first (sort cycle + numeric-aware/stable compare, filter over
+   * all loaded cells, fixed 100-row pages), then JSONL, then a ~688 KB
+   * truncated CSV whose 256 KiB slice boundaries cut rows 01860 and 03719 in
+   * half — 加载更多 must merge them intact and keep sort/filter state. */
+  console.log('table deep view:');
+  const tableState = () => ev(`(function(){
+    var wrap = document.querySelector('.wb-tablewrap');
+    if (!wrap) return null;
+    var note = wrap.querySelector('.wb-toolbar .wb-note');
+    var pager = wrap.querySelector('.wb-pager');
+    var rows = [].map.call(wrap.querySelectorAll('.wb-table tbody tr'), function (tr) {
+      return [].map.call(tr.children, function (td) { return td.textContent; });
+    });
+    var ths = [].map.call(wrap.querySelectorAll('.wb-table thead th'), function (t) { return t.textContent; });
+    var more = [].filter.call(wrap.querySelectorAll('.wb-toolbar .wb-btn'), function (b) {
+      return b.textContent === '加载更多' || b.textContent === '加载中…';
+    })[0];
+    var pbtns = wrap.querySelectorAll('.wb-pager .wb-btn');
+    return {
+      badge: (document.getElementById('wb-badge') || {}).textContent || '',
+      hasTable: !!wrap.querySelector('.wb-table'),
+      note: note ? note.textContent : '',
+      pagerHidden: pager ? (pager.hidden || getComputedStyle(pager).display === 'none') : true,
+      pageRead: (wrap.querySelector('.wb-page-read') || {}).textContent || '',
+      prevDisabled: pbtns.length ? pbtns[0].disabled : null,
+      nextDisabled: pbtns.length ? pbtns[pbtns.length - 1].disabled : null,
+      rows: rows,
+      ths: ths,
+      more: more ? more.textContent : null
+    };
+  })()`, 'table state');
+  const clickTableBtn = (label) => ev(`(function(){
+    var b = [].filter.call(document.querySelectorAll('.wb-tablewrap .wb-btn'), function (x) {
+      return x.textContent === ${JSON.stringify(label)};
+    })[0];
+    if (!b) return { err: 'missing ' + ${JSON.stringify(label)} };
+    if (b.disabled) return { err: 'disabled ' + ${JSON.stringify(label)} };
+    b.click();
+    return { ok: true };
+  })()`, 'table click ' + label);
+  const setTableFilter = (val) => ev(`(function(){
+    var inp = document.querySelector('.wb-table-filter');
+    if (!inp) return { err: 'no filter input' };
+    inp.value = ${JSON.stringify(val)};
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    return { ok: true, value: inp.value };
+  })()`, 'table filter');
+  const clickTableCol = (label) => ev(`(function(){
+    var th = [].filter.call(document.querySelectorAll('.wb-table thead th'), function (t) {
+      return t.textContent.indexOf(${JSON.stringify(label)}) === 0;
+    })[0];
+    if (!th) return { err: 'no th ' + ${JSON.stringify(label)} };
+    th.click();
+    return { ok: true };
+  })()`, 'table column ' + label);
+  const scoreOrder = (dir) => {
+    const idx = fixtureScores.map((_, k) => k);
+    idx.sort((a, b) => {
+      const d = fixtureScores[a] - fixtureScores[b];
+      return d === 0 ? a - b : (dir > 0 ? d : -d);
+    });
+    return idx.map((k) => String(k + 1));
+  };
+  const minScore = Math.min(...fixtureScores);
+  const maxScore = Math.max(...fixtureScores);
+  const minIdx = fixtureScores.indexOf(minScore) + 1;
+  const maxIdx = fixtureScores.indexOf(maxScore) + 1;
+  const bjCount = fixtureCities.filter((c) => c === '北京').length;
+
+  await navigate(await viewerUrl(join(root, 'table.csv')));
+  const t0 = await until(async () => {
+    const s = await tableState();
+    return s && s.hasTable && s.rows.length ? s : null;
+  }, { label: 'table stage mounted', diag: pageDiag() });
+  ok(t0.badge === 'TABLE' && t0.hasTable && t0.rows.length === 100 && t0.pageRead === '第 1 / 13 页',
+    'TABLE badge, .wb-table mounted, page 1/13 shows 100 rows', { badge: t0.badge, rows: t0.rows.length, page: t0.pageRead });
+  ok(/^1300 行 × 5 列/.test(t0.note) && /显示第 1–100 行/.test(t0.note),
+    '.wb-note keeps "N 行 × M 列" shape + visible range', t0.note);
+  ok(t0.ths.join('|') === '#|id|score|name|city|note',
+    'header shows # + 5 columns, no sort indicator initially', t0.ths);
+  ok(t0.more === null, 'no 加载更多 button on an untruncated table', t0.more);
+  ok(t0.prevDisabled === true && t0.nextDisabled === false && t0.pagerHidden === false,
+    'pager visible: prev disabled on page 1, next enabled', { prev: t0.prevDisabled, next: t0.nextDisabled });
+  ok(t0.rows[0].join('|') === '1|r0001|' + (1000 + 37) + '|item-r0001|' + fixtureCities[0] + '-r0001|'
+    && t0.rows[99].join('|') === '100|r0100|' + (1000 + ((100 * 37) % 900)) + '|item-r0100|北京-r0100|',
+    'page 1 cells match fixture rows 1..100 (unicode + empty note)', { first: t0.rows[0], last: t0.rows[99] });
+
+  await clickTableBtn('下一页');
+  const t1 = await tableState();
+  ok(t1.pageRead === '第 2 / 13 页' && t1.rows[0][0] === '101' && t1.rows.length === 100
+    && /显示第 101–200 行/.test(t1.note) && t1.prevDisabled === false,
+    'next page moves the window to rows 101–200', { page: t1.pageRead, first: t1.rows[0][0], note: t1.note });
+  await clickTableBtn('上一页');
+  const t2 = await tableState();
+  ok(t2.pageRead === '第 1 / 13 页' && t2.rows[0][0] === '1', 'prev page returns to rows 1–100', t2.pageRead);
+  await ev(`(function(){
+    var btns = document.querySelectorAll('.wb-tablewrap .wb-pager .wb-btn');
+    var next = btns[btns.length - 1]; var guard = 0;
+    while (!next.disabled && guard++ < 100) next.click();
+    return guard;
+  })()`, 'table last page');
+  const tLast = await tableState();
+  ok(tLast.pageRead === '第 13 / 13 页' && tLast.rows.length === 100 && tLast.rows[0][0] === '1201'
+    && tLast.rows[99][0] === '1300' && tLast.nextDisabled === true && /显示第 1201–1300 行/.test(tLast.note),
+    'last page holds rows 1201–1300, next disabled', { page: tLast.pageRead, first: tLast.rows[0][0], last: tLast.rows[99][0] });
+  await ev(`(function(){
+    var prev = document.querySelector('.wb-tablewrap .wb-pager .wb-btn');
+    var guard = 0;
+    while (!prev.disabled && guard++ < 100) prev.click();
+    return guard;
+  })()`, 'table back to page 1');
+
+  // sort cycle on the numeric `score` column: asc → desc → none
+  await clickTableCol('score');
+  const s1 = await tableState();
+  const ascScores = s1.rows.map((r) => Number(r[2]));
+  ok(s1.ths[2] === 'score ▲' && ascScores.every((v, k) => k === 0 || ascScores[k - 1] <= v)
+    && ascScores[0] === minScore && s1.rows[0][0] === String(minIdx),
+    'sort asc: ▲ indicator, numeric non-decreasing, global min first', { th: s1.ths[2], first: ascScores[0], idx: s1.rows[0][0] });
+  ok(s1.rows.map((r) => r[0]).join(',') === scoreOrder(1).slice(0, 100).join(','),
+    'sort asc is numeric-aware + stable (whole first page matches expected order)', { first: s1.rows[0], want: minIdx });
+  await clickTableCol('score');
+  const s2 = await tableState();
+  const descScores = s2.rows.map((r) => Number(r[2]));
+  ok(s2.ths[2] === 'score ▼' && descScores.every((v, k) => k === 0 || descScores[k - 1] >= v)
+    && descScores[0] === maxScore && s2.rows[0][0] === String(maxIdx)
+    && s2.rows.map((r) => r[0]).join(',') === scoreOrder(-1).slice(0, 100).join(','),
+    'sort desc: ▼ indicator, global max first, stable expected order', { th: s2.ths[2], first: descScores[0], idx: s2.rows[0][0] });
+  await clickTableCol('score');
+  const s3 = await tableState();
+  ok(s3.ths[2] === 'score' && !/▲|▼/.test(s3.ths.join('')) && s3.rows[0][0] === '1' && s3.rows[0][1] === 'r0001',
+    'third click clears sort, original order restored', s3.ths);
+  await clickTableCol('#');
+  const s4 = await tableState();
+  ok(s4.ths[0] === '#' && !/▲|▼/.test(s4.ths.join('')) && s4.rows[0][0] === '1',
+    '# column header is not sortable', s4.ths);
+
+  // filter: case-insensitive substring over all loaded cells, before pagination
+  await setTableFilter('NEEDLE-token');
+  const f1 = await tableState();
+  ok(f1.rows.length === 1 && f1.rows[0][0] === '50' && f1.rows[0][5] === 'needle-Token-0050'
+    && /^1300 行 × 5 列 · 匹配 1 行/.test(f1.note) && f1.pagerHidden === true,
+    'case-insensitive filter narrows to 1 row; pager hidden for one page', { rows: f1.rows.length, note: f1.note });
+  await setTableFilter('北京');
+  const bjPages = Math.ceil(bjCount / 100);
+  const f2 = await tableState();
+  ok(f2.rows.length === 100 && f2.note.includes('匹配 ' + bjCount + ' 行') && /显示第 1–100 行/.test(f2.note)
+    && f2.pageRead === '第 1 / ' + bjPages + ' 页' && f2.pagerHidden === false && f2.nextDisabled === false
+    && f2.rows[0][0] === '4',
+    'filter spans all loaded rows before paging, total pages recomputed', { note: f2.note, page: f2.pageRead, first: f2.rows[0][0] });
+  await clickTableBtn('下一页');
+  const f3 = await tableState();
+  ok(f3.pageRead === '第 2 / ' + bjPages + ' 页' && f3.rows[0][0] === '404' && f3.rows.length === 100,
+    'filter + page: next page walks the filtered set', { page: f3.pageRead, first: f3.rows[0][0] });
+  await ev(`(function(){
+    var btns = document.querySelectorAll('.wb-tablewrap .wb-pager .wb-btn');
+    var next = btns[btns.length - 1]; var guard = 0;
+    while (!next.disabled && guard++ < 50) next.click();
+    return guard;
+  })()`, 'filtered last page');
+  const f4 = await tableState();
+  const bjLast = bjCount - (bjPages - 1) * 100;
+  const bjRange = (bjPages - 1) * 100 + 1;
+  ok(f4.pageRead === '第 ' + bjPages + ' / ' + bjPages + ' 页' && f4.rows.length === bjLast && f4.nextDisabled === true
+    && f4.note.includes('显示第 ' + bjRange + '–' + bjCount + ' 行'),
+    'last filtered page shows the remaining rows', { page: f4.pageRead, rows: f4.rows.length, note: f4.note });
+  await setTableFilter('');
+  const f5 = await tableState();
+  ok(f5.rows.length === 100 && /^1300 行 × 5 列/.test(f5.note) && !/匹配/.test(f5.note)
+    && f5.pageRead === '第 1 / 13 页' && f5.rows[0][0] === '1' && f5.pagerHidden === false,
+    'clearing the filter restores all 1300 rows at page 1', { note: f5.note, page: f5.pageRead });
+
+  // JSONL path still renders (key union + nested object stringified)
+  await navigate(await viewerUrl(join(root, 'table.jsonl')));
+  const j1 = await until(async () => {
+    const s = await tableState();
+    return s && s.hasTable && s.rows.length === 3 ? s : null;
+  }, { label: 'jsonl table mounted', diag: pageDiag() });
+  const metaCell = j1.rows[0][j1.ths.indexOf('meta')];
+  ok(j1.badge === 'TABLE' && j1.ths.join('|') === '#|id|name|score|meta|note' && j1.rows.length === 3
+    && metaCell === '{"nested":true,"tags":["x","y"]}'
+    && j1.rows[1][j1.ths.indexOf('note')] === '中文备注'
+    && /^3 行 × 5 列/.test(j1.note) && j1.pagerHidden === true,
+    'JSONL renders via key-union columns with nested objects stringified', { ths: j1.ths, meta: metaCell, note: j1.note });
+
+  // truncated slice: 256 KiB default cap splits rows 01860 and 03719
+  await navigate(await viewerUrl(join(root, 'big-table.csv')));
+  const b1 = await until(async () => {
+    const s = await tableState();
+    return s && s.hasTable && s.rows.length ? s : null;
+  }, { label: 'truncated table mounted', diag: pageDiag() });
+  ok(b1.badge === 'TABLE' && /^1859 行 × 4 列/.test(b1.note) && /已截断\(前 .+ \/ 共 .+\)/.test(b1.note)
+    && b1.more === '加载更多' && b1.pageRead === '第 1 / 19 页' && b1.rows.length === 100,
+    'truncated slice mounts with 已截断 note + 加载更多 (cut row dropped)', { note: b1.note, more: b1.more, page: b1.pageRead });
+  await setTableFilter('row-01860');
+  const b2 = await tableState();
+  ok(b2.rows.length === 0 && /^1859 行 × 4 列 · 匹配 0 行/.test(b2.note),
+    'row cut at the slice boundary is held back, not rendered as garbage', b2.note);
+  const moreHit = await clickTableBtn('加载更多');
+  ok(moreHit && moreHit.ok === true, '加载更多 button clickable', moreHit);
+  const b3 = await until(async () => {
+    const s = await tableState();
+    return /^3718 行 × 4 列/.test(s.note) ? s : null;
+  }, { label: 'second slice merged', diag: pageDiag() });
+  const splitRow = b3.rows[0];
+  ok(b3.rows.length === 1 && /匹配 1 行/.test(b3.note) && splitRow.length === 5
+    && splitRow[0] === '1860' && splitRow[1] === 'row-01860' && splitRow[2] === '01860'
+    && splitRow[3] === bigPayload(1860) && splitRow[4] === '城市-01860',
+    '加载更多 merges split row 01860 intact (filter state survives)', splitRow);
+  await setTableFilter('row-03719');
+  const b4 = await tableState();
+  ok(b4.rows.length === 0 && /^3718 行 × 4 列 · 匹配 0 行/.test(b4.note) && b4.more === '加载更多',
+    'second boundary row 03719 is held back while its slice is partial', b4.note);
+  await setTableFilter('');
+  await clickTableCol('seq');
+  await clickTableCol('seq');
+  const b5 = await tableState();
+  ok(b5.ths[2] === 'seq ▼' && b5.rows[0][0] === '3718' && /^3718 行 × 4 列/.test(b5.note),
+    'sort desc on seq before merging: first row is original row 3718', { th: b5.ths[2], first: b5.rows[0][0] });
+  await clickTableBtn('加载更多');
+  const b6 = await until(async () => {
+    const s = await tableState();
+    return /^5000 行 × 4 列/.test(s.note) && s.more === null ? s : null;
+  }, { label: 'final slice merged', diag: pageDiag() });
+  ok(b6.ths[2] === 'seq ▼' && b6.rows[0][0] === '5000' && b6.rows[0][1] === 'row-05000'
+    && b6.rows[0][3] === bigPayload(5000) && /已全部加载/.test(b6.note) && !/已截断/.test(b6.note)
+    && b6.pageRead === '第 1 / 50 页',
+    'final slice merges, sort state survives, 加载更多 disappears, note says 已全部加载',
+    { note: b6.note, first: b6.rows[0], page: b6.pageRead });
+  await clickTableCol('seq');
+  await setTableFilter('row-03719');
+  const b7 = await tableState();
+  const r3719 = b7.rows[0];
+  ok(b7.rows.length === 1 && r3719.length === 5 && r3719[0] === '3719' && r3719[1] === 'row-03719'
+    && r3719[3] === bigPayload(3719) && r3719[4] === '城市-03719',
+    'second boundary row 03719 merges intact', r3719);
+  await setTableFilter('row-05000');
+  const b8 = await tableState();
+  ok(b8.rows.length === 1 && b8.rows[0][0] === '5000' && b8.rows[0][3] === bigPayload(5000),
+    'last row 05000 intact at file tail', b8.rows[0]);
+  await setTableFilter('');
+  await ev(`(function(){
+    var btns = document.querySelectorAll('.wb-tablewrap .wb-pager .wb-btn');
+    var next = btns[btns.length - 1]; var guard = 0;
+    while (!next.disabled && guard++ < 100) next.click();
+    return guard;
+  })()`, 'big table last page');
+  const b9 = await tableState();
+  const tailOk = b9.rows.length === 100 && b9.rows[0][0] === '4901' && b9.rows[99][0] === '5000'
+    && b9.rows.every((r) => r.length === 5 && r[1] === 'row-' + r[2] && r[4] === '城市-' + r[2]);
+  ok(tailOk && b9.pageRead === '第 50 / 50 页' && b9.rows[99][3] === bigPayload(5000),
+    'tail page 50/50: 100 intact rows, indices 4901–5000 continuous, no garbage', { page: b9.pageRead, first: b9.rows[0], last: b9.rows[99] });
 
   console.log(`\n${pass} pass, ${fail} fail (fixtures ${keep ? 'kept at ' + root : ''})`);
 } finally {
