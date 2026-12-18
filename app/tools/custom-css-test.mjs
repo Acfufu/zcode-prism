@@ -32,13 +32,24 @@ function ok(cond, label, detail = '') {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 80) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 80, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the page state it
+   * timed out on (LESSONS #27). The dump is best-effort and can never mask the
+   * original error. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
 
 /* ---- 1. Pure Node TOCTOU-safe reader & watcher --------------------------- */
@@ -201,7 +212,11 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 25_000);
+  }, {
+    ms: 25_000,
+    label: 'chrome DevTools port',
+    diag: async () => ({ exitCode: chrome.exitCode, stderrTail: stderr.slice(-240) }),
+  });
   ok(booted, 'headless Chrome booted');
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
@@ -211,16 +226,43 @@ try {
   await c.connect();
   const ev = (expr) => c.evalJson(expr);
 
+  /* One-shot self-report of the fixture page, read only when a wait times out:
+   * which document is attached, whether the payload mounted, and the custom.css
+   * style element / snapshot this suite's waits depend on. Selectors are the
+   * suite's own (no invented tokens, LESSONS #23). */
+  const pageDiag = () => async () => {
+    const res = await ev(`(function () {
+      var z = window.__zprism, box = document.getElementById('box');
+      var st = document.getElementById('zprism-custom-css');
+      return {
+        ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+        port: location.port,
+        box: box ? { pad: getComputedStyle(box).paddingTop, text: box.textContent } : null,
+        payload: z ? { ver: z.version, hash: z.hash || null, setCustomCss: typeof z.setCustomCss } : null,
+        cssState: z && typeof z.getCustomCss === 'function' ? z.getCustomCss() : null,
+        cssEl: st ? { inHead: st.parentElement === document.head, last: document.head.lastElementChild === st, len: st.textContent.length } : null,
+      };
+    })()`);
+    if (res.error) throw new Error(res.error);
+    return res.value;
+  };
+
   // Wait for the initial navigation off about:blank to commit our fixture page
   // before injecting BOOT_SRC (otherwise eval lands in about:blank and is wiped
   // milliseconds later when http://127.0.0.1:<httpPort>/ commits).
-  const pageReady = await until(async () => (await ev(`location.port === '${httpPort}' && document.readyState !== 'loading' && !!document.getElementById('box')`)).value === true);
+  const pageReady = await until(async () => (await ev(`location.port === '${httpPort}' && document.readyState !== 'loading' && !!document.getElementById('box')`)).value === true, {
+    label: 'fixture page navigated and ready before boot',
+    diag: pageDiag(),
+  });
   ok(pageReady, 'fixture page navigated and ready before boot');
 
   await ev(BOOT_SRC);
   // boot.js defers its mount to DOMContentLoaded when the document is still
   // loading — wait for the API instead of racing it (Chrome timing dependent).
-  const mounted = await until(async () => (await ev('!!window.__zprism')).value === true);
+  const mounted = await until(async () => (await ev('!!window.__zprism')).value === true, {
+    label: 'boot.js API mounted after deferred boot',
+    diag: pageDiag(),
+  });
   ok(mounted, 'boot.js API mounts after deferred boot');
 
   const rRev2 = (await ev(`window.__zprism.setCustomCss({ enabled: true, revision: 2, css: '#box{padding:4px}' })`)).value;
