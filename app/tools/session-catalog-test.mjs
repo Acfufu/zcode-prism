@@ -1087,6 +1087,70 @@ try {
           ok(ts2.dash === ts2.vial, 'the TPS dashboard and the vial trend row explain TTFT with one identical sentence', ts2);
         } else skip(1, 'TTFT surfaces incomplete - identity not evaluated');
       } else skip(2, 'ttft tooltip probe missing - identity not evaluated');
+
+      /* ---- 4 列统计网格：制造「超长标签」态，列宽与面板都不得被撑破 ---------
+       * .zp-tpd-chips / .zp-tpd-stat4 的 ≤440px 窄窗分支已是 repeat(2,minmax(0,1fr))，
+       * 宽窗还是 repeat(4,1fr)——1fr 的下限是 auto（min-content），一枚无断行机会的
+       * 超长标签会把该列下限抬到文字宽度、把整张网格撑出面板（#19 账：离线钉落地前
+       * 不改视觉）。离线制造该态：把首枚 chip 标签换成 72 字不断行串，断言 ① 四条
+       * 轨道仍等宽 ② 网格与面板零横向溢出 ③ 末枚 chip 不越过网格右边界 ④ 标签在
+       * 自家 chip 内换行（scrollWidth 不越界），测完原样还原文字。 */
+      const chipGrid = await pgJson(`(function(){
+        var dash = document.getElementById('zprism-tps-dash');
+        if (!dash) return JSON.stringify({ missing: 'zprism-tps-dash' });
+        var LONG = 'SUPERLONGCHIPLABEL'.repeat(4);
+        function probe(sel) {
+          var box = dash.querySelector(sel);
+          if (!box) return { missing: sel };
+          var ks = box.querySelectorAll('.zp-tpd-chip-k');
+          var chips = box.querySelectorAll('.zp-tpd-chip');
+          if (!ks.length || !chips.length) return { missing: sel + ' chips' };
+          var saved = [];
+          for (var i = 0; i < ks.length; i++) saved.push(ks[i].textContent);
+          ks[0].textContent = LONG;
+          var br = box.getBoundingClientRect();
+          var cols = ((getComputedStyle(box).gridTemplateColumns || '').match(/-?[0-9.]+/g) || []).map(Number);
+          var chipMax = 0, inkMax = 0;
+          for (var j = 0; j < chips.length; j++) {
+            var over = chips[j].getBoundingClientRect().right - br.right;
+            if (over > chipMax) chipMax = over;
+          }
+          for (var m = 0; m < ks.length; m++) {
+            var ink = ks[m].scrollWidth - ks[m].clientWidth;
+            if (ink > inkMax) inkMax = ink;
+          }
+          var res = {
+            n: cols.length,
+            cols: cols.map(function (v) { return Math.round(v * 10) / 10; }),
+            spread: cols.length ? Math.round((Math.max.apply(null, cols) - Math.min.apply(null, cols)) * 10) / 10 : -1,
+            boxOver: box.scrollWidth - box.clientWidth,
+            dashOver: dash.scrollWidth - dash.clientWidth,
+            chipOver: Math.round(chipMax * 10) / 10,
+            inkOver: inkMax,
+            restored: false
+          };
+          for (var t = 0; t < ks.length; t++) ks[t].textContent = saved[t];
+          res.restored = ks[0].textContent !== LONG;
+          return res;
+        }
+        return JSON.stringify({ chips: probe('.zp-tpd-chips'), stat4: probe('.zp-tpd-stat4') });
+      })()`, 'four-column stat grids under a long chip label');
+      if (!chipGrid.miss) {
+        const cg = chipGrid.v;
+        for (const key of ['chips', 'stat4']) {
+          const g = cg[key];
+          if (!g || g.missing !== undefined) {
+            need(false, `${key}: 4-column grid probe reached its node`, g || cg);
+            skip(4, `${key}: grid geometry not evaluated`);
+            continue;
+          }
+          ok(g.restored, `${key}: long-label fixture restored the chip label`, g);
+          ok(g.n === 4 && g.spread <= 1, `${key}: 4 equal tracks survive a long label`, g);
+          ok(g.boxOver <= 1 && g.dashOver <= 1 && g.chipOver <= 1,
+            `${key}: the long label never widens the grid or panel`, g);
+          ok(g.inkOver <= 1, `${key}: the long label wraps inside its own chip`, g);
+        }
+      } else skip(4, 'chip grid probe missing');
       await c.send('Emulation.clearDeviceMetricsOverride');
 
       /* ---- 6. 真实数据函数 → DOM 契约链（P3）------------------------------

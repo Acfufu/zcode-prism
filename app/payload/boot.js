@@ -8948,9 +8948,11 @@ var zpBootMain = function () {
         '#zprism-tps-dash .zp-tpd-close{margin-left:auto;opacity:.55;cursor:pointer;padding:0 4px;font-size:13px}' +
         '#zprism-tps-dash .zp-tpd-close:hover{opacity:.95}' +
         '#zprism-tps-dash .zp-tpd-empty{opacity:.6;padding:24px 0;text-align:center}' +
-        '#zprism-tps-dash .zp-tpd-chips{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}' +
+        '#zprism-tps-dash .zp-tpd-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}' +
         '#zprism-tps-dash .zp-tpd-chip{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
-        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:7px 11px}' +
+        'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:7px 11px;' +
+        /* a long unbroken label wraps inside its chip instead of widening the track (#19) */
+        'overflow-wrap:anywhere}' +
         '#zprism-tps-dash .zp-tpd-chip-fl{cursor:pointer}' +
         '#zprism-tps-dash .zp-tpd-chip-fl:hover{border-color:color-mix(in srgb,var(--color-brand,#2dd4bf) 45%,transparent)}' +
         '#zprism-tps-dash .zp-tpd-chip-fl.on{border-color:var(--color-brand,#2dd4bf);' +
@@ -9009,7 +9011,7 @@ var zpBootMain = function () {
         '#zprism-tps-dash .zp-tpd-big-u{opacity:.55;font-size:10px}' +
         '#zprism-tps-dash .zp-tpd-meta{opacity:.65;font-size:10px;margin-bottom:9px}' +
         '#zprism-tps-dash .zp-tpd-meta b{font-weight:600;color:var(--color-foreground,#e5e5e5)}' +
-        '#zprism-tps-dash .zp-tpd-stat4{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px}' +
+        '#zprism-tps-dash .zp-tpd-stat4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-bottom:10px}' +
         '#zprism-tps-dash .zp-tpd-card{background:color-mix(in srgb,var(--color-foreground,#e5e5e5) 4%,transparent);' +
         'border:1px solid color-mix(in srgb,var(--color-foreground,#e5e5e5) 8%,transparent);border-radius:10px;padding:9px 11px}' +
         '#zprism-tps-dash .zp-tpd-card-k{display:flex;justify-content:space-between;gap:10px;font-size:9.5px;opacity:.6;margin-bottom:6px}' +
@@ -9033,10 +9035,9 @@ var zpBootMain = function () {
         '#zprism-tps-dash .zp-lane-swtps small{font-size:8.5px;opacity:.55;font-weight:400}' +
         '#zprism-tps-dash .zp-lane-draw-more{opacity:.4;font-size:9px;padding:2px 0}' +
         '@media (max-width:440px){#zprism-tps-dash{width:calc(100vw - 20px);padding:11px 12px}' +
-        /* fixed four-column rows cannot shrink here: repeat(4,1fr) is
-         * minmax(auto,1fr), so the chip min-content sets the floor and the row
-         * crosses the panel edge (67.8px at 360px). Drop the count instead of
-         * clipping a value — axis 1 = option B, LESSONS #2. */
+        /* the wide rows are minmax(0,1fr) since #19, so nothing spills here;
+         * this branch only halves the count to two columns — drop the count
+         * instead of clipping a value, axis 1 = option B, LESSONS #2. */
         '#zprism-tps-dash .zp-tpd-chips,#zprism-tps-dash .zp-tpd-stat4{grid-template-columns:repeat(2,minmax(0,1fr))}}';
       document.documentElement.appendChild(st);
     }
