@@ -29,14 +29,62 @@ function ok(cond, label, detail = '') {
   else { fail++; console.log(`  FAIL ${label}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 60) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 60, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the state it timed out
+   * on (LESSONS #27, #24 同族). The dump is best-effort and can never mask the
+   * original error. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
+
+/* One-shot self-report of the rim fixture page, read on the failure path only:
+ * which document is attached, payload identity, the rim state machine, and the
+ * fixture/composer/settings markers this suite asserts on. Selectors are the
+ * suite's own (#form-card, #zprism-rim, #zprism-rim-style, #zp-sc-rim,
+ * #fixture-settings-page) — no invented tokens (LESSONS #23). */
+const pageDiag = (ev) => async () => {
+  const res = await ev(`(function () {
+    var z = window.__zprism;
+    var el = document.getElementById('zprism-rim');
+    var cv = document.querySelector('#zprism-rim canvas');
+    var row = document.getElementById('zp-sc-rim');
+    var st = null, mode = null;
+    if (z && z.rim) {
+      try { if (typeof z.rim.state === 'function') st = z.rim.state(); } catch (e) { st = 'err: ' + e.message; }
+      try { if (typeof z.rim.get === 'function') mode = z.rim.get(); } catch (e) { mode = 'err: ' + e.message; }
+    }
+    return {
+      ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+      payload: z ? { version: z.version || null, rim: typeof z.rim, hash: z.hash || null, mode: mode, state: st } : null,
+      dom: {
+        formCard: Boolean(document.getElementById('form-card')),
+        composer: Boolean(document.querySelector('[data-testid="v4-composer"]')),
+        rim: Boolean(el),
+        rimStyle: Boolean(document.getElementById('zprism-rim-style')),
+        canvas: cv ? { w: cv.width, h: cv.height } : null,
+        display: el ? getComputedStyle(el).display : null,
+        settingsPage: Boolean(document.getElementById('fixture-settings-page')),
+        settingsCard: Boolean(document.getElementById('zprism-settings-card')),
+        rimRow: row ? row.getAttribute('data-value') : null
+      },
+      dark: document.documentElement.classList.contains('dark')
+    };
+  })()`);
+  if (res.error) throw new Error(res.error);
+  return res.value;
+};
 
 const chromePath = findChrome();
 if (!chromePath) {
@@ -88,7 +136,7 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 25_000);
+  }, { ms: 25_000, label: 'chrome DevTools port', diag: () => ({ exitCode: chrome.exitCode, stderrTail: stderr.slice(-240) }) });
   ok(booted, 'headless Chrome booted');
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
@@ -101,7 +149,7 @@ try {
 
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true), 'boot.js mounts the rim API before the rim assertions');
+  ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true, { label: 'rim API mounted after boot', diag: pageDiag(ev) }), 'boot.js mounts the rim API before the rim assertions');
 
   // host settings-page fixture for the native settings card (rim row lives here)
   const SETTINGS_FIXTURE = `(function(){
@@ -197,7 +245,7 @@ try {
     const active = await until(async () => {
       const s = (await ev(`window.__zprism.rim.state()`)).value;
       return s && s.visible && s.draws >= 1 ? s : false;
-    }, 3000, 30);
+    }, { ms: 3000, every: 30, label: 'rim active after pointermove', diag: pageDiag(ev) });
     ok(
       Boolean(
         active &&
@@ -277,7 +325,7 @@ try {
 
     // Move far outside (> 350px away from bottom edge 225)
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 700, bubbles: true }))`);
-    const hidFar = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, 3000, 40);
+    const hidFar = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 40, label: 'rim hidden on far pointer', diag: pageDiag(ev) });
     const dFar0 = (await ev(`window.__zprism.rim.state().draws`)).value;
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 350, clientY: 720, bubbles: true }))`);
     await sleep(100);
@@ -286,24 +334,24 @@ try {
 
     // Wake back up inside composer
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 160, bubbles: true }))`);
-    const woke = await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    const woke = await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 30, label: 'rim wakes on pointer re-entry', diag: pageDiag(ev) });
     ok(woke, 're-entering proximity wakes rim immediately');
 
     // pointerleave fades out
     await ev(`document.documentElement.dispatchEvent(new PointerEvent('pointerleave'))`);
-    const left = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, 3000, 40);
+    const left = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 40, label: 'rim fades on pointerleave', diag: pageDiag(ev) });
     ok(left, 'pointerleave fades out rim');
 
     // Wake again, then window blur fades out
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 160, bubbles: true }))`);
-    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 30, label: 'rim wakes before window blur', diag: pageDiag(ev) });
     await ev(`window.dispatchEvent(new Event('blur'))`);
-    const blurred = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, 3000, 40);
+    const blurred = await until(async () => !(await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 40, label: 'rim fades on window blur', diag: pageDiag(ev) });
     ok(blurred, 'window blur fades out rim');
 
     // document.hidden parks immediately & zeroes canvas backing store
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 160, bubbles: true }))`);
-    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 30, label: 'rim wakes before document.hidden', diag: pageDiag(ev) });
     await ev(`(function(){
       Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return true; } });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -322,7 +370,7 @@ try {
       Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
       document.dispatchEvent(new Event('visibilitychange'));
     })()`);
-    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 30, label: 'rim wakes after visibility restored', diag: pageDiag(ev) });
   }
 
   /* ---- 4. Theme mode tracks --color-brand + light/dark + reload persist -- */
@@ -360,7 +408,7 @@ try {
     await c.send('Page.reload', { ignoreCache: true });
     ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '#form-card')), 'fixture document committed again after reload');
     await ev(BOOT_SRC);
-    ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true), 'boot.js mounts the rim API again after reload');
+    ok(await until(async () => (await ev(`Boolean(window.__zprism && window.__zprism.rim)`)).value === true, { label: 'rim API mounted after reload', diag: pageDiag(ev) }), 'boot.js mounts the rim API again after reload');
     const persisted = (await ev(`({
       mode: window.__zprism.rim.get(),
       ls: localStorage.getItem('__zprism-rim')
@@ -380,7 +428,7 @@ try {
 
     await ev(`window.__zprism.rim.set('prism')`);
     await ev(`document.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 160, bubbles: true }))`);
-    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, 3000, 30);
+    await until(async () => (await ev(`window.__zprism.rim.state().visible`)).value, { ms: 3000, every: 30, label: 'rim wakes before unmount', diag: pageDiag(ev) });
 
     await ev(UNMOUNT_SNIPPET);
     await sleep(60);
