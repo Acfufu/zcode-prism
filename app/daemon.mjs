@@ -157,7 +157,6 @@ function configBridgeAckExpr(ack) {
 async function applyConfigEffects() {
   await syncOmniModule();
   customCssWatcher.setEnabled(config.customCss === 'on');
-  syncSandboxThemeTimer(); // mcpIframe gate is re-read inside
   applyGenFresh();
 }
 
@@ -232,16 +231,14 @@ const injected = new Map(); // targetId -> { attachedAt }
 const moduleNotices = new Map();
 const sandboxInjected = new Map(); // targetId -> { attachedAt, identifier, lastSig }
 let attachedPort = null;
-let lastMainPageWsUrl = null;
 let lastThemeSnapshot = null;
+let lastThemeEventAt = 0; // monotonic guard: attach probes started before the last theme event must not overwrite it
 let watcherClient = null;
 let watcherPort = null;
 let watcherConnecting = false;
 let sandboxSyncTimer = null;
 let sandboxSyncRunning = false;
 let sandboxSyncPending = false;
-let sandboxThemeTimer = null;
-let sandboxThemeChecking = false;
 let relaunching = false;
 let graceUntil = 0;
 // graceful degradation bookkeeping. `watchPortUntil` = deadline for the port
@@ -428,7 +425,27 @@ function translateOpts() {
     return { allowMock: false };
   }
 }
-const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider, transcriptProvider,
+/* Event-driven sandbox theme sync (replaces the old 800ms timer poll):
+ * the payload POSTs its fresh snapshot to gateway POST /api/sandbox-theme on
+ * every applyTheme / clearTheme / host scheme flip. A changed sig updates
+ * lastThemeSnapshot and pushes to attached sandbox iframes immediately; an
+ * unchanged sig is a no-op; detached / paused / suspended / mcpIframe-off
+ * states ignore the event. Recovery is free: the 3s attach probe reseeds
+ * lastThemeSnapshot and its existing syncSandboxesNow pass pushes it. */
+async function sandboxThemeProvider(snap) {
+  if (config.mcpIframe === 'off' || !attachedPort || config.paused || suspended) {
+    return { updated: false, ignored: true };
+  }
+  if (lastThemeSnapshot && lastThemeSnapshot.sig === snap.sig) {
+    return { updated: false };
+  }
+  lastThemeSnapshot = snap;
+  lastThemeEventAt = Date.now();
+  if (sandboxInjected.size > 0) await syncSandboxesNow();
+  return { updated: true };
+}
+
+const omniGateway = new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider, contextProvider: contextInspectorProvider, quotaRefresh: quotaRefreshProvider, transcriptProvider, sandboxTheme: sandboxThemeProvider,
   // C2: what this process would inject next. The settings capability check
   // shows it beside the version the live document proves about itself, so a
   // hot upgrade that never landed is visible instead of guessed.
@@ -1109,11 +1126,10 @@ function resetAttachedState() {
   sandboxInjected.clear();
   moduleNotices.clear();
   attachedPort = null;
-  lastMainPageWsUrl = null;
   lastThemeSnapshot = null;
+  lastThemeEventAt = 0;
   auxSweptForPort = null;
   closeTargetWatcher();
-  syncSandboxThemeTimer();
 }
 
 function closeTargetWatcher() {
@@ -1124,35 +1140,6 @@ function closeTargetWatcher() {
   if (watcherClient) {
     try { watcherClient.close(); } catch {}
     watcherClient = null;
-  }
-}
-
-function syncSandboxThemeTimer() {
-  const want = config.mcpIframe !== 'off' && Boolean(attachedPort) && sandboxInjected.size > 0 && !config.paused && !suspended;
-  if (want && !sandboxThemeTimer) {
-    sandboxThemeTimer = setInterval(() => {
-      pollSandboxTheme().catch((e) => log('sandbox theme poll error:', e.message));
-    }, 800);
-  } else if (!want && sandboxThemeTimer) {
-    clearInterval(sandboxThemeTimer);
-    sandboxThemeTimer = null;
-  }
-}
-
-async function pollSandboxTheme() {
-  if (sandboxThemeChecking || !attachedPort || !lastMainPageWsUrl || !sandboxInjected.size) return;
-  sandboxThemeChecking = true;
-  try {
-    const res = await withPage(lastMainPageWsUrl, (c) =>
-      c.evalJson(`${TEST_LEASE_EXPR} ? null : (window.__zprism && window.__zprism.sandboxTheme ? window.__zprism.sandboxTheme() : null)`),
-    );
-    const snap = res?.value;
-    if (snap && (!lastThemeSnapshot || snap.sig !== lastThemeSnapshot.sig)) {
-      lastThemeSnapshot = snap;
-      await syncSandboxesNow();
-    }
-  } finally {
-    sandboxThemeChecking = false;
   }
 }
 
@@ -1217,7 +1204,7 @@ async function ensureTargetWatcher(port) {
     c.on('Target.targetCreated', onTarget);
     c.on('Target.targetInfoChanged', onTarget);
     c.on('Target.targetDestroyed', (params) => {
-      if (params?.targetId && sandboxInjected.delete(params.targetId)) syncSandboxThemeTimer();
+      if (params?.targetId) sandboxInjected.delete(params.targetId);
     });
     const disc = await c.send('Target.setDiscoverTargets', { discover: true });
     if (disc?.error) log('target watcher error:', disc.error.message || JSON.stringify(disc.error));
@@ -1231,7 +1218,6 @@ async function ensureTargetWatcher(port) {
 async function attachToSandboxes(sandboxes, themeSnap) {
   if (!sandboxes.length) {
     sandboxInjected.clear();
-    syncSandboxThemeTimer();
     return 0;
   }
   let touched = 0;
@@ -1296,7 +1282,6 @@ async function attachToSandboxes(sandboxes, themeSnap) {
   }
   const live = new Set(sandboxes.map((s) => s.id));
   for (const tid of [...sandboxInjected.keys()]) if (!live.has(tid)) sandboxInjected.delete(tid);
-  syncSandboxThemeTimer();
   return touched;
 }
 
@@ -1334,7 +1319,6 @@ async function cleanupAuxiliaryPages(targets, port) {
 
 async function attachToPages(pages, port) {
   if (attachedPort !== port) { resetAttachedState(); attachedPort = port; }
-  lastMainPageWsUrl = pages[0]?.webSocketDebuggerUrl || lastMainPageWsUrl;
   let touched = 0;
   let sidChanged = false;
   let cfgOutbox = false;
@@ -1342,6 +1326,7 @@ async function attachToPages(pages, port) {
     const tid = page.id;
     const isNewTarget = !injected.has(tid);
     const res = await withPage(page.webSocketDebuggerUrl, async (c) => {
+      const probeAt = Date.now();
       // localStorage facts (linkTarget seed + bridge outbox) are readable
       // even before the payload mounts, so the probe shape carries them
       // regardless of the __zprism ternary below
@@ -1416,7 +1401,7 @@ async function attachToPages(pages, port) {
         const th = await c.evalJson('window.__zprism&&window.__zprism.sandboxTheme?window.__zprism.sandboxTheme():null');
         if (th?.value) theme = th.value;
       }
-      return { mounted, identifier, theme, sid: probe.value?.sid, mods: probe.value?.mods, box: probe.value?.box, ltSet: probe.value?.ltSet };
+      return { mounted, identifier, theme, themeAt: probeAt, sid: probe.value?.sid, mods: probe.value?.mods, box: probe.value?.box, ltSet: probe.value?.ltSet };
     });
     if (res && !res.error) {
       if (res.leased) continue;
@@ -1431,7 +1416,10 @@ async function attachToPages(pages, port) {
       if ((prev?.sessionId ?? null) !== nextSid) sidChanged = true;
       if (res.box) cfgOutbox = true;
       injected.set(tid, { attachedAt: prev?.attachedAt ?? Date.now(), identifier: res.identifier ?? prev?.identifier ?? null, sessionId: nextSid, linkTargetSet: res.ltSet === true });
-      if (res.theme) lastThemeSnapshot = res.theme;
+      // a probe started before the last event may have read the pre-change
+      // snapshot; only adopt probes that started strictly after it (the event
+      // snapshot is at least as fresh, and the next tick catches up)
+      if (res.theme && res.themeAt > lastThemeEventAt) lastThemeSnapshot = res.theme;
     }
     if (res?.error) log(`attach ${tid}:`, res.error);
   }
@@ -1659,8 +1647,8 @@ async function portFileFresh(app) {
 }
 
 async function tick() {
-  if (config.paused) { closeTargetWatcher(); syncSandboxThemeTimer(); return; }
-  if (suspended) { closeTargetWatcher(); syncSandboxThemeTimer(); return; } // hard stop: no detection, no dialog, no relaunch
+  if (config.paused) { closeTargetWatcher(); return; }
+  if (suspended) { closeTargetWatcher(); return; } // hard stop: no detection, no dialog, no relaunch
   const app = await detectAppCached();
   if (app === undefined) return; // census failed: state unknown, never "gone"
   if (!app) {

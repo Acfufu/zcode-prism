@@ -119,7 +119,7 @@ txt.split('\n').some((l) => l.includes(userDataDir))
 
 > **处置（2026-12-11 复核：本项已闭环）**：`85c5983`（2026-12-06）把「按路径重开」改为
 > `O_NOFOLLOW` + `fstat` 身份复核——现行入口 `openVettedReadFile`（`app/omni.mjs:363`，
-> 由 `readHeadSlice` 与 `/stream` 共用），`_pipe` 只接收已核验的 fd（`app/omni.mjs:1425`）。
+> 由 `readHeadSlice` 与 `/stream` 共用），`_pipe` 只接收已核验的 fd（`app/omni.mjs:1473`）。
 > 上表的 `:943` 与 `:340` 属修复前代际，按本文锚点基线原样保留、不回改。
 
 ## #5 特殊文件名损坏检视台（P2，确认）

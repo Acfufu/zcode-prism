@@ -377,10 +377,48 @@
     };
   }
 
+  /* Event-driven sandbox theme sync: the daemon used to poll sandboxTheme()
+   * every 800ms. Every theme change (applyTheme / clearTheme / host scheme
+   * flip) now best-effort POSTs the fresh snapshot to the local gateway's
+   * POST /api/sandbox-theme, which pushes it to sandbox iframes. Dedupe by
+   * (meta, sig) so an unchanged theme never spams; silent when omni meta is
+   * absent (omni module off), under a live-test lease, or when fetch fails —
+   * this must never be user-visible. */
+  var sandboxThemeNotifyKey = '';
+  function notifySandboxTheme() {
+    if (typeof omniMeta === 'undefined' || !omniMeta || !omniMeta.baseUrl || !omniMeta.token) {
+      sandboxThemeNotifyKey = '';
+      return;
+    }
+    try {
+      if (window.__zprismTestLease && Number(window.__zprismTestLease.until) > Date.now()) return;
+    } catch (e) {}
+    if (typeof fetch !== 'function') return;
+    var snap = sandboxThemeSnapshot();
+    if (!snap || typeof snap.sig !== 'string' || !snap.sig) return;
+    var key = omniMeta.baseUrl + '|' + omniMeta.token + '|' + snap.sig;
+    if (key === sandboxThemeNotifyKey) return;
+    sandboxThemeNotifyKey = key;
+    try {
+      fetch(omniMeta.baseUrl + '/api/sandbox-theme', {
+        method: 'POST',
+        headers: { 'X-ZPrism-Token': omniMeta.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(snap),
+        signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(8000) : undefined,
+      }).catch(function () {
+        // failed delivery: let the next trigger retry instead of staying silent
+        if (sandboxThemeNotifyKey === key) sandboxThemeNotifyKey = '';
+      });
+    } catch (e) {
+      if (sandboxThemeNotifyKey === key) sandboxThemeNotifyKey = '';
+    }
+  }
+
   function notifyThemeSubscribers() {
     if (typeof zpVialWake === 'function') zpVialWake(); // vial tint follows the scope
     if (typeof zpBeamRefresh === 'function') zpBeamRefresh();
     if (typeof zpRimRefresh === 'function') zpRimRefresh();
+    notifySandboxTheme();
   }
 
   /* Re-render the theme <style> from the active scope. name === 'none' or a

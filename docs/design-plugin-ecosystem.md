@@ -258,7 +258,7 @@ P1 是**唯一同时触发 payload 重建与版本发布面**的阶段；若只�
 | 设置桥 9 键白名单 | `app/config-bridge.mjs:82-92` |
 | 能力表 | `app/payload/src/01-core-runtime.js:144-182` |
 | 设置卡 tab 结构 | `app/payload/src/19c-settings-schema.js:14,31-34,62` |
-| Omni 沙盒/CSP | `app/omni.mjs:682-761,1333-1334` |
+| Omni 沙盒/CSP | `app/omni.mjs:687-773,1381-1382` |
 | custom.css 热重载 | `app/daemon.mjs:121,389`、`app/custom-css.mjs` |
 | 信任边界声明 | `SECURITY.md:49-52` |
 | 扩展壳延后决策 | `docs/DECISIONS.md:13` |

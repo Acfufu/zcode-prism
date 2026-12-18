@@ -215,9 +215,9 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `paused` | true | daemon 总开关 | 全局 | ✗ 归 `prismctl` |
 | `theme` | null | 强制主题 | `daemon.mjs:849-850` | ✗ |
-| `omniModule` | on | 起网关并激活链接 | `daemon.mjs:441`、`444` | ✗ |
-| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:1131`、`1160`、`1169`、`1191` | ✗ |
-| `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:477` | 冲突源 |
+| `omniModule` | on | 起网关并激活链接 | `daemon.mjs:458`、`461` | ✗ |
+| `mcpIframe` | on | 沙盒 iframe 主题同步 | `daemon.mjs:436`、`1147`、`1156`、`1178` | ✗ |
+| `linkTarget` | panel | 挂载时下发给页面 | `daemon.mjs:494` | 冲突源 |
 | `peakBadge`（+`peakBadgeRules`） | on | 峰谷徽标 | `daemon.mjs:388-389` | ✗ |
 | `customCss` | off | custom.css 热重载 | `daemon.mjs:159`、`396` | ✗ |
 | `unreadBadge` | on | 后台未读标题 | `daemon.mjs:410` | ✗ |
@@ -292,7 +292,7 @@ PRISM 独有、上游没有对应物的偏好：层级、流光、边框、试�
 
 ### 5.1 「链接打开方式」会被 daemon 改回去
 
-- daemon 在挂载或页面缺少 Omni 元数据时，把 `config.linkTarget`（默认 `panel`）下发给页面：`app/daemon.mjs:477`，触发条件 `needPush || probe.value?.hasOmniMeta === false`（`daemon.mjs:1410`）。
+- daemon 在挂载或页面缺少 Omni 元数据时，把 `config.linkTarget`（默认 `panel`）下发给页面：`app/daemon.mjs:494`，触发条件 `needPush || probe.value?.hasOmniMeta === false`（`daemon.mjs:1395`）。
 - 页面 `omniConfigure` 收到后写入 localStorage：`app/payload/src/11-omni.js:856-872`。
 - 结果：在卡上选「外部浏览器」后，到下次热升级、daemon 重启或页面重载即被改回 `panel`。稳态不触发（`needPush` 只在挂载或新目标时为真）。
 

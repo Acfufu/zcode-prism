@@ -911,6 +911,99 @@ async function bounded(promise) {
   }
 }
 
+/* ---- POST /api/sandbox-theme (event-driven sandbox theme sync) ------------ */
+{
+  console.log('POST /api/sandbox-theme:');
+  const sPost = (url, body, headers = {}) => fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const validSnap = {
+    theme: 'forest', dark: true,
+    scopes: { dark: 'forest', light: 'forest' },
+    sig: 'forest|d|evt1',
+    vars: { '--color-background-primary': '#101713', '--color-brand': '#2dd4bf' },
+  };
+
+  // main gw has no sandboxTheme provider → feature-off 403 even when authed
+  const rOff = await sPost(`${base}/api/sandbox-theme?token=${tok}`, validSnap);
+  ok(rOff.status === 403, 'provider absent → 403 feature-off', rOff.status);
+
+  const seen = [];
+  const gwS = new OmniGateway({
+    sandboxTheme: async (snap) => {
+      seen.push(snap);
+      if (snap.sig === 'boom|d|x') throw new Error('provider exploded');
+      if (snap.sig === 'dup|d|x') return { updated: false };
+      if (snap.sig === 'quiet|d|x') return { updated: false, ignored: true };
+      return { updated: true };
+    },
+  });
+  const sInfo = await gwS.start();
+  const sUrl = `${sInfo.baseUrl}/api/sandbox-theme`;
+  try {
+    const noAuth = await sPost(sUrl, validSnap);
+    ok(noAuth.status === 401, 'unauthed → 401', noAuth.status);
+    const wrongTok = await sPost(sUrl, validSnap, { 'x-zprism-token': '0'.repeat(64) });
+    ok(wrongTok.status === 401, 'wrong token → 401', wrongTok.status);
+    const sGet = await fetch(`${sUrl}?token=${sInfo.token}`);
+    ok(sGet.status === 405, 'GET → 405', sGet.status);
+    const sPut = await fetch(`${sUrl}?token=${sInfo.token}`, { method: 'PUT' });
+    ok(sPut.status === 405, 'PUT → 405', sPut.status);
+    const badJson = await sPost(`${sUrl}?token=${sInfo.token}`, '{oops');
+    ok(badJson.status === 400, 'bad JSON → 400', badJson.status);
+
+    const badShapes = [
+      { ...validSnap, sig: undefined },
+      { ...validSnap, sig: 7 },
+      { ...validSnap, sig: '' },
+      [],
+      { theme: 'forest', dark: true, scopes: { dark: 'forest' }, sig: 'x|d|1' },
+      { ...validSnap, vars: [] },
+      { theme: 'forest', dark: true, sig: 'x|d|1', vars: {} },
+      { ...validSnap, dark: 'yes' },
+    ];
+    const shapeStatuses = [];
+    for (const body of badShapes) shapeStatuses.push((await sPost(`${sUrl}?token=${sInfo.token}`, body)).status);
+    ok(shapeStatuses.every((s) => s === 400) && seen.length === 0,
+      'invalid snapshot shapes → 400 before the provider is touched', { shapeStatuses, seen: seen.length });
+
+    const big = await sPost(`${sUrl}?token=${sInfo.token}`, { ...validSnap, sig: 'big|d|x', vars: { pad: 'x'.repeat(33 * 1024) } });
+    ok(big.status === 413 && seen.length === 0, 'oversize body (>32KB) → 413 before the provider is touched', { status: big.status, seen: seen.length });
+
+    const r1 = await sPost(`${sUrl}?token=${sInfo.token}`, validSnap);
+    const b1 = await r1.json();
+    ok(r1.status === 200 && b1.ok === true && b1.updated === true && b1.ignored === false &&
+       seen.length === 1 && seen[0].sig === validSnap.sig && seen[0].theme === 'forest' && seen[0].dark === true &&
+       seen[0].vars['--color-background-primary'] === '#101713' && seen[0].scopes.dark === 'forest',
+      'valid snapshot → 200 { ok, updated:true } with the full snapshot handed to the provider',
+      { status: r1.status, body: b1, seen: seen[0] });
+
+    const r2 = await sPost(sUrl, { ...validSnap, sig: 'dup|d|x' }, { 'x-zprism-token': sInfo.token });
+    const b2 = await r2.json();
+    ok(r2.status === 200 && b2.ok === true && b2.updated === false && b2.ignored === false && seen.length === 2,
+      'header token + provider updated:false → 200 { ok, updated:false }', { status: r2.status, body: b2 });
+
+    const r3 = await sPost(sUrl, { ...validSnap, sig: 'quiet|d|x' }, { 'x-zprism-token': sInfo.token });
+    const b3 = await r3.json();
+    ok(r3.status === 200 && b3.ok === true && b3.updated === false && b3.ignored === true,
+      'provider ignored verdict is relayed (updated:false, ignored:true)', { status: r3.status, body: b3 });
+
+    const rBoom = await sPost(`${sUrl}?token=${sInfo.token}`, { ...validSnap, sig: 'boom|d|x' });
+    const bBoom = await rBoom.json();
+    ok(rBoom.status === 500 && bBoom.ok === false && bBoom.error === 'Sandbox theme failed' && !/exploded/.test(JSON.stringify(bBoom)),
+      'provider throw → 500 with a fixed error string (no provider internals leaked)', { status: rBoom.status, body: bBoom });
+
+    const rAfter = await sPost(`${sUrl}?token=${sInfo.token}`, { ...validSnap, sig: 'forest|d|evt2' });
+    const bAfter = await rAfter.json();
+    ok(rAfter.status === 200 && bAfter.updated === true && seen.length === 5,
+      'listener survives provider throw', { status: rAfter.status, body: bAfter, seen: seen.length });
+  } finally {
+    await gwS.stop();
+  }
+}
+
 /* ---- POST /transcript (outline heading index) ---------------------------- */
 {
   console.log('POST /transcript:');

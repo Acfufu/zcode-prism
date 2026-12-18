@@ -889,6 +889,11 @@
       omniOpenAppsAt = 0;
       try { localStorage.removeItem(LS_OMNI_META_KEY); } catch (e) {}
     }
+    // meta arrival/clear is the other half of the sandbox theme event path:
+    // resend the current snapshot whenever the gateway identity (re)appears
+    // (covers boot-before-meta ordering and daemon restarts); clear resets the
+    // dedupe key in notifySandboxTheme so a later meta re-sends.
+    if (typeof notifySandboxTheme === 'function') notifySandboxTheme();
     omniScheduleScan();
     return omniMeta ? 'ready' : 'cleared';
   }

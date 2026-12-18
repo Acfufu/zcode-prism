@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { translateText, MAX_INFLIGHT, mtAdmit, mtRunRound, mtRetry, mtRelease, mtRecoveryState } from './translate.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const OMNI_GATEWAY_VERSION = '0.10.0';
+export const OMNI_GATEWAY_VERSION = '0.11.0';
 
 const DEFAULT_HEAD_BYTES = 256 * 1024;
 const MAX_TEXT_SLICE_BYTES = 2 * 1024 * 1024;
@@ -511,7 +511,7 @@ function fbEsc(s) {
 }
 
 export class OmniGateway {
-  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh, transcriptProvider, build } = {}) {
+  constructor({ workbenchRenderer, contextRenderer, translate, sessionProvider, contextProvider, openWith, quotaRefresh, transcriptProvider, sandboxTheme, build } = {}) {
     this.token = crypto.randomBytes(32).toString('hex');
     /* what the host process claims it is (C2 version evidence for the settings
      * capability check): { prism, boot, sandbox }. Injected daemon-side; null on
@@ -540,6 +540,11 @@ export class OmniGateway {
      * daemon never has to guess which turns are visible. null → POST
      * /transcript answers 403 (feature off). */
     this.transcriptProvider = typeof transcriptProvider === 'function' ? transcriptProvider : null;
+    /* event-driven sandbox theme sync (v0.11.0): async (snapshot) =>
+     * { updated, ignored? }. The payload POSTs its fresh sandboxThemeSnapshot()
+     * on every theme change; the daemon provider owns the sandbox attach state
+     * and the push. null → POST /api/sandbox-theme answers 403 (feature off). */
+    this.sandboxTheme = typeof sandboxTheme === 'function' ? sandboxTheme : null;
     /* thought-subtitle translation (v0.6): { glmApiKey, glmModel, allowMock,
      * fetchImpl? } — fetchImpl is a test seam (offline suites stub the
      * engines); production omits it and the engines use globalThis.fetch.
@@ -715,6 +720,13 @@ export class OmniGateway {
       if (route === '/transcript') {
         if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
         return await this._transcript(req, res);
+      }
+      // POST /api/sandbox-theme: the payload's event-driven theme push that
+      // replaces the daemon's 800ms sandbox-theme poll. The body is the full
+      // snapshot; the daemon provider owns attach/active gating + sig dedupe.
+      if (route === '/api/sandbox-theme') {
+        if (req.method !== 'POST') return this._json(res, 405, { ok: false, error: 'Method not allowed' });
+        return await this._sandboxTheme(req, res);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return this._json(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1137,6 +1149,42 @@ export class OmniGateway {
     };
     if (out && out.sources && typeof out.sources === 'object') relay.sources = out.sources;
     return this._json(res, 200, relay);
+  }
+
+  /* POST /api/sandbox-theme — event-driven sandbox theme sync (v0.11.0).
+   * Body ≤32KB JSON: the payload's sandboxThemeSnapshot(). Shape-only
+   * validation (no eval): plain object with non-empty string sig, string
+   * theme, boolean dark and object scopes/vars. The daemon provider decides
+   * whether the snapshot is accepted (attached/active + sig changed). */
+  async _sandboxTheme(req, res) {
+    if (!this.sandboxTheme) return this._json(res, 403, { ok: false, error: 'Sandbox theme disabled' });
+    let body;
+    try {
+      body = JSON.parse((await this._readBody(req)) || '{}');
+    } catch (err) {
+      return this._json(res, err.statusCode || 400, { ok: false, error: 'Bad JSON body' });
+    }
+    const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    if (
+      !isObj(body) ||
+      typeof body.sig !== 'string' || !body.sig || body.sig.length > 256 ||
+      typeof body.theme !== 'string' || !body.theme || body.theme.length > 64 ||
+      typeof body.dark !== 'boolean' ||
+      !isObj(body.scopes) || !isObj(body.vars)
+    ) {
+      return this._json(res, 400, { ok: false, error: 'Bad snapshot' });
+    }
+    let out;
+    try {
+      out = await this.sandboxTheme(body);
+    } catch {
+      return this._json(res, 500, { ok: false, error: 'Sandbox theme failed' });
+    }
+    return this._json(res, 200, {
+      ok: true,
+      updated: Boolean(out && out.updated === true),
+      ignored: Boolean(out && out.ignored === true),
+    });
   }
 
   _discoverOpenWithEntries() {

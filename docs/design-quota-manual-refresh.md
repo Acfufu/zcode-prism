@@ -39,7 +39,7 @@
 - POST 先例两模式:`/open-with` header-only 在全局门前(:581-587,handler `_openWith` :699);`/api/translate` 走全局 `_authed` 门后(:592-595,handler `_apiTranslate` :648-680,body `_readBody` :630-646,32KB cap→413)。**quota-refresh 走 translate 模式**。
 - 所有 POST 路由必须插在 `req.method !== 'GET' && req.method !== 'HEAD'` 的 405 兜底**之前**(:596-598)。
 - 鉴权:32B token `crypto.randomBytes(32)`(:451),常量时间比较 `tokenEquals`(:388);`_authed(req,url)` 收 `x-zprism-token` header 或 `?token=` query(:517-521);Host 钉死 :549-553;OPTIONS 预检已放行 POST + X-ZPrism-Token(:557-566),渲染层跨 fetch 零额外处理。
-- daemon 构造点:`app/daemon.mjs:431` `new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider })`;gateway 实例总是构造,start/stop 随 `config.omniModule`(daemon.mjs:441-452)。
+- daemon 构造点:`app/daemon.mjs:448` `new OmniGateway({ translate: translateOpts(), sessionProvider: sessionSnapshotProvider })`;gateway 实例总是构造,start/stop 随 `config.omniModule`(daemon.mjs:458-469)。
 - **新增 POST 路由动 4 处**:`_handle` 路由匹配(:546-619)、类上加 handler 方法(照 `_apiTranslate` 含 disabled 403 先例 :649)、构造器加 provider 参数(null→403,照 sessionProvider 注释模式 :450-475/461)、daemon 构造点传闭包(:338)。
 
 ### 2.2 daemon(app/daemon.mjs)
@@ -63,7 +63,7 @@
 - 工具区 CSS :88-105(zp-vc-tools/pillbtn/gearbtn);DOM 构建 `buildVialPopSkeleton` :685-813,标题行工具区 innerHTML **:709-712**(现有 `#zp-vc-vialtoggle`、`#zp-vc-gear`);refs 收集 :738-763;**事件绑定同函数内** :766-788(gear :775-778 → `spOpenNative()`)。新 ↻ 照 gear 模式:innerHTML 加钮 + refs + 同处 addEventListener。
 - 打开入口 `vialPopOpen(anchorEl)` :883-907(:886 建骨架,:891 renderVialPop,:892 place);`vialPopClose` :909-919。toggle 闭包在 dock(08c-vial-dock.js:25-26);另一入口 `__zpApi` 的 `open` 成员调 `vialPopOpen`(19-api.js:152)。外点关闭用 document pointerdown(08-vial.js:382-400,**禁合成 Escape 铁律不变**)。
 - **弹卡内新增按钮(innerHTML id)不触发静态棘轮**:棘轮正则只收集 `.id =` 赋值 / `setAttribute('id',…)`(static-ratchet-test.mjs:404);innerHTML 字符串里的 `id="zp-vc-…"` 不匹配,且随父容器 `#zprism-vial-pop` 整体清除(zpSweepStale 36 个顶层 ID 含 zprism-vial-pop,01-core-runtime.js:329-342)。**但新增 `setAttribute('data-zp-*')` 属性必须 UNMOUNT_SNIPPET + zpSweepStale 两处对称补齐**(:445-462 断言)——方案不新增任何 data-zp-* 属性,按钮状态用 class/内联样式表达。
-- 渲染层调本地网关先例:GET `/session` `zpSessionPull`(09-session.js:168-227,:196-197 fetch + `X-ZPrism-Token` header);POST `/api/translate` `thPump`(12-thought.js:375-458,:389-394 query token + header 双带)。**token 来源**:`omniMeta = { baseUrl, token }`(11-omni.js:60),daemon 每 tick `omniPushExpr` 推送(daemon.mjs:469-477 → 11-omni.js:875-894),localStorage `__zprism-omni-meta` 缓存恢复(11-omni.js:74-75)。omniMeta 缺失时 access 触发静默跳过。
+- 渲染层调本地网关先例:GET `/session` `zpSessionPull`(09-session.js:168-227,:196-197 fetch + `X-ZPrism-Token` header);POST `/api/translate` `thPump`(12-thought.js:375-458,:389-394 query token + header 双带)。**token 来源**:`omniMeta = { baseUrl, token }`(11-omni.js:60),daemon 每 tick `omniPushExpr` 推送(daemon.mjs:486-494 → 11-omni.js:875-894),localStorage `__zprism-omni-meta` 缓存恢复(11-omni.js:74-75)。omniMeta 缺失时 access 触发静默跳过。
 - i18n:`UI_I18N = { en: {:54起}, zh: {:290起} }`,camelCase 键,`uiT(k)` 三级回退(:551-554);弹卡既有键样例 `vialCtxTitle/vialTabQuota/vialGearTip`(en :231-239,zh :467-475)。无 en/zh 奇偶自动校验,但 hud-i18n-quota-test.mjs:385 断言具体字符串——新键两份都加。
 
 ### 2.5 配置面(app/config.*)

@@ -39,7 +39,7 @@
 
 1. **常驻面只涨 11–24%，真正的涨幅在测试面（+13–20% 文件量）和打开态网关页**。深化 Omni 几乎不碰 `boot.js`——检视台是独立的网关页文档（[app/payload/src/11-omni.js:429](../app/payload/src/11-omni.js)；[app/omni.mjs:1425](../app/omni.mjs)）。
 2. **唯一能把产物体积翻倍以上的单项是 mermaid vendor**：官方 `mermaid@11/dist/mermaid.min.js` 实测 **3,572,661 B raw / 976,684 B gzip**（UMD 已含 d3 等内部依赖），产物会从 1.54 MB 到 ~5.1 MB。且它与 [NOTICE](../NOTICE) §2「No code from external GPL/MIT reference repositories is copied into `app/` or `poc/` deliverables」及零依赖红线正面冲突——必须单独立项，不算进深化预算（§6.1）。
-3. **表格深化其实是还债**：现状 `renderTable` 全量落 DOM（[app/omni-workbench.mjs:215](../app/omni-workbench.mjs)），实测 1 MB CSV（2 万行×6 列）→ **160,031 节点 / 构建 47.5 ms / 布局 631 ms**，且这是发生在宿主渲染进程里的布局。网关侧 `max/offset/nextOffset` 通道已存在（[app/omni.mjs:1281-1304](../app/omni.mjs)），分页/虚拟化的增量主要是 UI 字节，收益是拆掉这颗雷。
+3. **表格深化其实是还债**：现状 `renderTable` 全量落 DOM（[app/omni-workbench.mjs:215](../app/omni-workbench.mjs)），实测 1 MB CSV（2 万行×6 列）→ **160,031 节点 / 构建 47.5 ms / 布局 631 ms**，且这是发生在宿主渲染进程里的布局。网关侧 `max/offset/nextOffset` 通道已存在（[app/omni.mjs:1329-1352](../app/omni.mjs)），分页/虚拟化的增量主要是 UI 字节，收益是拆掉这颗雷。
 
 ---
 
@@ -137,7 +137,7 @@
 
 **逐项说明（只记非显然处）**：
 
-- **1 表格**：`/meta` 已支持 `max`/`offset` 并回 `nextOffset`（[app/omni.mjs:1281-1304](../app/omni.mjs)），默认 256 KB、上限 2 MB——分页/增量拉取**网关零改动**。CSP 现状 `default-src 'self'` + inline 已允许，拖拽排序与下载无需放宽；只有「粘贴图片」需要给 iframe 加 `allow="clipboard-read"`。
+- **1 表格**：`/meta` 已支持 `max`/`offset` 并回 `nextOffset`（[app/omni.mjs:1329-1352](../app/omni.mjs)），默认 256 KB、上限 2 MB——分页/增量拉取**网关零改动**。CSP 现状 `default-src 'self'` + inline 已允许，拖拽排序与下载无需放宽；只有「粘贴图片」需要给 iframe 加 `allow="clipboard-read"`。
 - **1b mermaid**：落点是网关页（惰性），不影响常驻。但「自研子集」的 150–350 KB 是**代码量下限**，真正成本是写 Sugiyama 分层布局 + 时序图排版的工作量（周级）；**该区间置信度低**，宁可按 350–500 KB 规划。
 - **2 存档**：现缓存每 put 一次全量 `JSON.stringify` 回写 localStorage，QuotaExceeded 被静默吞（[app/payload/src/12-thought.js:180](../app/payload/src/12-thought.js)）；300 条已占 87 KB。存档回看若沿用 LS 会放大写放大且不可观测，落点为**自有状态目录**（红线 3 只禁写宿主 `~/.zcode`，自有目录 daemon 常态可写）。
 - **2b 代理**：全仓无 `scutil`/`HTTP_PROXY` 读取（仅测试注释提及），需新增；`platform.mjs` 的单函数成本参照 `notificationCommand`/`readProcEnv` 约 0.5–1.2 KB。
