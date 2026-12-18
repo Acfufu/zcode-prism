@@ -46,13 +46,24 @@ function ok(cond, label, detail = '') {
   else { fail++; console.log(`  FAIL ${label}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 60) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 60, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the state it timed out
+   * on (LESSONS #27, #24 同族). The dump is best-effort and can never mask the
+   * original error — same rule sandbox-test.mjs follows for its mount waits. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
 
 /* ==== 0. pure-Node sanitize / normalize case table ======================== */
@@ -153,6 +164,8 @@ const chrome = spawn(chromePath, chromeHeadlessArgs(profile, [`http://127.0.0.1:
 });
 let stderr = '';
 chrome.stderr.on('data', (c) => { stderr += c; });
+let chromeExited = false;
+chrome.once('exit', () => { chromeExited = true; });
 
 const SETTINGS_FIXTURE = `(function(){
   var old = document.getElementById('fixture-settings-page');
@@ -252,26 +265,75 @@ const hasMonoLine = (s) => typeof s === 'string' && s.indexOf('html:root{--font-
 
 let cdpPort = 0;
 let c;
+let ev = null;
+/* One-shot self-report of the fixture page, read on the failure path only: document
+ * identity, payload version, which font rows tied to which control ids are mounted in
+ * what state, the injected style text, LS font prefs, and the computed font families
+ * of the fixture's own elements (LESSONS #23: selectors/fields this suite already
+ * reads, no invented tokens). */
+const pageDiag = () => async () => (await ev(`(function () {
+  var z = window.__zprism, st = document.getElementById('zprism-font-style');
+  var cs = getComputedStyle(document.documentElement);
+  var row = function (id) {
+    var c = document.getElementById(id);
+    if (!c) return null;
+    var inp = c.querySelector('.zp-sc-fontin');
+    return { val: c.getAttribute('data-value'), active: c.getAttribute('data-active'),
+      hid: inp ? inp.hidden : null };
+  };
+  var dsc = function (id) {
+    var el = document.querySelector('[data-dsc="' + id + '"]');
+    return el ? el.textContent : null;
+  };
+  var ff = function (sel) {
+    var el = document.querySelector(sel);
+    return el ? getComputedStyle(el).fontFamily.slice(0, 80) : null;
+  };
+  var ls = function (k) { try { return localStorage.getItem(k); } catch (e) { return '?' + e.message; } };
+  return {
+    ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+    z: z ? { ver: z.version, settings: typeof z.settings } : null,
+    card: Boolean(document.getElementById('zprism-settings-card')),
+    fix: Boolean(document.getElementById('fixture-settings-page')),
+    styleOn: Boolean(st && st.isConnected), style: st ? st.textContent.slice(0, 240) : null,
+    body: row('zp-sc-font-body'), code: row('zp-sc-font-code'),
+    dscBody: dsc('body'), dscCode: dsc('code'),
+    ls: [ls('__zprism-font-body'), ls('__zprism-font-code')],
+    vars: [cs.getPropertyValue('--font-sans').trim().slice(0, 80), cs.getPropertyValue('--font-mono').trim().slice(0, 80)],
+    fz: { msg: ff('.md-msg'), msgCode: ff('.md-msg code'), preCode: ff('pre.zp-fix-pre code'), katex: ff('.katex') }
+  };
+})()`)).value;
 try {
-  const ready = await until(() => {
-    const m = devToolsPortMatch(profile, stderr);
-    if (m) { cdpPort = Number(m[1]); return true; }
-    return false;
-  }, 25_000, 100);
-  ok(ready, 'headless Chrome booted with synthetic fixture page', ready ? '' : stderr.slice(-200));
+  let ready;
+  try {
+    ready = await until(() => {
+      const m = devToolsPortMatch(profile, stderr);
+      if (m) { cdpPort = Number(m[1]); return true; }
+      return false;
+    }, {
+      ms: 25_000, every: 100, label: 'headless Chrome devTools port',
+      diag: () => ({ exitCode: chrome.exitCode, chromeExited, stderr: stderr.slice(-200) }),
+    });
+  } catch (e) {
+    ok(false, 'headless Chrome booted with synthetic fixture page', String(e.message).split(' :: ')[0]);
+    throw e;
+  }
+  ok(ready, 'headless Chrome booted with synthetic fixture page');
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
   if (!target) throw new Error(`no page target on cdp ${cdpPort}`);
   c = new CdpClient(target.webSocketDebuggerUrl);
   await c.connect();
-  const ev = (expr) => c.evalJson(expr);
+  ev = (expr) => c.evalJson(expr);
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-session-id]')), 'fixture document committed before boot injection');
 
   /* clean preference slate for deterministic defaults */
   await ev(`['__zprism-font-body','__zprism-font-code','__zprism-settings-open','__zprism-settings-tab'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} }); 'slate-clean'`);
 
   await ev(BOOT_SRC);
-  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.settings)')).value === true), 'boot.js mounts the settings API before the fixture rows');
+  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.settings)')).value === true, {
+    ms: 10_000, every: 60, label: 'boot.js settings API on window', diag: pageDiag(),
+  }), 'boot.js mounts the settings API before the fixture rows');
   await sleep(80);
   await ev(SETTINGS_FIXTURE);
   await ev('window.__zprism.settings.mount()');
@@ -465,7 +527,7 @@ try {
     const came = await until(async () => {
       await ev('window.__zprism.settings.mount()');
       return (await ev(`!!document.getElementById('zp-sc-font-code')`)).value === true;
-    }, 3000, 100);
+    }, { ms: 3000, every: 100, label: 'remounted settings card rows (zp-sc-font-code)', diag: pageDiag() });
     const s = (await ev(FONT_SNAP)).value;
     ok(
       came && s.code.val === 'custom' && s.code.inputHidden === false &&
