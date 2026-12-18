@@ -33,13 +33,24 @@ function ok(cond, label, detail = '') {
   else { fail++; console.log(`  FAIL ${label}${detail ? ` — ${typeof detail === 'string' ? detail : JSON.stringify(detail)}` : ''}`); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, timeoutMs = 10_000, stepMs = 80) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try { const v = await fn(); if (v) return v; } catch {}
-    await sleep(stepMs);
+async function until(fn, { ms = 10_000, every = 80, label = '', diag = null } = {}) {
+  const t0 = Date.now();
+  let lastErr;
+  while (Date.now() - t0 < ms) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) { lastErr = e; }
+    await sleep(every);
   }
-  return false;
+  /* A timeout on a runner nobody can attach to must name the page state it
+   * timed out on (LESSONS #27). The dump is best-effort and can never mask the
+   * original error. */
+  let extra = '';
+  if (diag) {
+    try { extra = ' :: ' + JSON.stringify(await diag()); } catch (e) { extra = ' :: diag unavailable: ' + e.message; }
+  }
+  throw new Error(`timeout waiting for ${label}${lastErr ? ': ' + lastErr.message : ''}${extra}`);
 }
 
 console.log('1. Phase C config defaults:');
@@ -93,7 +104,11 @@ try {
     const m = devToolsPortMatch(profile, stderr);
     if (m) { cdpPort = Number(m[1]); return true; }
     return false;
-  }, 25_000);
+  }, {
+    ms: 25_000,
+    label: 'chrome DevTools port',
+    diag: async () => ({ exitCode: chrome.exitCode, stderrTail: stderr.slice(-240) }),
+  });
   ok(booted, 'headless Chrome booted');
 
   const target = await waitForPageTarget(listTargets, cdpPort, { urlIncludes: `127.0.0.1:${httpPort}` });
@@ -104,9 +119,38 @@ try {
   await c.send('Page.enable');
   const ev = (expr) => c.evalJson(expr);
 
+  /* One-shot self-report of the Phase C fixture page, read only when a wait
+   * times out: document, payload identity, and the beam/settings/unread state
+   * the waits below actually depend on. Selectors are the suite's own (no
+   * invented tokens, LESSONS #23). */
+  const pageDiag = () => async () => {
+    const res = await ev(`(function () {
+      var z = window.__zprism, sc = document.getElementById('zp-sc-beam');
+      var beamEl = document.getElementById('zprism-beam');
+      var btn = document.getElementById('btn-slot') && document.getElementById('btn-slot').firstElementChild;
+      return {
+        ready: document.readyState, href: location.href.slice(-46), vis: document.visibilityState || '?',
+        title: document.title,
+        payload: z ? { ver: z.version, hash: z.hash || null, beam: !!(z.beam && typeof z.beam.state === 'function') } : null,
+        beam: z && z.beam && typeof z.beam.state === 'function' ? z.beam.state() : null,
+        beamEl: beamEl ? { cls: String(beamEl.className), kids: beamEl.childElementCount } : null,
+        beamRow: sc ? sc.getAttribute('data-value') : null,
+        settingsCard: Boolean(document.getElementById('zprism-settings-card')),
+        settingsFixture: Boolean(document.getElementById('fixture-settings-page')),
+        input: (document.querySelector('[data-testid="v4-composer-input"]') || {}).textContent || null,
+        btn: btn ? btn.getAttribute('data-testid') : null,
+      };
+    })()`);
+    if (res.error) throw new Error(res.error);
+    return res.value;
+  };
+
   ok(Boolean(await waitForFixtureDocument(c, `127.0.0.1:${httpPort}`, '[data-testid="v4-composer-input"]')), 'fixture document committed before boot injection');
   await ev(BOOT_SRC);
-  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.beam)')).value === true), 'boot.js mounts the beam API before the draft assertions');
+  ok(await until(async () => (await ev('Boolean(window.__zprism && window.__zprism.beam)')).value === true, {
+    label: 'boot.js beam API mounted',
+    diag: pageDiag(),
+  }), 'boot.js mounts the beam API before the draft assertions');
 
   // host settings-page fixture for the native settings card (BEAM row lives here)
   const SETTINGS_FIXTURE = `(function(){
@@ -300,7 +344,7 @@ try {
     const parked = await until(async () => {
       const s = (await ev(`window.__zprism.beam.state()`)).value;
       return !s.active && !s.running && s.fade === 0;
-    }, 5000, 60);
+    }, { ms: 5000, every: 60, label: 'BEAM parked (inactive, rAF stopped, fade 0)', diag: pageDiag() });
     ok(parked, 'BEAM fades out and parks rAF at 0 GPU after work stops');
 
     // Dirty-checked geometry updates: steady active frames perform 0 redundant
@@ -313,7 +357,7 @@ try {
     await until(async () => {
       const s = (await ev(`window.__zprism.beam.state()`)).value;
       return s && s.active && s.running && s.fade === 1;
-    }, 3000, 40);
+    }, { ms: 3000, every: 40, label: 'BEAM active and fully faded in', diag: pageDiag() });
     await ev(`(function(){
       var b = document.getElementById('zprism-beam');
       window.__zpAttrWrites = 0;
