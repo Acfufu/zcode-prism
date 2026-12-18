@@ -21,6 +21,14 @@
 - **三条刻意不并入的残余**（口径与理由见 [docs/DECISIONS.md](docs/DECISIONS.md) 「生成中」口径 A 条）：① 胶囊数字仍是「在途子请求数」，不拿新鲜度冒充在途，所以会出现「点亮但读 `0/1`」；② 蜂群腿仍走 30s / 5min 常量，不吃用户旋钮 `genFreshSeconds`；③ HUD 泳道位仍是 `LANES_SHOW = 2`，第三条点亮会话会挤掉 `updated` 最旧那条（可能是主腿），但掉队者在仪表盘仍被计数、仍点亮——四条新断言把这一形状钉住，「哪条该出局」留待维护者定。
 - **验证**：`session-catalog` **510 passed / 0 failed / 0 not evaluated** · `hud-i18n-quota` **90/0** · 全量 `check.mjs` **46/46** · Red check（同一批测试拷进 `cc81d4d` 的干净工作树）catalog **479/14/9**、quota **85/5**，14 条红全落新支与两条口径翻转，无既有行为回归 · before/after 无头快照对比页与其 70 项取证门禁同在 `poc/hud-lane-swarm-preview/`（未跟踪，含三记变异控制返 **65/5**）。独立子代理两轮高精度审核后 VERDICT PASS，取证数字逐条由复审方自跑复现。
 
+### 修复 — TPS 仪表盘 4 列统计网格防撑破（技术债 #19，2026-12-18，未发布）
+- **症状与根因**：`.zp-tpd-chips` / `.zp-tpd-stat4` 宽窗为 `grid-template-columns:repeat(4,1fr)`——`1fr` 的下限是 `auto`（min-content），一枚无断行机会的超长标签会把该列下限抬到文字宽度、把整张网格撑出面板（窄窗 ≤440 px 分支此前已是 `repeat(2,minmax(0,1fr))`）。按 #19 账「离线钉落地前不改视觉」的顺序，先在 `app/tools/session-catalog-test.mjs` 已打开的仪表盘上挂制造态断言：把首枚 chip 标签换成 72 字不断行串，断言四条轨道仍等宽、网格/面板零横向溢出、末枚 chip 不越右界、标签在自家 chip 内换行（测完原样还原），再改 CSS。
+- **改法与证据**：两处 `repeat(4,1fr)` → `repeat(4,minmax(0,1fr))`；`.zp-tpd-chip` 加 `overflow-wrap:anywhere`（继承到 `-k`/`-n`，长标签/长数字在 chip 内折行；现有短标签零视觉变化）；≤440 px 分支注释改为「只减列数」。**Red check（旧载荷）**：`session-catalog-test` **514 passed / 4 failed**，恰为新断言四条（`chips cols [435.8, 81.2, 69.8, 81.2] spread 366.1 boxOver 86 dashOver 70 chipOver 86`，`stat4` boxOver 313 / dashOver 282 / chipOver 313.3）；**改后**重建 `boot.js`（19,350 行 / 931,826 B / `#56e8afbc337c8170`）· `session-catalog-test` **518 passed / 0 failed** · `check.mjs --fast` **14/14（205 断言）**。未做活体设置页目视（离线夹具制造态 + 真载荷渲染取证）。提交 `beabe8e`。
+
+### 测试夹具 — 超时自述诊断通道全量收口（技术债 #15 残余 7 套件 / 39 处等待，2026-12-18，未发布）
+- **改法**：`view-gate`（13 处）· `cursor-rim`（12 处）· `phase-c-ui`（4 处）· `custom-css`（3 处）· `fonts`（3 处）· `motion-axis`（2 处）· `aura`（2 处）的本地 `until(fn, timeoutMs, stepMs)` 全部换成 sandbox-test 形状的对象签名 `until(fn, { ms, every, label, diag })`：超时抛 `timeout waiting for <label>[: lastErr] :: <pageDiag JSON>`，diag 自身失败降级 ` :: diag unavailable: …` 不遮原错；逐站保留原 `ms`/`every` 并补 label，只走失败路径的 `pageDiag` 复用各套件既有选择器/字段；首个 Chrome 端口等待尚无页面可读，挂 `exitCode` + stderr 尾巴非页面 diag。若干 `ok(await until(…))` 站点超时行为由「记 FAIL 继续」变为抛错中止（与 sandbox-test / omni-viewer 对齐），断言/选择器/打印文案未动。
+- **证据**：一套一提交 `00f057d`（fonts 25/0）· `365545d`（view-gate 38/0）· `60757f4`（cursor-rim 22/0）· `629df4f`（motion-axis 24/0）· `f283202`（aura 32/0）· `f8502f4`（phase-c-ui 27/0）· `f410624`（custom-css 27/0），改前改后同计数、主树复跑同计数。
+
 ### 计划中
 - 表格深排（过滤/排序/分页）、mermaid 矢量镜、思考存档（按需排期）
 - 吸收计划 `github-zcode-landscape` 余项：真实上游与 `zai` 账号家族实测、`uitest-v*` 全量活体回归（三条平台任务已于 2026-12-08 补跑全绿；`uitest-v08` 的检视台媒体面已于 2026-12-10 固化为永久活体项，见 `[0.23.2]`）。
