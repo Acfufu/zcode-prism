@@ -524,6 +524,12 @@
     if (pill5h || pillWeek) {
       html.push(rowOpen + '<div class="zp-lab"><span>' + uiT('rowReset') + '</span><span>' + pill5h + pillWeek + '</span></div></div>');
     }
+    /* start-plan tier (08n): granted buckets stand in for the absent 5h/weekly
+     * pools, directly above TODAY */
+    if (((d && d.ctx && d.ctx.planKind) || (ctxData && ctxData.planKind)) === 'start-plan') {
+      var splanRow = splanHudRowHtml(Date.now());
+      if (splanRow) html.push(splanRow);
+    }
     var u = d.usage;
     if (u) {
       var subTodayTok = (Number(u.subagentTokensIn) || 0) + (Number(u.subagentTokensOut) || 0);
@@ -568,12 +574,15 @@
       warnTips.push((dbErr.op ? dbErr.op + ': ' : '') + String(dbErr.message));
     }
     var provKind = (d && d.ctx && d.ctx.providerKind) || (ctxData && ctxData.providerKind) || null;
+    var planKind = (d && d.ctx && d.ctx.planKind) || (ctxData && ctxData.planKind) || null;
     /* The page never sees upstream prose, so the warning keys off the round's
      * controlled class instead of a message string. A source with no credential
-     * to use never applied and stays quiet, as before. */
+     * to use never applied and stays quiet, as before. The monitor source has
+     * no 5h/weekly pool for the start plan at all, so on that tier an empty
+     * observation is the tier's shape, not a quota fault. */
     var monRec = q && q.obs && q.obs.sources && q.obs.sources.monitor;
     if (monRec && monRec.attemptResult === 'failed' && !q.fiveHour && !q.weekly &&
-        provKind !== 'third' && provKind !== 'apikey') {
+        provKind !== 'third' && provKind !== 'apikey' && planKind !== 'start-plan') {
       warns.push(uiT('errQuota'));
       warnTips.push('quota: ' + (monRec.errorClass || 'unknown'));
     }
@@ -588,6 +597,7 @@
     // every push, so the catalog must repaint here or the next wipe drops it
     renderLanes(d);
     lanesWire();
+    splanHudWire();
     if (typeof tpsDashEnsure === 'function') tpsDashEnsure();
     renderAge();
     watchAgeGuard();

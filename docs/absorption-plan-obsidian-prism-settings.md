@@ -207,7 +207,7 @@
 | `__zprism-thought-engine` | mt / glm | mt | `12-thought.js` | ✓ |
 | `__zprism-omni-linktarget` | panel / external | panel | `11-omni.js` | ✓ 有真源问题 |
 
-同前缀下不是偏好的数据：`__zprism-hud-pos`、`__zprism-settings-open`、`__zprism-omni-panel`、`__zprism-omni-open`、`__zprism-wb-foldmemo`、`__zprism-pending-drafts`、`__zprism-thought-cache`、`__zprism-omni-meta`。**最后三个分别是草稿正文、思考译文缓存、含网关 token 的元数据，导出配置时绝不能带上。**
+同前缀下不是偏好的数据：`__zprism-hud-pos`、`__zprism-settings-open`、`__zprism-omni-panel`、`__zprism-omni-open`、`__zprism-wb-foldmemo`、`__zprism-pending-drafts`、`__zprism-thought-cache`、`__zprism-omni-meta`、`__zprism-start-plan`。**其中 `__zprism-pending-drafts`、`__zprism-thought-cache`、`__zprism-omni-meta` 分别是草稿正文、思考译文缓存、含网关 token 的元数据，`__zprism-start-plan` 是体验套餐余额读数（账户数字）；导出配置时这四个绝不能带上。**
 
 **`app/config.json`（daemon 层）**
 

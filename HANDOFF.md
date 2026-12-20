@@ -2,7 +2,7 @@
 
 > **活态交接卡**（最后更新：2026-12-19 · 基准版本：`v0.25.0`，**已发版并转正式**（tag `v0.25.0` → `a7ca317`，远端三平台绿 + Draft Release + 产物字节实证均已闭环；2026-12-19 经 `gh release view` 复核：`isDraft:false`、`publishedAt:2026-12-18T23:25:04Z`、`target:main`、4 项资产 `SHA256SUMS` + `zcode-prism-{macos,linux,windows}.{tar.gz|zip}`，页面 https://github.com/Acfufu/zcode-prism/releases/tag/v0.25.0）；上一发布基线 `v0.24.0`）。
 > - AI 开发红线、架构地图与常用命令：**[AGENTS.md](AGENTS.md)**（另见 [app/payload/AGENTS.md](app/payload/AGENTS.md)、[app/tools/AGENTS.md](app/tools/AGENTS.md)）
-> - 42 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
+> - 44 条 ZCode 宿主实测事实、事故复盘与法务边界：**[docs/HOST_FACTS.md](docs/HOST_FACTS.md)**
 > - `v0.2–v0.16` 逐版历史验收日志与已清账技术债：**[docs/archive/HANDOFF_LOG.md](docs/archive/HANDOFF_LOG.md)**
 
 ## 当前生产与代码状态
@@ -176,7 +176,7 @@ node app/tools/check.mjs --ci-linux   # Linux CI 任务（GitHub Actions linux-f
 | [AGENTS.md](AGENTS.md) | Agent 唯一规则真源、红线与命令 |
 | [LESSONS.md](LESSONS.md) | 动态工程错题本（≤150 行，`Seen N× / Dd` 双轴三级升格） |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 已拍板产品/UI/架构决策账本（人类主权，不可擅自反转） |
-| [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 42 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
+| [docs/HOST_FACTS.md](docs/HOST_FACTS.md) | 44 条宿主实测事实、3 次事故复盘、净室边界与安全模型 |
 | [docs/CUSTOM_CSS_GUIDE.md](docs/CUSTOM_CSS_GUIDE.md) | 用户 `custom.css` 稳定选择器、语义变量与配方 |
 | [docs/resource-usage-audit.md](docs/resource-usage-audit.md) | 资源占用审计与 `v0.13.1` 五项优化前后实测对照 |
 | [docs/deepening-cost-audit.md](docs/deepening-cost-audit.md) | 下一步 1–11 全量深化的体积/运行时预算、逐项落点与 mermaid 三路线决策缺口（2026-12-09 快照） |

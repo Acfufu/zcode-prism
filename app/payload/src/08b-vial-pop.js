@@ -1104,12 +1104,19 @@
       r.badge.textContent = c.providerKind === 'apikey' ? uiT('provBadgeApiKey') : uiT('provBadgeThird');
       r.quotaBox.innerHTML = vialProviderTabHtml(c);
     } else {
-      if (r.planName) r.planName.textContent = 'Coding Plan';
+      if (r.planName) r.planName.textContent = vialPlanLabel(c);
+      /* start plan (08n): per-bucket groups lead; monitor rows follow only if
+       * that tier unexpectedly answers with 5h/weekly pools */
+      var splan = splanVialRender(c);
       var built = vialBuildQuotaRows(q, rst, 'zp-vc-reset', true);
-      r.quotaBox.innerHTML = built.count
+      r.quotaBox.innerHTML = (splan ? splan.html : '') + (built.count
         ? built.html
-        : '<div class="zp-vc-nodata">' + uiT('noData') + '</div>';
-      if (q && built.count) {
+        : (!splan ? '<div class="zp-vc-nodata">' + uiT('noData') + '</div>' : ''));
+      if (splan) {
+        r.badge.style.display = '';
+        r.badge.textContent = splan.badge;
+        if (splan.badgeCls) r.badge.classList.add(splan.badgeCls);
+      } else if (q && built.count) {
         r.badge.style.display = '';
         if (built.anyExhaust || built.worstUsed >= 85) { r.badge.textContent = uiT('vialBadgeBad'); r.badge.classList.add('bad'); }
         else if (built.worstUsed >= 60) { r.badge.textContent = uiT('vialBadgeMid'); r.badge.classList.add('mid'); }

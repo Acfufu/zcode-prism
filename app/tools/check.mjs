@@ -69,6 +69,7 @@ export const SUITES = [
   { id: 'ctx-audit',          file: 'ctx-audit-test.mjs',          platform: 'all',         fast: false, label: 'P1 context audit breakdown & stacked tool-waste/injection card' },
   { id: 'ctx-ledger',         file: 'ctx-ledger-test.mjs',         platform: 'all',         fast: false, label: 'P2 Omni /context inspector, ledger engine & diff explorer' },
   { id: 'third-party-provider', file: 'third-party-provider-test.mjs', platform: 'all',     fast: false, label: 'Third-party provider B+ fusion & floating bg-quota card' },
+  { id: 'start-plan-quota',    file: 'start-plan-quota-test.mjs',    platform: 'all',     fast: false, label: 'Start-plan tier: plan-kind label, quiet HUD, draft catalog, rate badges, balance surface (HUD C / vial B), settings-card reader, persisted reading' },
   { id: 'compact-stack',      file: 'compact-stack-test.mjs',      platform: 'all',     fast: false, label: 'Compaction floaters paint order (panel/confirm-card stacking raise)' },
   { id: 'outline-virtual',    file: 'outline-virtual-test.mjs',    platform: 'all',         fast: false, label: 'Outline virtual-scroll breakthrough' },
   { id: 'launcher',        file: 'launcher-test.mjs',        platform: 'macos',       fast: false, label: 'macOS launcher wrapper & safe uninstall' },

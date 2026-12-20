@@ -1717,6 +1717,55 @@ try {
     'missing v2 config → null catalog (daemon omits providerCatalog from the payload)');
   process.env.ZPRISM_V2_CONFIG = savedCfgEnv;
 
+  /* ---- 18b. Plan-kind axis: the tier is read off the provider id ---------
+   * Host provider schema is {family, planKind} with planKind ∈ start-plan |
+   * individual-coding-plan | team-coding-plan (+ the canonical bare
+   * offpeak-idle-plan). A start-plan route must read its own catalog entry
+   * and carry its own label — never the paid Coding Plan's. */
+  console.log('18b. Plan-kind axis: tier, catalog entry and label follow the provider id:');
+  const pk = typeof data.planKindOf === 'function' ? data.planKindOf : null;
+  ok(Boolean(pk), 'planKindOf is exported');
+  ok(Boolean(pk) && pk('account:bigmodel-start-plan') === 'start-plan' &&
+     Boolean(pk) && pk('builtin:zai-start-plan') === 'start-plan' &&
+     Boolean(pk) && pk('account:bigmodel-individual-coding-plan') === 'individual-coding-plan' &&
+     Boolean(pk) && pk('account:bigmodel-team-coding-plan') === 'team-coding-plan' &&
+     Boolean(pk) && pk('account:zai-offpeak-idle-plan') === 'offpeak-idle-plan' &&
+     Boolean(pk) && pk('offpeak-idle-plan') === 'offpeak-idle-plan',
+    'planKindOf reads the tier off every official plan provider id');
+  ok(Boolean(pk) && pk('builtin:bigmodel') === null && Boolean(pk) && pk('magpie') === null &&
+     Boolean(pk) && pk('account:bigmodel-individual-coding-planx') === null &&
+     Boolean(pk) && pk(null) === null && Boolean(pk) && pk('') === null,
+    'planKindOf stays null for API-key, third-party, look-alike and empty ids');
+  writeFileSync(cfgPath, JSON.stringify({
+    provider: {
+      'builtin:bigmodel-coding-plan': {
+        name: 'BigModel - Coding Plan', kind: 'anthropic', options: { apiKey: 'K-CP' },
+        models: { 'GLM-5.3-Flash': { limit: { context: 1_000_000 } } },
+      },
+      // the host labels this entry "BigModel- Coding Plan" too: the tier can
+      // only come from the provider id, never from entry.name
+      'builtin:bigmodel-start-plan': {
+        name: 'BigModel- Coding Plan', kind: 'anthropic', options: { apiKey: 'K-SP' },
+        models: { 'GLM-5.3-Flash': { limit: { context: 200_000 } } },
+      },
+    },
+  }));
+  const bump18b = new Date(Date.now() + 6000);
+  utimesSync(cfgPath, bump18b, bump18b);
+  const spInfo = resolveProviderInfo('account:bigmodel-start-plan', 'GLM-5.3-Flash');
+  ok(spInfo.providerKind === 'plan' && spInfo.planKind === 'start-plan' &&
+     spInfo.providerName === 'Start Plan' && spInfo.modelContext === 200_000,
+    'start-plan route keeps providerKind plan, reports its own tier/label and reads its own catalog entry', spInfo);
+  const cpInfo = resolveProviderInfo('account:bigmodel-individual-coding-plan', 'GLM-5.3-Flash');
+  ok(cpInfo.providerKind === 'plan' && cpInfo.planKind === 'individual-coding-plan' &&
+     cpInfo.providerName === 'Coding Plan' && cpInfo.modelContext === 1_000_000,
+    'paid personal plan route is unchanged: Coding Plan label and coding-plan catalog entry', cpInfo);
+  const opInfo = resolveProviderInfo('offpeak-idle-plan', 'GLM-5.3-Flash');
+  ok(opInfo.providerKind === 'plan' && opInfo.planKind === 'offpeak-idle-plan' && opInfo.modelContext === 0,
+    'bare canonical offpeak id still resolves no catalog entry (family unknown) — unchanged', opInfo);
+  ok(!JSON.stringify(spInfo).includes('K-CP') && !JSON.stringify(spInfo).includes('K-SP'),
+    'plan-kind resolution never leaks provider keys');
+
   /* ---- fetchCompactions (v0.21): part-row pairing + threshold + duration --
    * Fixture mirrors the probe-verified live shape: each attempt writes TWO
    * part rows sharing boundaryId — an attempt-start row ({time:{start,end},

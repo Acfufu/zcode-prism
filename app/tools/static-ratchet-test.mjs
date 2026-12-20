@@ -1333,6 +1333,7 @@ console.log('10. localStorage key disclosure ratchet (payload <-> SECURITY.md & 
     '__zprism-pending-drafts',
     '__zprism-thought-cache',
     '__zprism-omni-meta',
+    '__zprism-start-plan', // account figures (Start Plan balance reading), not content — kept here so the docs never drop it
   ];
   const REVIEWED_IPC_KEYS = [
     '__zprism-cfg-outbox',

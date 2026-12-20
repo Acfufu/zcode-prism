@@ -82,25 +82,34 @@
     if (/^(?:account|builtin):(?:bigmodel|zai)$/i.test(pid)) return 'apikey';
     return 'third';
   }
+  // mirror data.mjs planKindOf: the tier is read off the provider id (the host
+  // labels the start-plan entry "BigModel- Coding Plan" in v2 config as well)
+  function zpPlanKindOf(pid) {
+    if (!pid) return null;
+    var raw = String(pid).trim();
+    if (/^offpeak-idle-plan$/i.test(raw)) return 'offpeak-idle-plan';
+    var m = /^(?:account|builtin):(?:bigmodel|zai)-(start-plan|individual-coding-plan|team-coding-plan|offpeak-idle-plan)\b/i.exec(raw);
+    return m ? m[1].toLowerCase() : null;
+  }
   function zpProviderCatalogEntry(pid) {
     var d = (__zpApi && __zpApi.data) ? __zpApi.data : null;
     var cat = d && d.providerCatalog;
     if (!cat || !pid) return null;
     if (cat[pid]) return cat[pid];
-    // mirror data.mjs catalogEntryFor: account:*plan ids alias builtin entries
-    if (/^account:bigmodel-.*plan\b/i.test(pid)) {
-      return cat['builtin:bigmodel-coding-plan'] || cat['builtin:bigmodel-start-plan'] || null;
-    }
-    if (/^account:zai-.*plan\b/i.test(pid)) {
-      return cat['builtin:zai-coding-plan'] || cat['builtin:zai-start-plan'] || null;
-    }
-    return null;
+    // mirror data.mjs catalogEntryFor: account:*plan ids alias the family's
+    // builtin entries, picked by tier (start-plan reads its own entry)
+    if (!/^account:(?:bigmodel|zai)-.*plan\b/i.test(pid)) return null;
+    var isZai = /^account:zai-/i.test(pid);
+    var cp = isZai ? 'builtin:zai-coding-plan' : 'builtin:bigmodel-coding-plan';
+    var sp = isZai ? 'builtin:zai-start-plan' : 'builtin:bigmodel-start-plan';
+    return zpPlanKindOf(pid) === 'start-plan' ? (cat[sp] || cat[cp] || null) : (cat[cp] || cat[sp] || null);
   }
   function zpProviderInfo(pid, mid) {
     var kind = zpProviderKind(pid);
+    var planKind = kind === 'plan' ? zpPlanKindOf(pid) : null;
     var entry = zpProviderCatalogEntry(pid);
     var name = entry && entry.name ? String(entry.name) : null;
-    if (kind === 'plan') name = 'Coding Plan';
+    if (kind === 'plan') name = planKind === 'start-plan' ? 'Start Plan' : planKind === 'team-coding-plan' ? 'Team Coding Plan' : 'Coding Plan';
     else if (kind === 'apikey') name = /^[^:]+:zai$/i.test(pid || '') ? 'Z.ai API' : 'BigModel API';
     else if (!name && pid) {
       var stripped = String(pid).replace(/^(?:account|builtin):/i, '');
@@ -120,6 +129,7 @@
     var hasCap = Boolean(cap && cap.capacity > 0);
     return {
       kind: kind,
+      planKind: planKind,
       name: name,
       protocol: entry && entry.protocol ? entry.protocol : null,
       capacity: hasCap ? cap.capacity : 0,
@@ -149,6 +159,7 @@
     }
     put('providerId', pid);
     put('providerKind', info ? info.kind : null);
+    put('planKind', info ? info.planKind : null);
     put('providerName', info ? info.name : null);
     put('protocol', info ? info.protocol : null);
     put('model', mid || null);

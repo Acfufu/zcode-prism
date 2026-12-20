@@ -982,6 +982,7 @@
    * do not remove it explicitly. */
   function spMountAttempt() {
     if (zpStale()) return;
+    splanReadTick(); // start-plan balance card (08n): read on every section, before the placement checks
     var pg = document.querySelector(setCardPageSel);
     if (!pg) { spUnmountCard(); return; }
     var nav = pg.querySelector(setCardNavSel + '[aria-current="page"]');

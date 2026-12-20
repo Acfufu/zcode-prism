@@ -1346,6 +1346,29 @@ function readProviderCatalog() {
   return map;
 }
 
+/* Host plan kinds (app.asar provider schema `{family, planKind}`): the tier
+ * axis orthogonal to the account family. db rows name the paid personal plan
+ * `account:bigmodel-individual-coding-plan`; `offpeak-idle-plan` is the host's
+ * canonical id after its own legacy→canonical rewrite. */
+const PLAN_KIND_RE = /^(?:account|builtin):(?:bigmodel|zai)-(start-plan|individual-coding-plan|team-coding-plan|offpeak-idle-plan)\b/i;
+const PLAN_LABELS = {
+  'start-plan': 'Start Plan',
+  'individual-coding-plan': 'Coding Plan',
+  'team-coding-plan': 'Team Coding Plan',
+  'offpeak-idle-plan': 'Coding Plan',
+};
+
+/* Tier of an official plan provider id, or null for everything else. The host
+ * labels the start-plan entry "BigModel- Coding Plan" in v2 config too, so the
+ * tier can only be read off the id — never off entry.name. */
+export function planKindOf(providerId) {
+  const raw = typeof providerId === 'string' ? providerId.trim() : '';
+  if (!raw) return null;
+  if (/^offpeak-idle-plan$/i.test(raw)) return 'offpeak-idle-plan';
+  const m = PLAN_KIND_RE.exec(raw);
+  return m ? m[1].toLowerCase() : null;
+}
+
 export function classifyProvider(providerId) {
   const raw = typeof providerId === 'string' ? providerId.trim() : '';
   if (!raw) return null;
@@ -1360,14 +1383,15 @@ export function classifyProvider(providerId) {
 function catalogEntryFor(catalog, providerId) {
   if (!catalog || !providerId) return null;
   if (catalog.has(providerId)) return catalog.get(providerId);
-  // account:bigmodel-* / account:zai-* mirror builtin:*-coding-plan / start-plan in config.json
-  if (/^account:bigmodel-.*plan\b/i.test(providerId)) {
-    return catalog.get('builtin:bigmodel-coding-plan') || catalog.get('builtin:bigmodel-start-plan') || null;
-  }
-  if (/^account:zai-.*plan\b/i.test(providerId)) {
-    return catalog.get('builtin:zai-coding-plan') || catalog.get('builtin:zai-start-plan') || null;
-  }
-  return null;
+  // account:bigmodel-* / account:zai-* mirror the family's builtin plan
+  // entries in config.json, picked by tier: a start-plan route reads the
+  // start-plan entry, every other tier the coding-plan one.
+  if (!/^account:(?:bigmodel|zai)-.*plan\b/i.test(providerId)) return null;
+  const fam = familyFor(/^account:zai-/i.test(providerId) ? 'zai' : 'bigmodel');
+  const startPlan = planKindOf(providerId) === 'start-plan';
+  const primary = startPlan ? fam.startPlan : fam.codingPlan;
+  const fallback = startPlan ? fam.codingPlan : fam.startPlan;
+  return catalog.get(primary) || catalog.get(fallback) || null;
 }
 
 function modelContextFromEntry(entry, modelId) {
@@ -1382,9 +1406,10 @@ export function resolveProviderInfo(providerId, modelId = null) {
   const kind = classifyProvider(id);
   const catalog = readProviderCatalog();
   const entry = id ? catalogEntryFor(catalog, id) : null;
+  const planKind = kind === 'plan' ? planKindOf(id) : null;
   let name = entry?.name || null;
   if (kind === 'plan') {
-    name = 'Coding Plan';
+    name = PLAN_LABELS[planKind] || 'Coding Plan';
   } else if (kind === 'apikey') {
     name = /^[^:]+:zai$/i.test(id || '') ? 'Z.ai API' : 'BigModel API';
   } else if (!name && id) {
@@ -1394,6 +1419,7 @@ export function resolveProviderInfo(providerId, modelId = null) {
   return {
     providerId: id,
     providerKind: kind,
+    planKind,
     providerName: name,
     protocol: entry?.protocol || null,
     modelContext: modelContextFromEntry(entry, modelId),
@@ -1531,7 +1557,7 @@ function fetchContextQuery(sessionId) {
     ).get(sessionId);
     if (!row) {
       return {
-        sessionId, providerId: null, providerKind: null, providerName: null, protocol: null,
+        sessionId, providerId: null, providerKind: null, planKind: null, providerName: null, protocol: null,
         model: null, input: 0, output: 0,
         cacheRead: 0, cacheWrite: 0, tokens: 0, capacity: 0, capacitySource: null, at: null,
         sessionUsage: null, compacted: false, empty: true,
@@ -1544,6 +1570,7 @@ function fetchContextQuery(sessionId) {
         sessionId,
         providerId: pinfo.providerId,
         providerKind: pinfo.providerKind,
+        planKind: pinfo.planKind,
         providerName: pinfo.providerName,
         protocol: pinfo.protocol,
         model: row.model, input: 0, output: 0,
@@ -1559,6 +1586,7 @@ function fetchContextQuery(sessionId) {
       sessionId: row.sessionId,
       providerId: pinfo.providerId,
       providerKind: pinfo.providerKind,
+      planKind: pinfo.planKind,
       providerName: pinfo.providerName,
       protocol: pinfo.protocol,
       model: row.model,
@@ -1596,6 +1624,7 @@ function fetchContextQuery(sessionId) {
     sessionId: row.sessionId,
     providerId: pinfo.providerId,
     providerKind: pinfo.providerKind,
+    planKind: pinfo.planKind,
     providerName: pinfo.providerName,
     protocol: pinfo.protocol,
     model: row.model,

@@ -133,6 +133,13 @@
     return Boolean(c && (c.providerKind === 'third' || c.providerKind === 'apikey'));
   }
 
+  /* Plan-tier label for the popover's bottom header. Paid and off-peak tiers
+   * keep the historical wording; the start plan is named after the host's own
+   * connection-mode label. */
+  function vialPlanLabel(c) {
+    return c && c.planKind === 'start-plan' ? uiT('planNameStart') : 'Coding Plan';
+  }
+
   function vialProviderLabel(c) {
     if (!c) return '';
     if (c.providerName) return String(c.providerName);

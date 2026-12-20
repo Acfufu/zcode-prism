@@ -94,7 +94,9 @@
 
   function peakProviderEligible(provider) {
     if (!provider) return true;
-    return /(?:coding|start|offpeak[-_]?idle)[-_]?plan/i.test(provider);
+    // the rate tables describe the paid Coding Plan (and its off-peak idle
+    // tier); the start plan is a free grant with no peak/off-peak rate
+    return /(?:coding|offpeak[-_]?idle)[-_]?plan/i.test(provider);
   }
 
   function peakNormalizeRules(override) {

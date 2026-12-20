@@ -284,7 +284,7 @@ Windows 端以计划任务（登录时触发）+ `run-daemon-watchdog.ps1` 自�
 | **只读数据面与字幕开关** | 只读读取 `~/.zcode/v2/config.json` 与 `db.sqlite`；思考字幕出厂默认 `off`（此路径零第三方外联），`/api/translate` 与 `/health` 均不走 URL query token、不下发账号凭据至渲染层（GLM 引擎例外：仅在你显式切到 GLM 时，宿主 API Key 由 daemon 进程内组装为 `Authorization: Bearer` 发往 `api.z.ai`） | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) · [`app/payload/src/12-thought.js`](./app/payload/src/12-thought.js) |
 | **出网面全清单** | 本项目**没有自己的服务端**。主动外联只有三类：配额/重置卡读取宿主账号自身的 `zcode.z.ai` 与 `open.bigmodel.cn` / `z.ai`（按区域家族，目标取自本地 `config.json` 的 `quotaUrl[]`）；开启字幕后的 `translate.googleapis.com` / `edge.microsoft.com` / `api.z.ai`；以及（仅当你显式运行 `prismctl update --check` 时）GitHub Release 元数据查询 `api.github.com` | [`app/data.mjs`](./app/data.mjs) · [`app/translate.mjs`](./app/translate.mjs) |
 | **更新检查外联（自 `v0.23.0` 起）** | 仅显式 `prismctl update --check` 触发一次只读 GET 到 `api.github.com` 查询最新标签；不携带机器标识或任何本地数据；未认证接口按出口 IP 限流（约 60 次/小时）。`doctor` 与其余命令全程零联网 | [`app/prismctl`](./app/prismctl) |
-| **本地驻留内容与生命周期** | 与正文有关的渲染层缓存只有两件：输入框草稿 `__zprism-pending-drafts`（15 分钟 TTL，用于温和重启续写）与思考原文+译文 FIFO 缓存 `__zprism-thought-cache`（上限 300 对）；两者都不出网、不进 daemon 状态文件，卸载脚本不碰宿主浏览器数据。另需声明一处固有例外：`__zprism-omni-meta` 缓存回环网关的 `{ baseUrl, token, wsRoot }`（注入层调用本网关的前提），它在元数据清空时删除；账号 API Key / JWT 不在此列 | [`app/payload/src/15-drafts.js`](./app/payload/src/15-drafts.js) · [`app/payload/src/11-omni.js`](./app/payload/src/11-omni.js) |
+| **本地驻留内容与生命周期** | 与正文有关的渲染层缓存只有两件：输入框草稿 `__zprism-pending-drafts`（15 分钟 TTL，用于温和重启续写）与思考原文+译文 FIFO 缓存 `__zprism-thought-cache`（上限 300 对）；两者都不出网、不进 daemon 状态文件，卸载脚本不碰宿主浏览器数据。另需声明一处固有例外：`__zprism-omni-meta` 缓存回环网关的 `{ baseUrl, token, wsRoot }`（注入层调用本网关的前提），它在元数据清空时删除；账号 API Key / JWT 不在此列。与正文无关但同样落盘的还有一件账户读数 `__zprism-start-plan`（体验套餐余额：桶名、剩余/总量、到期时刻，读自宿主设置页卡片，不含凭据，不进配置导出，读数不可读即删键，用于重启后恢复 HUD） | [`app/payload/src/15-drafts.js`](./app/payload/src/15-drafts.js) · [`app/payload/src/11-omni.js`](./app/payload/src/11-omni.js) · [`app/payload/src/08n-start-plan.js`](./app/payload/src/08n-start-plan.js) |
 | **防死循环退避** | 连续重启失败按 `2min / 5min` 退避，3 连败自动 `suspend` 挂起并推送 macOS 通知 | [`app/daemon.mjs`](./app/daemon.mjs) |
 | **防符号链接逃逸** | 读取用户 `custom.css` 使用 POSIX `O_NOFOLLOW` + 打开前后 `dev:ino` 一致性复检及 `256 KB` 上限 | [`app/custom-css.mjs`](./app/custom-css.mjs) |
 
@@ -344,7 +344,7 @@ zcode-prism/
 │   ├── config-bridge.mjs           # 设置中心 ↔ config.json 7 键类型白名单校验桥接
 │   ├── config.default.json         # 默认配置模板
 │   ├── payload/
-│   │   ├── src/                    # 47 个有序模块（主题、HUD、试管、缓存/压缩面板、大纲、字幕、光学效果、设置中心）
+│   │   ├── src/                    # 48 个有序模块（主题、HUD、试管、缓存/压缩面板、体验套餐余额面、大纲、字幕、光学效果、设置中心）
 │   │   ├── build.mjs               # 无依赖机械构建器（输出 boot.js）
 │   │   ├── boot.js                 # 构建产物（严禁手动编辑）
 │   │   └── sandbox.js              # zcode-sandbox://plugin-* iframe 主题同步载荷

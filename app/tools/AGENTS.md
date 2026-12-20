@@ -89,6 +89,7 @@
   - `aura-test.mjs` — 输入框常驻底光（C 案同源分层预算与生命周期）
   - `subagent-telemetry-test.mjs` — 子代理遥测明细卡、配额耗尽预测与 HUD 今日统计
   - `third-party-provider-test.mjs` — 第三方 API Key B+ 融合视图与后台配额浮卡
+  - `start-plan-quota-test.mjs` — 体验套餐：档位轴（标签、空监控轮次不告警、草稿目录按档位、倍率徽标只留 Coding Plan 行）+ 余额面（HUD C 档摘要行/分桶抽屉、试管卡 B 档分组行、计数跟随全局开关、未读取/不可读/过期不渲染成 0）+ 设置页读数器（按宿主卡片组件搭夹具：结构与子元素位置取数、「剩余 / 总量」与进度条互校、Intl 月名词典解析多语言日期、周期未知走中性分组且不报将到期、仅限设置页内、tick 自主读入且不覆盖已有读数）+ 持久化（`__zprism-start-plan`：提交即写、不可读/清除即删键、换内容哈希重载后恢复并打印读取时间、损坏存储连键丢弃、篡改存储重新归一化、存储抛错不影响渲染、不进配置导出）
   - `outline-virtual-test.mjs` — 工作台大纲突破 timeline 虚拟化测试
 - **macOS 专属 CI 套件（`macos-guard` Job）**：
   - `launcher-test.mjs` — macOS 直启包装器与 `uninstall.sh` 保留策略

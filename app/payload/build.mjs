@@ -58,6 +58,7 @@ export const MODULES = [
   '08k-ctx-audit-card.js', // P1 stacked context audit card: unused tool schemas + synthetic injections
   '08l-hud-lanes.js', // HUD session swimlanes + swarm pill/drawer (3/5 semantics)
   '08m-tps-dash.js', // TPS dashboard overlay: chips + lane pool + big tps + curve + swarm card
+  '08n-start-plan.js', // start-plan balance surface: HUD summary row (C) + vial per-bucket groups (B)
   '09-session.js', // session following (data-session-id read + gateway pull)
   '10-workbench.js', // turn registry, code fold, outline, jumps
   '10a-outline-tx.js', // outline transcript layer: DB headings, folds, precise jump

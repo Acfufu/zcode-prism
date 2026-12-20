@@ -136,6 +136,21 @@
       vialRefreshOpenPop();
     },
     getReset: function () { return resetData; },
+    /* start-plan balance reading (08n): the settings-page reader is the writer;
+     * the page normalizes and projects it — an unparseable reading is flagged
+     * unreadable, never coerced to a zero balance */
+    setStartPlan: function (sp) {
+      var d = splanNormalize(sp); // null clears the reading (back to 未读取)
+      splanApply(d);
+      return d;
+    },
+    getStartPlan: function () { return startPlanData; },
+    startPlanSummary: function () { return splanSummarize(Date.now()); },
+    /* the reader itself: one synchronous pass over the Settings page — the
+     * same body the settings tick runs — for diagnostics and the offline suite */
+    startPlan: {
+      readNow: function () { return splanReadTick(); }
+    },
     peak: {
       configure: function (patch) { return peakConfigure(patch); },
       state: function () { return peakState(); },

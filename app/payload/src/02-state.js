@@ -15,6 +15,7 @@
   var LS_AURA_KEY = '__zprism-aura'; // composer persistent under-glow: 'on' | 'off' (default off)
   var LS_DRAFT_KEY = '__zprism-pending-drafts'; // composer draft guard across gentle restarts (v0.15.0)
   var LS_VIAL_MODE_KEY = '__zprism-vial-mode'; // popover vial display mode: 'vial' (default) | 'bar'
+  var LS_START_PLAN_KEY = '__zprism-start-plan'; // last Start Plan balance reading {v:1, at, d} (08n): account figures, not a pref — disclosed in SECURITY.md, never exported
   var DRAFT_TTL_MS = 15 * 60 * 1000;
   var DOC_BOOT_ID = window.__zpDocId || (window.__zpDocId = 'doc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8));
   /* demoted z-index for ambient floats in 'normal' layer mode: must sit above
