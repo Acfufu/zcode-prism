@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-（2026-12-21 增量：**Start Plan（体验套餐）支持**已入主干待发布——档位轴 / 余额面 / 设置页读数器 / 读数持久化与活体验收全绿，随下一个次版本发布，段见下。规划事项不变。）
+（2026-12-21 的 `v0.26.0` 之后主干暂无未发布的代码增量；规划事项见下。）
 
 ### 计划中
 - mermaid 矢量镜（三条路线待拍板）、思考存档（按需排期）
@@ -12,6 +12,22 @@
 - 真实浅色账号下的原生浅色作用域（尤其光学试管 DAY 配色）仍待眼验——验证方法与两个假阴性陷阱见 [docs/HOST_FACTS.md](docs/HOST_FACTS.md) 事实 34（技术债 #4）。
 - 活体未覆盖分支：`uitest-v043` §8/§9 真回合分支需非空会话（`uitest-v09` 的 OOPIF 主题链已于 2026-12-08 授权代点面板补跑直证，见 `[0.23.0]` 验证节）。
 - 更新提醒（B 案：每日检查 + 通知）设计稿已入库 [docs/design-update-reminder.md](docs/design-update-reminder.md)，默认值待维护者拍板，本版本未实现。
+
+## [0.26.0] - 2026-12-21
+
+> 次版本号口径：`v0.25.0` 之后主干**新增一处能力面**——Start Plan（体验套餐）支持：HUD/试管浮层的余额面、宿主设置页读数器与读数持久化（新模块 `08n-start-plan.js`，47 → 48 模块，`06e1fb3`）；按文首 0.x 约定走次版本号。
+>
+> **载荷代际链**：`affd57948490a807`（v0.25.0）→ `84fc7269ddc18782`（发版前主干，20,286 行 / 985,331 B / gzip 263,433 B）→ 本版 bump 后 **`adc50d8903010d02`**（等长字面量替换，行 / 字节 / gzip 三项不变）。对 `v0.25.0` tag 的 `affd57948490a807`（19,394 行 / 933,998 B / gzip 248,476 B）实测 +892 行 / +51,333 B（+5.50%）、gzip +14,957 B（+6.02%）；运行时面 `app/payload/src/**` +949/−28（13 文件，其中新模块 836 行）、`app/data.mjs` +49/−3、`app/daemon.mjs` +2/−2、`app/omni*.mjs` 与 `sandbox.js` 零改动；测试面 `start-plan-quota-test.mjs` 新增 941 行（109 断言）、`data-plane-test.mjs` +49。
+
+### 新增 — Start Plan（体验套餐）支持：档位轴、余额面、设置页读数器与读数持久化（`06e1fb3`，2026-12-21）
+- **档位轴**：provider 按 `{family, planKind}` 二轴建模，`planKind: 'start-plan'` 成为一等公民——HUD 新增体验套餐行（「免费」徽标，`06-hud.js`），试管浮层改为分桶视图（活动/今日双分组，`08b-vial-pop.js`）；桶按「发放 + 到期」建模而非滚动窗口；已用/剩余跟随全局开关（`19-api.js` `setStartPlan` / `getStartPlan` / `startPlanSummary` / `startPlan.readNow`）。
+- **设置页读数器**（08n `splanReadTick`，挂在 `19b` 的 1s 设置页 tick）：只读宿主自己的设置页「模型设置 › Start Plan」卡片——按**结构 + 子元素位置**取数（不依赖 class），每个数字与进度条宽度互校（`|width − rem/tot·100| ≤ max(1, 200/tot)`），日期解析向同一 `Intl` 引擎问月名词典（10 语言四种形状，含 id 的点分隔时间），永不猜周期与模型范围；读数周期未知时渲染为单一中性「额度」分组、不报「将到期」/「已作废」、过点后显「待刷新」（日桶昨读不描今 = `staleDaily`）。挂载面（活体实测）：余额卡只挂在「模型设置 › Start Plan」子项后，未读/待刷新文案点名整条路径（HOST_FACTS #43/#44、LESSONS #37）。
+- **读数持久化**：`__zprism-start-plan`（`{v:1, at, d}` 信封）——只存可读读数，不可读/清空即删键；恢复时当不可信输入重新归一化（版本号校验、16 KB 体积上限、非 JSON 整键丢弃）；同签名读数 60 s 节流回写 `at`；不进配置导出（导出只走偏好表）。披露链同步：`SECURITY.md`（中英）、两份 README 落盘行、`docs/absorption-plan-obsidian-prism-settings.md` 非偏好键清单、`static-ratchet` 已披露清单 + 导出排除断言（键归「已披露非偏好」，违例即红）。
+- **测试**：新套件 `start-plan-quota`（109 断言）——Red 89/13（持久化 Red 时键不存在）→ Green 109/0 ×2 → Break check：读数器变异 12/12 + 持久化变异 10/10（写入、删键、启动恢复、信任存档、版本检查、体积上限、节流、不可读恢复、双 try/catch 各自被杀）；`data-plane-test` +49 行（planKind 通道）。离线夹具含宿主卡结构桩（`window.__spHostCard`）与按 daemon 机制换内容哈希的重载模拟。
+
+### 发布验证
+- **`Ran:`** 本机全量 `check.mjs` **48/48（284.36s）** · `--fast` **14/14（9.31s）** · `--suite start-plan-quota` **109/0 ×2**（Red 4 败各自点名缺词）· `build.mjs --check` 载荷新鲜（48 模块 / 20,286 行 / `#adc50d8903010d02`）· `retro-digest` 缺验证注记 0 / 缺 Not run 行 0 · **真机零重启热升级两代**（gen 1→2 `affd5794→a2b2d5ae`、gen 2→3 `a2b2d5ae→84fc7269`，daemon 日志 `upgrade from` + `pushData targets=1` 双证）+ 真卡 DOM 对账（条宽 `2.07749%` 与 remaining/total 逐位一致）+ 读数落盘与 LS 跨代恢复（306 B、时间戳与数字逐位一致、设置页全程未开）+ 供应商门控活体验证（magpie 上下文浮层零泄入）。
+- **`Not run:`** 「恢复读数驱动真实 HUD 行」的活体直接演示（验收窗口内会话已切到第三方供应商，体验套餐行按 `planKind` 门控隐藏；由离线 S32 恢复→渲染断言 + 活体 summary/存储恢复覆盖）· 待生效（pending）套餐是否单独处理待维护者拍板（当前照已购卡读入）· Windows / Linux 实机。
 
 ## [0.25.0] - 2026-12-19
 

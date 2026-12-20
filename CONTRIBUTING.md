@@ -60,8 +60,8 @@ git config core.hooksPath .githooks
 5. **一键离线校验**：提交前运行统一编排器（本仓库由单维护者 **Best-Effort** 评审维护）：
    ```bash
    node app/tools/check.mjs --fast   # 亚秒级：语法 + 孤儿测试 + 构建新鲜度 + 静态棘轮（含禁入文件/许可证/版本一致）
-   node app/tools/check.mjs          # 全量离线套件（本机 macOS 42 项：39 跨平台 + 2 macOS + 1 local-macos；CI 自动按平台分流）
-   node app/tools/check.mjs --ci-linux   # Linux CI 任务（39 套跨平台套件；与 GitHub Actions linux-fast 一致）
+   node app/tools/check.mjs          # 全量离线套件（本机 macOS 43 项：40 跨平台 + 2 macOS + 1 local-macos；CI 自动按平台分流）
+   node app/tools/check.mjs --ci-linux   # Linux CI 任务（40 套跨平台套件；与 GitHub Actions linux-fast 一致）
    ```
    若新增了离线测试 `app/tools/*-test.mjs`，必须同步登记到 `app/tools/check.mjs` 的 `SUITES` 清单中，否则孤儿检测会拦下。
 6. **UI 改动补跑活体回归与对比截图**：涉及渲染层交互的改动，按模块补跑对应的 `app/tools/uitest-v*.mjs`（测试期间需 pause 生产 daemon 或使用页面测试租约 `window.__zprismTestLease`），并将结果与**脱敏前后对比截图**贴进 PR。
